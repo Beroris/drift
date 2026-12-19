@@ -125,7 +125,28 @@ pub struct App {
     pub bridge_ready: bool,
     /// Shortcuts that belong to extensions, which Drift takes from a page as it does its own.
     pub keys: Vec<String>,
+    /// The settings as the interface last gave them, or as they were on disk at the start.
+    pub settings: Value,
+    /// The settings the browser engine was started with, which only a restart changes.
+    pub started: Value,
+    /// A right click on a page that the interface is showing a menu for.
+    pub context: Option<Context>,
+    /// How many menus pages have asked for, so an answer can say which one it's for.
+    pub menus: u32,
+    /// Where the right mouse button last came up, and when: where a page's menu opens.
+    pub right_click: Option<(Target, POINT, std::time::Instant)>,
+    /// Start again once the window has closed.
+    pub restart: bool,
     tasks: Vec<Box<dyn FnOnce()>>,
+}
+
+/// A page's request for a menu, held open until something is picked or the menu is shut.
+pub struct Context {
+    /// The page that was clicked.
+    pub id: String,
+    pub serial: u32,
+    pub arguments: ICoreWebView2ContextMenuRequestedEventArgs,
+    pub deferral: ICoreWebView2Deferral,
 }
 
 /// Carries something made on the window's thread through a worker thread and back, unopened.
@@ -173,6 +194,12 @@ thread_local! {
         popup: None,
         bridge_ready: false,
         keys: Vec::new(),
+        settings: Value::Null,
+        started: Value::Null,
+        context: None,
+        menus: 0,
+        right_click: None,
+        restart: false,
         tasks: Vec::new(),
     });
 }
@@ -587,6 +614,9 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         let comp = view.map(|view| view.comp.clone());
         let origin = view.map_or(POINT::default(), |view| POINT { x: view.bounds.left, y: view.bounds.top });
         let refocus = down && app.focus != target;
+        if message == WM_RBUTTONUP {
+            app.right_click = Some((target.clone(), at, std::time::Instant::now()));
+        }
         if down && app.capture.is_none() {
             app.capture = Some(target.clone());
         }
@@ -731,6 +761,11 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_ACTIVATE => {
                 later(report_window);
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            // Windows went dark or light, among much else this is sent for.
+            WM_SETTINGCHANGE => {
+                later(|| emit(json!({ "e": "system", "dark": crate::system_dark() })));
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_DPICHANGED => {

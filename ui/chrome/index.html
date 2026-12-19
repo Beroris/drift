@@ -10,8 +10,16 @@
 <body>
 <div id="app">
   <aside id="sidebar">
-    <div class="row top">
+    <div class="row caption" id="caption">
+      <div id="controls">
+        <button id="win-min" aria-label="Minimise" title="Minimise"></button>
+        <button id="win-max" aria-label="Maximise"></button>
+        <button id="win-close" aria-label="Close" title="Close"></button>
+      </div>
+      <span class="grow"></span>
       <button class="icon" id="toggle" title="Hide sidebar (Ctrl+B)"></button>
+    </div>
+    <div class="row top">
       <div id="extensions"></div>
       <span class="grow"></span>
       <button class="icon" id="back" title="Back (Alt+Left)"></button>
@@ -45,14 +53,6 @@
     <div id="resizer"></div>
   </aside>
   <main id="stage">
-    <div id="strip">
-      <span class="grow"></span>
-      <div id="controls">
-        <button id="win-min" aria-label="Minimise"></button>
-        <button id="win-max" aria-label="Maximise"></button>
-        <button id="win-close" aria-label="Close"></button>
-      </div>
-    </div>
     <div id="panes"></div>
   </main>
 </div>
@@ -68,6 +68,7 @@
     <div id="bar-results"></div>
   </div>
 </div>
+<div id="switcher" hidden><div class="box" role="listbox" aria-label="Tabs, most recent first"></div></div>
 <div id="menus"></div>
 <div id="toast" hidden></div>
 </body>

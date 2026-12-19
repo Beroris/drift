@@ -1,43 +1,92 @@
 // Menus: a list of things to do, opened where the mouse is.
 
 import { $, overlay } from './view.js';
+import { send } from './host.js';
+import { icons } from './icons.js';
 
 const layer = $('menus');
 let closing = null;
+/** The menus open now: the first is the one that was asked for, the rest opened out of it. */
+let open = [];
 
 export const menuOpen = () => layer.classList.contains('open');
 
-export function closeMenu() {
+/** Shuts every menu. `chosen` is the item that was picked, if one was. */
+export function closeMenu(chosen = null) {
   if (!menuOpen()) return;
   layer.classList.remove('open');
   layer.replaceChildren();
+  open = [];
   overlay('menu', false);
-  closing?.();
+  const done = closing;
   closing = null;
+  done?.(chosen);
 }
 
-/**
- * Opens a menu at a place in the window. An item is `{ label, keys, run, danger, disabled }`,
- * `{ heading }`, `{ input, value, done }` for a line to type in, or null for a rule.
- */
-export function menu(x, y, items, { onClose } = {}) {
-  closeMenu();
-  closing = onClose ?? null;
-  const box = document.createElement('div');
-  box.className = 'menu';
-  let field = null;
+const make = (tag, className, text) => Object.assign(document.createElement(tag), { className, ...(text === undefined ? {} : { textContent: text }) });
+
+/** Shuts the menus opened out of `box`. */
+function fold(box) {
+  const at = open.indexOf(box);
+  for (const deeper of open.splice(at + 1)) deeper.remove();
+}
+
+function light(box, row) {
+  for (const other of box.querySelectorAll('.item.on')) if (other !== row) other.classList.remove('on');
+  row?.classList.add('on');
+}
+
+/** Opens the menu a row leads to, beside it. */
+function unfold(box, row) {
+  fold(box);
+  if (!row?.items) return null;
+  const from = row.getBoundingClientRect();
+  const inner = build(row.items);
+  put(inner, from.right - 2, from.top - 6, from.left + 2);
+  return inner;
+}
+
+/** Puts a menu on the screen, kept inside the window. `flip` is where its right edge goes if it won't fit. */
+function put(box, x, y, flip = null) {
+  layer.append(box);
+  open.push(box);
+  const { width, height } = box.getBoundingClientRect();
+  const left = flip !== null && x + width > window.innerWidth - 6 ? flip - width : x;
+  box.style.left = `${Math.max(6, Math.min(left, window.innerWidth - width - 6))}px`;
+  box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
+}
+
+function build(items) {
+  const box = make('div', 'menu');
+  const listed = items.filter((item) => item !== false && item !== undefined);
+  // If any row has a picture or a tick, every row leaves room for one, so the words line up.
+  const pictured = listed.some((item) => item && (item.icon || item.checked !== undefined));
   let rule = false;
-  for (const item of items.filter((item) => item !== false && item !== undefined)) {
+  for (const item of listed) {
     if (item === null) {
-      rule = box.childElementCount > 0;
+      rule = box.childElementCount > 0 && !box.lastElementChild.classList.contains('tools');
       continue;
     }
-    if (rule) box.append(Object.assign(document.createElement('div'), { className: 'sep' }));
+    if (rule) box.append(make('div', 'sep'));
     rule = false;
-    if (item.heading) {
-      box.append(Object.assign(document.createElement('div'), { className: 'heading', textContent: item.heading }));
+    if (item.tools) {
+      const tools = make('div', 'tools');
+      for (const tool of item.tools) {
+        const button = make('button', 'icon');
+        button.innerHTML = icons[tool.icon] ?? '';
+        button.title = tool.label;
+        button.disabled = !!tool.disabled;
+        button.addEventListener('click', () => {
+          closeMenu(tool);
+          tool.run?.();
+        });
+        tools.append(button);
+      }
+      box.append(tools);
+    } else if (item.heading) {
+      box.append(make('div', 'heading', item.heading));
     } else if (item.input !== undefined) {
-      field = Object.assign(document.createElement('input'), { className: 'rename', value: item.value ?? '', placeholder: item.input, spellcheck: false });
+      const field = Object.assign(make('input', 'rename'), { value: item.value ?? '', placeholder: item.input, spellcheck: false });
       field.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {
           const text = field.value.trim();
@@ -49,29 +98,89 @@ export function menu(x, y, items, { onClose } = {}) {
       });
       box.append(field);
     } else {
-      const row = document.createElement('button');
-      row.className = 'item' + (item.danger ? ' danger' : '');
+      const row = make('button', 'item' + (item.danger ? ' danger' : ''));
       row.disabled = !!item.disabled;
-      row.append(Object.assign(document.createElement('span'), { textContent: item.label }));
-      if (item.keys) row.append(Object.assign(document.createElement('span'), { className: 'keys', textContent: item.keys }));
+      if (pictured) {
+        const glyph = make('span', 'glyph');
+        glyph.innerHTML = item.checked ? icons.check : icons[item.icon] ?? '';
+        row.append(glyph);
+      }
+      row.append(make('span', 'name', item.label));
+      if (item.keys) row.append(make('span', 'keys', item.keys));
+      if (item.items) {
+        row.items = item.items;
+        const more = make('span', 'more');
+        more.innerHTML = icons.chevron;
+        row.append(more);
+      }
+      row.addEventListener('pointerenter', () => {
+        light(box, row);
+        unfold(box, row);
+      });
       row.addEventListener('click', () => {
-        closeMenu();
+        if (item.items) return unfold(box, row);
+        closeMenu(item);
         item.run?.();
       });
       box.append(row);
     }
   }
-  layer.append(box);
+  box.addEventListener('pointerleave', () => {
+    // The row a menu was opened out of stays lit while that menu is open.
+    if (open.at(-1) === box) light(box, null);
+  });
+  return box;
+}
+
+/**
+ * Opens a menu at a place in the window. An item is `{ label, icon, keys, run, danger, disabled,
+ * checked }`, with `items` in place of `run` for one that opens a menu of its own. Or it's
+ * `{ tools: [{ icon, label, run, disabled }] }` for a row of buttons, `{ heading }`,
+ * `{ input, value, done }` for a line to type in, or null for a rule.
+ *
+ * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.
+ * `keyboard` takes the keyboard from the page, for a menu opened over one.
+ */
+export function menu(x, y, items, { onClose, above = false, keyboard = false } = {}) {
+  closeMenu();
+  closing = onClose ?? null;
+  const box = build(items);
   layer.classList.add('open');
   overlay('menu', true);
-  const { width, height } = box.getBoundingClientRect();
-  box.style.left = `${Math.max(6, Math.min(x, window.innerWidth - width - 6))}px`;
-  box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
+  put(box, x, y);
+  if (above) box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
+  if (keyboard) send('ui.focus');
+  const field = box.querySelector('input.rename');
   if (field) {
     field.focus();
     field.select();
   }
 }
+
+// The arrow keys walk the menu, Enter picks.
+window.addEventListener('keydown', (event) => {
+  if (!menuOpen() || event.target instanceof HTMLInputElement) return;
+  const box = open.at(-1);
+  const rows = [...box.querySelectorAll('.item:not(:disabled)')];
+  const lit = box.querySelector('.item.on');
+  const at = rows.indexOf(lit);
+  switch (event.key) {
+    case 'ArrowDown': light(box, rows[(at + 1) % rows.length]); break;
+    case 'ArrowUp': light(box, rows[(Math.max(at, 0) - 1 + rows.length) % rows.length]); break;
+    case 'Home': light(box, rows[0]); break;
+    case 'End': light(box, rows.at(-1)); break;
+    case 'ArrowRight': {
+      const inner = unfold(box, lit);
+      if (inner) light(inner, inner.querySelector('.item:not(:disabled)'));
+      break;
+    }
+    case 'ArrowLeft': if (open.length > 1) fold(open.at(-2)); break;
+    case 'Enter': case ' ': lit?.click(); break;
+    default: return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}, true);
 
 layer.addEventListener('pointerdown', (event) => {
   if (event.target === layer) closeMenu();
@@ -80,4 +189,4 @@ layer.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   if (event.target === layer) closeMenu();
 });
-window.addEventListener('blur', closeMenu);
+window.addEventListener('blur', () => closeMenu());

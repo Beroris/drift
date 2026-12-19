@@ -6,72 +6,220 @@
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="page.css">
 </head>
-<body>
-<main>
-  <h1>Settings</h1>
+<body class="settings">
+<div class="frame">
+  <nav id="nav" aria-label="Settings">
+    <h1>Settings</h1>
+    <a href="#general">General</a>
+    <a href="#tabs">Tabs</a>
+    <a href="#search">Search</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#media">Media and downloads</a>
+    <a href="#engine">Engine</a>
+    <a href="#shortcuts">Shortcuts</a>
+    <div class="rule"></div>
+    <a href="extensions.html">Extensions</a>
+    <a href="history.html">History</a>
+  </nav>
 
-  <h2>Appearance</h2>
-  <div class="group">
-    <div class="row">
-      <div class="text"><div class="name">Theme</div></div>
-      <select id="theme">
-        <option value="system">Match Windows</option>
-        <option value="dark">Dark</option>
-        <option value="light">Light</option>
-      </select>
-    </div>
-  </div>
+  <main>
+    <section id="general">
+      <h2>General</h2>
+      <p class="lede">How Drift looks, and where links open.</p>
+      <h3>Appearance</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Theme</div></div>
+          <select data-key="theme">
+            <option value="system">Match Windows</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Websites</div><div class="hint">Which side a website shows, when it has a dark one and a light one.</div></div>
+          <select data-key="siteTheme">
+            <option value="match">Match Drift</option>
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+        </div>
+      </div>
+      <h3>Windows</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Default browser</div><div class="hint">Opens Windows' settings, where Drift can be chosen for links.</div></div>
+          <button class="button" id="default">Open settings</button>
+        </div>
+      </div>
+      <p class="note" id="about"></p>
+    </section>
 
-  <h2>Search</h2>
-  <div class="group">
-    <div class="row">
-      <div class="text"><div class="name">Search engine</div><div class="hint">Used when what you type isn't an address.</div></div>
-      <select id="search"></select>
-    </div>
-    <div class="row">
-      <div class="text"><div class="name">Suggestions as you type</div><div class="hint">What you type in the address bar is sent to Google to get them.</div></div>
-      <button class="switch" id="suggest" role="switch" aria-label="Suggestions as you type"></button>
-    </div>
-  </div>
+    <section id="tabs" hidden>
+      <h2>Tabs</h2>
+      <p class="lede">How tabs are walked through, and when they rest.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Ctrl+Tab goes through tabs</div><div class="hint">By most recent, one press flips back to the tab you were on last. Hold Ctrl and keep pressing Tab to reach older ones.</div></div>
+          <select data-key="tabCycle">
+            <option value="recent">By most recent</option>
+            <option value="order">In list order</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
+          <select data-key="unload" data-number>
+            <option value="0">Never</option>
+            <option value="30">After 30 minutes</option>
+            <option value="60">After 1 hour</option>
+            <option value="120">After 2 hours</option>
+            <option value="240">After 4 hours</option>
+          </select>
+        </div>
+      </div>
+    </section>
 
-  <h2>Tabs</h2>
-  <div class="group">
-    <div class="row">
-      <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
-      <select id="unload">
-        <option value="0">Never</option>
-        <option value="30">After 30 minutes</option>
-        <option value="60">After 1 hour</option>
-        <option value="120">After 2 hours</option>
-        <option value="240">After 4 hours</option>
-      </select>
-    </div>
-  </div>
+    <section id="search" hidden>
+      <h2>Search</h2>
+      <p class="lede">What the address bar does with words that aren't an address.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Search engine</div></div>
+          <select data-key="search" id="search-engine"></select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Suggestions as you type</div><div class="hint">What you type in the address bar is sent to Google to get them.</div></div>
+          <button class="switch" data-key="suggest" role="switch" aria-label="Suggestions as you type"></button>
+        </div>
+      </div>
+    </section>
 
-  <h2>Windows</h2>
-  <div class="group">
-    <div class="row">
-      <div class="text"><div class="name">Default browser</div><div class="hint">Opens Windows' settings, where Drift can be chosen for links.</div></div>
-      <button class="button" id="default">Open settings</button>
-    </div>
-  </div>
+    <section id="privacy" hidden>
+      <h2>Privacy</h2>
+      <p class="lede">What sites can learn, and what Drift keeps on this PC.</p>
+      <h3>Protection</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Tracking prevention</div><div class="hint">Blocks trackers from sites you haven't been to. Strict blocks most of them, and can break parts of some sites.</div></div>
+          <select data-key="tracking">
+            <option value="none">Off</option>
+            <option value="basic">Basic</option>
+            <option value="balanced">Balanced</option>
+            <option value="strict">Strict</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Microsoft Defender SmartScreen</div><div class="hint">Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.</div></div>
+          <button class="switch" data-key="smartScreen" role="switch" aria-label="Microsoft Defender SmartScreen"></button>
+        </div>
+      </div>
+      <h3>Forms</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Offer to save passwords</div><div class="hint">Leave this off if a password manager extension saves them.</div></div>
+          <button class="switch" data-key="savePasswords" role="switch" aria-label="Offer to save passwords"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Fill in addresses and other details</div><div class="hint">Remembers what you type into forms and offers it again.</div></div>
+          <button class="switch" data-key="autofill" role="switch" aria-label="Fill in addresses and other details"></button>
+        </div>
+      </div>
+      <h3>Clear browsing data</h3>
+      <div class="group" id="clear">
+        <div class="row">
+          <div class="text"><div class="name">From</div></div>
+          <select id="clear-range">
+            <option value="3600">The last hour</option>
+            <option value="86400">The last 24 hours</option>
+            <option value="604800">The last 7 days</option>
+            <option value="2419200">The last 4 weeks</option>
+            <option value="0">All time</option>
+          </select>
+        </div>
+        <label class="row"><input type="checkbox" value="history" checked><div class="text"><div class="name">History</div><div class="hint">The pages you've been to, and what the address bar offers from them.</div></div></label>
+        <label class="row"><input type="checkbox" value="cache" checked><div class="text"><div class="name">Cached pictures and files</div></div></label>
+        <label class="row"><input type="checkbox" value="cookies"><div class="text"><div class="name">Cookies and site data</div><div class="hint">Signs you out of most sites.</div></div></label>
+        <label class="row"><input type="checkbox" value="downloads"><div class="text"><div class="name">Download list</div><div class="hint">The files themselves stay.</div></div></label>
+        <label class="row"><input type="checkbox" value="autofill"><div class="text"><div class="name">Saved form details and passwords</div><div class="hint">Only what Drift itself saved. A password manager extension keeps its own.</div></div></label>
+        <label class="row"><input type="checkbox" value="permissions"><div class="text"><div class="name">Site permissions and settings</div></div></label>
+        <div class="row">
+          <div class="text"><div class="hint" id="clear-note"></div></div>
+          <button class="button danger" id="clear-go">Clear data</button>
+        </div>
+      </div>
+      <h3>Site permissions</h3>
+      <div class="group" id="permissions"></div>
+    </section>
 
-  <h2>More</h2>
-  <div class="group">
-    <div class="row">
-      <div class="text"><div class="name">Extensions</div><div class="hint">Ad blocking, password managers and anything else from the Chrome Web Store or Edge Add-ons.</div></div>
-      <a class="button" href="extensions.html" style="display:grid;place-items:center;text-decoration:none">Manage</a>
-    </div>
-    <div class="row">
-      <div class="text"><div class="name">History</div></div>
-      <a class="button" href="history.html" style="display:grid;place-items:center;text-decoration:none">Open</a>
-    </div>
-  </div>
+    <section id="media" hidden>
+      <h2>Media and downloads</h2>
+      <p class="lede">The keyboard's media keys, and where files go.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Media keys control Drift</div><div class="hint">Play, pause and skip on the keyboard act on what's playing in Drift, and Windows shows it in its media controls. Off, the keys are left to your other apps.</div></div>
+          <button class="switch" data-key="mediaKeys" role="switch" aria-label="Media keys control Drift"></button>
+        </div>
+      </div>
+      <h3>Downloads</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Save files to</div><div class="hint clip" id="folder"></div></div>
+          <div class="buttons">
+            <button class="button quiet" id="folder-reset" hidden>Reset</button>
+            <button class="button" id="folder-pick">Change</button>
+          </div>
+        </div>
+      </div>
+    </section>
 
-  <p class="note" id="about"></p>
-</main>
+    <section id="engine" hidden>
+      <h2>Engine</h2>
+      <p class="lede" id="engine-about">Drift shows pages with Chromium, through Microsoft Edge WebView2.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Graphics acceleration</div><div class="hint">Draws pages and plays video with the graphics card. Turn it off if pages flicker or show black boxes.</div></div>
+          <button class="switch" data-key="gpu" role="switch" aria-label="Graphics acceleration"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Swipe to go back and forward</div><div class="hint">With two fingers on a touchpad, or one on a touch screen.</div></div>
+          <button class="switch" data-key="swipe" role="switch" aria-label="Swipe to go back and forward"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Show where a link goes</div><div class="hint">At the bottom of the page, while the mouse is over the link.</div></div>
+          <button class="switch" data-key="statusBar" role="switch" aria-label="Show where a link goes"></button>
+        </div>
+      </div>
+      <h3>Advanced</h3>
+      <div class="group">
+        <div class="row stack">
+          <div class="text"><div class="name">Extra switches</div><div class="hint">Chromium command line switches, with a space between each. A wrong one can stop pages from showing: empty the box to undo it.</div></div>
+          <input class="field" data-key="flags" type="text" spellcheck="false" autocomplete="off" placeholder="--force-device-scale-factor=1.25">
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Engine pages</div><div class="hint">Chromium's own pages for experiments and reports.</div></div>
+          <div class="buttons">
+            <button class="button" data-open="edge://flags">Experiments</button>
+            <button class="button" data-open="edge://gpu">Graphics</button>
+            <button class="button" data-open="edge://version">Version</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts" hidden>
+      <h2>Shortcuts</h2>
+      <p class="lede">What the keyboard does. The usual ones for copying, finding on the page and zooming work as they do in any browser.</p>
+      <div id="keys"></div>
+    </section>
+
+    <div id="restart" hidden>
+      <div class="text">Some changes take hold when Drift starts. Your tabs come back as they are.</div>
+      <button class="button primary" id="restart-go">Restart Drift</button>
+    </div>
+  </main>
+</div>
 <script type="module">
-import { ask, tell, settings, send } from './page.js';
+import { ask, tell, on, settings, send, el } from './page.js';
 
 const ENGINES = [
   ['Google', 'https://www.google.com/search?q=%s'],
@@ -81,25 +229,179 @@ const ENGINES = [
   ['Startpage', 'https://www.startpage.com/sp/search?query=%s'],
   ['Kagi', 'https://kagi.com/search?q=%s'],
 ];
+const SHORTCUTS = [
+  ['Tabs', [
+    ['New tab', 'Ctrl+T'],
+    ['Close tab', 'Ctrl+W'],
+    ['Reopen closed tab', 'Ctrl+Shift+T'],
+    ['Go through tabs', 'Ctrl+Tab', 'Ctrl+Shift+Tab'],
+    ['Next or previous tab in the list', 'Ctrl+PgDn', 'Ctrl+PgUp'],
+    ['Move tab down or up', 'Ctrl+Shift+PgDn', 'Ctrl+Shift+PgUp'],
+    ['Go to one of the first eight tabs', 'Ctrl+1', 'Ctrl+8'],
+    ['Go to the last tab', 'Ctrl+9'],
+    ['Pin or unpin', 'Ctrl+D'],
+    ['Add to or remove from essentials', 'Ctrl+Shift+D'],
+    ['Mute or unmute', 'Ctrl+M'],
+  ]],
+  ['Pages', [
+    ['Address bar', 'Ctrl+L'],
+    ['Copy the page\u2019s address', 'Ctrl+Shift+C'],
+    ['Back or forward', 'Alt+Left', 'Alt+Right'],
+    ['Reload', 'Ctrl+R'],
+    ['Find on the page', 'Ctrl+F'],
+    ['Zoom in, out, or back to normal', 'Ctrl++', 'Ctrl+\u2212', 'Ctrl+0'],
+    ['Print', 'Ctrl+P'],
+    ['Full screen', 'F11'],
+    ['Open a link in a new tab', 'Ctrl+Click'],
+    ['Glance at a link', 'Alt+Click'],
+  ]],
+  ['Workspaces and layout', [
+    ['Next or previous workspace', 'Ctrl+Alt+Right', 'Ctrl+Alt+Left'],
+    ['Split with the next tab', 'Ctrl+Alt+V'],
+    ['Leave split view', 'Ctrl+Alt+U'],
+    ['Hide or show the sidebar', 'Ctrl+B'],
+  ]],
+  ['Drift', [
+    ['History', 'Ctrl+H'],
+    ['Downloads', 'Ctrl+J'],
+    ['Extensions', 'Ctrl+Shift+A'],
+    ['Settings', 'Ctrl+,'],
+    ['Clear browsing data', 'Ctrl+Shift+Del'],
+    ['Developer tools', 'F12'],
+  ]],
+];
+/** Settings the engine is only told as it starts. */
+const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags'];
+
 const $ = (id) => document.getElementById(id);
 const kept = await settings();
+const about = (await ask('about')) ?? {};
 
-$('search').append(...ENGINES.map(([name, url]) => new Option(name, url)));
-if (!ENGINES.some(([, url]) => url === kept.search)) $('search').append(new Option('Custom', kept.search));
-for (const key of ['theme', 'search', 'unload']) {
-  $(key).value = String(kept[key]);
-  $(key).addEventListener('change', () => tell('settings.set', { key, value: key === 'unload' ? Number($(key).value) : $(key).value }));
+// ---------- Sections ----------
+
+const sections = [...document.querySelectorAll('main > section')];
+function show() {
+  const wanted = sections.find((section) => `#${section.id}` === location.hash) ?? sections[0];
+  for (const section of sections) section.hidden = section !== wanted;
+  for (const link of document.querySelectorAll('#nav a')) link.classList.toggle('on', link.getAttribute('href') === `#${wanted.id}`);
+  document.title = `Settings: ${wanted.querySelector('h2').textContent}`;
+  window.scrollTo(0, 0);
+  if (wanted.id === 'privacy') listPermissions();
 }
-$('suggest').setAttribute('aria-checked', String(kept.suggest !== false));
-$('suggest').addEventListener('click', () => {
-  const on = $('suggest').getAttribute('aria-checked') !== 'true';
-  $('suggest').setAttribute('aria-checked', String(on));
-  tell('settings.set', { key: 'suggest', value: on });
-});
-$('default').addEventListener('click', () => send('default.open'));
+window.addEventListener('hashchange', show);
 
-const about = await ask('about');
-if (about) $('about').textContent = `Drift ${about.version}, on the Microsoft Edge WebView2 engine ${about.engine}.`;
+// ---------- Controls ----------
+
+function set(key, value) {
+  kept[key] = value;
+  tell('settings.set', { key, value });
+  checkRestart();
+}
+
+function checkRestart() {
+  const started = about.started ?? {};
+  $('restart').hidden = !AT_START.some((key) => key in started && String(started[key]) !== String(kept[key] ?? ''));
+}
+
+$('search-engine').append(...ENGINES.map(([name, url]) => new Option(name, url)));
+if (!ENGINES.some(([, url]) => url === kept.search)) $('search-engine').append(new Option('Custom', kept.search));
+
+for (const control of document.querySelectorAll('[data-key]')) {
+  const key = control.dataset.key;
+  if (control.matches('select')) {
+    control.value = String(kept[key]);
+    control.addEventListener('change', () => set(key, 'number' in control.dataset ? Number(control.value) : control.value));
+  } else if (control.matches('.switch')) {
+    control.setAttribute('aria-checked', String(!!kept[key]));
+    control.addEventListener('click', () => {
+      const on = control.getAttribute('aria-checked') !== 'true';
+      control.setAttribute('aria-checked', String(on));
+      set(key, on);
+    });
+  } else {
+    control.value = kept[key] ?? '';
+    control.addEventListener('change', () => set(key, control.value.trim()));
+  }
+}
+
+$('default').addEventListener('click', () => send('default.open'));
+for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => tell('open', { url: button.dataset.open }));
+$('restart-go').addEventListener('click', () => tell('restart'));
+
+// ---------- Downloads ----------
+
+function showFolder() {
+  $('folder').textContent = kept.downloads || about.downloads || 'Your Downloads folder';
+  $('folder').title = $('folder').textContent;
+  $('folder-reset').hidden = !kept.downloads;
+}
+$('folder-pick').addEventListener('click', async () => {
+  const folder = await ask('folder.pick');
+  if (!folder) return;
+  set('downloads', folder);
+  showFolder();
+});
+$('folder-reset').addEventListener('click', () => {
+  set('downloads', '');
+  showFolder();
+});
+showFolder();
+
+// ---------- Clearing ----------
+
+$('clear-go').addEventListener('click', async () => {
+  const kinds = [...document.querySelectorAll('#clear input:checked')].map((box) => box.value);
+  if (!kinds.length) return;
+  const since = Number($('clear-range').value);
+  $('clear-go').disabled = true;
+  $('clear-note').textContent = 'Clearing\u2026';
+  if (kinds.includes('history')) tell('history.clear', { since });
+  const done = await ask('data.clear', { kinds, since });
+  $('clear-go').disabled = false;
+  $('clear-note').textContent = done ? 'Cleared.' : 'That couldn\u2019t be cleared.';
+  if (kinds.includes('permissions')) listPermissions();
+});
+
+// ---------- Site permissions ----------
+
+async function listPermissions() {
+  const list = (await ask('perm.list')) ?? [];
+  const box = $('permissions');
+  if (!list.length) return box.replaceChildren(el('div.empty', {}, 'No site has been allowed or refused anything yet.'));
+  list.sort((a, b) => a.origin.localeCompare(b.origin) || a.name.localeCompare(b.name));
+  box.replaceChildren(
+    ...list.map((each) => {
+      const reset = el('button.button.quiet', {}, 'Reset');
+      reset.addEventListener('click', async () => {
+        reset.disabled = true;
+        await ask('perm.reset', { kind: each.kind, origin: each.origin });
+        listPermissions();
+      });
+      return el('div.row', {}, el('div.text', {}, el('div.name', {}, each.origin.replace(/^https?:\/\//, '')), el('div.hint', {}, `${each.name}: ${each.allowed ? 'allowed' : 'refused'}`)), reset);
+    }),
+  );
+}
+
+// ---------- Shortcuts ----------
+
+$('keys').replaceChildren(
+  ...SHORTCUTS.flatMap(([heading, rows]) => [
+    el('h3', {}, heading),
+    el('div.group.keys-list', {}, ...rows.map(([name, ...combos]) => el('div.row', {}, el('div.text', {}, el('div.name', {}, name)), el('div.combo', {}, ...combos.map((combo) => el('kbd', {}, combo)))))),
+  ]),
+);
+$('keys').querySelector('h3').style.marginTop = '0';
+
+// ---------- About ----------
+
+if (about.version) {
+  $('about').textContent = `Drift ${about.version}`;
+  $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
+}
+
+on('settings', (message) => Object.assign(kept, message.settings ?? {}));
+checkRestart();
+show();
 </script>
 </body>
 </html>

@@ -64,6 +64,10 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
         VK_OEM_COMMA if ctrl && !alt && !shift => ",",
         VK_LEFT if alt && ctrl => "left",
         VK_RIGHT if alt && ctrl => "right",
+        VK_NEXT if ctrl && !alt => "pagedown",
+        VK_PRIOR if ctrl && !alt => "pageup",
+        VK_F4 if ctrl && !alt && !shift => "f4",
+        VK_DELETE if ctrl && shift && !alt => "delete",
         _ => {
             let code = key.0;
             let letter = (0x41..=0x5a).contains(&code) || (0x30..=0x39).contains(&code);
@@ -74,7 +78,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
             const OURS: &[&str] = &[
                 "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
-                "ctrl+shift+b", "ctrl+shift+m",
+                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -86,6 +90,11 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
 fn store_path(key: &str) -> Option<PathBuf> {
     let plain = !key.is_empty() && key.len() <= 40 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
     plain.then(|| util::data_dir().join(format!("{key}.json")))
+}
+
+/// One of the files Drift keeps, as it is on disk.
+pub fn stored(key: &str) -> Value {
+    load(key)
 }
 
 fn load(key: &str) -> Value {
@@ -144,7 +153,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["history", "settings"];
 
@@ -162,6 +171,116 @@ fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
         let ideas = crate::net::get(&address, 64 * 1024).ok().and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
         app::from_worker(move || answer.open()(ideas));
     });
+}
+
+/// Asks for a folder, in Windows' own dialog. None if it was shut without one being chosen.
+fn pick_folder(hwnd: HWND) -> Option<String> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.Show(Some(hwnd)).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let folder = path.to_string().ok();
+        CoTaskMemFree(Some(path.0 as _));
+        folder
+    }
+}
+
+/// What a website can be allowed or refused, by the names the settings page shows.
+const PERMISSIONS: &[(COREWEBVIEW2_PERMISSION_KIND, &str)] = &[
+    (COREWEBVIEW2_PERMISSION_KIND_MICROPHONE, "Microphone"),
+    (COREWEBVIEW2_PERMISSION_KIND_CAMERA, "Camera"),
+    (COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION, "Location"),
+    (COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, "Notifications"),
+    (COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS, "Motion sensors"),
+    (COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, "Clipboard"),
+    (COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS, "Automatic downloads"),
+    (COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE, "File editing"),
+    (COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY, "Autoplay"),
+    (COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, "Fonts on this PC"),
+    (COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES, "MIDI devices"),
+    (COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT, "Window placement"),
+];
+
+/// Lists what websites have been allowed or refused: `[{ kind, name, origin, allowed }]`.
+fn permissions(answer: impl FnOnce(Value) + 'static) {
+    let Some(profile) = view::profile::<ICoreWebView2Profile4>() else { return answer(json!([])) };
+    let listed = webview2_com::GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, list| {
+        let mut found = Vec::new();
+        if let Some(list) = list.filter(|_| result.is_ok()) {
+            unsafe {
+                let mut count = 0u32;
+                let _ = list.Count(&mut count);
+                for index in 0..count {
+                    let Ok(each) = list.GetValueAtIndex(index) else { continue };
+                    let (mut kind, mut state) = (COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION, COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
+                    let _ = each.PermissionKind(&mut kind);
+                    let _ = each.PermissionState(&mut state);
+                    let name = PERMISSIONS.iter().find(|(known, _)| *known == kind).map_or("Other", |(_, name)| name);
+                    found.push(json!({ "kind": kind.0, "name": name, "origin": view::text(|value| each.PermissionOrigin(value)), "allowed": state == COREWEBVIEW2_PERMISSION_STATE_ALLOW }));
+                }
+            }
+        }
+        answer(Value::Array(found));
+        Ok(())
+    }));
+    unsafe {
+        let _ = profile.GetNonDefaultPermissionSettings(&listed);
+    }
+}
+
+/// Clears what the engine has kept: `kinds` names what, `since` is how many seconds back, 0 for
+/// everything. Answers true once it's done.
+fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
+    let Some(profile) = view::profile::<ICoreWebView2Profile2>() else { return answer(json!(false)) };
+    let mut kinds = 0;
+    for kind in message.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        kinds |= match kind {
+            "history" => COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0,
+            "cookies" => COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0,
+            "cache" => COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0,
+            "downloads" => COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0,
+            "autofill" => COREWEBVIEW2_BROWSING_DATA_KINDS_GENERAL_AUTOFILL.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE.0,
+            "permissions" => COREWEBVIEW2_BROWSING_DATA_KINDS_SETTINGS.0,
+            _ => 0,
+        };
+    }
+    if kinds == 0 {
+        return answer(json!(false));
+    }
+    let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+    let done = webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+        answer(json!(result.is_ok()));
+        Ok(())
+    }));
+    let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
+    unsafe {
+        let asked = if since > 0.0 {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs_f64()).unwrap_or(0.0);
+            profile.ClearBrowsingDataInTimeRange(kinds, now - since, now + 60.0, &done)
+        } else {
+            profile.ClearBrowsingData(kinds, &done)
+        };
+        if let Err(error) = asked {
+            log!("clearing failed: {error:?}");
+        }
+    }
+}
+
+/// Watches for the Ctrl key coming up, which ends a walk through the tabs with Ctrl+Tab. The key
+/// may be let go of over a page, over the interface or in another window, so it's looked at
+/// rather than listened for.
+extern "system" fn ctrl_watch(hwnd: HWND, _: u32, timer: usize, _: u32) {
+    unsafe {
+        if GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 {
+            return;
+        }
+        let _ = KillTimer(Some(hwnd), timer);
+    }
+    emit(json!({ "e": "key", "key": "ctrl-up" }));
 }
 
 /// Does one thing the interface, or one of Drift's own pages, asked for.
@@ -186,6 +305,7 @@ pub fn command(from: &Target, message: Value) {
                 "dev": util::dev(),
                 "session": load("session"),
                 "settings": load("settings"),
+                "systemDark": crate::system_dark(),
                 "open": crate::startup_addresses(),
             }));
             app::report_window();
@@ -307,7 +427,41 @@ pub fn command(from: &Target, message: Value) {
                 let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(chosen.0 as usize), LPARAM(0));
             }
         },
-        "theme" => app::set_dark(message.get("dark").and_then(Value::as_bool).unwrap_or(true)),
+        "theme" => {
+            app::set_dark(message.get("dark").and_then(Value::as_bool).unwrap_or(true));
+            // Websites may be set to follow it.
+            view::apply_profile();
+        }
+        "theme.get" => answer(json!(app(|app| app.dark))),
+        "settings.apply" => {
+            app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
+            view::apply_everywhere();
+        }
+        "restart" => {
+            app(|app| app.restart = true);
+            quit();
+        }
+        "data.clear" => clear_data(&message, answer),
+        "folder.pick" => answer(pick_folder(hwnd).map_or(Value::Null, Value::String)),
+        "perm.list" => permissions(answer),
+        "perm.reset" => {
+            let kind = COREWEBVIEW2_PERMISSION_KIND(number(&message, "kind"));
+            let origin = wide(word(&message, "origin"));
+            match view::profile::<ICoreWebView2Profile4>() {
+                Some(profile) => unsafe {
+                    let done = webview2_com::SetPermissionStateCompletedHandler::create(Box::new(move |result| {
+                        answer(json!(result.is_ok()));
+                        Ok(())
+                    }));
+                    let _ = profile.SetPermissionState(kind, PCWSTR(origin.as_ptr()), COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &done);
+                },
+                None => answer(json!(false)),
+            }
+        }
+        "context.pick" => view::menu_done(number(&message, "serial") as u32, message.get("command").and_then(Value::as_i64).map(|command| command as i32)),
+        "keys.watch" => unsafe {
+            SetTimer(Some(hwnd), 2, 25, Some(ctrl_watch));
+        },
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
             let key = word(&message, "key");
@@ -326,7 +480,12 @@ pub fn command(from: &Target, message: Value) {
             // Windows only lets a person choose the default browser, in its own settings.
             windows::Win32::UI::Shell::ShellExecuteW(Some(hwnd), w!("open"), w!("ms-settings:defaultapps?registeredAppUser=Drift"), None, None, SW_SHOWNORMAL);
         },
-        "about" => answer(json!({ "version": env!("CARGO_PKG_VERSION"), "engine": util::engine() })),
+        "about" => answer(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "engine": util::engine(),
+            "started": app(|app| app.started.clone()),
+            "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
+        })),
         "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "view.downloads" => {

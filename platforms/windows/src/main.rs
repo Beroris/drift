@@ -27,7 +27,7 @@ pub fn startup_addresses() -> Vec<String> {
 }
 
 /// Whether Windows is set to dark apps.
-fn system_dark() -> bool {
+pub fn system_dark() -> bool {
     let mut light = 1u32;
     let mut size = 4u32;
     let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut u32 as _), Some(&mut size)) };
@@ -73,6 +73,15 @@ fn main() {
         }
         return;
     }
+    // Started by a copy that's restarting: wait until it has gone, so its place is free.
+    if let Some(process) = std::env::args().find_map(|argument| argument.strip_prefix("--after=").and_then(|id| id.parse::<u32>().ok())) {
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, process) {
+                WaitForSingleObject(handle, 10_000);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
     // A copy with its own data folder is its own browser: tests run beside the real one.
     let own = std::env::var_os("DRIFT_DATA_DIR").is_some();
     if !own {
@@ -108,5 +117,11 @@ fn main() {
         let _ = PCWSTR::null();
         let _ = HWND::default();
         OleUninitialize();
+    }
+    // Some settings only take hold when the engine starts, so Drift starts again for them.
+    if app::app(|app| app.restart) {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg(format!("--after={}", std::process::id())).spawn();
+        }
     }
 }

@@ -16,11 +16,14 @@ let mode = null;
 let results = [];
 let picked = 0;
 let turn = 0;
+/** The tab a new one is to be listed under, when it was asked for from that tab's menu. */
+let under = null;
 
 export const barOpen = () => mode !== null;
 
-export function openBar(how) {
+export function openBar(how, below = null) {
   const tab = current();
+  under = below;
   mode = how === 'edit' && tab ? 'edit' : 'new';
   bar.hidden = false;
   overlay('bar', true);
@@ -114,7 +117,7 @@ function choose(result, elsewhere) {
   if (result.kind === 'tab') return activate(result.id);
   const tab = current();
   if (how === 'edit' && tab && !elsewhere) navigate(tab.id, result.url);
-  else newTab(result.url);
+  else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});
 }
 
 input.addEventListener('input', refresh);

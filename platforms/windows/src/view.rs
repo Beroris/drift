@@ -1,6 +1,6 @@
 //! Making and closing WebView2s, and listening to what they report.
 
-use crate::app::{self, Target, View, app, emit, later};
+use crate::app::{self, Context, Target, View, app, emit, later};
 use crate::util::{self, key_held, wide};
 use crate::{bridge, ext, log};
 use serde_json::{Value, json};
@@ -30,28 +30,85 @@ pub fn flag(get: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
     get(&mut value).is_ok() && value.as_bool()
 }
 
+/// The switches the browser engine starts with, and the settings they came from. Those settings
+/// can be given nowhere else, so changing one takes a restart. `extra` adds the switches typed
+/// into the settings by hand.
+fn switches(kept: &Value, extra: bool) -> (String, Value) {
+    let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
+    let (media, screen, gpu) = (on("mediaKeys", true), on("smartScreen", false), on("gpu", true));
+    let typed = kept.get("flags").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let mut off: Vec<String> = ["msWebOOUI", "msPdfOOUI"].map(String::from).to_vec();
+    if !screen {
+        off.push("msSmartScreenProtection".into());
+    }
+    // Without it the engine leaves the keyboard's play, pause and skip keys to other apps.
+    if !media {
+        off.push("HardwareMediaKeyHandling".into());
+    }
+    let mut rest: Vec<String> = Vec::new();
+    if !gpu {
+        rest.push("--disable-gpu".into());
+    }
+    if extra {
+        for switch in typed.split_whitespace() {
+            // The engine heeds only the last list of features to turn off, so the lists are joined.
+            match switch.strip_prefix("--disable-features=") {
+                Some(list) => off.extend(list.split(',').filter(|feature| !feature.is_empty()).map(String::from)),
+                None => rest.push(switch.to_string()),
+            }
+        }
+    }
+    if util::dev() {
+        // `DRIFT_DEV_PORT` moves it, so two test copies can run side by side.
+        let port = std::env::var("DRIFT_DEV_PORT").ok().and_then(|port| port.parse::<u16>().ok()).unwrap_or(9229);
+        rest.push(format!("--remote-debugging-port={port}"));
+    }
+    let started = json!({ "mediaKeys": media, "smartScreen": screen, "gpu": gpu, "flags": if extra { typed.as_str() } else { "" } });
+    (format!("--disable-features={} {}", off.join(","), rest.join(" ")).trim().to_string(), started)
+}
+
 /// Starts the browser engine, then the interface.
 pub fn start() {
+    let kept = bridge::stored("settings");
+    app(|app| app.settings = kept);
+    attempt(0, true);
+}
+
+/// The engine is already running with other switches: `ERROR_INVALID_STATE`, as an HRESULT.
+const RUNNING_OTHERWISE: HRESULT = HRESULT(0x8007139Fu32 as i32);
+
+fn attempt(tries: u32, extra: bool) {
     let folder = wide(&util::profile_dir().to_string_lossy());
+    let (arguments, started) = switches(&app(|app| app.settings.clone()), extra);
+    let typed = !started["flags"].as_str().unwrap_or("").is_empty();
     let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
         let Some(environment) = environment.filter(|_| result.is_ok()) else {
             log!("no environment: {result:?}");
-            bridge::fatal("Drift needs the Microsoft Edge WebView2 Runtime, and couldn't start it.");
+            let code = result.err().map(|error| error.code());
+            if code == Some(RUNNING_OTHERWISE) && tries < 40 {
+                // The last run's engine is still closing, as it is just after a restart.
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    app::from_worker(move || attempt(tries + 1, extra));
+                });
+            } else if typed {
+                // A switch typed into the settings may be what stopped it.
+                later(move || attempt(0, false));
+            } else {
+                bridge::fatal("Drift needs the Microsoft Edge WebView2 Runtime, and couldn't start it.");
+            }
             return Ok(());
         };
         let _ = util::ENGINE.set(unsafe { text(|value| environment.BrowserVersionString(value)) });
         log!("environment ready: {}", util::engine());
-        app(|app| app.environment = Some(environment));
+        app(|app| {
+            app.environment = Some(environment);
+            app.started = started;
+        });
         create(Target::Ui, None, None);
         Ok(())
     }));
     let options = CoreWebView2EnvironmentOptions::default();
-    let mut arguments = String::from("--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI");
-    if util::dev() {
-        // `DRIFT_DEV_PORT` moves it, so two test copies can run side by side.
-        let port = std::env::var("DRIFT_DEV_PORT").ok().and_then(|port| port.parse::<u16>().ok()).unwrap_or(9229);
-        arguments.push_str(&format!(" --remote-debugging-port={port}"));
-    }
     unsafe {
         options.set_additional_browser_arguments(arguments);
         options.set_are_browser_extensions_enabled(true);
@@ -194,6 +251,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 webview.Navigate(PCWSTR(wide(&format!("{}chrome/index.html", bridge::SITE)).as_ptr()))?;
                 app::focus(Target::Ui);
                 learn_engine_id(&Target::Ui, &webview);
+                later(apply_profile);
                 later(ext::start);
             }
             Target::Page(id) => {
@@ -324,10 +382,8 @@ fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> wi
 
 fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
     unsafe {
-        let settings = webview.Settings()?;
-        if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
-            let _ = settings.SetIsPasswordAutosaveEnabled(false);
-        }
+        apply(webview);
+        page_menus(id, webview);
         serve(webview, true)?;
         webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(PAGE_SCRIPT).as_ptr()), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
         let mut token = 0i64;
@@ -500,6 +556,173 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         )?;
     }
     Ok(())
+}
+
+/// Sets a page up the way the settings say. A change shows from the page's next load.
+fn apply(webview: &ICoreWebView2) {
+    let kept = app(|app| app.settings.clone());
+    let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
+    unsafe {
+        let Ok(settings) = webview.Settings() else { return };
+        let _ = settings.SetIsStatusBarEnabled(on("statusBar", true));
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
+            let _ = settings.SetIsPasswordAutosaveEnabled(on("savePasswords", false));
+            let _ = settings.SetIsGeneralAutofillEnabled(on("autofill", true));
+        }
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings6>() {
+            let _ = settings.SetIsSwipeNavigationEnabled(on("swipe", true));
+        }
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings8>() {
+            let _ = settings.SetIsReputationCheckingRequired(on("smartScreen", false));
+        }
+    }
+}
+
+/// The browser profile every page shares, as whichever of its interfaces is asked for.
+pub fn profile<T: Interface>() -> Option<T> {
+    let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()))?;
+    unsafe { webview.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast().ok() }
+}
+
+/// Applies the settings that belong to the profile: how websites are coloured, how hard trackers
+/// are blocked, and where downloads go.
+pub fn apply_profile() {
+    let (kept, dark) = app(|app| (app.settings.clone(), app.dark));
+    let word = |name: &str| kept.get(name).and_then(Value::as_str).unwrap_or("");
+    let Some(profile) = profile::<ICoreWebView2Profile>() else { return };
+    unsafe {
+        let scheme = match word("siteTheme") {
+            "dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+            "light" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+            // Websites that have a dark side show the one that matches Drift.
+            _ if dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+            _ => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+        };
+        let _ = profile.SetPreferredColorScheme(scheme);
+        let folder = match word("downloads") {
+            "" => util::downloads_dir(),
+            chosen => Some(std::path::PathBuf::from(chosen)),
+        };
+        if let Some(folder) = folder.filter(|folder| folder.is_dir()) {
+            let _ = profile.SetDefaultDownloadFolderPath(PCWSTR(wide(&folder.to_string_lossy()).as_ptr()));
+        }
+        if let Ok(profile) = profile.cast::<ICoreWebView2Profile3>() {
+            let level = match word("tracking") {
+                "none" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_NONE,
+                "basic" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BASIC,
+                "strict" => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
+                _ => COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED,
+            };
+            let _ = profile.SetPreferredTrackingPreventionLevel(level);
+        }
+    }
+}
+
+/// Applies the settings to every page, and to the profile they share.
+pub fn apply_everywhere() {
+    let pages: Vec<ICoreWebView2> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, view)| view.webview.clone()).collect());
+    for page in &pages {
+        apply(page);
+    }
+    apply_profile();
+}
+
+/// The engine's own menu for a right click, as a list the interface can draw.
+fn menu_items(list: &ICoreWebView2ContextMenuItemCollection, depth: u8) -> Vec<Value> {
+    let mut count = 0u32;
+    unsafe {
+        let _ = list.Count(&mut count);
+    }
+    (0..count)
+        .filter_map(|index| unsafe {
+            let item = list.GetValueAtIndex(index).ok()?;
+            let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND;
+            item.Kind(&mut kind).ok()?;
+            let mut command = 0i32;
+            let _ = item.CommandId(&mut command);
+            let kind = match kind {
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR => "rule",
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU => "menu",
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_CHECK_BOX => "check",
+                COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_RADIO => "radio",
+                _ => "command",
+            };
+            let inside = if kind == "menu" && depth < 3 { item.Children().map(|inside| menu_items(&inside, depth + 1)).unwrap_or_default() } else { Vec::new() };
+            Some(json!({
+                "name": text(|value| item.Name(value)), "label": text(|value| item.Label(value)), "keys": text(|value| item.ShortcutKeyDescription(value)),
+                "kind": kind, "command": command, "enabled": flag(|value| item.IsEnabled(value)), "checked": flag(|value| item.IsChecked(value)), "items": inside,
+            }))
+        })
+        .collect()
+}
+
+/// A right click on a page is answered by the interface, with a menu of its own that has the
+/// engine's items in it. The page waits until something is picked: see [`menu_done`].
+fn page_menus(id: &str, webview: &ICoreWebView2) {
+    let Ok(webview) = webview.cast::<ICoreWebView2_11>() else { return };
+    let name = id.to_string();
+    let mut token = 0i64;
+    let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else { return Ok(()) };
+        // A page lying over the interface would hide a menu drawn by it: it keeps the engine's.
+        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
+        let Some(origin) = place else { return Ok(()) };
+        // The menu opens where the mouse was let go, which the window knows to the pixel. Asked
+        // for from the keyboard, it opens where the engine says.
+        let clicked = app(|app| app.right_click.take()).filter(|(on, _, when)| *on == Target::Page(name.clone()) && when.elapsed().as_millis() < 700).map(|(_, at, _)| at);
+        unsafe {
+            let target = arguments.ContextMenuTarget()?;
+            let mut at = POINT::default();
+            arguments.Location(&mut at)?;
+            let mut kind = COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_PAGE;
+            target.Kind(&mut kind)?;
+            let kind = match kind {
+                COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_IMAGE => "image",
+                COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_SELECTED_TEXT => "text",
+                COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_AUDIO => "audio",
+                COREWEBVIEW2_CONTEXT_MENU_TARGET_KIND_VIDEO => "video",
+                _ => "page",
+            };
+            let items = menu_items(&arguments.MenuItems()?, 0);
+            // Each is empty when there's no such thing under the mouse.
+            let (link, source, selection) = (text(|value| target.LinkUri(value)), text(|value| target.SourceUri(value)), text(|value| target.SelectionText(value)));
+            let page = text(|value| target.PageUri(value));
+            let editable = flag(|value| target.IsEditable(value));
+            arguments.SetHandled(true)?;
+            let deferral = arguments.GetDeferral()?;
+            let (serial, old) = app(|app| {
+                app.menus += 1;
+                let serial = app.menus;
+                (serial, app.context.replace(Context { id: name.clone(), serial, arguments: arguments.clone(), deferral }))
+            });
+            if let Some(old) = old {
+                let _ = old.deferral.Complete();
+            }
+            emit(json!({
+                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + at.x, |at| at.x), "y": clicked.map_or(origin.y + at.y, |at| at.y), "kind": kind, "editable": editable,
+                "page": page, "link": link, "source": source, "selection": selection, "items": items,
+            }));
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.add_ContextMenuRequested(&asked, &mut token);
+    }
+}
+
+/// Ends a page's wait for its menu: with what was picked from it, or with nothing.
+pub fn menu_done(serial: u32, command: Option<i32>) {
+    let Some(context) = app(|app| if app.context.as_ref().is_some_and(|context| context.serial == serial) { app.context.take() } else { None }) else { return };
+    // The page has the keyboard again first: what was picked may act on whatever has it.
+    if app(|app| app.views.contains_key(&context.id)) {
+        app::focus(Target::Page(context.id.clone()));
+    }
+    unsafe {
+        if let Some(command) = command {
+            let _ = context.arguments.SetSelectedCommandId(command);
+        }
+        let _ = context.deferral.Complete();
+    }
 }
 
 /// The name a page's script gives the window it asks for when a link is clicked with Alt held.
@@ -702,6 +925,13 @@ pub fn close(id: &str) {
         (app.views.remove(id), app.pages.clone(), app.device.clone())
     });
     let Some(view) = view else { return };
+    // A menu the page is waiting on is let go of first: see `new_windows_become_tabs`.
+    if let Some(context) = app(|app| if app.context.as_ref().is_some_and(|context| context.id == id) { app.context.take() } else { None }) {
+        unsafe {
+            let _ = context.deferral.Complete();
+        }
+        emit(json!({ "e": "context", "serial": context.serial, "gone": true }));
+    }
     unsafe {
         if let Some(pages) = pages {
             let _ = pages.RemoveVisual(&view.visual);
@@ -719,6 +949,11 @@ pub fn close(id: &str) {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    if let Some(context) = app(|app| app.context.take()) {
+        unsafe {
+            let _ = context.deferral.Complete();
+        }
+    }
     let controllers: Vec<_> = app(|app| {
         app.ui_ready = false;
         app.pending.clear();

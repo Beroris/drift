@@ -18,9 +18,9 @@ the start.
 
 ## What it does
 
-- **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward. Drag
-  its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the window's
-  left edge.
+- **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward, and
+  the window's own buttons, so pages get the full height of the window. Drag its edge to resize
+  it, or press `Ctrl+B` to tuck it away until the mouse reaches the window's left edge.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
@@ -35,6 +35,10 @@ the start.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
 - **Easy on memory.** Tabs you haven't looked at for an hour give their memory back and load again
   when you open them.
+- **Menus that know what you clicked.** Right-click a link to open it in a new tab, in the
+  background, beside the page or as a glance. Extensions add their own items.
+- **Settings for the engine underneath.** Tracking prevention, site permissions, clearing browsing
+  data, the download folder, and whether the keyboard's media keys are Drift's to answer.
 
 ## Keys
 
@@ -44,8 +48,12 @@ the start.
 | `Ctrl+L` | Change the address |
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Shift+T` | Reopen the tab you closed |
-| `Ctrl+Tab` | Next tab |
+| `Ctrl+Tab` | Back to the tab you were on last. Hold `Ctrl` and keep pressing `Tab` for older ones |
+| `Ctrl+PgDn`, `Ctrl+PgUp` | Next or previous tab in the list |
+| `Ctrl+Shift+PgDn`, `Ctrl+Shift+PgUp` | Move the tab down or up |
 | `Ctrl+1` to `Ctrl+9` | Go to a tab by its place |
+| `Ctrl+M` | Mute or unmute the tab |
+| `Ctrl+Shift+C` | Copy the page's address |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |
@@ -57,13 +65,15 @@ the start.
 | `Ctrl+J` | Downloads |
 | `Ctrl+Shift+A` | Extensions |
 | `Ctrl+,` | Settings |
+| `Ctrl+Shift+Del` | Clear browsing data |
 | `F11` | Full screen |
+
+`Ctrl+Tab` can go down the list instead: Settings, Tabs. The full list is in Settings, Shortcuts.
 
 ## What it doesn't do yet
 
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
 - An extension's button shows its icon but not the badge or icon changes it makes while running.
-- Extensions can't add items to the right-click menu.
 
 ## Build it yourself
 

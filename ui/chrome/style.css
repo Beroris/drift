@@ -23,7 +23,6 @@ input { font: inherit; color: inherit; }
 #app {
   --side: 248px;
   --gap: 8px;
-  --strip: 34px;
   --round: 10px;
   position: fixed;
   inset: 0;
@@ -46,8 +45,17 @@ input { font: inherit; color: inherit; }
 #sidebar > * { app-region: no-drag; }
 
 .row { display: flex; align-items: center; gap: 2px; }
-.row.top { height: 44px; flex: none; app-region: drag; }
+/* The top of the sidebar is what the window is dragged by, and where its three buttons are. */
+.row.caption { height: 40px; flex: none; app-region: drag; }
+.row.caption > #controls, .row.caption > button { app-region: no-drag; }
+.row.top { height: 34px; flex: none; margin-bottom: 6px; app-region: drag; }
 .row.top > button { app-region: no-drag; }
+#controls { display: flex; gap: 2px; margin-left: -2px; }
+#controls button { width: 30px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); transition: background 0.1s, color 0.1s; }
+#controls button:hover { background: var(--hover); color: var(--text); }
+#controls button:active { background: var(--press); }
+#controls #win-close:hover { background: #c42b1c; color: #fff; }
+#app.inactive #controls button:not(:hover) { color: var(--faint); }
 .row.bottom { height: 36px; flex: none; margin-top: 6px; gap: 4px; }
 
 .icon {
@@ -197,7 +205,9 @@ body.dragging * { cursor: grabbing !important; }
   font-weight: 600;
   text-transform: uppercase;
 }
+.face { display: grid; flex: none; }
 .spinner {
+  display: block;
   width: 14px;
   height: 14px;
   margin: 1px;
@@ -227,20 +237,9 @@ body.dragging * { cursor: grabbing !important; }
 
 #resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 7px; cursor: ew-resize; z-index: 3; }
 
-/* ---------- The stage: the strip along the top, and the pages ---------- */
+/* ---------- The stage: the pages, right up to the top of the window ---------- */
 
 #stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#strip {
-  height: var(--strip);
-  flex: none;
-  display: flex;
-  background: var(--bg);
-  app-region: drag;
-}
-#controls { display: flex; app-region: no-drag; }
-#controls button { width: 46px; height: 100%; display: grid; place-items: center; color: var(--muted); transition: background 0.1s, color 0.1s; }
-#controls button:hover { background: var(--hover); color: var(--text); }
-#controls #win-close:hover { background: #c42b1c; color: #fff; }
 
 #panes { flex: 1; min-height: 0; display: flex; }
 .cell { position: relative; min-width: 0; overflow: hidden; flex: 1 1 0; }
@@ -248,7 +247,7 @@ body.dragging * { cursor: grabbing !important; }
    corners without the page knowing. */
 .pane {
   position: absolute;
-  inset: 0 calc(var(--gap) / 2) var(--gap) calc(var(--gap) / 2);
+  inset: var(--gap) calc(var(--gap) / 2) var(--gap) calc(var(--gap) / 2);
   border-radius: var(--round);
   box-shadow: 0 0 0 200vmax var(--bg);
   outline: 1px solid var(--line);
@@ -284,11 +283,10 @@ body.dragging * { cursor: grabbing !important; }
 }
 #app.compact.peek #sidebar { transform: none; }
 #app.compact .cell:first-child .pane { left: var(--gap); }
-#app.compact #strip::before { content: ""; width: var(--gap); }
 #edge { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 5; }
 
 /* A page that has taken the whole screen. */
-#app.fullscreen #sidebar, #app.fullscreen #strip { display: none; }
+#app.fullscreen #sidebar { display: none; }
 #app.fullscreen .pane { inset: 0 !important; border-radius: 0; outline: 0; }
 
 /* ---------- The floating address bar ---------- */
@@ -346,10 +344,19 @@ body.dragging * { cursor: grabbing !important; }
   text-align: left;
   color: var(--text);
 }
-.menu .item:hover, .menu .item.on { background: var(--selected); }
+.menu .item.on { background: var(--selected); }
 .menu .item.danger { color: var(--danger); }
-.menu .item .keys { margin-left: auto; padding-left: 16px; color: var(--faint); font-size: 11.5px; }
+.menu .item .glyph { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--muted); }
+.menu .item.on .glyph { color: var(--text); }
+.menu .item.danger .glyph { color: inherit; }
+.menu .item .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .item .keys { flex: none; padding-left: 14px; color: var(--faint); font-size: 11.5px; }
+.menu .item .more { flex: none; margin-right: -4px; color: var(--faint); display: grid; }
 .menu .item:disabled { color: var(--faint); pointer-events: none; }
+.menu .item:disabled .glyph { color: var(--faint); opacity: 0.6; }
+/* A row of things done so often they need no words. */
+.menu .tools { display: flex; gap: 2px; padding: 0 0 5px; margin-bottom: 5px; border-bottom: 1px solid var(--line); }
+.menu .tools .icon { flex: 1; height: 30px; border-radius: 6px; }
 .menu .sep { height: 1px; background: var(--line); margin: 5px 8px; }
 .menu .heading { padding: 6px 10px 4px; color: var(--faint); font-size: 11.5px; }
 .menu input.rename { width: 100%; height: 30px; border: 0; outline: 1px solid var(--line-strong); border-radius: 6px; background: var(--field); padding: 0 9px; user-select: text; }
@@ -387,7 +394,7 @@ body.dragging * { cursor: grabbing !important; }
 /* The offer to add the extension a store page is about. */
 #offer {
   position: fixed;
-  top: calc(var(--strip, 34px) + 10px);
+  top: 18px;
   right: 18px;
   z-index: 8;
   display: flex;
@@ -416,6 +423,29 @@ body.dragging * { cursor: grabbing !important; }
 }
 .primary:hover { opacity: 0.88; }
 .primary:disabled { opacity: 0.5; pointer-events: none; }
+
+/* ---------- The tab switcher: Ctrl+Tab held ---------- */
+
+#switcher { position: fixed; inset: 0; z-index: 22; display: flex; justify-content: center; align-items: flex-start; padding-top: 16vh; }
+#switcher .box {
+  width: min(440px, calc(100vw - 48px));
+  max-height: 60vh;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  animation: rise 0.12s var(--ease);
+}
+#switcher .choice { height: 38px; flex: none; display: flex; align-items: center; gap: 11px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); }
+#switcher .choice.on { background: var(--selected); color: var(--text); }
+#switcher .choice .title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#switcher .choice .sub { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); text-align: right; font-size: 12px; }
 
 #toast {
   position: fixed;

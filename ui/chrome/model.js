@@ -21,8 +21,16 @@ export const S = {
   extensions: [],
   /** An extension's pop-up, open: { ext, view, anchor, w, h }. */
   popup: null,
-  /** `unload` is how many minutes a tab is left alone before its page is freed; 0 for never. */
-  settings: { search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60 },
+  /** `unload` is how many minutes a tab is left alone before its page is freed; 0 for never.
+   *  `tabCycle` is how Ctrl+Tab walks the tabs: 'recent' or 'order'. The rest are the engine's,
+   *  and the host's to apply: see settings.html for what each is. */
+  settings: {
+    search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
+    siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
+    gpu: true, swipe: true, statusBar: true, flags: '',
+  },
+  /** Whether Windows itself is set to dark. */
+  systemDark: true,
   window: { maximised: false, active: true, fullscreen: false },
   closed: [],
   ready: false,
@@ -51,7 +59,7 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
-  const keep = ({ id, url, title, icon, home, muted }) => ({ id, url, title, icon, home, muted });
+  const keep = ({ id, url, title, icon, home, muted, used }) => ({ id, url, title, icon, home, muted, used });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   send('store.set', {
     key: 'session',
@@ -178,6 +186,8 @@ export function activate(id) {
   here.active = id;
   tab.held = false;
   tab.seen = Date.now();
+  // When it was last the one in front, which is the order Ctrl+Tab walks in.
+  tab.used = Date.now();
   load(tab);
   send('view.focus', { id });
   changed();
@@ -292,6 +302,27 @@ export function place(id, list, index, into = null) {
   tab.home = list === 'tabs' ? undefined : tab.home ?? tab.url;
   if (list === 'tabs' && home.id !== S.space && space().active === id) space().active = space().tabs[0] ?? null;
   changed();
+}
+
+/** Moves a tab up or down the list it's in. */
+export function shift(id, by) {
+  const list = [S.essentials, ...S.spaces.flatMap((each) => [each.pinned, each.tabs])].find((each) => each.includes(id));
+  if (!list) return;
+  const at = list.indexOf(id);
+  const to = Math.max(0, Math.min(list.length - 1, at + by));
+  if (to === at) return;
+  list.splice(at, 1);
+  list.splice(to, 0, id);
+  changed();
+}
+
+/** Closes the ordinary tabs of the workspace `id` is in: all but it, or only those listed under it. */
+export function closeOthers(id, { below = false } = {}) {
+  const here = spaceOf(id);
+  const at = here.tabs.indexOf(id);
+  const going = here.tabs.filter((other, index) => other !== id && (!below || (at >= 0 && index > at)));
+  if (S.tabs.has(id) && going.length) activate(id);
+  for (const other of going) closeTab(other);
 }
 
 export const pin = (id) => place(id, 'pinned', Infinity);

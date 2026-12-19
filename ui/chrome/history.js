@@ -80,8 +80,9 @@ export function forget(url) {
   tellPages();
 }
 
-export function clear() {
-  visits = [];
+/** Forgets everything, or with `since`, only the visits of that many seconds back. */
+export function clear(since = 0) {
+  visits = since ? visits.filter((visit) => visit.at < Date.now() - since * 1000) : [];
   clearTimeout(saving);
   send('store.set', { key: 'history', value: { v: 1, visits } });
   tellPages();

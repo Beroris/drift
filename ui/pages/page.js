@@ -34,30 +34,26 @@ port?.addEventListener('message', ({ data }) => {
 /** Something for the interface to do: change a setting, open a tab, forget a visit. */
 export const tell = (what, more = {}) => send('ui', { what, ...more });
 
-export const DEFAULTS = { search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60 };
+export const DEFAULTS = {
+  search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
+  siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
+  gpu: true, swipe: true, statusBar: true, flags: '',
+};
 
-const dark = window.matchMedia('(prefers-color-scheme: dark)');
-let theme = 'system';
-
-function paint() {
-  document.documentElement.dataset.theme = (theme === 'system' ? dark.matches : theme === 'dark') ? 'dark' : 'light';
+// Dark or light is the interface's to say: it knows the setting, and what Windows is set to.
+// Until it has answered, the page goes by what it's told websites should look like.
+function paint(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
-dark.addEventListener('change', paint);
+paint(window.matchMedia('(prefers-color-scheme: dark)').matches);
+ask('theme.get').then((dark) => {
+  if (typeof dark === 'boolean') paint(dark);
+});
+on('theme', (message) => paint(!!message.dark));
 
 export async function settings() {
-  const kept = { ...DEFAULTS, ...((await ask('store.get', { key: 'settings' })) ?? {}) };
-  theme = kept.theme;
-  paint();
-  return kept;
+  return { ...DEFAULTS, ...((await ask('store.get', { key: 'settings' })) ?? {}) };
 }
-
-on('settings', (message) => {
-  theme = message.settings?.theme ?? 'system';
-  paint();
-});
-
-paint();
-settings();
 
 /** Makes an element: `el('div.row', { title: 'x' }, child, 'text')`. */
 export function el(what, props = {}, ...children) {

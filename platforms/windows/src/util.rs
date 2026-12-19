@@ -68,6 +68,17 @@ pub fn profile_dir() -> PathBuf {
     dir
 }
 
+/// The folder Windows keeps downloads in.
+pub fn downloads_dir() -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::{FOLDERID_Downloads, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
+        let folder = path.to_string().ok().map(PathBuf::from);
+        windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as _));
+        folder
+    }
+}
+
 /// Whether `DRIFT_DEV` is set: the interface loads from the `ui` folder on disk, the browser's
 /// developer tools open on the interface, and the log is written.
 pub fn dev() -> bool {

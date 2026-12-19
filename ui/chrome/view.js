@@ -30,7 +30,7 @@ function sync(container, items, make, update) {
 }
 
 /** A tab's picture: its favicon, a spinner while it loads, or the first letter of its site. */
-function face(slot, tab) {
+export function face(slot, tab) {
   const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
   const key = tab.loading && tab.loaded ? 'spin' : icon ? `img:${icon}` : `letter:${letter}`;
@@ -263,10 +263,12 @@ export function draw() {
   app.classList.toggle('compact', S.side.compact);
   app.classList.toggle('fullscreen', S.window.fullscreen);
   app.classList.toggle('maximised', S.window.maximised);
+  app.classList.toggle('inactive', !S.window.active);
   $('sidebar').toggleAttribute('data-cover', S.side.compact);
   $('toggle').title = S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
+  $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
   drawSidebar();
   drawStage();
   report();
