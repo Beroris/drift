@@ -1,0 +1,51 @@
+// Runs in a hidden view of Drift's. The browser engine gives every view a window of its own, so
+// an extension that asks for "the active tab" would be told about whichever view has the
+// keyboard, which may be its own popup. Drift says here which page is really in front, and the
+// shim Drift adds to each extension asks this page instead.
+
+const port = chrome.webview;
+/** What Drift calls the pages: its name for the one in front, and for those to keep out of sight. */
+let front = null;
+let hidden = [];
+/** The same, as the tab ids extensions know. */
+let active = null;
+let unlisted = [];
+
+async function resolve() {
+  let targets = [];
+  try {
+    targets = await chrome.debugger.getTargets();
+  } catch {}
+  const tabOf = (target) => targets.find((each) => each.id === target && each.tabId !== undefined)?.tabId;
+  const own = (await chrome.tabs.getCurrent())?.id;
+  unlisted = [own, ...hidden.map(tabOf)].filter((id) => id !== undefined);
+  const id = front ? tabOf(front) : undefined;
+  if (id === undefined) {
+    active = null;
+    return;
+  }
+  try {
+    const tab = await chrome.tabs.get(id);
+    active = { tabId: tab.id, windowId: tab.windowId };
+  } catch {
+    active = null;
+  }
+}
+
+let settled = Promise.resolve();
+
+port.addEventListener('message', (event) => {
+  const message = event.data;
+  if (message?.drift !== 'front') return;
+  front = message.front ?? null;
+  hidden = message.hidden ?? [];
+  settled = resolve();
+});
+
+chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
+  if (message?.drift !== 'active') return false;
+  settled.then(() => respond({ active, unlisted }));
+  return true;
+});
+
+port.postMessage({ drift: 'bridge' });

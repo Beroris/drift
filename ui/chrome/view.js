@@ -1,0 +1,285 @@
+// Draws the sidebar and the stage from the model, and tells the host where the pages go.
+
+import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { send } from './host.js';
+import { icons } from './icons.js';
+
+export const $ = (id) => document.getElementById(id);
+const app = $('app');
+
+/** Favicon addresses that failed to load, so they aren't tried again. */
+const broken = new Set();
+
+/** Makes `container`'s children match `items`, in order, reusing the elements already there. */
+function sync(container, items, make, update) {
+  const have = new Map([...container.children].map((element) => [element.dataset.id, element]));
+  let before = null;
+  for (const item of items) {
+    let element = have.get(item.id);
+    if (element) have.delete(item.id);
+    else {
+      element = make(item);
+      element.dataset.id = item.id;
+    }
+    update(element, item);
+    const wanted = before ? before.nextSibling : container.firstChild;
+    if (element !== wanted) container.insertBefore(element, wanted);
+    before = element;
+  }
+  for (const element of have.values()) element.remove();
+}
+
+/** A tab's picture: its favicon, a spinner while it loads, or the first letter of its site. */
+function face(slot, tab) {
+  const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
+  const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
+  const key = tab.loading && tab.loaded ? 'spin' : icon ? `img:${icon}` : `letter:${letter}`;
+  if (slot.dataset.face === key) return;
+  slot.dataset.face = key;
+  if (key === 'spin') {
+    slot.innerHTML = '<span class="spinner"></span>';
+  } else if (icon) {
+    const image = document.createElement('img');
+    image.className = 'favicon';
+    image.draggable = false;
+    image.alt = '';
+    image.src = icon;
+    image.onerror = () => {
+      broken.add(icon);
+      slot.dataset.face = '';
+      face(slot, tab);
+    };
+    slot.replaceChildren(image);
+  } else if (letter) {
+    slot.innerHTML = `<span class="favicon letter">${letter}</span>`;
+  } else {
+    slot.innerHTML = `<span class="glyph">${icons.globe}</span>`;
+  }
+}
+
+function makeRow() {
+  const row = document.createElement('div');
+  row.className = 'tab';
+  row.setAttribute('role', 'tab');
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  return row;
+}
+
+function updateRow(row, tab) {
+  const here = space();
+  const on = showing();
+  row.classList.toggle('active', tab.id === here.active);
+  row.classList.toggle('shown', on.includes(tab.id) && tab.id !== here.active);
+  row.classList.toggle('asleep', !tab.loaded);
+  face(row.querySelector('.face'), tab);
+  const label = row.querySelector('.label');
+  const title = titleOf(tab);
+  if (label.textContent !== title) label.textContent = title;
+  row.title = `${title}\n${shown(tab.url)}`;
+  const sound = row.querySelector('.sound');
+  const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
+  if (sound.dataset.state !== noisy) {
+    sound.dataset.state = noisy;
+    sound.hidden = !noisy;
+    sound.innerHTML = noisy ? icons[noisy] : '';
+    sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
+  }
+  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : 'Close tab (Ctrl+W)';
+}
+
+function makeTile() {
+  const tile = document.createElement('div');
+  tile.className = 'tile';
+  tile.setAttribute('role', 'tab');
+  tile.innerHTML = '<span class="face"></span>';
+  return tile;
+}
+
+function updateTile(tile, tab) {
+  tile.classList.toggle('active', tab.id === space().active);
+  tile.classList.toggle('asleep', !tab.loaded);
+  face(tile.querySelector('.face'), tab);
+  tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
+}
+
+const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter(Boolean);
+
+function drawSidebar() {
+  const here = space();
+  if (!here) return;
+  sync($('essentials'), tabsOf(S.essentials), makeTile, updateTile);
+  sync($('pinned'), tabsOf(here.pinned), makeRow, updateRow);
+  sync($('tabs'), tabsOf(here.tabs), makeRow, updateRow);
+  $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+
+  sync(
+    $('spaces'),
+    S.spaces.length > 1 ? S.spaces : [],
+    () => {
+      const chip = document.createElement('button');
+      chip.className = 'space';
+      return chip;
+    },
+    (chip, each) => {
+      chip.classList.toggle('active', each.id === S.space);
+      chip.textContent = each.name.trim().slice(0, 2) || '·';
+      chip.title = each.name;
+    },
+  );
+
+  const tab = current();
+  $('back').disabled = !tab?.back;
+  $('forward').disabled = !tab?.forward;
+  const reload = $('reload');
+  const busy = !!tab?.loading && !!tab?.loaded;
+  if (reload.dataset.busy !== String(busy)) {
+    reload.dataset.busy = String(busy);
+    reload.innerHTML = busy ? icons.close : icons.reload;
+    reload.title = busy ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
+  }
+  reload.disabled = !tab;
+
+  const url = tab?.url ?? '';
+  const text = $('address-text');
+  const lead = $('address-lead');
+  const name = host(url);
+  if (!name) {
+    text.className = 'where empty';
+    text.textContent = 'Search or enter an address';
+    lead.innerHTML = icons.search;
+  } else {
+    text.className = 'where';
+    let rest = '';
+    try {
+      const parsed = new URL(url);
+      rest = url.startsWith(INTERNAL) ? '' : (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search;
+    } catch {}
+    text.replaceChildren(document.createTextNode(name), Object.assign(document.createElement('span'), { className: 'rest', textContent: rest }));
+    lead.innerHTML = url.startsWith(INTERNAL) ? icons.settings : url.startsWith('https://') ? icons.lock : url.startsWith('http://') ? icons.open : url.startsWith('chrome-extension://') ? icons.puzzle : icons.globe;
+    lead.title = url.startsWith('http://') ? 'This connection is not secure' : '';
+  }
+}
+
+let staged = null;
+
+function drawStage() {
+  const here = space();
+  const ids = showing();
+  const ratio = here?.split?.ratio ?? 0.5;
+  const key = ids.join(',');
+  const panes = $('panes');
+  if (key !== staged) {
+    staged = key;
+    panes.replaceChildren();
+    if (!ids.length) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.innerHTML = '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
+      panes.append(cell);
+    }
+    ids.forEach((id, index) => {
+      if (index) {
+        const divider = document.createElement('div');
+        divider.className = 'divider';
+        panes.append(divider);
+      }
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.dataset.cell = id;
+      cell.innerHTML = `<div class="pane" data-view="${id}"></div>`;
+      panes.append(cell);
+    });
+  }
+  const cells = [...panes.querySelectorAll('.cell[data-cell]')];
+  cells.forEach((cell, index) => {
+    cell.classList.toggle('focused', cell.dataset.cell === here.active);
+    cell.style.flex = cells.length === 2 ? `${index ? 1 - ratio : ratio} 1 0` : '';
+  });
+
+  const glance = $('glance');
+  if (S.glance) {
+    if (glance.dataset.id !== S.glance.id) {
+      glance.dataset.id = S.glance.id;
+      glance.innerHTML = `<div class="hole" data-view="${S.glance.id}" data-round="12"></div>
+        <div class="actions">
+          <button class="icon" data-glance="close" title="Close (Esc)">${icons.close}</button>
+          <button class="icon" data-glance="keep" title="Open as a tab">${icons.expand}</button>
+          <button class="icon" data-glance="split" title="Open beside this page">${icons.split}</button>
+        </div>`;
+    }
+    glance.hidden = false;
+  } else if (!glance.hidden) {
+    glance.hidden = true;
+    glance.dataset.id = '';
+    glance.replaceChildren();
+  }
+}
+
+/** Reasons the interface needs every click, such as the address bar or a menu being open. */
+const overlays = new Set();
+
+export function overlay(name, on) {
+  if (on) overlays.add(name);
+  else overlays.delete(name);
+  report();
+}
+
+let reported = '';
+
+/** Tells the host where each page shows, in pixels, and which parts of the window lie over one. */
+export function report() {
+  const scale = window.devicePixelRatio;
+  const box = (element) => {
+    const rect = element.getBoundingClientRect();
+    const x = Math.round(rect.left * scale);
+    const y = Math.round(rect.top * scale);
+    return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
+  };
+  const message = {
+    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale) })),
+    covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
+    overlay: overlays.size > 0,
+    only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
+  };
+  const text = JSON.stringify(message);
+  if (text === reported) return;
+  reported = text;
+  send('layout', message);
+}
+
+/** Reports every frame for a while, for when something is sliding into place. */
+export function reportWhileMoving(time = 260) {
+  const until = performance.now() + time;
+  const step = () => {
+    report();
+    if (performance.now() < until) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+export function draw() {
+  app.style.setProperty('--side', `${S.side.width}px`);
+  app.classList.toggle('compact', S.side.compact);
+  app.classList.toggle('fullscreen', S.window.fullscreen);
+  app.classList.toggle('maximised', S.window.maximised);
+  $('sidebar').toggleAttribute('data-cover', S.side.compact);
+  $('toggle').title = S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
+  $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
+  $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
+  drawSidebar();
+  drawStage();
+  report();
+}
+
+new ResizeObserver(() => report()).observe($('panes'));
+window.addEventListener('resize', report);
+
+export function toast(text, time = 1600) {
+  const box = $('toast');
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (box.hidden = true), time);
+}
+
+export { isEssential };

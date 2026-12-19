@@ -1,0 +1,767 @@
+//! Browser extensions: the ones made for Chrome and Edge, run by the browser engine.
+//!
+//! The engine can load an extension from a folder but has no shop window, so Drift does the rest:
+//! it fetches the package from the Chrome Web Store or Edge Add-ons, checks its signature, unpacks
+//! it and hands the folder over. Each extension's buttons and pop-up are drawn by the interface.
+//!
+//! One thing has to be mended on the way in. The engine gives every page a window of its own, so
+//! an extension asking for "the active tab" would get whichever page has the keyboard, often its
+//! own pop-up. Drift adds a small script to each extension (`ui/helper/shim.js`) that asks Drift's
+//! helper extension instead, and the helper (`ui/helper/bridge.js`, in a view nobody sees) is told
+//! here which page is in front.
+
+use crate::app::{self, Target, app, emit, from_worker};
+use crate::util::{self, wide};
+use crate::view::{self, flag, text};
+use crate::{bridge, log, net};
+use serde_json::{Map, Value, json};
+use std::ffi::c_void;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows::Win32::Foundation::{HLOCAL, LocalFree};
+use windows::Win32::Security::Cryptography::*;
+use windows::core::{Interface, PCWSTR};
+
+/// How a step of an install went: done, or what to tell the person.
+type Result<T> = std::result::Result<T, String>;
+
+/// The helper extension's name to the engine, which follows from the key in its manifest.
+pub const HELPER: &str = "megkdkdokhhlocmaohoecaodnjhomkdk";
+/// The view the helper's page runs in.
+pub const BRIDGE: &str = "~bridge";
+/// The largest package Drift will fetch, and the most it will unpack to.
+const PACKAGE_LIMIT: usize = 200 * 1024 * 1024;
+const UNPACKED_LIMIT: u64 = 600 * 1024 * 1024;
+
+/// Where an extension came from, which is where its updates come from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Store {
+    Chrome,
+    Edge,
+}
+
+impl Store {
+    pub fn named(name: &str) -> Store {
+        if name == "edge" { Store::Edge } else { Store::Chrome }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Store::Chrome => "chrome",
+            Store::Edge => "edge",
+        }
+    }
+
+    /// The address a store answers at: with the package itself, or with word of the newest version.
+    fn address(self, id: &str, answer: &str) -> String {
+        // The stores hold back packages from browsers they take to be too old for them.
+        let engine = util::engine();
+        match self {
+            Store::Chrome => format!("https://clients2.google.com/service/update2/crx?response={answer}&acceptformat=crx3&prodversion={engine}&x=id%3D{id}%26installsource%3Dondemand%26uc"),
+            Store::Edge => format!("https://edge.microsoft.com/extensionwebstorebase/v1/crx?response={answer}&prod=chromiumcrx&prodchannel=&prodversion={engine}&x=id%3D{id}%26installsource%3Dondemand%26uc"),
+        }
+    }
+}
+
+/// Where unpacked extensions are kept: beside the browser's profile.
+pub fn folder() -> PathBuf {
+    util::profile_dir().with_file_name("extensions")
+}
+
+fn valid(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Packages
+// ---------------------------------------------------------------------------------------------
+
+/// The length-delimited fields of a protobuf message: each one's number and bytes.
+fn fields(mut data: &[u8]) -> Option<Vec<(u64, &[u8])>> {
+    fn varint(data: &mut &[u8]) -> Option<u64> {
+        let mut value = 0u64;
+        for shift in (0..64).step_by(7) {
+            let (&byte, rest) = data.split_first()?;
+            *data = rest;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(value);
+            }
+        }
+        None
+    }
+    let mut found = Vec::new();
+    while !data.is_empty() {
+        let key = varint(&mut data)?;
+        match key & 7 {
+            0 => {
+                varint(&mut data)?;
+            }
+            1 => data = data.get(8..)?,
+            5 => data = data.get(4..)?,
+            2 => {
+                let length = usize::try_from(varint(&mut data)?).ok()?;
+                let (field, rest) = data.split_at_checked(length)?;
+                found.push((key >> 3, field));
+                data = rest;
+            }
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+fn field<'a>(fields: &[(u64, &'a [u8])], number: u64) -> Option<&'a [u8]> {
+    fields.iter().find(|(found, _)| *found == number).map(|(_, data)| *data)
+}
+
+fn sha256(parts: &[&[u8]]) -> Option<[u8; 32]> {
+    let mut hash = [0u8; 32];
+    let all = parts.concat();
+    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &all, &mut hash).is_ok().then_some(hash) }
+}
+
+/// The name the engine gives an extension, which it works out from the extension's public key.
+fn id_of(key: &[u8]) -> Option<String> {
+    let hash = sha256(&[key])?;
+    Some(hash[..16].iter().flat_map(|byte| [byte >> 4, byte & 15]).map(|half| (b'a' + half) as char).collect())
+}
+
+/// Whether `signature` is `key`'s, over a package's signed part and its files.
+fn signed_by(key: &[u8], signature: &[u8], signed: &[u8], archive: &[u8]) -> bool {
+    unsafe {
+        let Some(hash) = sha256(&[b"CRX3 SignedData\0", &(signed.len() as u32).to_le_bytes(), signed, archive]) else { return false };
+        let mut info: *mut CERT_PUBLIC_KEY_INFO = std::ptr::null_mut();
+        let mut size = 0u32;
+        if CryptDecodeObjectEx(X509_ASN_ENCODING, X509_PUBLIC_KEY_INFO, key, CRYPT_DECODE_ALLOC_FLAG, None, Some(&mut info as *mut _ as *mut c_void), &mut size).is_err() || info.is_null() {
+            return false;
+        }
+        let mut handle = BCRYPT_KEY_HANDLE::default();
+        let imported = CryptImportPublicKeyInfoEx2(X509_ASN_ENCODING, info, CRYPT_IMPORT_PUBLIC_KEY_FLAGS(0), None, &mut handle);
+        let _ = LocalFree(Some(HLOCAL(info as *mut c_void)));
+        if imported.is_err() {
+            return false;
+        }
+        let padding = BCRYPT_PKCS1_PADDING_INFO { pszAlgId: BCRYPT_SHA256_ALGORITHM };
+        let genuine = BCryptVerifySignature(handle, Some(&padding as *const _ as *const c_void), &hash, signature, BCRYPT_PAD_PKCS1).is_ok();
+        let _ = BCryptDestroyKey(handle);
+        genuine
+    }
+}
+
+/// Opens a store package (a CRX file, version 3) meant to be the extension `id`: its public key
+/// and its files, as a zip. Refuses one that isn't signed with that extension's key.
+fn open_package<'a>(bytes: &'a [u8], id: &str) -> Result<(&'a [u8], &'a [u8])> {
+    let bad = || "That isn't an extension package.".to_string();
+    if bytes.len() < 12 || &bytes[..4] != b"Cr24" || bytes[4..8] != 3u32.to_le_bytes() {
+        return Err(bad());
+    }
+    let size = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+    let (header, archive) = bytes[12..].split_at_checked(size).ok_or_else(bad)?;
+    let top = fields(header).ok_or_else(bad)?;
+    let signed = field(&top, 10000).ok_or_else(bad)?;
+    let named = fields(signed).and_then(|inside| field(&inside, 1).map(<[u8]>::to_vec)).ok_or_else(bad)?;
+    for (number, proof) in &top {
+        if *number != 2 {
+            continue;
+        }
+        let Some(parts) = fields(proof) else { continue };
+        let (Some(key), Some(signature)) = (field(&parts, 1), field(&parts, 2)) else { continue };
+        if id_of(key).as_deref() != Some(id) {
+            continue;
+        }
+        let hash = sha256(&[key]).ok_or_else(bad)?;
+        if named != hash[..16] || !signed_by(key, signature, signed, archive) {
+            return Err("The package's signature doesn't match. It wasn't installed.".into());
+        }
+        return Ok((key, archive));
+    }
+    Err("The package isn't signed for that extension. It wasn't installed.".into())
+}
+
+fn unpack(archive: &[u8], into: &Path) -> Result<()> {
+    let failed = |_| "The package couldn't be unpacked.".to_string();
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).map_err(|_| "The package couldn't be unpacked.".to_string())?;
+    let mut room = UNPACKED_LIMIT;
+    for index in 0..zip.len() {
+        let mut file = zip.by_index(index).map_err(|_| "The package couldn't be unpacked.".to_string())?;
+        // A name that would land outside the folder is left out.
+        let Some(inside) = file.enclosed_name() else { continue };
+        let path = into.join(inside);
+        if file.is_dir() {
+            std::fs::create_dir_all(&path).map_err(failed)?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(failed)?;
+        }
+        let mut out = std::fs::File::create(&path).map_err(failed)?;
+        let wrote = std::io::copy(&mut (&mut file).take(room + 1), &mut out).map_err(failed)?;
+        if wrote > room {
+            return Err("The package is larger than expected.".into());
+        }
+        room -= wrote;
+    }
+    Ok(())
+}
+
+fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(folder.join("manifest.json")).ok()?;
+    let text = text.trim_start_matches('\u{feff}');
+    match serde_json::from_str(text) {
+        Ok(Value::Object(manifest)) => Some(manifest),
+        _ => {
+            // Chrome lets a manifest carry comments on lines of their own.
+            let plain: String = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+            match serde_json::from_str(&plain) {
+                Ok(Value::Object(manifest)) => Some(manifest),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Every file under `folder` whose name ends in `.html` or `.htm`.
+fn pages_in(folder: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            pages_in(&path, found);
+        } else if path.extension().and_then(|kind| kind.to_str()).is_some_and(|kind| kind.eq_ignore_ascii_case("html") || kind.eq_ignore_ascii_case("htm")) {
+            found.push(path);
+        }
+    }
+}
+
+/// Where in a page a script can go so it runs before the page's own: after `<head>`, or failing
+/// that after `<html>` or the doctype, or at the very start.
+fn script_place(page: &[u8]) -> usize {
+    let lower = page.to_ascii_lowercase();
+    let after = |tag: &[u8]| {
+        let start = lower.windows(tag.len()).position(|window| window == tag)?;
+        // `<head>` and `<head lang>`, but not `<header>`.
+        if !matches!(lower.get(start + tag.len()), Some(b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/')) {
+            return None;
+        }
+        lower[start..].iter().position(|byte| *byte == b'>').map(|end| start + end + 1)
+    };
+    after(b"<head").or_else(|| after(b"<html")).or_else(|| after(b"<!doctype")).unwrap_or(0)
+}
+
+/// Makes an unpacked store package into a folder the engine will load as the same extension:
+/// keeps its store name by writing its key into the manifest, and adds Drift's script to its
+/// background worker and to each of its pages.
+fn prepare(folder: &Path, key: &[u8]) -> Result<()> {
+    let failed = |_| "The extension couldn't be set up.".to_string();
+    let mut manifest = read_manifest(folder).ok_or("The extension's manifest couldn't be read.")?;
+    manifest.insert("key".into(), json!(util::base64(key)));
+    // Drift fetches updates itself.
+    manifest.remove("update_url");
+    let shim = bridge::asset(&format!("{}helper/shim.js", bridge::SITE), false).ok_or("Drift's own files are missing.")?.1;
+    std::fs::write(folder.join("drift-shim.js"), &shim).map_err(failed)?;
+    if let Some(Value::Object(background)) = manifest.get_mut("background") {
+        if let Some(worker) = background.get("service_worker").and_then(Value::as_str).map(|worker| worker.trim_start_matches('/').to_string()) {
+            // A worker beside the real one, which runs Drift's script and then it. Beside, because
+            // that's where the real one looks for the files it pulls in.
+            let beside = match worker.rsplit_once('/') {
+                Some((within, _)) => format!("{within}/drift-worker.js"),
+                None => "drift-worker.js".to_string(),
+            };
+            let module = background.get("type").and_then(Value::as_str) == Some("module");
+            let script = if module { format!("import '/drift-shim.js';\nimport '/{worker}';\n") } else { format!("importScripts('/drift-shim.js', '/{worker}');\n") };
+            std::fs::write(folder.join(&beside), script).map_err(failed)?;
+            background.insert("service_worker".into(), json!(beside));
+        }
+        if let Some(Value::Array(scripts)) = background.get_mut("scripts") {
+            scripts.insert(0, json!("drift-shim.js"));
+        }
+    }
+    let sandboxed: Vec<String> = manifest
+        .get("sandbox")
+        .and_then(|sandbox| sandbox.get("pages"))
+        .and_then(Value::as_array)
+        .map(|pages| pages.iter().filter_map(Value::as_str).map(|page| page.trim_start_matches('/').to_string()).collect())
+        .unwrap_or_default();
+    std::fs::write(folder.join("manifest.json"), Value::Object(manifest).to_string()).map_err(failed)?;
+    // The store's own record of the files, which no longer matches them.
+    let _ = std::fs::remove_dir_all(folder.join("_metadata"));
+    let mut pages = Vec::new();
+    pages_in(folder, &mut pages);
+    for path in pages {
+        let inside = path.strip_prefix(folder).map(|inside| inside.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+        // A sandboxed page can't use the extension's powers, so it has nothing to mend.
+        if sandboxed.contains(&inside) {
+            continue;
+        }
+        let Ok(mut page) = std::fs::read(&path) else { continue };
+        let tag = b"<script src=\"/drift-shim.js\"></script>";
+        let at = script_place(&page);
+        page.splice(at..at, tag.iter().copied());
+        std::fs::write(&path, page).map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// Fetches the extension `id` from its store and leaves it, checked and ready to load, in
+/// `into`. Runs on a worker thread.
+fn fetch(id: &str, store: Store, address: Option<&str>, into: &Path) -> Result<()> {
+    let address = address.map_or_else(|| store.address(id, "redirect"), str::to_string);
+    let package = net::get(&address, PACKAGE_LIMIT)?;
+    if package.is_empty() {
+        return Err("The store has no package for this browser.".into());
+    }
+    let (key, archive) = open_package(&package, id)?;
+    let _ = std::fs::remove_dir_all(into);
+    std::fs::create_dir_all(into).map_err(|_| "The extension's folder couldn't be made.".to_string())?;
+    let done = unpack(archive, into).and_then(|()| prepare(into, key));
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(into);
+    }
+    done
+}
+
+fn record_path(id: &str) -> PathBuf {
+    folder().join(format!("{id}.json"))
+}
+
+fn record(id: &str) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(record_path(id)).ok()?).ok()
+}
+
+fn write_record(id: &str, store: Store) {
+    let _ = std::fs::write(record_path(id), json!({ "store": store.name(), "checked": now() }).to_string());
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the interface shows of an extension
+// ---------------------------------------------------------------------------------------------
+
+/// Text from a manifest, which may be a pointer (`__MSG_name__`) into the extension's
+/// translations.
+fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
+    let Some(key) = text.strip_prefix("__MSG_").and_then(|rest| rest.strip_suffix("__")) else { return text.to_string() };
+    let locale = manifest.get("default_locale").and_then(Value::as_str).unwrap_or("en");
+    let Some(Value::Object(messages)) = std::fs::read_to_string(folder.join("_locales").join(locale).join("messages.json")).ok().and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
+    else {
+        return String::new();
+    };
+    messages.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)).and_then(|(_, entry)| entry.get("message")).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The picture for an extension's button, as an address a page can show: the smallest one of at
+/// least 32 pixels, which stays sharp on a dense screen.
+fn icon(folder: &Path, manifest: &Map<String, Value>) -> Option<String> {
+    let action = manifest.get("action").or_else(|| manifest.get("browser_action"));
+    let sets = [action.and_then(|action| action.get("default_icon")), manifest.get("icons")];
+    let path = sets.into_iter().flatten().find_map(|set| match set {
+        Value::String(path) => Some(path.clone()),
+        Value::Object(sizes) => {
+            let mut sized: Vec<(u32, &str)> = sizes.iter().filter_map(|(size, path)| Some((size.parse().ok()?, path.as_str()?))).collect();
+            sized.sort();
+            sized.iter().find(|(size, _)| *size >= 32).or(sized.last()).map(|(_, path)| path.to_string())
+        }
+        _ => None,
+    })?;
+    let path = path.trim_start_matches('/');
+    if path.contains("..") {
+        return None;
+    }
+    let content = std::fs::read(folder.join(path)).ok().filter(|content| content.len() < 512 * 1024)?;
+    let kind = if path.ends_with(".svg") { "image/svg+xml" } else { "image/png" };
+    Some(format!("data:{kind};base64,{}", util::base64(&content)))
+}
+
+/// What the manifest says of an extension: its version, pop-up, settings page and picture.
+fn details(id: &str) -> Option<Value> {
+    let folder = folder().join(id);
+    let manifest = read_manifest(&folder)?;
+    let action = manifest.get("action").or_else(|| manifest.get("browser_action"));
+    let page = |path: Option<&str>| path.map(|path| format!("chrome-extension://{id}/{}", path.trim_start_matches('/')));
+    let keys = manifest
+        .get("commands")
+        .and_then(|commands| commands.get("_execute_action").or_else(|| commands.get("_execute_browser_action")))
+        .and_then(|command| command.get("suggested_key"))
+        .and_then(|key| key.get("windows").or_else(|| key.get("default")))
+        .and_then(Value::as_str);
+    Some(json!({
+        "version": manifest.get("version").and_then(Value::as_str).unwrap_or(""),
+        "about": worded(&folder, &manifest, manifest.get("description").and_then(Value::as_str).unwrap_or("")),
+        "title": action.and_then(|action| action.get("default_title")).and_then(Value::as_str).map(|title| worded(&folder, &manifest, title)),
+        "popup": page(action.and_then(|action| action.get("default_popup")).and_then(Value::as_str)),
+        "options": page(manifest.get("options_ui").and_then(|options| options.get("page")).and_then(Value::as_str).or_else(|| manifest.get("options_page").and_then(Value::as_str))),
+        "icon": icon(&folder, &manifest),
+        "keys": keys,
+        "store": record(id).and_then(|record| record.get("store").and_then(Value::as_str).map(str::to_string)),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The engine's side
+// ---------------------------------------------------------------------------------------------
+
+/// The browser profile every page shares, which is where extensions are installed.
+fn profile() -> Option<ICoreWebView2Profile7> {
+    let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()))?;
+    unsafe { webview.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast().ok() }
+}
+
+fn id_in(extension: &ICoreWebView2BrowserExtension) -> String {
+    unsafe { text(|value| extension.Id(value)) }
+}
+
+/// An extension as the interface lists it. None for the helper and for the engine's own.
+fn describe(extension: &ICoreWebView2BrowserExtension) -> Option<Value> {
+    let id = id_in(extension);
+    if id == HELPER {
+        return None;
+    }
+    let mut described = details(&id)?;
+    let fields = described.as_object_mut()?;
+    unsafe {
+        fields.insert("id".into(), json!(id));
+        fields.insert("name".into(), json!(text(|value| extension.Name(value))));
+        fields.insert("enabled".into(), json!(flag(|value| extension.IsEnabled(value))));
+    }
+    Some(described)
+}
+
+/// Every extension the profile holds, handed to `then`.
+pub fn each(then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
+    let Some(profile) = profile() else { return then(Vec::new()) };
+    let mut then = Some(then);
+    let got = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
+        let mut found = Vec::new();
+        if let Some(list) = list.filter(|_| result.is_ok()) {
+            unsafe {
+                let mut count = 0u32;
+                let _ = list.Count(&mut count);
+                for index in 0..count {
+                    if let Ok(extension) = list.GetValueAtIndex(index) {
+                        found.push(extension);
+                    }
+                }
+            }
+        }
+        if let Some(then) = then.take() {
+            then(found);
+        }
+        Ok(())
+    }));
+    unsafe {
+        if let Err(error) = profile.GetBrowserExtensions(&got) {
+            log!("extensions: can't list: {error:?}");
+        }
+    }
+}
+
+/// The extensions installed, for the interface to list.
+pub fn list(then: impl FnOnce(Value) + 'static) {
+    each(move |found| then(Value::Array(found.iter().filter_map(describe).collect())));
+}
+
+/// Tells the interface and Drift's own pages that the list has changed.
+fn changed() {
+    list(|extensions| bridge::tell_all(json!({ "e": "extensions", "list": extensions })));
+}
+
+/// Loads the unpacked extension in `folder`. The engine remembers it from then on.
+fn load(folder: &Path, then: impl FnOnce(Result<ICoreWebView2BrowserExtension>) + 'static) {
+    let Some(profile) = profile() else { return then(Err("The browser isn't ready.".into())) };
+    let mut then = Some(then);
+    let added = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
+        if let Some(then) = then.take() {
+            match extension.filter(|_| result.is_ok()) {
+                Some(extension) => then(Ok(extension)),
+                None => {
+                    log!("extensions: add failed: {result:?}");
+                    then(Err("The browser wouldn't load the extension.".into()));
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        if let Err(error) = profile.AddBrowserExtension(PCWSTR(wide(&folder.to_string_lossy()).as_ptr()), &added) {
+            log!("extensions: can't add: {error:?}");
+        }
+    }
+}
+
+/// Installs the extension `id` from its store. `then` hears how it went: the extension as the
+/// interface lists it, or `{ error }`.
+pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
+    if !valid(&id) || id == HELPER {
+        return then(json!({ "error": "That isn't an extension's address." }));
+    }
+    let place = folder().join(&id);
+    // One that's installed is replaced in place, which keeps what it has stored.
+    let fresh = folder().join(format!("{id}.fetching"));
+    let then = app::Parcel::new(then);
+    std::thread::spawn(move || {
+        let fetched = fetch(&id, store, None, &fresh).and_then(|()| {
+            let _ = std::fs::remove_dir_all(&place);
+            std::fs::rename(&fresh, &place).map_err(|_| "The extension is in use. Close Drift and try again.".to_string())
+        });
+        from_worker(move || {
+            let then = then.open();
+            if let Err(error) = fetched {
+                log!("extensions: install {id}: {error}");
+                return then(json!({ "error": error }));
+            }
+            write_record(&id, store);
+            load(&place, move |loaded| {
+                match loaded {
+                    Ok(extension) => then(describe(&extension).unwrap_or(Value::Null)),
+                    Err(error) => then(json!({ "error": error })),
+                }
+                changed();
+            });
+        });
+    });
+}
+
+/// Turns an extension on or off, or with `None`, takes it out.
+pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'static) {
+    each(move |found| {
+        let Some(extension) = found.into_iter().find(|extension| id_in(extension) == id) else { return then(json!(false)) };
+        let mut then = Some(then);
+        unsafe {
+            let _ = match enable {
+                Some(on) => {
+                    let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
+                        if let Some(then) = then.take() {
+                            then(json!(result.is_ok()));
+                        }
+                        changed();
+                        Ok(())
+                    }));
+                    extension.Enable(on, &done)
+                }
+                None => {
+                    let done = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |result| {
+                        if result.is_ok() {
+                            let _ = std::fs::remove_file(record_path(&id));
+                            // If the engine still holds a file open, the folder goes at the next start.
+                            let _ = std::fs::remove_dir_all(folder().join(&id));
+                        }
+                        if let Some(then) = then.take() {
+                            then(json!(result.is_ok()));
+                        }
+                        changed();
+                        Ok(())
+                    }));
+                    extension.Remove(&done)
+                }
+            };
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Start-up, and updates
+// ---------------------------------------------------------------------------------------------
+
+/// Before the engine starts: puts updates fetched last time in place, and clears out what's left
+/// of extensions that were removed.
+pub fn tidy() {
+    let Ok(entries) = std::fs::read_dir(folder()) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !path.is_dir() {
+            continue;
+        }
+        if let Some(id) = name.strip_suffix(".update") {
+            let place = folder().join(id);
+            if record(id).is_some() && (!place.exists() || std::fs::remove_dir_all(&place).is_ok()) && std::fs::rename(&path, &place).is_ok() {
+                log!("extensions: {id} updated");
+            } else {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        } else if name.ends_with(".fetching") || (valid(&name) && record(&name).is_none()) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// Once the interface exists: loads Drift's helper extension if it isn't there or has changed,
+/// starts its page, and looks for updates in a while.
+pub fn start() {
+    let place = folder().join("helper");
+    let _ = std::fs::create_dir_all(&place);
+    let mut stale = false;
+    for name in ["manifest.json", "bridge.html", "bridge.js"] {
+        let Some((_, content)) = bridge::asset(&format!("{}helper/{name}", bridge::SITE), false) else { continue };
+        let path = place.join(name);
+        if std::fs::read(&path).ok().as_deref() != Some(&content[..]) {
+            stale = true;
+            let _ = std::fs::write(&path, &content);
+        }
+    }
+    each(move |found| {
+        let open_bridge = || view::create(Target::Page(BRIDGE.to_string()), Some(format!("chrome-extension://{HELPER}/bridge.html")), None);
+        if stale || !found.iter().any(|extension| id_in(extension) == HELPER) {
+            load(&place, move |loaded| {
+                if loaded.is_ok() {
+                    open_bridge();
+                }
+            });
+        } else {
+            open_bridge();
+        }
+        let installed: Vec<String> = found.iter().map(id_in).collect();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(45));
+            for id in installed {
+                update(&id);
+            }
+        });
+    });
+}
+
+/// Compares two versions, each numbers with dots between.
+fn newer(offered: &str, have: &str) -> bool {
+    let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(offered) > parts(have)
+}
+
+/// One attribute's value out of a piece of XML.
+fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let start = xml.find(&format!(" {name}=\""))? + name.len() + 3;
+    xml[start..].split('"').next()
+}
+
+/// Asks the store whether `id` has a newer version, and if so fetches it to be put in place the
+/// next time Drift starts. At most once a day. Runs on a worker thread.
+fn update(id: &str) {
+    let Some(record) = record(id) else { return };
+    if now().saturating_sub(record.get("checked").and_then(Value::as_u64).unwrap_or(0)) < 24 * 60 * 60 {
+        return;
+    }
+    let store = Store::named(record.get("store").and_then(Value::as_str).unwrap_or(""));
+    let Some(have) = read_manifest(&folder().join(id)).and_then(|manifest| manifest.get("version").and_then(Value::as_str).map(str::to_string)) else { return };
+    let Ok(answer) = net::get(&store.address(id, "updatecheck"), 1024 * 1024) else { return };
+    write_record(id, store);
+    let answer = String::from_utf8_lossy(&answer);
+    let Some(check) = answer.find("<updatecheck").map(|start| &answer[start..]) else { return };
+    let check = check.split('>').next().unwrap_or("");
+    let (Some(offered), Some(address)) = (attribute(check, "version"), attribute(check, "codebase")) else { return };
+    if !newer(offered, &have) || !address.starts_with("https://") {
+        return;
+    }
+    let address = address.replace("&amp;", "&");
+    match fetch(id, store, Some(&address), &folder().join(format!("{id}.update"))) {
+        Ok(()) => log!("extensions: {id} {offered} fetched, for the next start"),
+        Err(error) => log!("extensions: update of {id} failed: {error}"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page in front, and pop-ups
+// ---------------------------------------------------------------------------------------------
+
+/// Tells the helper which page is in front, and which views aren't pages at all.
+pub fn tell_front() {
+    let (bridge, front, hidden) = app(|app| {
+        let bridge = app.bridge_ready.then(|| app.views.get(BRIDGE).map(|view| view.webview.clone())).flatten();
+        let front = app.front.as_ref().and_then(|id| app.views.get(id)).map(|view| view.engine_id.clone()).filter(|id| !id.is_empty());
+        let unseen = app.views.iter().filter(|(id, _)| id.starts_with('~')).map(|(_, view)| view);
+        let hidden: Vec<String> = unseen.chain(app.ui.as_ref()).map(|view| view.engine_id.clone()).filter(|id| !id.is_empty()).collect();
+        (bridge, front, hidden)
+    });
+    let Some(bridge) = bridge else { return };
+    let message = json!({ "drift": "front", "front": front, "hidden": hidden }).to_string();
+    unsafe {
+        let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+    }
+}
+
+/// The interface says which page is in front.
+pub fn set_front(id: Option<String>) {
+    if app(|app| std::mem::replace(&mut app.front, id.clone()) != id) {
+        tell_front();
+    }
+}
+
+/// Something one of Drift's unseen views said: the helper's page, or a pop-up.
+pub fn heard(view: &str, message: &Value) {
+    match message.get("drift").and_then(Value::as_str) {
+        Some("bridge") if view == BRIDGE => {
+            app(|app| app.bridge_ready = true);
+            tell_front();
+        }
+        Some("size") if view != BRIDGE => {
+            let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
+            emit(json!({ "e": "popup", "id": view, "w": size("w"), "h": size("h") }));
+        }
+        _ => {}
+    }
+}
+
+/// Opens an extension's pop-up in a view of its own, which the interface then places. Answers
+/// with the view's name, or null when the extension has no pop-up.
+pub fn popup(id: &str, then: impl FnOnce(Value)) {
+    close_popup();
+    let Some(address) = details(id).and_then(|details| details.get("popup").and_then(Value::as_str).map(str::to_string)) else { return then(Value::Null) };
+    let name = app(|app| {
+        app.next_id += 1;
+        let name = format!("~popup{}", app.next_id);
+        app.popup = Some(name.clone());
+        name
+    });
+    view::create(Target::Page(name.clone()), Some(address), None);
+    then(json!(name));
+}
+
+pub fn close_popup() {
+    if let Some(open) = app(|app| app.popup.take()) {
+        view::close(&open);
+        tell_front();
+    }
+}
+
+/// Run in a pop-up before its own scripts: tells Drift how large the pop-up wants to be, which
+/// is as large as its content, as in any browser.
+pub const POPUP_SCRIPT: &str = r#"(() => {
+  if (window.top !== window || !window.chrome?.webview) return;
+  const port = window.chrome.webview;
+  let last = '';
+  const measure = () => {
+    const root = document.documentElement;
+    if (!root) return;
+    // A page that doesn't say how large it is takes the size of what's in it.
+    try {
+      const set = root.computedStyleMap();
+      if (!root.dataset.drift) {
+        root.dataset.drift = '1';
+        if (String(set.get('width')) === 'auto') root.style.width = 'max-content';
+        if (String(set.get('height')) === 'auto') root.style.height = 'max-content';
+      }
+    } catch {}
+    const box = root.getBoundingClientRect();
+    const size = { drift: 'size', w: Math.ceil(box.width), h: Math.ceil(box.height) };
+    const text = size.w + 'x' + size.h;
+    if (text === last || !size.w || !size.h) return;
+    last = text;
+    port.postMessage(size);
+  };
+  const watch = () => {
+    measure();
+    try {
+      const observer = new ResizeObserver(measure);
+      observer.observe(document.documentElement);
+      if (document.body) observer.observe(document.body);
+    } catch {}
+  };
+  document.addEventListener('DOMContentLoaded', watch);
+  window.addEventListener('load', measure);
+  for (const wait of [50, 150, 400, 1000, 2500]) setTimeout(measure, wait);
+})();"#;

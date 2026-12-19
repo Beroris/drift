@@ -1,0 +1,449 @@
+//! What the interface asks of the host, and the files it's made of.
+//!
+//! The interface is a web page: it decides what tabs there are and where pages go. The host does
+//! what a page can't: makes and places the WebView2s, keeps files, moves the window.
+
+use crate::app::{self, Pane, Target, app, emit};
+use crate::util::{self, wide};
+use crate::{ext, log, view};
+use serde_json::{Value, json};
+use std::borrow::Cow;
+use std::path::PathBuf;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Interface, PCWSTR, w};
+
+/// Where Drift's own files are served from: a scheme of its own, answered from the files built
+/// into the exe. Extensions can't reach into pages on it, as they could on https.
+pub const SCHEME: &str = "drift";
+pub const SITE: &str = "drift://app/";
+
+include!(concat!(env!("OUT_DIR"), "/ui_files.rs"));
+
+/// The `ui` folder on disk, when `DRIFT_DEV` names one: files are read from it as they are now,
+/// so a change shows on the next reload.
+fn dev_folder() -> Option<PathBuf> {
+    let folder = PathBuf::from(std::env::var_os("DRIFT_DEV")?);
+    folder.is_dir().then_some(folder)
+}
+
+/// One of Drift's own files, and its type. A page in a tab can't have the interface's files.
+pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'static, [u8]>)> {
+    let path = address.strip_prefix(SITE)?;
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    if path.contains("..") || (pages_only && path.starts_with("chrome/")) {
+        return None;
+    }
+    let kind = match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "ttf" => "font/ttf",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    if let Some(folder) = dev_folder().filter(|_| !path.starts_with("fonts/")) {
+        return std::fs::read(folder.join(path)).ok().map(|content| (kind, Cow::Owned(content)));
+    }
+    FILES.iter().find(|(name, _)| *name == path).map(|(_, content)| (kind, Cow::Borrowed(*content)))
+}
+
+/// A keyboard shortcut of Drift's, pressed while a page had the keyboard: its name, and whether
+/// the page should be kept from seeing the key.
+pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String, bool)> {
+    let key = VIRTUAL_KEY(key);
+    let name = match key {
+        VK_ESCAPE if !ctrl && !alt => return Some(("escape".to_string(), false)),
+        VK_F11 if !ctrl && !alt => "f11",
+        VK_F6 if !ctrl && !alt => "f6",
+        VK_TAB if ctrl && !alt => "tab",
+        VK_OEM_COMMA if ctrl && !alt && !shift => ",",
+        VK_LEFT if alt && ctrl => "left",
+        VK_RIGHT if alt && ctrl => "right",
+        _ => {
+            let code = key.0;
+            let letter = (0x41..=0x5a).contains(&code) || (0x30..=0x39).contains(&code);
+            if !letter || !(ctrl || alt) {
+                return None;
+            }
+            let combo = format!("{}{}{}{}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }, (code as u8 as char).to_ascii_lowercase());
+            const OURS: &[&str] = &[
+                "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
+                "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
+                "ctrl+shift+b", "ctrl+shift+m",
+            ];
+            return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
+        }
+    };
+    let combo = format!("{}{}{}{name}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" });
+    Some((combo, true))
+}
+
+fn store_path(key: &str) -> Option<PathBuf> {
+    let plain = !key.is_empty() && key.len() <= 40 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    plain.then(|| util::data_dir().join(format!("{key}.json")))
+}
+
+fn load(key: &str) -> Value {
+    store_path(key).and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
+}
+
+/// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
+fn save(key: &str, value: &Value) {
+    let Some(path) = store_path(key) else { return };
+    let beside = path.with_extension("json.new");
+    if std::fs::write(&beside, value.to_string()).is_ok() {
+        let _ = std::fs::rename(&beside, &path);
+    }
+}
+
+fn word<'a>(message: &'a Value, name: &str) -> &'a str {
+    message.get(name).and_then(Value::as_str).unwrap_or("")
+}
+
+fn number(message: &Value, name: &str) -> i32 {
+    message.get(name).and_then(Value::as_f64).unwrap_or(0.0).round() as i32
+}
+
+/// Tells one WebView2 something: the interface, or a page of Drift's own that's still showing.
+fn post(to: &Target, message: &Value) {
+    let id = match to {
+        Target::Ui => return emit(message.clone()),
+        Target::Page(id) => id,
+    };
+    let Some(webview) = view::webview(id) else { return };
+    unsafe {
+        // The tab may have gone somewhere else since it asked.
+        if view::text(|value| webview.Source(value)).starts_with(SITE) {
+            let _ = webview.PostWebMessageAsJson(PCWSTR(wide(&message.to_string()).as_ptr()));
+        }
+    }
+}
+
+/// Tells the interface, and every page of Drift's own.
+pub fn tell_all(message: Value) {
+    let pages: Vec<String> = app(|app| app.views.keys().filter(|id| !id.starts_with('~')).cloned().collect());
+    for id in pages {
+        post(&Target::Page(id), &message);
+    }
+    emit(message);
+}
+
+/// The way to answer a question: to whoever asked, under the number they asked with.
+fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + use<> {
+    let (from, number) = (from.clone(), message.get("r").cloned());
+    move |value| {
+        if let Some(number) = number {
+            post(&from, &json!({ "e": "reply", "r": number, "value": value }));
+        }
+    }
+}
+
+/// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open"];
+/// The files a page of Drift's own may read.
+const PAGE_STORES: &[&str] = &["history", "settings"];
+
+/// Text made safe to put in an address's query.
+fn encoded(text: &str) -> String {
+    text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+/// What people often search for that starts with `typed`, from the search engine. Answers with a
+/// list of phrases, empty if it can't be had.
+fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
+    let answer = app::Parcel::new(answer);
+    std::thread::spawn(move || {
+        let address = format!("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={}", encoded(&typed));
+        let ideas = crate::net::get(&address, 64 * 1024).ok().and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
+        app::from_worker(move || answer.open()(ideas));
+    });
+}
+
+/// Does one thing the interface, or one of Drift's own pages, asked for.
+pub fn command(from: &Target, message: Value) {
+    let name = word(&message, "c").to_string();
+    let id = word(&message, "id").to_string();
+    if *from != Target::Ui && !FOR_PAGES.contains(&name.as_str()) {
+        log!("page command {name} ignored");
+        return;
+    }
+    let answer = answer_to(from, &message);
+    let hwnd = app(|app| app.hwnd);
+    match name.as_str() {
+        "ready" => {
+            let waiting = app(|app| {
+                app.ui_ready = true;
+                std::mem::take(&mut app.outbox)
+            });
+            emit(json!({
+                "e": "init",
+                "version": env!("CARGO_PKG_VERSION"),
+                "dev": util::dev(),
+                "session": load("session"),
+                "settings": load("settings"),
+                "open": crate::startup_addresses(),
+            }));
+            app::report_window();
+            let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()));
+            if let Some(webview) = webview {
+                for text in waiting {
+                    unsafe {
+                        let _ = webview.PostWebMessageAsJson(PCWSTR(wide(&text).as_ptr()));
+                    }
+                }
+            }
+        }
+        "layout" => {
+            let panes: Vec<Pane> = message
+                .get("panes")
+                .and_then(Value::as_array)
+                .map(|panes| {
+                    panes
+                        .iter()
+                        .map(|pane| {
+                            let (x, y) = (number(pane, "x"), number(pane, "y"));
+                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r") }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let covers: Vec<RECT> = message
+                .get("covers")
+                .and_then(Value::as_array)
+                .map(|covers| {
+                    covers
+                        .iter()
+                        .map(|cover| {
+                            let (x, y) = (number(cover, "x"), number(cover, "y"));
+                            RECT { left: x, top: y, right: x + number(cover, "w"), bottom: y + number(cover, "h") }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
+            let only = message.get("only").and_then(Value::as_str).map(str::to_string);
+            app(|app| {
+                app.panes = panes;
+                app.covers = covers;
+                app.overlay = overlay;
+                app.only = only;
+            });
+            app::arrange();
+        }
+        "view.create" => {
+            let address = message.get("url").and_then(Value::as_str).map(str::to_string);
+            if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
+                view::create(Target::Page(id), address, None);
+            }
+        }
+        "view.close" => view::close(&id),
+        "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
+            if let Some(webview) = view::webview(&id) {
+                unsafe {
+                    let _ = match name.as_str() {
+                        "view.back" => webview.GoBack(),
+                        "view.forward" => webview.GoForward(),
+                        "view.reload" => webview.Reload(),
+                        "view.stop" => webview.Stop(),
+                        "view.print" => webview.cast::<ICoreWebView2_16>().and_then(|webview| webview.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)),
+                        _ => webview.OpenDevToolsWindow(),
+                    };
+                }
+            }
+        }
+        "view.mute" => {
+            if let Some(webview) = view::webview(&id).and_then(|webview| webview.cast::<ICoreWebView2_8>().ok()) {
+                unsafe {
+                    let _ = webview.SetIsMuted(message.get("on").and_then(Value::as_bool).unwrap_or(false));
+                }
+            }
+        }
+        "view.zoom" => {
+            let controller = app(|app| app.views.get(&id).map(|view| view.controller.clone()));
+            if let Some(controller) = controller {
+                unsafe {
+                    let _ = controller.SetZoomFactor(message.get("factor").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.25, 5.0));
+                }
+            }
+        }
+        "view.focus" => {
+            // A page still being made gets the keyboard when it's ready.
+            if app(|app| app.views.contains_key(&id)) {
+                app::focus(Target::Page(id));
+            } else {
+                app(|app| app.focus = Target::Page(id));
+            }
+        }
+        "ui.focus" => app::focus(Target::Ui),
+        "ui.devtools" => {
+            let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()));
+            if let Some(webview) = webview {
+                unsafe {
+                    let _ = webview.OpenDevToolsWindow();
+                }
+            }
+        }
+        "win.min" => unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        },
+        "win.max" => unsafe {
+            let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+        },
+        "win.close" => quit(),
+        "win.fullscreen" => app::set_fullscreen(message.get("on").and_then(Value::as_bool).unwrap_or(false)),
+        "win.menu" => unsafe {
+            // The menu a title bar gives on a right click: restore, move, size, close.
+            let menu = GetSystemMenu(hwnd, false);
+            let mut at = POINT::default();
+            let _ = GetCursorPos(&mut at);
+            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, None, hwnd, None);
+            if chosen.0 != 0 {
+                let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(chosen.0 as usize), LPARAM(0));
+            }
+        },
+        "theme" => app::set_dark(message.get("dark").and_then(Value::as_bool).unwrap_or(true)),
+        "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "store.get" => {
+            let key = word(&message, "key");
+            answer(if *from == Target::Ui || PAGE_STORES.contains(&key) { load(key) } else { Value::Null });
+        }
+        // A page of Drift's own with something for the interface, which owns tabs and settings.
+        "ui" => {
+            let mut passed = message.clone();
+            if let (Some(fields), Target::Page(page)) = (passed.as_object_mut(), from) {
+                fields.insert("e".into(), json!("page"));
+                fields.insert("from".into(), json!(page));
+                emit(passed);
+            }
+        }
+        "default.open" => unsafe {
+            // Windows only lets a person choose the default browser, in its own settings.
+            windows::Win32::UI::Shell::ShellExecuteW(Some(hwnd), w!("open"), w!("ms-settings:defaultapps?registeredAppUser=Drift"), None, None, SW_SHOWNORMAL);
+        },
+        "about" => answer(json!({ "version": env!("CARGO_PKG_VERSION"), "engine": util::engine() })),
+        "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
+        "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
+        "view.downloads" => {
+            if let Some(webview) = view::webview(&id).and_then(|webview| webview.cast::<ICoreWebView2_9>().ok()) {
+                unsafe {
+                    let _ = webview.OpenDefaultDownloadDialog();
+                }
+            }
+        }
+        "quit" => unsafe {
+            save_window(hwnd);
+            let _ = DestroyWindow(hwnd);
+        },
+        "keys" => {
+            let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            app(|app| app.keys = keys);
+        }
+        "front" => ext::set_front(message.get("id").and_then(Value::as_str).map(str::to_string)),
+        "ext.list" => ext::list(answer),
+        "ext.install" => ext::install(id, ext::Store::named(word(&message, "store")), answer),
+        "ext.enable" => ext::change(id, Some(message.get("on").and_then(Value::as_bool).unwrap_or(true)), answer),
+        "ext.remove" => ext::change(id, None, answer),
+        "ext.popup" => ext::popup(&id, answer),
+        "ext.popup.close" => ext::close_popup(),
+        "log" => log!("ui: {}", word(&message, "text")),
+        _ => {
+            log!("unknown command {name}");
+            // Whoever asked is waiting for an answer.
+            answer(Value::Null);
+        }
+    }
+}
+
+/// Closes Drift. The interface is asked first, so it can write down its tabs; a timer closes the
+/// window if it doesn't answer.
+pub fn quit() {
+    let (hwnd, ready) = app(|app| (app.hwnd, app.ui_ready));
+    unsafe {
+        if ready {
+            emit(json!({ "e": "quit" }));
+            SetTimer(Some(hwnd), 1, 800, Some(give_up));
+        } else {
+            save_window(hwnd);
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+}
+
+extern "system" fn give_up(hwnd: HWND, _: u32, _: usize, _: u32) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), 1);
+        save_window(hwnd);
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+/// Remembers where the window is, for next time.
+fn save_window(hwnd: HWND) {
+    unsafe {
+        if app(|app| app.restore.is_some()) {
+            return;
+        }
+        let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(hwnd, &mut placement).is_ok() {
+            let at = placement.rcNormalPosition;
+            save("window", &json!({ "x": at.left, "y": at.top, "w": at.right - at.left, "h": at.bottom - at.top, "maximised": IsZoomed(hwnd).as_bool() }));
+        }
+    }
+}
+
+/// Puts the window where it was last time, if that's still on a screen, and shows it.
+pub fn show_window(hwnd: HWND) {
+    let saved = load("window");
+    unsafe {
+        let (w, h) = (number(&saved, "w"), number(&saved, "h"));
+        if w >= 300 && h >= 200 {
+            let at = RECT { left: number(&saved, "x"), top: number(&saved, "y"), right: number(&saved, "x") + w, bottom: number(&saved, "y") + h };
+            let placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_HIDE.0 as u32, rcNormalPosition: at, ..Default::default() };
+            let _ = SetWindowPlacement(hwnd, &placement);
+        } else {
+            // First run: most of the screen, in the middle of it.
+            let width = GetSystemMetrics(SM_CXSCREEN);
+            let height = GetSystemMetrics(SM_CYSCREEN);
+            let (w, h) = (width * 3 / 4, height * 4 / 5);
+            let _ = SetWindowPos(hwnd, None, (width - w) / 2, (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // A test run stays behind every other window and never takes the keyboard.
+        if std::env::var_os("DRIFT_TEST").is_some() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+        let maximised = saved.get("maximised").and_then(Value::as_bool).unwrap_or(false);
+        let _ = ShowWindow(hwnd, if maximised { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// Addresses handed over by another start of Drift (a link clicked elsewhere): open them, and
+/// come to the front.
+pub fn open_from_outside(text: &str) {
+    let addresses: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    let hwnd = app(|app| app.hwnd);
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(hwnd);
+    }
+    emit(json!({ "e": "open", "urls": addresses }));
+}
+
+/// Something Drift can't run without is missing: say so, and stop.
+pub fn fatal(text: &str) {
+    let hwnd = app(|app| app.hwnd);
+    unsafe {
+        MessageBoxW(Some(hwnd), PCWSTR(wide(text).as_ptr()), w!("Drift"), MB_OK | MB_ICONERROR);
+        let _ = DestroyWindow(hwnd);
+    }
+}

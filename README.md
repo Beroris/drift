@@ -1,0 +1,90 @@
+<img src="assets/icon.svg" width="96" height="96" alt="">
+
+# Drift
+
+A light web browser for Windows with its tabs down the side. It runs on the browser engine
+Windows already has, so the download is a few megabytes and your Chrome extensions still work.
+
+## Install
+
+Get `Drift-<version>-Setup.exe` from the [latest release](https://github.com/Beroris/drift/releases/latest)
+and run it. It installs for your account only and adds Drift to Windows' list of browsers.
+
+Prefer not to install anything? `Drift-<version>-Portable.exe` from the same page runs from
+wherever you put it and keeps its settings in a `Drift settings` folder beside itself.
+
+Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
+the start.
+
+## What it does
+
+- **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward. Drag
+  its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the window's
+  left edge.
+- **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
+  searches your open tabs and your history as you type.
+- **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
+  that shows in every workspace. Closing one puts it to sleep instead of losing it.
+- **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
+  move between them.
+- **Split view.** Two tabs side by side, with a divider you can drag.
+- **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
+  as a tab or beside the page.
+- **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
+  offers to add it. Password managers and ad blockers work, pop-ups and all.
+- **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
+- **Easy on memory.** Tabs you haven't looked at for an hour give their memory back and load again
+  when you open them.
+
+## Keys
+
+| Keys | Does |
+| --- | --- |
+| `Ctrl+T` | New tab |
+| `Ctrl+L` | Change the address |
+| `Ctrl+W` | Close the tab |
+| `Ctrl+Shift+T` | Reopen the tab you closed |
+| `Ctrl+Tab` | Next tab |
+| `Ctrl+1` to `Ctrl+9` | Go to a tab by its place |
+| `Ctrl+B` | Tuck the sidebar away, or bring it back |
+| `Ctrl+D` | Pin or unpin the tab |
+| `Ctrl+Shift+D` | Make the tab an essential |
+| `Ctrl+Alt+V` | Split with the next tab |
+| `Ctrl+Alt+U` | Leave split view |
+| `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
+| `Alt` + click | Glance at a link |
+| `Ctrl+H` | History |
+| `Ctrl+J` | Downloads |
+| `Ctrl+Shift+A` | Extensions |
+| `Ctrl+,` | Settings |
+| `F11` | Full screen |
+
+## What it doesn't do yet
+
+- A tab that was unloaded, or restored after a restart, starts a new back and forward history.
+- An extension's button shows its icon but not the badge or icon changes it makes while running.
+- Extensions can't add items to the right-click menu.
+
+## Build it yourself
+
+You need [Rust](https://rustup.rs) with the MSVC toolchain.
+
+```
+cargo run --release
+```
+
+To build the installer and the portable exe into `dist/`, install Inno Setup 6
+(`winget install JRSoftware.InnoSetup`) and run:
+
+```
+pwsh scripts/package-windows.ps1
+```
+
+The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe. While working on it,
+set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
+`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one.
+
+## Licence
+
+GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
+License (`assets/fonts/Geist-LICENSE.txt`).

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Extensions</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <h1>Extensions</h1>
+
+  <h2>Installed</h2>
+  <div class="group" id="installed"><div class="empty">Nothing installed yet.</div></div>
+
+  <h2 id="more-head">Worth adding</h2>
+  <div class="group" id="more"></div>
+
+  <h2>Find more</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Chrome Web Store</div><div class="hint">Open an extension's page and Drift offers to add it.</div></div>
+      <a class="button" href="https://chromewebstore.google.com/category/extensions" target="_blank" style="display:grid;place-items:center;text-decoration:none">Open</a>
+    </div>
+    <div class="row">
+      <div class="text"><div class="name">Edge Add-ons</div><div class="hint">The same extensions, from Microsoft's store.</div></div>
+      <a class="button" href="https://microsoftedge.microsoft.com/addons/Microsoft-Edge-Extensions-Home" target="_blank" style="display:grid;place-items:center;text-decoration:none">Open</a>
+    </div>
+  </div>
+  <p class="note">Extensions made for Chrome and Edge work in Drift. Drift checks for new versions once a day and puts them in place the next time it starts.</p>
+</main>
+<script type="module">
+import { ask, on, tell, el } from './page.js';
+
+const PICKS = [
+  { id: 'ddkjiahejlhfcafbddmgiahcphecmpfh', name: 'uBlock Origin Lite', about: 'Blocks ads and trackers.' },
+  { id: 'aeblfdkhhhdcdjpifhhbdiojplfjncoa', name: '1Password', about: 'Fills and saves passwords from your 1Password account.' },
+  { id: 'nngceckbapebfimnlniiiahkandclblb', name: 'Bitwarden', about: 'Fills and saves passwords from your Bitwarden vault.' },
+];
+const $ = (id) => document.getElementById(id);
+const busy = new Set();
+let list = [];
+
+function draw() {
+  const rows = list.map((extension) => {
+    const toggle = el('button.switch', { role: 'switch', title: extension.enabled ? 'Turn off' : 'Turn on' });
+    toggle.setAttribute('aria-checked', String(extension.enabled));
+    toggle.setAttribute('aria-label', extension.name);
+    toggle.addEventListener('click', () => ask('ext.enable', { id: extension.id, on: !extension.enabled }));
+    const options = extension.options && extension.enabled ? el('button.button.quiet', {}, 'Options') : null;
+    options?.addEventListener('click', () => tell('open', { url: extension.options }));
+    const remove = el('button.button.quiet.danger', {}, 'Remove');
+    remove.addEventListener('click', () => {
+      if (remove.dataset.sure) return ask('ext.remove', { id: extension.id });
+      remove.dataset.sure = '1';
+      remove.textContent = 'Remove?';
+      setTimeout(() => {
+        delete remove.dataset.sure;
+        remove.textContent = 'Remove';
+      }, 2500);
+    });
+    return el(
+      'div.row',
+      {},
+      extension.icon ? el('img.mark', { src: extension.icon, alt: '' }) : el('span.mark.none'),
+      el('div.text', {}, el('div.name', {}, extension.name, el('small', {}, extension.version)), el('div.hint.clip', { title: extension.about ?? '' }, extension.about ?? '')),
+      options,
+      remove,
+      toggle,
+    );
+  });
+  $('installed').replaceChildren(...(rows.length ? rows : [el('div.empty', {}, 'Nothing installed yet.')]));
+
+  const picks = PICKS.filter((pick) => !list.some((extension) => extension.id === pick.id));
+  $('more-head').hidden = $('more').hidden = !picks.length;
+  $('more').replaceChildren(
+    ...picks.map((pick) => {
+      const add = el('button.button.primary', { disabled: busy.has(pick.id) }, busy.has(pick.id) ? 'Adding…' : 'Add');
+      const row = el('div.row', {}, el('div.text', {}, el('div.name', {}, pick.name), el('div.hint', {}, pick.about)), add);
+      add.addEventListener('click', async () => {
+        busy.add(pick.id);
+        draw();
+        const added = await ask('ext.install', { id: pick.id, store: 'chrome' });
+        busy.delete(pick.id);
+        if (added?.error) row.querySelector('.hint').textContent = added.error;
+        else draw();
+      });
+      return row;
+    }),
+  );
+}
+
+on('extensions', (message) => {
+  list = message.list ?? [];
+  draw();
+});
+list = (await ask('ext.list')) ?? [];
+draw();
+</script>
+</body>
+</html>

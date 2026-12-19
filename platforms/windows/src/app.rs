@@ -1,0 +1,777 @@
+//! The window, and the state of everything in it.
+//!
+//! Drift's window holds a stack of WebView2s, each drawn into a DirectComposition visual rather
+//! than a child window. The pages are at the bottom. The interface is one more WebView2 on top,
+//! as large as the window and see-through where a page shows. So anything in the interface (the
+//! floating address bar, a menu, the rounded corners of a page) can lie over a page, which child
+//! windows can't do.
+//!
+//! The price is that the mouse arrives here, at the one real window, and is handed on to the
+//! WebView2 under it: see [`on_mouse`].
+//!
+//! Nothing may call into WebView2 while [`APP`] is borrowed: a call can run one of its event
+//! handlers before it returns, and they borrow it too. Take what's needed out, then call.
+
+use crate::util::{contains, wide};
+use crate::{bridge, log, view};
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicIsize, Ordering};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Interface, PCWSTR, w};
+
+pub const CLASS: PCWSTR = w!("DriftWindow");
+/// Posted to the window when [`later`] has queued something to run.
+pub const WM_APP_TASKS: u32 = WM_APP + 1;
+/// Asks a running Drift to close, for the installer.
+pub const WM_APP_QUIT: u32 = WM_APP + 2;
+/// `dwData` of a `WM_COPYDATA` carrying addresses to open, one a line.
+pub const COPY_OPEN: usize = 0x4452_4654;
+
+/// The colour of the window before the interface has drawn, and behind it after.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+pub const DARK: u32 = 0x1b1b1b;
+pub const LIGHT: u32 = 0xf3f3f3;
+
+/// Which WebView2 something is meant for.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Target {
+    /// The interface.
+    Ui,
+    /// A page, by the name the interface knows it by.
+    Page(String),
+}
+
+/// One WebView2 and the visual it draws into.
+pub struct View {
+    pub controller: ICoreWebView2Controller,
+    pub comp: ICoreWebView2CompositionController,
+    pub webview: ICoreWebView2,
+    pub visual: IDCompositionVisual2,
+    /// Where it is in the window, in pixels.
+    pub bounds: RECT,
+    pub shown: bool,
+    /// The pointer it wants shown while the mouse is over it.
+    pub cursor: HCURSOR,
+    /// The name the browser engine's own tools know it by, which is how extensions are told
+    /// which page is in front.
+    pub engine_id: String,
+    /// Drawn over the interface rather than under it: a pop-up, or a page opened to glance at.
+    pub floating: bool,
+}
+
+/// A page on the screen: which one, and where in the window, in pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pane {
+    pub id: String,
+    pub rect: RECT,
+    /// How far its corners are rounded off, for a page that floats over the rest.
+    pub round: i32,
+}
+
+pub struct App {
+    pub hwnd: HWND,
+    pub environment: Option<ICoreWebView2Environment>,
+    pub device: Option<IDCompositionDesktopDevice>,
+    /// Kept so the window stays the device's target.
+    pub composition: Option<IDCompositionTarget>,
+    pub root: Option<IDCompositionVisual2>,
+    /// The visual all pages hang from, under the interface's.
+    pub pages: Option<IDCompositionVisual2>,
+    pub ui: Option<View>,
+    pub views: HashMap<String, View>,
+    /// Pages being made, and where each is to go once it exists.
+    pub pending: HashMap<String, Option<String>>,
+    /// The pages from the back of the stack to the front.
+    pub order: Vec<String>,
+    /// The pages the interface has put on the screen, the last on top.
+    pub panes: Vec<Pane>,
+    /// The interface has something open over the pages and gets every click.
+    pub overlay: bool,
+    /// Parts of the window where the interface lies over a page, such as the sidebar slid out.
+    pub covers: Vec<RECT>,
+    /// A page shown over the others: a click anywhere outside it is the interface's.
+    pub only: Option<String>,
+    /// What the mouse is over, what holds it while a button is down, and what has the keyboard.
+    pub hover: Option<Target>,
+    pub capture: Option<Target>,
+    pub focus: Target,
+    pub tracking: bool,
+    /// The interface has loaded and is listening.
+    pub ui_ready: bool,
+    /// What it's to be told once it is.
+    pub outbox: Vec<String>,
+    pub next_id: u32,
+    /// The window's place before it went full screen.
+    pub restore: Option<(WINDOW_STYLE, WINDOWPLACEMENT)>,
+    pub dark: bool,
+    /// The page the interface says is in front, for extensions that ask.
+    pub front: Option<String>,
+    /// The view an extension's pop-up is open in.
+    pub popup: Option<String>,
+    /// The helper extension's page has loaded and is listening.
+    pub bridge_ready: bool,
+    /// Shortcuts that belong to extensions, which Drift takes from a page as it does its own.
+    pub keys: Vec<String>,
+    tasks: Vec<Box<dyn FnOnce()>>,
+}
+
+/// Carries something made on the window's thread through a worker thread and back, unopened.
+pub struct Parcel<T>(T);
+
+// Sound as long as it's only opened, and only dropped, on the thread that made it.
+unsafe impl<T> Send for Parcel<T> {}
+
+impl<T> Parcel<T> {
+    pub fn new(inside: T) -> Self {
+        Parcel(inside)
+    }
+
+    pub fn open(self) -> T {
+        self.0
+    }
+}
+
+thread_local! {
+    static APP: RefCell<App> = RefCell::new(App {
+        hwnd: HWND(std::ptr::null_mut()),
+        environment: None,
+        device: None,
+        composition: None,
+        root: None,
+        pages: None,
+        ui: None,
+        views: HashMap::new(),
+        pending: HashMap::new(),
+        order: Vec::new(),
+        panes: Vec::new(),
+        overlay: false,
+        covers: Vec::new(),
+        only: None,
+        hover: None,
+        capture: None,
+        focus: Target::Ui,
+        tracking: false,
+        ui_ready: false,
+        outbox: Vec::new(),
+        next_id: 1,
+        restore: None,
+        dark: true,
+        front: None,
+        popup: None,
+        bridge_ready: false,
+        keys: Vec::new(),
+        tasks: Vec::new(),
+    });
+}
+
+/// Looks at or changes the state. Keep it short, and never call WebView2 from inside.
+pub fn app<T>(act: impl FnOnce(&mut App) -> T) -> T {
+    APP.with(|app| act(&mut app.borrow_mut()))
+}
+
+/// Runs `task` from the message loop, once whatever is running now has finished.
+pub fn later(task: impl FnOnce() + 'static) {
+    let hwnd = app(|app| {
+        app.tasks.push(Box::new(task));
+        app.hwnd
+    });
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_APP_TASKS, WPARAM(0), LPARAM(0));
+    }
+}
+
+impl App {
+    pub fn view(&self, target: &Target) -> Option<&View> {
+        match target {
+            Target::Ui => self.ui.as_ref(),
+            Target::Page(id) => self.views.get(id),
+        }
+    }
+
+    pub fn view_mut(&mut self, target: &Target) -> Option<&mut View> {
+        match target {
+            Target::Ui => self.ui.as_mut(),
+            Target::Page(id) => self.views.get_mut(id),
+        }
+    }
+
+    /// What's at a place in the window: the page showing there, or the interface.
+    pub fn at(&self, x: i32, y: i32) -> Target {
+        if self.overlay {
+            return Target::Ui;
+        }
+        // A page shown over everything, such as a pop-up, is over the interface too.
+        if let Some(only) = self.only.as_ref() {
+            let inside = self.panes.iter().any(|pane| pane.id == *only && contains(&pane.rect, x, y)) && self.views.contains_key(only);
+            return if inside { Target::Page(only.clone()) } else { Target::Ui };
+        }
+        if self.covers.iter().any(|cover| contains(cover, x, y)) {
+            return Target::Ui;
+        }
+        self.panes
+            .iter()
+            .rev()
+            .find(|pane| contains(&pane.rect, x, y) && self.views.contains_key(&pane.id) && self.only.as_ref().is_none_or(|only| *only == pane.id))
+            .map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
+    }
+}
+
+/// The window, for threads that aren't the window's own.
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+/// What worker threads have asked the window's thread to run.
+static FROM_WORKERS: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new());
+
+/// Runs `task` on the window's thread. For a worker thread with a result to hand back.
+pub fn from_worker(task: impl FnOnce() + Send + 'static) {
+    if let Ok(mut tasks) = FROM_WORKERS.lock() {
+        tasks.push(Box::new(task));
+    }
+    let hwnd = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_APP_TASKS, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// Tells the interface something. Before it has loaded, the message waits.
+pub fn emit(message: Value) {
+    let text = message.to_string();
+    let webview = app(|app| {
+        if app.ui_ready {
+            app.ui.as_ref().map(|ui| ui.webview.clone())
+        } else {
+            app.outbox.push(text.clone());
+            None
+        }
+    });
+    if let Some(webview) = webview {
+        unsafe {
+            let _ = webview.PostWebMessageAsJson(PCWSTR(wide(&text).as_ptr()));
+        }
+    }
+}
+
+pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let colour = if dark { DARK } else { LIGHT };
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(window_proc),
+            hInstance: instance,
+            hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            hbrBackground: CreateSolidBrush(colorref(colour)),
+            lpszClassName: CLASS,
+            ..Default::default()
+        };
+        RegisterClassExW(&class);
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            CLASS,
+            w!("Drift"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        app(|app| {
+            app.hwnd = hwnd;
+            app.dark = dark;
+        });
+        WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        tint_frame(hwnd, dark);
+        // One pixel of frame, so Windows still draws the window's shadow and rounds its corners.
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 });
+        // The window's size changed in a way only WM_NCCALCSIZE can say.
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+        let device: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
+        let composition = device.CreateTargetForHwnd(hwnd, true)?;
+        let root = device.CreateVisual()?;
+        let pages = device.CreateVisual()?;
+        root.AddVisual(&pages, false, None::<&IDCompositionVisual>)?;
+        composition.SetRoot(&root)?;
+        device.Commit()?;
+        app(|app| {
+            app.device = Some(device);
+            app.composition = Some(composition);
+            app.root = Some(root);
+            app.pages = Some(pages);
+        });
+        Ok(hwnd)
+    }
+}
+
+fn colorref(rgb: u32) -> COLORREF {
+    COLORREF(((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16))
+}
+
+/// Makes the frame Windows draws (the border line, and the title bar it shows for a moment)
+/// match the window.
+pub fn tint_frame(hwnd: HWND, dark: bool) {
+    unsafe {
+        let on = windows::core::BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
+        let border = colorref(if dark { 0x2c2c2c } else { 0xd0d0d0 });
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as _, 4);
+    }
+}
+
+/// Changes between the dark and the light window.
+pub fn set_dark(dark: bool) {
+    let hwnd = app(|app| {
+        app.dark = dark;
+        app.hwnd
+    });
+    unsafe {
+        let brush = CreateSolidBrush(colorref(if dark { DARK } else { LIGHT }));
+        let old = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
+        if old != 0 {
+            let _ = DeleteObject(HGDIOBJ(old as _));
+        }
+        tint_frame(hwnd, dark);
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+}
+
+pub fn client(hwnd: HWND) -> RECT {
+    let mut rect = RECT::default();
+    unsafe {
+        let _ = GetClientRect(hwnd, &mut rect);
+    }
+    rect
+}
+
+/// Puts every WebView2 where it belongs: the interface over the whole window, each page on the
+/// screen in its pane, and the rest out of sight.
+pub fn arrange() {
+    struct Move {
+        controller: ICoreWebView2Controller,
+        visual: IDCompositionVisual2,
+        bounds: Option<RECT>,
+        show: Option<bool>,
+        round: i32,
+        /// Whether to lift it over the interface, or put it back under.
+        float: Option<bool>,
+        /// Where it is now, moved or not.
+        rect: RECT,
+    }
+    let (moves, raise, device, pages, root, ui, top) = app(|app| {
+        let window = client(app.hwnd);
+        let mut moves = Vec::new();
+        if let Some(ui) = app.ui.as_mut() {
+            let bounds = (ui.bounds != window).then_some(window);
+            let show = (!ui.shown).then_some(true);
+            ui.bounds = window;
+            ui.shown = true;
+            if bounds.is_some() || show.is_some() {
+                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, show, round: 0, float: None, rect: window });
+            }
+        }
+        let panes = app.panes.clone();
+        for (id, view) in app.views.iter_mut() {
+            let pane = panes.iter().find(|pane| &pane.id == id);
+            let shown = pane.is_some();
+            let bounds = pane.map(|pane| pane.rect).filter(|rect| *rect != view.bounds);
+            let show = (shown != view.shown).then_some(shown);
+            if let Some(bounds) = bounds {
+                view.bounds = bounds;
+            }
+            view.shown = shown;
+            let round = pane.map_or(0, |pane| pane.round);
+            let float = (shown && (round > 0) != view.floating).then_some(round > 0);
+            if let Some(float) = float {
+                view.floating = float;
+            }
+            if bounds.is_some() || show.is_some() || float.is_some() {
+                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, show, round, float, rect: view.bounds });
+            }
+        }
+        // The panes say which page is in front: bring each forward in turn.
+        let mut raise = Vec::new();
+        let wanted: Vec<String> = panes.iter().filter(|pane| pane.round == 0 && app.order.contains(&pane.id) && app.views.contains_key(&pane.id)).map(|pane| pane.id.clone()).collect();
+        let tail: Vec<String> = app.order.iter().rev().take(wanted.len()).rev().cloned().collect();
+        if wanted.len() > 1 && tail != wanted {
+            for id in &wanted {
+                app.order.retain(|other| other != id);
+            }
+            for id in wanted {
+                let below = app.order.last().and_then(|top| app.views.get(top)).map(|view| view.visual.clone());
+                if let Some(view) = app.views.get(&id) {
+                    raise.push((view.visual.clone(), below));
+                }
+                app.order.push(id);
+            }
+        }
+        let top = app.order.last().and_then(|id| app.views.get(id)).filter(|view| !view.floating).map(|view| view.visual.clone());
+        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()), top)
+    });
+    unsafe {
+        // A page lifted over the interface hangs from the root, above the interface's visual.
+        if let (Some(pages), Some(root), Some(ui)) = (&pages, &root, &ui) {
+            for change in &moves {
+                match change.float {
+                    Some(true) => {
+                        let _ = pages.RemoveVisual(&change.visual);
+                        let _ = root.AddVisual(&change.visual, true, ui);
+                    }
+                    Some(false) => {
+                        let _ = root.RemoveVisual(&change.visual);
+                        let _ = change.visual.SetClip(None::<&IDCompositionClip>);
+                        let _ = match top.as_ref().filter(|top| **top != change.visual) {
+                            Some(top) => pages.AddVisual(&change.visual, true, top),
+                            None => pages.AddVisual(&change.visual, false, None::<&IDCompositionVisual>),
+                        };
+                    }
+                    None => {}
+                }
+            }
+        }
+        for change in &moves {
+            if let Some(bounds) = change.bounds {
+                let _ = change.controller.SetBounds(bounds);
+                let _ = change.visual.SetOffsetX2(bounds.left as f32);
+                let _ = change.visual.SetOffsetY2(bounds.top as f32);
+            }
+            // A floating page has its corners cut round, since nothing is drawn over them.
+            if change.bounds.is_some() || change.float.is_some() {
+                let bounds = change.rect;
+                if change.round > 0 {
+                    if let Some(clip) = device.as_ref().and_then(|device| device.CreateRectangleClip().ok()) {
+                        let round = change.round as f32;
+                        let _ = clip.SetLeft2(0.0);
+                        let _ = clip.SetTop2(0.0);
+                        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
+                        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
+                        let _ = clip.SetTopLeftRadiusX2(round);
+                        let _ = clip.SetTopLeftRadiusY2(round);
+                        let _ = clip.SetTopRightRadiusX2(round);
+                        let _ = clip.SetTopRightRadiusY2(round);
+                        let _ = clip.SetBottomLeftRadiusX2(round);
+                        let _ = clip.SetBottomLeftRadiusY2(round);
+                        let _ = clip.SetBottomRightRadiusX2(round);
+                        let _ = clip.SetBottomRightRadiusY2(round);
+                        let _ = change.visual.SetClip(&clip);
+                    }
+                }
+            }
+        }
+        // Shown after it has moved, hidden whenever: a page never flashes up in its old place.
+        for change in &moves {
+            if let Some(show) = change.show {
+                let _ = change.controller.SetIsVisible(show);
+            }
+        }
+        if let Some(pages) = &pages {
+            for (visual, below) in &raise {
+                let _ = pages.RemoveVisual(visual);
+                let _ = match below {
+                    Some(below) => pages.AddVisual(visual, true, below),
+                    None => pages.AddVisual(visual, false, None::<&IDCompositionVisual>),
+                };
+            }
+        }
+        if let Some(device) = device {
+            let _ = device.Commit();
+        }
+    }
+}
+
+/// Gives a WebView2 the keyboard.
+pub fn focus(target: Target) {
+    let controller = app(|app| {
+        let controller = app.view(&target).map(|view| view.controller.clone());
+        if controller.is_some() {
+            app.focus = target;
+        }
+        controller
+    });
+    if let Some(controller) = controller {
+        unsafe {
+            let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        }
+    }
+}
+
+/// Tells the interface how the window is: maximised, full screen, in front.
+pub fn report_window() {
+    let hwnd = app(|app| app.hwnd);
+    let (maximised, active, fullscreen) = unsafe { (IsZoomed(hwnd).as_bool(), GetForegroundWindow() == hwnd, app(|app| app.restore.is_some())) };
+    emit(json!({ "e": "window", "maximised": maximised, "active": active, "fullscreen": fullscreen }));
+}
+
+/// Takes the whole screen, or gives it back.
+pub fn set_fullscreen(on: bool) {
+    let hwnd = app(|app| app.hwnd);
+    unsafe {
+        if on {
+            if app(|app| app.restore.is_some()) {
+                return;
+            }
+            let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
+            let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            let _ = GetWindowPlacement(hwnd, &mut placement);
+            let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
+            app(|app| app.restore = Some((style, placement)));
+            SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_OVERLAPPEDWINDOW).0 as i32);
+            let area = monitor.rcMonitor;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOP), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        } else if let Some((style, placement)) = app(|app| app.restore.take()) {
+            SetWindowLongW(hwnd, GWL_STYLE, style.0 as i32);
+            let _ = SetWindowPlacement(hwnd, &placement);
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        }
+    }
+    report_window();
+}
+
+fn point(lparam: LPARAM) -> POINT {
+    POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
+}
+
+/// Hands a mouse message to the WebView2 it's meant for.
+///
+/// That's the one under the mouse, or while a button is held, the one it went down on. A
+/// WebView2 the mouse has left is told so, or it would keep showing what was under the mouse.
+fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+    if message == WM_MOUSELEAVE {
+        let left = app(|app| {
+            app.tracking = false;
+            app.hover.take().and_then(|target| app.view(&target).map(|view| view.comp.clone()))
+        });
+        if let Some(comp) = left {
+            unsafe {
+                let _ = comp.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT::default());
+            }
+        }
+        return;
+    }
+    let mut at = point(lparam);
+    let wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
+    if wheel {
+        unsafe {
+            let _ = ScreenToClient(hwnd, &mut at);
+        }
+    }
+    let down = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+    let up = matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
+    let (target, comp, origin, left, track, refocus) = app(|app| {
+        let target = app.capture.clone().unwrap_or_else(|| app.at(at.x, at.y));
+        let left = match &app.hover {
+            Some(old) if *old != target => app.view(old).map(|view| view.comp.clone()),
+            _ => None,
+        };
+        app.hover = Some(target.clone());
+        let track = !std::mem::replace(&mut app.tracking, true);
+        let view = app.view(&target);
+        let comp = view.map(|view| view.comp.clone());
+        let origin = view.map_or(POINT::default(), |view| POINT { x: view.bounds.left, y: view.bounds.top });
+        let refocus = down && app.focus != target;
+        if down && app.capture.is_none() {
+            app.capture = Some(target.clone());
+        }
+        (target, comp, origin, left, track, refocus)
+    });
+    unsafe {
+        if let Some(left) = left {
+            let _ = left.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT::default());
+        }
+        if track {
+            let mut event = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut event);
+        }
+        if down && GetCapture() != hwnd {
+            SetCapture(hwnd);
+        }
+        if refocus {
+            focus(target.clone());
+        }
+        let Some(comp) = comp else { return };
+        let data = match message {
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => ((wparam.0 >> 16) & 0xffff) as i16 as i32 as u32,
+            WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK => ((wparam.0 >> 16) & 0xffff) as u32,
+            _ => 0,
+        };
+        let keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32);
+        let inside = POINT { x: at.x - origin.x, y: at.y - origin.y };
+        let _ = comp.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32), keys, data, inside);
+        // The last button has come up: the mouse is free again.
+        // MK_LBUTTON, MK_RBUTTON, MK_MBUTTON and the two extra buttons.
+        const BUTTONS: usize = 0x01 | 0x02 | 0x10 | 0x20 | 0x40;
+        if up && wparam.0 & BUTTONS == 0 {
+            app(|app| app.capture = None);
+            if GetCapture() == hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+}
+
+/// What part of the window a place is: an edge to size it by, the strip to drag it by, or
+/// something to click.
+fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        // The left, right and bottom edges are still Windows' own.
+        let hit = DefWindowProcW(hwnd, WM_NCHITTEST, wparam, lparam);
+        if hit.0 != HTCLIENT as isize {
+            return hit;
+        }
+        let mut at = point(lparam);
+        let _ = ScreenToClient(hwnd, &mut at);
+        let full = app(|app| app.restore.is_some());
+        if !IsZoomed(hwnd).as_bool() && !full {
+            let dpi = GetDpiForWindow(hwnd);
+            let edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            if at.y < edge {
+                let width = client(hwnd).right;
+                let corner = edge * 2;
+                return LRESULT(if at.x < corner {
+                    HTTOPLEFT
+                } else if at.x >= width - corner {
+                    HTTOPRIGHT
+                } else {
+                    HTTOP
+                } as isize);
+            }
+        }
+        // The interface marks what the window is dragged by, in its style sheet.
+        let regions = app(|app| if app.capture.is_none() && app.at(at.x, at.y) == Target::Ui { app.ui.as_ref().and_then(|ui| ui.comp.cast::<ICoreWebView2CompositionController4>().ok()) } else { None });
+        if let Some(regions) = regions {
+            let mut kind = COREWEBVIEW2_NON_CLIENT_REGION_KIND_CLIENT;
+            if regions.GetNonClientRegionAtPoint(at, &mut kind).is_ok() && kind == COREWEBVIEW2_NON_CLIENT_REGION_KIND_CAPTION && !full {
+                return LRESULT(HTCAPTION as isize);
+            }
+        }
+        LRESULT(HTCLIENT as isize)
+    }
+}
+
+extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        match message {
+            // No title bar: the client area is the whole window, bar the edges it's sized by.
+            WM_NCCALCSIZE if wparam.0 != 0 => {
+                let sizes = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                let top = sizes.rgrc[0].top;
+                let result = DefWindowProcW(hwnd, message, wparam, lparam);
+                if result.0 != 0 {
+                    return result;
+                }
+                sizes.rgrc[0].top = top;
+                // A maximised window hangs over the screen's edge by the width of its frame.
+                if IsZoomed(hwnd).as_bool() {
+                    let dpi = GetDpiForWindow(hwnd);
+                    sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                }
+                LRESULT(0)
+            }
+            WM_NCHITTEST => hit_test(hwnd, wparam, lparam),
+            WM_SIZE => {
+                arrange();
+                report_window();
+                LRESULT(0)
+            }
+            WM_MOVE | WM_MOVING => {
+                // So a page's own pop-ups (a list, a tooltip) follow the window.
+                let controllers: Vec<_> = app(|app| app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect());
+                for controller in controllers {
+                    let _ = controller.NotifyParentWindowPositionChanged();
+                }
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            WM_GETMINMAXINFO => {
+                let limits = &mut *(lparam.0 as *mut MINMAXINFO);
+                let scale = GetDpiForWindow(hwnd) as i32;
+                limits.ptMinTrackSize = POINT { x: 480 * scale / 96, y: 320 * scale / 96 };
+                LRESULT(0)
+            }
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_XBUTTONDOWN
+            | WM_XBUTTONUP | WM_XBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_MOUSELEAVE => {
+                on_mouse(hwnd, message, wparam, lparam);
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                app(|app| app.capture = None);
+                LRESULT(0)
+            }
+            WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
+                let cursor = app(|app| app.hover.clone().and_then(|target| app.view(&target).map(|view| view.cursor)));
+                match cursor.filter(|cursor| !cursor.is_invalid()) {
+                    Some(cursor) => {
+                        SetCursor(Some(cursor));
+                        LRESULT(1)
+                    }
+                    None => DefWindowProcW(hwnd, message, wparam, lparam),
+                }
+            }
+            WM_SETFOCUS => {
+                let target = app(|app| app.focus.clone());
+                focus(target);
+                LRESULT(0)
+            }
+            WM_ACTIVATE => {
+                later(report_window);
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            WM_DPICHANGED => {
+                let to = &*(lparam.0 as *const RECT);
+                let _ = SetWindowPos(hwnd, None, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                LRESULT(0)
+            }
+            WM_APP_TASKS => {
+                let tasks = app(|app| std::mem::take(&mut app.tasks));
+                for task in tasks {
+                    task();
+                }
+                let tasks = FROM_WORKERS.lock().map(|mut tasks| std::mem::take(&mut *tasks)).unwrap_or_default();
+                for task in tasks {
+                    task();
+                }
+                LRESULT(0)
+            }
+            WM_COPYDATA => {
+                let data = &*(lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
+                if data.dwData == COPY_OPEN && !data.lpData.is_null() {
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2));
+                    later(move || bridge::open_from_outside(&text));
+                }
+                LRESULT(1)
+            }
+            WM_APP_QUIT => {
+                later(|| bridge::quit());
+                LRESULT(1)
+            }
+            WM_CLOSE => {
+                bridge::quit();
+                LRESULT(0)
+            }
+            WM_DESTROY => {
+                log!("window destroyed");
+                view::close_all();
+                PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, message, wparam, lparam),
+        }
+    }
+}

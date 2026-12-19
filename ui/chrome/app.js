@@ -1,0 +1,418 @@
+// Wires the interface together: what the host reports, what the mouse and keyboard ask for.
+
+import { send, ask, on } from './host.js';
+import * as model from './model.js';
+import { S, space, current, changed, watch } from './model.js';
+import { $, draw, report, reportWhileMoving, overlay, toast } from './view.js';
+import { icons } from './icons.js';
+import { openBar, closeBar, barOpen } from './bar.js';
+import { menu, closeMenu, menuOpen } from './menu.js';
+import { closePopup, extensionShortcut } from './ext.js';
+import * as history from './history.js';
+import './drag.js';
+
+const app = $('app');
+
+for (const [id, icon] of Object.entries({ toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
+  $(id).innerHTML = icons[icon];
+}
+for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icons[slot.dataset.icon];
+
+watch(draw);
+
+// ---------- Theme ----------
+
+const dark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme() {
+  const wanted = S.settings.theme ?? 'system';
+  const isDark = wanted === 'system' ? dark.matches : wanted === 'dark';
+  document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
+  send('theme', { dark: isDark });
+}
+dark.addEventListener('change', applyTheme);
+
+// ---------- What the host reports ----------
+
+on('init', (message) => {
+  Object.assign(S.settings, message.settings ?? {});
+  S.dev = message.dev;
+  // For poking at from the developer tools.
+  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask };
+  applyTheme();
+  model.restore(message.session);
+  for (const url of message.open ?? []) model.newTab(model.toAddress(url));
+  if (!current() && !S.tabs.size) openBar('new');
+});
+
+on('view', (message) => {
+  const tab = S.tabs.get(message.id);
+  if (!tab) return;
+  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed']) {
+    if (key in message) tab[key] = message[key];
+  }
+  if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
+  if ('icon' in message) tab.icon = message.icon;
+  if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon);
+  else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
+  // A new page has no icon until it says so.
+  if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
+  changed();
+});
+
+on('opened', (message) => {
+  // An extension's pop-up opening a page has done its work.
+  const fromPopup = message.opener?.startsWith('~');
+  if (fromPopup) closePopup();
+  const opener = fromPopup ? null : S.glance?.id === message.opener ? S.glance.parent : message.opener;
+  model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind });
+});
+
+on('closed', (message) => {
+  const tab = S.tabs.get(message.id);
+  if (tab) {
+    tab.loaded = false;
+    model.closeTab(message.id);
+  }
+});
+
+on('window', (message) => {
+  Object.assign(S.window, { maximised: message.maximised, active: message.active, fullscreen: message.fullscreen });
+  changed();
+});
+
+on('open', (message) => {
+  for (const url of message.urls ?? []) model.newTab(model.toAddress(url));
+});
+
+on('glance', (message) => model.openGlance(message.url, message.id));
+
+// One of Drift's own pages, in a tab, asking for something only the interface can do.
+on('page', (message) => {
+  switch (message.what) {
+    case 'settings.set':
+      S.settings[message.key] = message.value;
+      model.saveSettings();
+      applyTheme();
+      send('tell', { message: { e: 'settings', settings: S.settings } });
+      changed();
+      break;
+    case 'history.forget': history.forget(message.url); break;
+    case 'history.clear': history.clear(); break;
+    case 'open': model.newTab(model.toAddress(String(message.url ?? '')), { opener: message.from }); break;
+  }
+});
+
+// Tabs left alone for long enough give their memory back. They load again when opened.
+setInterval(() => {
+  const minutes = Number(S.settings.unload ?? 60);
+  if (!minutes) return;
+  const showing = new Set(model.showing());
+  for (const tab of S.tabs.values()) {
+    const idle = Date.now() - (tab.seen ?? 0);
+    if (tab.loaded && !tab.audible && !showing.has(tab.id) && tab.id !== S.glance?.id && idle > minutes * 60_000) model.unload(tab.id);
+  }
+}, 60_000);
+
+on('quit', () => {
+  model.save();
+  send('quit');
+});
+
+on('key', (message) => shortcut(message.key));
+
+// ---------- Keyboard ----------
+
+function step(by) {
+  const ids = model.ordered();
+  if (!ids.length) return;
+  const at = ids.indexOf(space().active);
+  model.activate(ids[(at + by + ids.length) % ids.length]);
+}
+
+function toggleCompact() {
+  S.side.compact = !S.side.compact;
+  app.classList.remove('peek');
+  changed();
+  reportWhileMoving();
+}
+
+function copyAddress() {
+  const tab = current();
+  if (!tab) return;
+  navigator.clipboard.writeText(tab.url).then(() => toast('Address copied'));
+}
+
+function openPage(name) {
+  const url = `${model.INTERNAL}${name}.html`;
+  const open = [...S.tabs.values()].find((tab) => tab.url.startsWith(url) && model.ordered().includes(tab.id));
+  if (open) model.activate(open.id);
+  else model.newTab(url);
+}
+
+/** Does what a shortcut stands for. True if it was one of ours. */
+function shortcut(combo) {
+  const tab = current();
+  const digit = /^ctrl\+([1-9])$/.exec(combo);
+  if (digit) {
+    const ids = model.ordered();
+    const id = digit[1] === '9' ? ids.at(-1) : ids[Number(digit[1]) - 1];
+    if (id) model.activate(id);
+    return true;
+  }
+  switch (combo) {
+    case 'escape':
+      if (menuOpen()) closeMenu();
+      else if (barOpen()) closeBar();
+      else if (S.popup) closePopup();
+      else if (S.glance) model.closeGlance();
+      else if (S.side.compact && app.classList.contains('peek')) peek(false);
+      else return false;
+      return true;
+    case 'ctrl+t': openBar('new'); return true;
+    case 'ctrl+l': case 'alt+d': case 'f6': case 'ctrl+k': openBar('edit'); return true;
+    case 'ctrl+w': if (S.glance) model.closeGlance(); else if (tab) model.closeTab(tab.id); return true;
+    case 'ctrl+shift+t': model.reopen(); return true;
+    case 'ctrl+tab': step(1); return true;
+    case 'ctrl+shift+tab': step(-1); return true;
+    case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
+    case 'ctrl+shift+c': copyAddress(); return true;
+    case 'ctrl+d': if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
+    case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
+    case 'ctrl+shift+m': if (tab) model.toggleMute(tab.id); return true;
+    case 'ctrl+alt+right': case 'ctrl+alt+e': model.stepSpace(1); return true;
+    case 'ctrl+alt+left': case 'ctrl+alt+q': model.stepSpace(-1); return true;
+    case 'ctrl+alt+v': case 'ctrl+alt+h': splitWithNext(); return true;
+    case 'ctrl+alt+u': model.unsplit(); return true;
+    case 'ctrl+h': openPage('history'); return true;
+    case 'ctrl+j': if (tab) send('view.downloads', { id: tab.id }); return true;
+    case 'ctrl+shift+a': openPage('extensions'); return true;
+    case 'ctrl+,': openPage('settings'); return true;
+    case 'f11': send('win.fullscreen', { on: !S.window.fullscreen }); return true;
+    // Only ever seen here, when the interface has the keyboard: pages handle these themselves.
+    case 'ctrl+r': case 'f5': if (tab) send('view.reload', { id: tab.id }); return true;
+    case 'alt+left': if (tab) send('view.back', { id: tab.id }); return true;
+    case 'alt+right': if (tab) send('view.forward', { id: tab.id }); return true;
+    case 'f12': if (S.dev) send('ui.devtools'); return true;
+  }
+  return extensionShortcut(combo);
+}
+
+/** Splits the current tab with the one listed after it. */
+function splitWithNext() {
+  const here = space();
+  if (here.split) return model.unsplit();
+  const at = here.tabs.indexOf(here.active);
+  const other = here.tabs[at + 1] ?? here.tabs[at - 1];
+  if (other && at >= 0) model.split(here.active, other);
+}
+
+window.addEventListener('keydown', (event) => {
+  const names = { ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Tab: 'tab' };
+  const key = names[event.key] ?? event.key.toLowerCase();
+  if (['control', 'shift', 'alt', 'meta'].includes(key)) return;
+  const combo = `${event.ctrlKey ? 'ctrl+' : ''}${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${key}`;
+  const plain = !event.ctrlKey && !event.altKey && !/^f\d+$/.test(key) && key !== 'escape';
+  if (plain) return;
+  if (shortcut(combo)) event.preventDefault();
+});
+
+// ---------- The sidebar ----------
+
+const sidebar = $('sidebar');
+
+sidebar.addEventListener('click', (event) => {
+  const item = event.target.closest('[data-id]');
+  const action = event.target.closest('[data-do]')?.dataset.do;
+  if (item && item.closest('#spaces')) return model.switchSpace(item.dataset.id);
+  if (item) {
+    if (action === 'close') return model.closeTab(item.dataset.id);
+    if (action === 'mute') return model.toggleMute(item.dataset.id);
+    return model.activate(item.dataset.id);
+  }
+});
+
+sidebar.addEventListener('auxclick', (event) => {
+  const item = event.target.closest('.tab[data-id], .tile[data-id]');
+  if (event.button === 1 && item) {
+    event.preventDefault();
+    model.closeTab(item.dataset.id);
+  }
+});
+// A middle click mustn't start the browser's own scrolling.
+sidebar.addEventListener('mousedown', (event) => {
+  if (event.button === 1) event.preventDefault();
+});
+
+function tabMenu(id, x, y) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  const here = space();
+  const pinned = model.isPinned(id);
+  const essential = model.isEssential(id);
+  const others = S.spaces.filter((each) => each !== here);
+  menu(x, y, [
+    { label: 'Reload', keys: 'Ctrl+R', disabled: !tab.loaded, run: () => send('view.reload', { id }) },
+    { label: 'Duplicate', run: () => model.duplicate(id) },
+    { label: tab.muted ? 'Unmute' : 'Mute', keys: 'Ctrl+Shift+M', run: () => model.toggleMute(id) },
+    { label: 'Copy address', run: () => navigator.clipboard.writeText(tab.url).then(() => toast('Address copied')) },
+    null,
+    essential ? { label: 'Remove from essentials', run: () => model.unpin(id) } : { label: 'Add to essentials', run: () => model.makeEssential(id) },
+    pinned ? { label: 'Unpin', keys: 'Ctrl+D', run: () => model.unpin(id) } : !essential && { label: 'Pin', keys: 'Ctrl+D', run: () => model.pin(id) },
+    null,
+    here.split?.ids.includes(id) ? { label: 'Leave split view', keys: 'Ctrl+Alt+U', run: model.unsplit } : here.active && here.active !== id && { label: 'Split with current tab', run: () => model.split(here.active, id) },
+    ...(others.length && !essential ? [null, { heading: 'Move to' }, ...others.map((each) => ({ label: each.name, run: () => model.place(id, pinned ? 'pinned' : 'tabs', 0, each) }))] : []),
+    null,
+    { label: 'Unload', disabled: !tab.loaded, run: () => model.unload(id) },
+    { label: model.keeps(id) ? 'Close and keep' : 'Close', keys: 'Ctrl+W', run: () => model.closeTab(id) },
+  ]);
+}
+
+function spaceMenu(id, x, y) {
+  const each = S.spaces.find((other) => other.id === id);
+  if (!each) return;
+  menu(x, y, [
+    { heading: 'Workspace name' },
+    { input: 'Name', value: each.name, done: (name) => { each.name = name; changed(); } },
+    null,
+    { label: 'Delete workspace', danger: true, disabled: S.spaces.length < 2, run: () => model.removeSpace(id) },
+  ]);
+}
+
+sidebar.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  const item = event.target.closest('[data-id]');
+  if (item?.closest('#spaces')) return spaceMenu(item.dataset.id, event.clientX, event.clientY);
+  if (item) return tabMenu(item.dataset.id, event.clientX, event.clientY);
+  menu(event.clientX, event.clientY, [
+    { label: 'New tab', keys: 'Ctrl+T', run: () => openBar('new') },
+    { label: 'Reopen closed tab', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
+    null,
+    { label: 'New workspace', run: newSpace },
+    { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', keys: 'Ctrl+B', run: toggleCompact },
+  ]);
+});
+
+function newSpace(event) {
+  const from = $('add-space').getBoundingClientRect();
+  menu(from.left, from.top - 84, [{ heading: 'New workspace' }, { input: 'Name', value: '', done: (name) => model.addSpace(name) }]);
+}
+
+$('new-tab').addEventListener('click', () => openBar('new'));
+$('address').addEventListener('click', (event) => {
+  if (!event.target.closest('.tools')) openBar('edit');
+});
+$('back').addEventListener('click', () => current() && send('view.back', { id: current().id }));
+$('forward').addEventListener('click', () => current() && send('view.forward', { id: current().id }));
+$('reload').addEventListener('click', () => {
+  const tab = current();
+  if (tab) send(tab.loading ? 'view.stop' : 'view.reload', { id: tab.id });
+});
+$('toggle').addEventListener('click', toggleCompact);
+$('add-space').addEventListener('click', newSpace);
+$('menu').addEventListener('click', () => {
+  const from = $('menu').getBoundingClientRect();
+  const tab = current();
+  menu(from.left, from.top - 8 - 310, [
+    { label: 'New tab', keys: 'Ctrl+T', run: () => openBar('new') },
+    { label: 'Reopen closed tab', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
+    null,
+    { label: 'History', keys: 'Ctrl+H', run: () => openPage('history') },
+    { label: 'Downloads', keys: 'Ctrl+J', disabled: !tab, run: () => send('view.downloads', { id: tab.id }) },
+    { label: 'Extensions', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
+    null,
+    { label: 'Print', keys: 'Ctrl+P', disabled: !tab, run: () => send('view.print', { id: tab.id }) },
+    { label: 'Developer tools', keys: 'F12', disabled: !tab, run: () => send('view.devtools', { id: tab.id }) },
+    null,
+    { label: 'Settings', keys: 'Ctrl+,', run: () => openPage('settings') },
+  ]);
+});
+
+// The sidebar's width, dragged by its edge.
+$('resizer').addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  const handle = event.currentTarget;
+  handle.setPointerCapture(event.pointerId);
+  overlay('resize', true);
+  const move = (moved) => {
+    S.side.width = Math.round(Math.max(180, Math.min(420, moved.clientX - (S.side.compact ? 6 : 0))));
+    app.style.setProperty('--side', `${S.side.width}px`);
+    report();
+  };
+  const done = () => {
+    handle.removeEventListener('pointermove', move);
+    overlay('resize', false);
+    changed();
+  };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', done, { once: true });
+  handle.addEventListener('pointercancel', done, { once: true });
+});
+
+// ---------- The hidden sidebar: shown while the mouse is at the edge or over it ----------
+
+let hiding = 0;
+
+function peek(show) {
+  clearTimeout(hiding);
+  if (!S.side.compact || app.classList.contains('peek') === show) return;
+  app.classList.toggle('peek', show);
+  reportWhileMoving();
+}
+
+const edge = Object.assign(document.createElement('div'), { id: 'edge' });
+app.append(edge);
+edge.addEventListener('mouseenter', () => peek(true));
+sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
+sidebar.addEventListener('mouseleave', () => {
+  clearTimeout(hiding);
+  hiding = setTimeout(() => {
+    if (!menuOpen() && !barOpen() && !S.popup && !document.body.classList.contains('dragging')) peek(false);
+  }, 220);
+});
+
+// ---------- The stage ----------
+
+$('win-min').addEventListener('click', () => send('win.min'));
+$('win-max').addEventListener('click', () => send('win.max'));
+$('win-close').addEventListener('click', () => send('win.close'));
+$('strip').addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  send('win.menu');
+});
+
+// The line between two pages side by side, dragged to share the room differently.
+$('panes').addEventListener('pointerdown', (event) => {
+  const divider = event.target.closest('.divider');
+  const here = space();
+  if (!divider || !here.split) return;
+  event.preventDefault();
+  divider.setPointerCapture(event.pointerId);
+  overlay('divide', true);
+  const box = $('panes').getBoundingClientRect();
+  const move = (moved) => {
+    here.split.ratio = Math.max(0.2, Math.min(0.8, (moved.clientX - box.left) / box.width));
+    draw();
+  };
+  const done = () => {
+    divider.removeEventListener('pointermove', move);
+    overlay('divide', false);
+    changed();
+  };
+  divider.addEventListener('pointermove', move);
+  divider.addEventListener('pointerup', done, { once: true });
+  divider.addEventListener('pointercancel', done, { once: true });
+});
+
+$('glance').addEventListener('click', (event) => {
+  const action = event.target.closest('[data-glance]')?.dataset.glance;
+  if (action === 'keep') model.keepGlance(false);
+  else if (action === 'split') model.keepGlance(true);
+  else model.closeGlance();
+});
+
+window.addEventListener('contextmenu', (event) => {
+  if (!S.dev) event.preventDefault();
+});
+
+send('ready');

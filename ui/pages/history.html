@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>History</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <div class="head">
+    <h1>History</h1>
+    <button class="button" id="clear">Clear history</button>
+  </div>
+  <input class="search" id="find" type="text" placeholder="Search history" spellcheck="false" autocomplete="off">
+  <div id="days"></div>
+</main>
+<script type="module">
+import { ask, on, tell, el } from './page.js';
+
+const $ = (id) => document.getElementById(id);
+let visits = [];
+
+const dayOf = (at) => {
+  const day = new Date(at);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  if (day.toDateString() === today.toDateString()) return 'Today';
+  if (day.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: day.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+};
+const hostOf = (url) => {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
+
+function draw() {
+  const words = $('find').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = visits.filter((visit) => words.every((word) => `${visit.u} ${visit.t}`.toLowerCase().includes(word))).slice(-600).reverse();
+  const days = new Map();
+  for (const visit of shown) {
+    const day = dayOf(visit.at);
+    days.set(day, [...(days.get(day) ?? []), visit]);
+  }
+  const parts = [];
+  for (const [day, list] of days) {
+    parts.push(el('h2', {}, day));
+    parts.push(
+      el(
+        'div.group',
+        {},
+        ...list.map((visit) => {
+          const mark = visit.i ? el('img.mark', { src: visit.i, alt: '' }) : el('span.mark.none');
+          if (visit.i) mark.onerror = () => mark.replaceWith(el('span.mark.none'));
+          const forget = el('button.button.quiet.forget', { title: 'Remove from history' }, 'Remove');
+          forget.addEventListener('click', () => tell('history.forget', { url: visit.u }));
+          return el(
+            'div.row.visit',
+            {},
+            mark,
+            el('div.text', {}, el('div.name', {}, el('a', { href: visit.u, title: visit.u }, visit.t || visit.u)), el('div.hint.clip', {}, hostOf(visit.u))),
+            forget,
+            el('span.time', {}, new Date(visit.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })),
+          );
+        }),
+      ),
+    );
+  }
+  $('days').replaceChildren(...(parts.length ? parts : [el('div.empty', {}, visits.length ? 'Nothing matches.' : 'No history yet.')]));
+  $('clear').disabled = !visits.length;
+}
+
+async function load() {
+  visits = (await ask('store.get', { key: 'history' }))?.visits ?? [];
+  draw();
+}
+
+$('find').addEventListener('input', draw);
+$('clear').addEventListener('click', () => {
+  const button = $('clear');
+  if (button.dataset.sure) {
+    delete button.dataset.sure;
+    button.textContent = 'Clear history';
+    return tell('history.clear');
+  }
+  button.dataset.sure = '1';
+  button.textContent = 'Clear everything?';
+  setTimeout(() => {
+    delete button.dataset.sure;
+    button.textContent = 'Clear history';
+  }, 2500);
+});
+on('history', () => setTimeout(load, 200));
+load();
+</script>
+</body>
+</html>

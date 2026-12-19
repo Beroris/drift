@@ -1,0 +1,88 @@
+/* Drift's own pages: settings, extensions, history. */
+
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body {
+  margin: 0;
+  padding: 56px 24px 80px;
+  font: 13px/1.45 var(--font);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+}
+main { max-width: 640px; margin: 0 auto; }
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 28px; }
+h2 { font-size: 12px; font-weight: 500; color: var(--faint); margin: 28px 4px 8px; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+a:hover { text-decoration-color: currentColor; }
+[hidden] { display: none !important; }
+
+.group { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
+.row { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 10px 14px 10px 16px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .text { flex: 1; min-width: 0; }
+.row .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .name small { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 6px; }
+.row .hint { font-size: 12px; color: var(--muted); margin-top: 1px; }
+.row .hint.clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row img.mark { width: 24px; height: 24px; flex: none; object-fit: contain; border-radius: 5px; }
+.row .mark.none { width: 24px; height: 24px; flex: none; border-radius: 6px; background: var(--field); }
+.empty { padding: 22px 16px; color: var(--faint); text-align: center; }
+
+button, select, input { font: inherit; color: inherit; }
+.button {
+  height: 28px;
+  padding: 0 11px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: var(--field);
+  transition: background 0.12s, opacity 0.12s;
+}
+.button:hover { background: var(--press); }
+.button:disabled { opacity: 0.5; pointer-events: none; }
+.button.primary { background: var(--text); color: var(--bg); font-weight: 500; }
+.button.primary:hover { opacity: 0.88; }
+.button.danger:hover { color: var(--danger); }
+.button.quiet { background: none; color: var(--muted); }
+.button.quiet:hover { background: var(--hover); color: var(--text); }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+
+select {
+  height: 28px;
+  padding: 0 26px 0 10px;
+  flex: none;
+  border: 0;
+  border-radius: 7px;
+  background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23888' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 3.75 5 6.75l3-3'/%3E%3C/svg%3E") no-repeat right 9px center;
+  appearance: none;
+}
+select:hover { background-color: var(--press); }
+select option { background: var(--raised); color: var(--text); }
+
+/* A switch: off is a hollow track, on is filled with the text colour. */
+.switch { position: relative; width: 34px; height: 20px; flex: none; border: 0; padding: 0; border-radius: 10px; background: var(--press); transition: background 0.14s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.14s var(--ease), background 0.14s; }
+.switch[aria-checked="true"] { background: var(--text); }
+.switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--bg); }
+
+.search {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--field);
+  outline: 0;
+}
+.search::placeholder { color: var(--faint); }
+.head { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.head h1 { margin: 0; flex: 1; }
+.visit .time { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.visit .forget { opacity: 0; }
+.visit:hover .forget, .visit .forget:focus-visible { opacity: 1; }
+.visit img.mark { width: 16px; height: 16px; border-radius: 3px; }
+.visit .mark.none { width: 16px; height: 16px; border-radius: 4px; }
+.visit { min-height: 44px; padding-top: 6px; padding-bottom: 6px; }
+.visit a { text-decoration: none; }
+.note { margin: 12px 4px 0; font-size: 12px; color: var(--faint); }

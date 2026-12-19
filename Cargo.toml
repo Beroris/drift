@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["platforms/windows"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# Nothing in Drift catches a panic, and most of its code runs inside WebView2 callbacks, where a
+# panic can't unwind anyway.
+panic = "abort"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"

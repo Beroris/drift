@@ -1,0 +1,30 @@
+#include <winver.h>
+#ifdef DRIFT_HAS_ICON
+1 ICON "drift.ico"
+#endif
+1 24 "drift.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+// The version comes from Cargo.toml, through build.rs.
+FILEVERSION DRIFT_VERSION_NUMBERS
+PRODUCTVERSION DRIFT_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Drift"
+      VALUE "CompanyName", "Beroris"
+      VALUE "ProductName", "Drift"
+      VALUE "FileVersion", DRIFT_VERSION
+      VALUE "ProductVersion", DRIFT_VERSION
+      VALUE "OriginalFilename", "drift.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

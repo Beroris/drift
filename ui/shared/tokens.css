@@ -1,0 +1,55 @@
+/* Colours, type and spacing shared by the interface and Drift's own pages. Greys are pure grey. */
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #1b1b1b;
+  --raised: #262626;
+  --raised-2: #2e2e2e;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --text: #ececec;
+  --muted: #a3a3a3;
+  --faint: #767676;
+  --hover: rgba(255, 255, 255, 0.055);
+  --press: rgba(255, 255, 255, 0.085);
+  --selected: rgba(255, 255, 255, 0.105);
+  --field: rgba(255, 255, 255, 0.06);
+  --accent: #a3e635;
+  --accent-text: #bef264;
+  --danger: #e5484d;
+  --shadow: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --radius: 8px;
+  --radius-lg: 12px;
+  --font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3f3;
+  --raised: #ffffff;
+  --raised-2: #f6f6f6;
+  --line: rgba(0, 0, 0, 0.09);
+  --line-strong: rgba(0, 0, 0, 0.16);
+  --text: #1c1c1c;
+  --muted: #5e5e5e;
+  --faint: #8a8a8a;
+  --hover: rgba(0, 0, 0, 0.05);
+  --press: rgba(0, 0, 0, 0.08);
+  --selected: rgba(0, 0, 0, 0.085);
+  --field: rgba(0, 0, 0, 0.055);
+  --accent: #65a30d;
+  --accent-text: #4d7c0f;
+  --danger: #c62f35;
+  --shadow: 0 16px 48px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

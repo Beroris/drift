@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <h1>Settings</h1>
+
+  <h2>Appearance</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Theme</div></div>
+      <select id="theme">
+        <option value="system">Match Windows</option>
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+      </select>
+    </div>
+  </div>
+
+  <h2>Search</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Search engine</div><div class="hint">Used when what you type isn't an address.</div></div>
+      <select id="search"></select>
+    </div>
+    <div class="row">
+      <div class="text"><div class="name">Suggestions as you type</div><div class="hint">What you type in the address bar is sent to Google to get them.</div></div>
+      <button class="switch" id="suggest" role="switch" aria-label="Suggestions as you type"></button>
+    </div>
+  </div>
+
+  <h2>Tabs</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
+      <select id="unload">
+        <option value="0">Never</option>
+        <option value="30">After 30 minutes</option>
+        <option value="60">After 1 hour</option>
+        <option value="120">After 2 hours</option>
+        <option value="240">After 4 hours</option>
+      </select>
+    </div>
+  </div>
+
+  <h2>Windows</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Default browser</div><div class="hint">Opens Windows' settings, where Drift can be chosen for links.</div></div>
+      <button class="button" id="default">Open settings</button>
+    </div>
+  </div>
+
+  <h2>More</h2>
+  <div class="group">
+    <div class="row">
+      <div class="text"><div class="name">Extensions</div><div class="hint">Ad blocking, password managers and anything else from the Chrome Web Store or Edge Add-ons.</div></div>
+      <a class="button" href="extensions.html" style="display:grid;place-items:center;text-decoration:none">Manage</a>
+    </div>
+    <div class="row">
+      <div class="text"><div class="name">History</div></div>
+      <a class="button" href="history.html" style="display:grid;place-items:center;text-decoration:none">Open</a>
+    </div>
+  </div>
+
+  <p class="note" id="about"></p>
+</main>
+<script type="module">
+import { ask, tell, settings, send } from './page.js';
+
+const ENGINES = [
+  ['Google', 'https://www.google.com/search?q=%s'],
+  ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
+  ['Bing', 'https://www.bing.com/search?q=%s'],
+  ['Brave Search', 'https://search.brave.com/search?q=%s'],
+  ['Startpage', 'https://www.startpage.com/sp/search?query=%s'],
+  ['Kagi', 'https://kagi.com/search?q=%s'],
+];
+const $ = (id) => document.getElementById(id);
+const kept = await settings();
+
+$('search').append(...ENGINES.map(([name, url]) => new Option(name, url)));
+if (!ENGINES.some(([, url]) => url === kept.search)) $('search').append(new Option('Custom', kept.search));
+for (const key of ['theme', 'search', 'unload']) {
+  $(key).value = String(kept[key]);
+  $(key).addEventListener('change', () => tell('settings.set', { key, value: key === 'unload' ? Number($(key).value) : $(key).value }));
+}
+$('suggest').setAttribute('aria-checked', String(kept.suggest !== false));
+$('suggest').addEventListener('click', () => {
+  const on = $('suggest').getAttribute('aria-checked') !== 'true';
+  $('suggest').setAttribute('aria-checked', String(on));
+  tell('settings.set', { key: 'suggest', value: on });
+});
+$('default').addEventListener('click', () => send('default.open'));
+
+const about = await ask('about');
+if (about) $('about').textContent = `Drift ${about.version}, on the Microsoft Edge WebView2 engine ${about.engine}.`;
+</script>
+</body>
+</html>

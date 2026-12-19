@@ -1,0 +1,90 @@
+// Where you've been: kept here, written to a file by the host, and searched as you type in the
+// address bar.
+
+import { send, ask, on } from './host.js';
+import { S, INTERNAL } from './model.js';
+
+/** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms }. Newest last. */
+let visits = [];
+let loaded = false;
+let saving = 0;
+const MOST = 4000;
+
+on('init', async () => {
+  const kept = await ask('store.get', { key: 'history' });
+  visits = Array.isArray(kept?.visits) ? kept.visits : [];
+  loaded = true;
+});
+
+function save() {
+  clearTimeout(saving);
+  saving = setTimeout(() => {
+    if (loaded) send('store.set', { key: 'history', value: { v: 1, visits } });
+  }, 1500);
+}
+
+const kept = (url) => /^https?:/.test(url) && !url.startsWith(INTERNAL);
+
+/** Notes that a page was opened. */
+export function visited(url, title, icon) {
+  if (!loaded || !kept(url)) return;
+  const at = visits.findIndex((visit) => visit.u === url);
+  const visit = at >= 0 ? visits.splice(at, 1)[0] : { u: url, t: '', i: '', n: 0, at: 0 };
+  visit.n += 1;
+  visit.at = Date.now();
+  if (title) visit.t = title;
+  if (icon) visit.i = icon;
+  visits.push(visit);
+  if (visits.length > MOST) visits.splice(0, visits.length - MOST);
+  save();
+}
+
+/** A page said what it's called, or what its icon is, after it was noted. */
+export function described(url, title, icon) {
+  const visit = visits.findLast((each) => each.u === url);
+  if (!visit) return;
+  if (title) visit.t = title;
+  if (icon) visit.i = icon;
+  save();
+}
+
+/** Visits matching every word typed, the most used and most recent first. */
+export function find(typed, limit = 5) {
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const now = Date.now();
+  return visits
+    .filter((visit) => {
+      const text = `${visit.u} ${visit.t}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    })
+    .map((visit) => {
+      const days = (now - visit.at) / 86_400_000;
+      // An address that starts with what was typed is most likely what's wanted.
+      const starts = visit.u.replace(/^https?:\/\/(www\.)?/, '').startsWith(words[0]) ? 3 : 1;
+      return { visit, score: (starts * Math.min(visit.n, 20)) / (1 + days / 7) };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ visit }) => ({ url: visit.u, title: visit.t, icon: visit.i }));
+}
+
+function tellPages() {
+  send('tell', { message: { e: 'history' } });
+}
+
+export function forget(url) {
+  visits = visits.filter((visit) => visit.u !== url);
+  clearTimeout(saving);
+  send('store.set', { key: 'history', value: { v: 1, visits } });
+  tellPages();
+}
+
+export function clear() {
+  visits = [];
+  clearTimeout(saving);
+  send('store.set', { key: 'history', value: { v: 1, visits } });
+  tellPages();
+}
+
+export const suggestions = (typed) => (S.settings.suggest === false || typed.length > 60 ? Promise.resolve([]) : ask('suggest', { q: typed }));

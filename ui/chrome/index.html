@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drift</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="row top">
+      <button class="icon" id="toggle" title="Hide sidebar (Ctrl+B)"></button>
+      <div id="extensions"></div>
+      <span class="grow"></span>
+      <button class="icon" id="back" title="Back (Alt+Left)"></button>
+      <button class="icon" id="forward" title="Forward (Alt+Right)"></button>
+      <button class="icon" id="reload" title="Reload (Ctrl+R)"></button>
+    </div>
+    <div class="address" id="address" role="button" tabindex="-1">
+      <span class="lead" id="address-lead"></span>
+      <span class="where" id="address-text"></span>
+      <span class="tools" id="address-tools"></span>
+    </div>
+    <div id="essentials"></div>
+    <div id="lists">
+      <div id="pinned" class="list"></div>
+      <div class="space-head">
+        <span id="space-name"></span>
+        <span class="rule"></span>
+      </div>
+      <button class="tab new" id="new-tab">
+        <span class="glyph" data-icon="plus"></span>
+        <span class="label">New tab</span>
+        <span class="hint">Ctrl+T</span>
+      </button>
+      <div id="tabs" class="list"></div>
+    </div>
+    <div class="row bottom">
+      <button class="icon" id="menu" title="Menu"></button>
+      <div id="spaces"></div>
+      <button class="icon" id="add-space" title="New workspace"></button>
+    </div>
+    <div id="resizer"></div>
+  </aside>
+  <main id="stage">
+    <div id="strip">
+      <span class="grow"></span>
+      <div id="controls">
+        <button id="win-min" aria-label="Minimise"></button>
+        <button id="win-max" aria-label="Maximise"></button>
+        <button id="win-close" aria-label="Close"></button>
+      </div>
+    </div>
+    <div id="panes"></div>
+  </main>
+</div>
+<div id="offer" data-cover hidden></div>
+<div id="glance" hidden></div>
+<div id="popup" hidden></div>
+<div id="bar" hidden>
+  <div class="box">
+    <div class="entry">
+      <span class="lead" id="bar-lead"></span>
+      <input id="bar-input" type="text" spellcheck="false" autocomplete="off" placeholder="Search or enter an address">
+    </div>
+    <div id="bar-results"></div>
+  </div>
+</div>
+<div id="menus"></div>
+<div id="toast" hidden></div>
+</body>
+</html>

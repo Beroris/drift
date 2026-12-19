@@ -1,0 +1,408 @@
+// What tabs there are, where they live, and what's on the screen. Everything that changes it is
+// here; drawing it is view.js's job.
+
+import { send } from './host.js';
+
+export const INTERNAL = 'drift://app/pages/';
+
+export const S = {
+  /** Every tab by id. A tab is { id, url, title, icon, loaded, loading, back, forward, audible,
+   *  muted, crashed, home }. `home` is where a pinned tab or an essential goes back to. */
+  tabs: new Map(),
+  /** Workspaces: { id, name, pinned: [ids], tabs: [ids], active, split: { ids, ratio } | null }. */
+  spaces: [],
+  /** Tabs shown as tiles in every workspace. */
+  essentials: [],
+  space: null,
+  side: { width: 248, compact: false },
+  /** A link opened over the page: { id, parent }. */
+  glance: null,
+  /** The extensions installed, as the host lists them. */
+  extensions: [],
+  /** An extension's pop-up, open: { ext, view, anchor, w, h }. */
+  popup: null,
+  /** `unload` is how many minutes a tab is left alone before its page is freed; 0 for never. */
+  settings: { search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60 },
+  window: { maximised: false, active: true, fullscreen: false },
+  closed: [],
+  ready: false,
+};
+
+const watchers = new Set();
+let queued = false;
+let saving = 0;
+
+export function watch(redraw) {
+  watchers.add(redraw);
+}
+
+/** Something changed: redraw once this turn is over, and write the session down soon. */
+export function changed() {
+  if (queued) return;
+  queued = true;
+  queueMicrotask(() => {
+    queued = false;
+    for (const redraw of watchers) redraw();
+    clearTimeout(saving);
+    saving = setTimeout(save, 400);
+  });
+}
+
+export function save() {
+  if (!S.ready) return;
+  clearTimeout(saving);
+  const keep = ({ id, url, title, icon, home, muted }) => ({ id, url, title, icon, home, muted });
+  const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
+  send('store.set', {
+    key: 'session',
+    value: {
+      v: 1,
+      tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
+      spaces: S.spaces.map(({ id, name, pinned, tabs, active, split }) => ({ id, name, pinned, tabs, active, split })),
+      essentials: S.essentials,
+      space: S.space,
+      side: S.side,
+    },
+  });
+}
+
+export function saveSettings() {
+  send('store.set', { key: 'settings', value: S.settings });
+}
+
+const fresh = () => Math.random().toString(36).slice(2, 10);
+
+export const space = () => S.spaces.find((space) => space.id === S.space) ?? S.spaces[0];
+export const current = () => S.tabs.get(space()?.active) ?? null;
+export const isEssential = (id) => S.essentials.includes(id);
+export const isPinned = (id) => S.spaces.some((space) => space.pinned.includes(id));
+export const keeps = (id) => isEssential(id) || isPinned(id);
+
+/** The workspace a tab is listed in. An essential belongs to them all, so: the one showing. */
+export function spaceOf(id) {
+  return S.spaces.find((space) => space.pinned.includes(id) || space.tabs.includes(id)) ?? space();
+}
+
+/** Tabs in the order they're listed, top to bottom, for stepping through with the keyboard. */
+export function ordered() {
+  const here = space();
+  return [...S.essentials, ...(here?.pinned ?? []), ...(here?.tabs ?? [])];
+}
+
+/** The pages showing: the active tab, and the tab it's split with. */
+export function showing() {
+  const here = space();
+  if (!here?.active || !S.tabs.has(here.active)) return [];
+  if (here.split?.ids.includes(here.active)) return here.split.ids.filter((id) => S.tabs.has(id));
+  return [here.active];
+}
+
+// ---------- Addresses ----------
+
+/** Turns what was typed into somewhere to go: an address as it is, anything else a search. */
+export function toAddress(typed) {
+  const text = typed.trim();
+  if (!text) return null;
+  if (text.startsWith('drift://app/')) return text;
+  if (/^drift:\/?\/?/i.test(text)) return INTERNAL + text.replace(/^drift:\/?\/?/i, '').replace(/\/$/, '') + '.html';
+  if (/^(https?|file|about|edge|chrome|chrome-extension|view-source|data|blob):/i.test(text)) return text;
+  if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
+  const looksLikeHost = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/.*)?$/i.test(text) || /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(text);
+  if (looksLikeHost && !/\s/.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;
+  return S.settings.search.replace('%s', encodeURIComponent(text));
+}
+
+export function isSearch(typed) {
+  const address = toAddress(typed);
+  return !!address && address.startsWith(S.settings.search.split('%s')[0]) && !typed.trim().startsWith(S.settings.search.split('%s')[0]);
+}
+
+/** An address as it's shown: Drift's own pages get a short name of their own. */
+export function shown(url) {
+  if (!url || url === 'about:blank') return '';
+  if (url.startsWith(INTERNAL)) return 'drift://' + url.slice(INTERNAL.length).replace(/\.html.*$/, '');
+  return url;
+}
+
+export function host(url) {
+  try {
+    if (url.startsWith(INTERNAL)) return shown(url);
+    const parsed = new URL(url);
+    return parsed.host.replace(/^www\./, '') || parsed.protocol.replace(':', '');
+  } catch {
+    return '';
+  }
+}
+
+export function titleOf(tab) {
+  return tab.title && tab.title !== 'about:blank' ? tab.title : host(tab.url) || 'New tab';
+}
+
+// ---------- Tabs ----------
+
+function load(tab) {
+  if (tab.loaded) return;
+  tab.loaded = true;
+  tab.loading = true;
+  tab.crashed = false;
+  tab.seen = Date.now();
+  send('view.create', { id: tab.id, url: tab.url || 'about:blank' });
+  if (tab.muted) send('view.mute', { id: tab.id, on: true });
+}
+
+/** Opens a tab. It goes to the top of the workspace's list, or just under the tab that opened it. */
+export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null } = {}) {
+  const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false };
+  S.tabs.set(tab.id, tab);
+  const home = into ?? (opener ? spaceOf(opener) : space());
+  const at = opener ? home.tabs.indexOf(opener) : -1;
+  if (at >= 0) home.tabs.splice(at + 1, 0, tab.id);
+  else home.tabs.unshift(tab.id);
+  if (!behind) activate(tab.id);
+  else if (!tab.loaded) load(tab);
+  changed();
+  return tab;
+}
+
+export function activate(id) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  if (!isEssential(id)) {
+    const home = spaceOf(id);
+    if (home.id !== S.space) S.space = home.id;
+  }
+  const here = space();
+  here.active = id;
+  tab.seen = Date.now();
+  load(tab);
+  send('view.focus', { id });
+  changed();
+}
+
+/** Frees a tab's page. The tab stays in the list and loads again when it's next opened. */
+export function unload(id) {
+  const tab = S.tabs.get(id);
+  if (!tab?.loaded) return;
+  send('view.close', { id });
+  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, crashed: false });
+  if (tab.home) tab.url = tab.home;
+  changed();
+}
+
+/** The tab to show once `id` is gone: the one below it, or the one above. */
+function neighbour(here, id) {
+  const list = here.tabs.includes(id) ? here.tabs : [...here.pinned, ...here.tabs];
+  const loaded = list.filter((other) => other === id || S.tabs.get(other));
+  const at = loaded.indexOf(id);
+  return loaded[at + 1] ?? loaded[at - 1] ?? here.tabs.find((other) => other !== id) ?? null;
+}
+
+/** Closes a tab. A pinned tab or an essential isn't removed: it's put to sleep where it is. */
+export function closeTab(id) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  if (S.glance?.id === id) return closeGlance();
+  const here = spaceOf(id);
+  for (const each of S.spaces) {
+    if (each.split?.ids.includes(id)) each.split = null;
+    if (each.active === id) {
+      const next = each === here && !keeps(id) ? neighbour(each, id) : each.tabs[0] ?? null;
+      each.active = next === id ? null : next;
+    }
+  }
+  if (keeps(id)) {
+    unload(id);
+  } else {
+    S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id) });
+    if (S.closed.length > 25) S.closed.shift();
+    here.tabs = here.tabs.filter((other) => other !== id);
+    S.tabs.delete(id);
+    send('view.close', { id });
+  }
+  const now = current();
+  if (now) activate(now.id);
+  changed();
+}
+
+export function reopen() {
+  const last = S.closed.pop();
+  if (!last) return;
+  const home = S.spaces.find((each) => each.id === last.space) ?? space();
+  const tab = newTab(last.url, { into: home });
+  tab.title = last.title;
+  home.tabs = home.tabs.filter((id) => id !== tab.id);
+  home.tabs.splice(Math.min(Math.max(last.at, 0), home.tabs.length), 0, tab.id);
+  changed();
+}
+
+export function navigate(id, url) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  tab.url = url;
+  tab.crashed = false;
+  if (tab.loaded) {
+    tab.loading = true;
+    send('view.nav', { id, url });
+  } else {
+    load(tab);
+  }
+  send('view.focus', { id });
+  changed();
+}
+
+export function duplicate(id) {
+  const tab = S.tabs.get(id);
+  if (tab) newTab(tab.url, { opener: keeps(id) ? null : id });
+}
+
+export function toggleMute(id) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  tab.muted = !tab.muted;
+  if (tab.loaded) send('view.mute', { id, on: tab.muted });
+  changed();
+}
+
+/** Takes a tab out of every list, leaving it open. */
+function unlist(id) {
+  S.essentials = S.essentials.filter((other) => other !== id);
+  for (const each of S.spaces) {
+    each.pinned = each.pinned.filter((other) => other !== id);
+    each.tabs = each.tabs.filter((other) => other !== id);
+  }
+}
+
+/** Moves a tab to a place in a list: 'essentials', 'pinned' or 'tabs' of a workspace. */
+export function place(id, list, index, into = null) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  const home = into ?? spaceOf(id);
+  unlist(id);
+  const target = list === 'essentials' ? S.essentials : home[list];
+  target.splice(Math.min(Math.max(index, 0), target.length), 0, id);
+  tab.home = list === 'tabs' ? undefined : tab.home ?? tab.url;
+  if (list === 'tabs' && home.id !== S.space && space().active === id) space().active = space().tabs[0] ?? null;
+  changed();
+}
+
+export const pin = (id) => place(id, 'pinned', Infinity);
+export const unpin = (id) => place(id, 'tabs', 0);
+export const makeEssential = (id) => place(id, 'essentials', Infinity);
+
+// ---------- Workspaces ----------
+
+export function addSpace(name) {
+  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tabs: [], active: null, split: null };
+  S.spaces.push(made);
+  switchSpace(made.id);
+  return made;
+}
+
+export function switchSpace(id) {
+  if (!S.spaces.some((each) => each.id === id)) return;
+  if (S.glance) closeGlance();
+  S.space = id;
+  const now = current();
+  if (now) activate(now.id);
+  changed();
+}
+
+export function stepSpace(by) {
+  const at = S.spaces.findIndex((each) => each.id === S.space);
+  const next = S.spaces[(at + by + S.spaces.length) % S.spaces.length];
+  if (next) switchSpace(next.id);
+}
+
+export function removeSpace(id) {
+  if (S.spaces.length < 2) return;
+  const gone = S.spaces.find((each) => each.id === id);
+  if (!gone) return;
+  for (const tab of [...gone.pinned, ...gone.tabs]) {
+    send('view.close', { id: tab });
+    S.tabs.delete(tab);
+  }
+  S.spaces = S.spaces.filter((each) => each !== gone);
+  if (S.space === id) switchSpace(S.spaces[0].id);
+  changed();
+}
+
+// ---------- Split view and Glance ----------
+
+/** Shows two tabs side by side. */
+export function split(a, b) {
+  if (a === b || !S.tabs.has(a) || !S.tabs.has(b)) return;
+  const here = space();
+  here.split = { ids: [a, b], ratio: 0.5 };
+  load(S.tabs.get(a));
+  load(S.tabs.get(b));
+  activate(b);
+}
+
+export function unsplit() {
+  space().split = null;
+  changed();
+}
+
+/** Opens a link over the current page, to look at without leaving it. */
+export function openGlance(url, parent) {
+  if (S.glance) closeGlance();
+  const id = fresh();
+  S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false });
+  send('view.create', { id, url });
+  send('view.focus', { id });
+  S.glance = { id, parent };
+  changed();
+}
+
+export function closeGlance() {
+  if (!S.glance) return;
+  const { id } = S.glance;
+  S.glance = null;
+  S.tabs.delete(id);
+  send('view.close', { id });
+  const now = current();
+  if (now) send('view.focus', { id: now.id });
+  changed();
+}
+
+/** Makes the glanced page a tab of its own. `beside` puts it next to the page it came from. */
+export function keepGlance(beside = false) {
+  if (!S.glance) return;
+  const { id, parent } = S.glance;
+  S.glance = null;
+  const home = spaceOf(parent);
+  const at = home.tabs.indexOf(parent);
+  home.tabs.splice(at >= 0 ? at + 1 : 0, 0, id);
+  if (beside) split(parent, id);
+  else activate(id);
+  changed();
+}
+
+// ---------- Starting up ----------
+
+export function restore(session) {
+  if (session?.v === 1 && Array.isArray(session.spaces) && session.spaces.length) {
+    for (const tab of session.tabs ?? []) {
+      S.tabs.set(tab.id, { ...tab, loaded: false, loading: false, back: false, forward: false, audible: false, crashed: false });
+    }
+    const known = (ids) => (ids ?? []).filter((id) => S.tabs.has(id));
+    S.essentials = known(session.essentials);
+    S.spaces = session.spaces.map((each) => ({
+      id: each.id,
+      name: each.name,
+      pinned: known(each.pinned),
+      tabs: known(each.tabs),
+      active: S.tabs.has(each.active) ? each.active : null,
+      split: each.split && known(each.split.ids).length === 2 ? each.split : null,
+    }));
+    S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
+    Object.assign(S.side, session.side ?? {});
+  } else {
+    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tabs: [], active: null, split: null }];
+    S.space = S.spaces[0].id;
+  }
+  S.ready = true;
+  const now = current();
+  if (now) activate(now.id);
+  changed();
+}

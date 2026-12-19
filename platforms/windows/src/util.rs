@@ -1,0 +1,117 @@
+//! Small things everything else leans on: wide strings, where Drift keeps its files, a log.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY};
+
+/// A string as Windows takes it: UTF-16 with a zero on the end.
+pub fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(Some(0)).collect()
+}
+
+pub fn key_held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+pub fn contains(rect: &RECT, x: i32, y: i32) -> bool {
+    x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+}
+
+/// A portable copy has "Portable" in its file name and keeps everything beside itself.
+pub fn is_portable() -> bool {
+    static PORTABLE: OnceLock<bool> = OnceLock::new();
+    *PORTABLE.get_or_init(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_stem().map(|name| name.to_string_lossy().to_ascii_lowercase().contains("portable")))
+            .unwrap_or(false)
+    })
+}
+
+/// Where settings, the session, history, filter lists and extensions are kept.
+///
+/// `DRIFT_DATA_DIR` moves everything, the browser's own profile included, which is how tests run
+/// without touching the real one.
+pub fn data_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = if let Some(dir) = std::env::var_os("DRIFT_DATA_DIR") {
+            PathBuf::from(dir)
+        } else if is_portable() {
+            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|folder| folder.join("Drift settings"))).unwrap_or_else(|| PathBuf::from("Drift settings"))
+        } else {
+            match std::env::var_os("APPDATA") {
+                Some(roaming) => PathBuf::from(roaming).join("Drift"),
+                None => PathBuf::from("Drift settings"),
+            }
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    })
+    .clone()
+}
+
+/// Where the browser engine keeps cookies, cache and site storage. It's large and belongs to
+/// this PC, so the installed app keeps it out of the roaming profile.
+pub fn profile_dir() -> PathBuf {
+    let dir = if std::env::var_os("DRIFT_DATA_DIR").is_some() || is_portable() {
+        data_dir().join("profile")
+    } else {
+        match std::env::var_os("LOCALAPPDATA") {
+            Some(local) => PathBuf::from(local).join("Drift").join("profile"),
+            None => data_dir().join("profile"),
+        }
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Whether `DRIFT_DEV` is set: the interface loads from the `ui` folder on disk, the browser's
+/// developer tools open on the interface, and the log is written.
+pub fn dev() -> bool {
+    static DEV: OnceLock<bool> = OnceLock::new();
+    *DEV.get_or_init(|| std::env::var_os("DRIFT_DEV").is_some())
+}
+
+/// Adds a line to `drift.log` in the data folder. Only in a debug build or with `DRIFT_DEV`.
+pub fn log(line: &str) {
+    if !cfg!(debug_assertions) && !dev() {
+        return;
+    }
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let since = START.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("drift.log")) {
+        let _ = writeln!(file, "[{since:>7}] {line}");
+    }
+}
+
+#[macro_export]
+macro_rules! log {
+    ($($part:tt)*) => { $crate::util::log(&format!($($part)*)) };
+}
+
+/// The version of the browser engine in use, such as `159.0.4402.55`, once it has started.
+pub static ENGINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn engine() -> &'static str {
+    ENGINE.get().map_or("150.0.0.0", String::as_str)
+}
+
+/// Bytes as base64 text.
+pub fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let group = u32::from(chunk[0]) << 16 | u32::from(*chunk.get(1).unwrap_or(&0)) << 8 | u32::from(*chunk.get(2).unwrap_or(&0));
+        for place in 0..4 {
+            if place <= chunk.len() {
+                text.push(LETTERS[(group >> (18 - 6 * place) & 63) as usize] as char);
+            } else {
+                text.push('=');
+            }
+        }
+    }
+    text
+}
