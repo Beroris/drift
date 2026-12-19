@@ -80,10 +80,7 @@ function release(tab) {
 }
 
 on('opened', (message) => {
-  // An extension's pop-up opening a page has done its work.
-  const fromPopup = message.opener?.startsWith('~');
-  if (fromPopup) closePopup();
-  const opener = fromPopup ? null : S.glance?.id === message.opener ? S.glance.parent : message.opener;
+  const opener = S.glance?.id === message.opener ? S.glance.parent : message.opener;
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb });
   tab.popup = fromWeb;
@@ -109,6 +106,8 @@ on('window', (message) => {
 });
 
 on('open', (message) => {
+  // An extension's pop-up opening a page has done its work.
+  if (message.popup) closePopup();
   for (const url of message.urls ?? []) model.newTab(model.toAddress(url));
 });
 

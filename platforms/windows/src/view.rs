@@ -69,15 +69,39 @@ pub fn start() {
     }
 }
 
+/// What to do once a view exists, before it goes anywhere. It's told `None` if the view was never
+/// made, or was closed before it was.
+pub type Then = Box<dyn FnOnce(Option<&ICoreWebView2>)>;
+
+/// Holds a [`Then`] until the view exists. Let go of without being used, it says there's no view,
+/// so whoever is waiting is never left waiting.
+struct Handoff(Option<Then>);
+
+impl Handoff {
+    fn give(mut self, webview: &ICoreWebView2) {
+        if let Some(then) = self.0.take() {
+            then(Some(webview));
+        }
+    }
+}
+
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        if let Some(then) = self.0.take() {
+            then(None);
+        }
+    }
+}
+
 /// Makes a WebView2: the interface, or a page that goes to `address` once it exists.
-/// `then` runs when it's ready, before it goes anywhere.
-pub fn create(target: Target, address: Option<String>, then: Option<Box<dyn FnOnce(&ICoreWebView2)>>) {
+pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
     let (environment, hwnd) = app(|app| {
         if let Target::Page(id) = &target {
             app.pending.insert(id.clone(), address);
         }
         (app.environment.clone(), app.hwnd)
     });
+    let then = Handoff(then);
     let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment3>().ok()) else { return };
     let made = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, comp| {
         let Some(comp) = comp.filter(|_| result.is_ok()) else {
@@ -98,7 +122,7 @@ pub fn create(target: Target, address: Option<String>, then: Option<Box<dyn FnOn
     }
 }
 
-fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Option<Box<dyn FnOnce(&ICoreWebView2)>>) -> windows::core::Result<()> {
+fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff) -> windows::core::Result<()> {
     unsafe {
         let controller: ICoreWebView2Controller = comp.cast()?;
         // Closed while it was being made.
@@ -186,9 +210,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Option<
                     }
                 });
                 app::arrange();
-                if let Some(then) = then {
-                    then(&webview);
-                }
+                then.give(&webview);
                 if let Some(address) = address {
                     let _ = webview.Navigate(PCWSTR(wide(&address).as_ptr()));
                 }
@@ -498,6 +520,12 @@ const PAGE_SCRIPT: &str = r#"(() => {
 
 /// A link that wants a new window gets a new tab. The page it came from stays its opener, which
 /// sign-in pop-ups rely on.
+///
+/// The engine waits for the new tab's view, and holds the page's request open until it has it.
+/// That request dies with the page: handing a view to the request of a page that has since been
+/// closed takes the whole browser down. So an extension's pop-up, which is closed the moment it
+/// opens a tab, isn't made an opener at all, and any other page is looked for again before its
+/// request is touched.
 fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::Result<()> {
     let opener = id.to_string();
     let mut token = 0i64;
@@ -516,6 +544,11 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     }
                     return Ok(());
                 }
+                if opener.starts_with('~') {
+                    arguments.SetHandled(true)?;
+                    emit(json!({ "e": "open", "urls": [address], "popup": true }));
+                    return Ok(());
+                }
                 let deferral = arguments.GetDeferral()?;
                 let id = app(|app| {
                     app.next_id += 1;
@@ -529,11 +562,21 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 let behind = key_held(VK_CONTROL) && !key_held(VK_SHIFT);
                 emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind }));
                 let arguments = arguments.clone();
+                let from = opener.clone();
                 create(
                     Target::Page(id),
                     None,
                     Some(Box::new(move |webview| {
-                        let _ = arguments.SetNewWindow(webview);
+                        if !app(|app| app.views.contains_key(&from)) {
+                            // Nobody is left to be the opener: the tab just goes where it was sent.
+                            if let Some(webview) = webview {
+                                let _ = webview.Navigate(PCWSTR(wide(&address).as_ptr()));
+                            }
+                            return;
+                        }
+                        if let Some(webview) = webview {
+                            let _ = arguments.SetNewWindow(webview);
+                        }
                         let _ = arguments.SetHandled(true);
                         let _ = deferral.Complete();
                     })),
