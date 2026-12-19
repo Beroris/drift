@@ -20,8 +20,8 @@
   --press: rgba(255, 255, 255, 0.085);
   --selected: rgba(255, 255, 255, 0.105);
   --field: rgba(255, 255, 255, 0.06);
-  --accent: #a3e635;
-  --accent-text: #bef264;
+  --accent: #38bdf8;
+  --accent-text: #7dd3fc;
   --danger: #e5484d;
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
   --radius: 8px;
@@ -44,8 +44,8 @@
   --press: rgba(0, 0, 0, 0.08);
   --selected: rgba(0, 0, 0, 0.085);
   --field: rgba(0, 0, 0, 0.055);
-  --accent: #65a30d;
-  --accent-text: #4d7c0f;
+  --accent: #0284c7;
+  --accent-text: #0369a1;
   --danger: #c62f35;
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
 }

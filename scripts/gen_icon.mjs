@@ -80,7 +80,7 @@ const MARKS = {
     small: [[bar(300, 400, 380, 400, 124), true], [bar(300, 624, 380, 624, 124), false], [box(500, 338, 780, 686, 70), false]],
   },
 };
-const LOOK = { ...MARKS[process.env.MARK ?? "trail"], colour: COLOURS[process.env.COLOUR ?? "lime"] };
+const LOOK = { ...MARKS[process.env.MARK ?? "trail"], colour: COLOURS[process.env.COLOUR ?? "sky"] };
 
 // How the tile sits in the square, and how big the mark is drawn.
 const LAYOUTS = {
