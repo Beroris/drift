@@ -79,6 +79,21 @@ const MARKS = {
     mark: [[bar(300, 380, 396, 380, 84), false], [bar(300, 512, 396, 512, 84), true], [bar(300, 644, 396, 644, 84), false], [box(506, 338, 766, 686, 64), false]],
     small: [[bar(300, 400, 380, 400, 124), true], [bar(300, 624, 380, 624, 124), false], [box(500, 338, 780, 686, 70), false]],
   },
+  // A ring that doesn't quite close, and the dot that got out of it.
+  loop: {
+    mark: [[arc(512, 512, 196, 8, 262, 100), false], [dot(688, 336, 64), true]],
+    small: [[arc(506, 518, 196, 14, 256, 140), false], [dot(706, 318, 92), true]],
+  },
+  // The sidebar, in white, and the page curving away from it.
+  side: {
+    mark: [[bar(353, 340, 353, 684, 100), true], [arc(499, 512, 172, -90, 90, 100), false]],
+    small: [[bar(336, 350, 336, 674, 136), true], [arc(506, 512, 162, -90, 90, 136), false]],
+  },
+  // Tabs down the side as dots, the open one in white, and the page curving away from them.
+  tabdots: {
+    mark: [[dot(350, 372, 52), false], [dot(350, 512, 52), true], [dot(350, 652, 52), false], [arc(493, 512, 180, -90, 90, 100), false]],
+    small: [[dot(340, 392, 78), true], [dot(340, 632, 78), false], [arc(520, 512, 166, -90, 90, 136), false]],
+  },
 };
 const LOOK = { ...MARKS[process.env.MARK ?? "trail"], colour: COLOURS[process.env.COLOUR ?? "sky"] };
 
@@ -242,7 +257,9 @@ console.log("wrote platforms/windows/res/drift.ico, assets/icon.png, assets/icon
 // SHEET=<file.png> also draws every mark, in each colour, at the sizes Windows shows them, on a
 // dark and a light ground: for choosing between them.
 if (process.env.SHEET) {
-  const looks = Object.entries(MARKS).flatMap(([, mark]) => Object.values(COLOURS).map((colour) => ({ ...mark, colour })));
+  // SHEET_MARKS and SHEET_COLOURS narrow it down: `SHEET_MARKS=trail,loop SHEET_COLOURS=sky`.
+  const wanted = (all, names) => (names ? names.split(",").map((name) => all[name]).filter(Boolean) : Object.values(all));
+  const looks = wanted(MARKS, process.env.SHEET_MARKS).flatMap((mark) => wanted(COLOURS, process.env.SHEET_COLOURS).map((colour) => ({ ...mark, colour })));
   const sizes = [192, 64, 32, 24, 16];
   const cell = 420;
   const [width, height] = [cell * looks.length, 600];

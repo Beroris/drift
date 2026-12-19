@@ -51,6 +51,13 @@ on('view', (message) => {
   for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed']) {
     if (key in message) tab[key] = message[key];
   }
+  if (tab.popup && 'url' in message && message.url && message.url !== 'about:blank') {
+    tab.popup = false;
+    // The page asked for a website and an ad blocker put its own page there instead: the tab was
+    // an ad, and nobody wants to be told so in a tab of its own.
+    if (message.url.startsWith('chrome-extension://')) return model.closeTab(tab.id, { forget: true });
+    setTimeout(() => release(tab), SETTLE);
+  }
   if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
   if ('icon' in message) tab.icon = message.icon;
   if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon);
@@ -60,19 +67,39 @@ on('view', (message) => {
   changed();
 });
 
+// A tab that a web page opens may be an ad. It's kept out of sight until its page has arrived
+// and been left alone for a moment, or until HOLD is up, which gives an ad blocker the time to
+// stop it or close it without anything flashing past.
+const HOLD = 300;
+const SETTLE = 80;
+
+function release(tab) {
+  if (!tab.held || !S.tabs.has(tab.id)) return;
+  tab.held = false;
+  model.activate(tab.id);
+}
+
 on('opened', (message) => {
   // An extension's pop-up opening a page has done its work.
   const fromPopup = message.opener?.startsWith('~');
   if (fromPopup) closePopup();
   const opener = fromPopup ? null : S.glance?.id === message.opener ? S.glance.parent : message.opener;
-  model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind });
+  const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
+  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb });
+  tab.popup = fromWeb;
+  if (message.behind) tab.from = null;
+  if (fromWeb && !message.behind) {
+    tab.held = true;
+    setTimeout(() => release(tab), HOLD);
+  }
 });
 
 on('closed', (message) => {
   const tab = S.tabs.get(message.id);
   if (tab) {
     tab.loaded = false;
-    model.closeTab(message.id);
+    // One that closes itself before it was ever shown isn't worth reopening.
+    model.closeTab(message.id, { forget: !!tab.held });
   }
 });
 

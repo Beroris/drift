@@ -48,7 +48,9 @@ pub fn start() {
     let options = CoreWebView2EnvironmentOptions::default();
     let mut arguments = String::from("--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI");
     if util::dev() {
-        arguments.push_str(" --remote-debugging-port=9229");
+        // `DRIFT_DEV_PORT` moves it, so two test copies can run side by side.
+        let port = std::env::var("DRIFT_DEV_PORT").ok().and_then(|port| port.parse::<u16>().ok()).unwrap_or(9229);
+        arguments.push_str(&format!(" --remote-debugging-port={port}"));
     }
     unsafe {
         options.set_additional_browser_arguments(arguments);
@@ -517,7 +519,10 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 let deferral = arguments.GetDeferral()?;
                 let id = app(|app| {
                     app.next_id += 1;
-                    format!("h{}", app.next_id)
+                    // Tabs outlive the run that made them, so the name has to be one no earlier
+                    // run handed out: the time comes first.
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
+                    format!("h{now:x}{}", app.next_id)
                 });
                 // Shift held: the link was asked for in a window of its own, which here is a tab
                 // in front. Ctrl held: a tab behind.

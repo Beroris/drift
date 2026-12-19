@@ -102,7 +102,8 @@ function updateTile(tile, tab) {
   tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
 }
 
-const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter(Boolean);
+// A tab being held back isn't listed: see `opened` in app.js.
+const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
 
 function drawSidebar() {
   const here = space();

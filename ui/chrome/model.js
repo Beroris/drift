@@ -152,7 +152,7 @@ function load(tab) {
 
 /** Opens a tab. It goes to the top of the workspace's list, or just under the tab that opened it. */
 export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null } = {}) {
-  const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false };
+  const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
   S.tabs.set(tab.id, tab);
   const home = into ?? (opener ? spaceOf(opener) : space());
   const at = opener ? home.tabs.indexOf(opener) : -1;
@@ -172,7 +172,11 @@ export function activate(id) {
     if (home.id !== S.space) S.space = home.id;
   }
   const here = space();
+  // Once you've moved on from a tab, closing it no longer leads back to the one that opened it.
+  const left = S.tabs.get(here.active);
+  if (left && left.id !== id) left.from = null;
   here.active = id;
+  tab.held = false;
   tab.seen = Date.now();
   load(tab);
   send('view.focus', { id });
@@ -197,8 +201,12 @@ function neighbour(here, id) {
   return loaded[at + 1] ?? loaded[at - 1] ?? here.tabs.find((other) => other !== id) ?? null;
 }
 
-/** Closes a tab. A pinned tab or an essential isn't removed: it's put to sleep where it is. */
-export function closeTab(id) {
+/**
+ * Closes a tab. A pinned tab or an essential isn't removed: it's put to sleep where it is.
+ * A tab closed straight after a page opened it leads back to that page. `forget` leaves it out
+ * of the tabs that can be reopened.
+ */
+export function closeTab(id, { forget = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab) return;
   if (S.glance?.id === id) return closeGlance();
@@ -206,14 +214,15 @@ export function closeTab(id) {
   for (const each of S.spaces) {
     if (each.split?.ids.includes(id)) each.split = null;
     if (each.active === id) {
-      const next = each === here && !keeps(id) ? neighbour(each, id) : each.tabs[0] ?? null;
+      const back = tab.from && tab.from !== id && S.tabs.has(tab.from) && [...each.pinned, ...each.tabs, ...S.essentials].includes(tab.from) ? tab.from : null;
+      const next = back ?? (each === here && !keeps(id) ? neighbour(each, id) : each.tabs[0] ?? null);
       each.active = next === id ? null : next;
     }
   }
   if (keeps(id)) {
     unload(id);
   } else {
-    S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id) });
+    if (!forget) S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id) });
     if (S.closed.length > 25) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
