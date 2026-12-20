@@ -29,7 +29,7 @@ const ADDRESS: &str = "https://raw.githubusercontent.com/Beroris/drift/main/upda
 /// The public half of the key releases are signed with: 64 bytes as base64, from
 /// `scripts/update-key.ps1`. While it's empty, what's trusted is whoever can write to `ADDRESS`.
 /// Once it's set, a version that isn't signed with the other half is refused.
-const KEY: &str = "";
+const KEY: &str = "WawKb742WQ9mZ5ileBArbBSUBfLdWLK14HyJZHeVAqvhHmowPJO5lP1+82kd936BvBlwO37iWqHHBac1U7Wq/A==";
 
 const PAGE_LIMIT: usize = 64 * 1024;
 const FILE_LIMIT: usize = 64 * 1024 * 1024;

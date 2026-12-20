@@ -70,6 +70,19 @@ function room(theirs, first) {
   return made;
 }
 
+/** Makes a site an essential, or if it's one already, stops it being one. */
+export function toggleEssential(site) {
+  const id = S.essentials.find((each) => S.tabs.get(each)?.home === site.url);
+  if (id) {
+    S.essentials = S.essentials.filter((each) => each !== id);
+    S.tabs.delete(id);
+  } else {
+    add(S.essentials, site, true);
+  }
+  changed();
+}
+export const isKept = (site) => S.essentials.some((id) => S.tabs.get(id)?.home === site.url);
+
 /** Brings over the parts whose keys are in `picked`. `set` changes a setting. */
 export function bring(found, picked, set) {
   if (picked.has('essentials')) for (const tab of found.essentials) add(S.essentials, tab, true);

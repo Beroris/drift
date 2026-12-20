@@ -1,19 +1,23 @@
-// The welcome: shown the first time Drift runs, beside the real sidebar, so every choice shows at
-// once in the window it's about. It's a few short steps, each of which can be skipped, and it
-// isn't shown twice. Settings opens it again, whole or only the part that brings things over.
+// The welcome: shown the first time Drift runs. The whole window is given over to it, with the
+// words on one side and Drift itself on the other, small and alive: what's brought over, picked or
+// chosen lands in it straight away. At the end it grows to fill the window, and that's that.
+// Every step can be skipped, and it isn't shown twice. Settings opens it again, whole or only the
+// part that brings things over.
 
 import { send, ask, on } from './host.js';
 import { S, current, changed, newTab, watch, saveSettings } from './model.js';
-import { $, report } from './view.js';
+import { $, report, reportWhileMoving } from './view.js';
 import { icons } from './icons.js';
-import { barOpen, openBar } from './bar.js';
+import { barOpen, openBar, closeBar } from './bar.js';
 import { menuOpen } from './menu.js';
-import { GLIDE, leave, stay, still } from './motion.js';
-import { browsers, look, parts, bring } from './bring.js';
+import { GLIDE, still } from './motion.js';
+import { browsers, look, parts, bring, toggleEssential, isKept } from './bring.js';
+import { SITES } from './sites.js';
 
 const BLOCKER = { id: 'ddkjiahejlhfcafbddmgiahcphecmpfh', store: 'chrome', name: 'uBlock Origin Lite' };
 
 const box = $('welcome');
+const app = $('app');
 let setSetting = () => {};
 /** Open: { step, steps, alone, front }. `alone` is when only one part was asked for, and `front`
  *  the tab that was in front, since going to another puts the welcome away. */
@@ -22,6 +26,8 @@ let open = null;
 let here = { browsers: [], standing: null };
 /** Bringing things over: { stage: 'pick' | 'reading' | 'choose' | 'done', source, found, picked, error }. */
 let over = { stage: 'pick' };
+/** What the small Drift's page shows: see `demo`. */
+let scene = 'page';
 /** How far each extension has got: id to 'adding' or 'failed'. */
 const adding = new Map();
 
@@ -79,15 +85,14 @@ const STEPS = {
   hello: {
     body: () => [
       el('div.mark', { innerHTML: '<svg viewBox="236 290 600 440" fill="none" aria-hidden="true"><path pathLength="1" d="M290 668A300 300 0 0 1 590 368" stroke="var(--accent)" stroke-width="108" stroke-linecap="round"/><circle cx="748" cy="368" r="64" fill="var(--text)"/></svg>' }),
-      ...head('Welcome to Drift', 'A few choices to make it yours. It takes a minute, and all of it can be changed later in Settings.'),
+      el('h1', { ariaLabel: 'Welcome to Drift' }, ...'Welcome to Drift'.split(' ').map((word, index) => el('span', { ariaHidden: 'true', style: `--at: ${index}` }, word))),
+      el('p.lede', {}, 'Let\u2019s make it yours.'),
     ],
-    next: 'Set it up',
-    skip: 'Skip all of it',
+    next: 'Get started',
   },
 
   bring: {
-    name: 'Bring over',
-    there: () => here.browsers.length > 0,
+    there: () => here.browsers.length > 0 || open?.alone,
     body: bringing,
     key: () => over.stage,
     next: () => ({ pick: '', reading: '', choose: 'Bring these over', done: 'Continue' })[over.stage],
@@ -101,44 +106,55 @@ const STEPS = {
     },
   },
 
+  kept: {
+    // Someone who brought theirs over has them.
+    there: () => !S.essentials.length || open?.step === 'kept',
+    body: () => [
+      ...head('What do you open every day?', 'These stay at the top of every workspace, as essentials.'),
+      el('div.sites', {}, ...SITES.map((site) => el('button.site', { type: 'button', ariaPressed: String(isKept(site)), 'data-keep': `site.${site.title}`, onclick: () => { toggleEssential(site); fill(); } }, el('img', { src: site.icon, alt: '' }), el('span', {}, site.title)))),
+    ],
+  },
+
+  look: {
+    body: () => [
+      ...head('Dark or light?', 'Websites follow along, when they have both.'),
+      choice('Theme', 'theme', [['system', 'Match Windows'], ['dark', 'Dark'], ['light', 'Light']], (value) => (value === 'system' ? el('span.art.halves', {}, windowArt('dark'), windowArt('light')) : el('span.art', {}, windowArt(value)))),
+    ],
+  },
+
+  habits: {
+    body: () => [
+      ...head('How should tabs behave?'),
+      choice('New tabs go', 'newTabRow', [['top', 'At the top'], ['bottom', 'At the end'], ['off', 'At the end, with no row']], (value) => el(`span.art.rows.${value}`, {}, el('i.new'), el('i'), el('i'), el('i')), true),
+      choice('Ctrl+Tab goes', 'tabCycle', [['recent', 'To the tab used last'], ['order', 'Down the list']], (value) => el(`span.art.steps.${value}`, {}, el('i'), el('i'), el('i'), el('i')), true),
+      el('div.card', {}, el('div.text', {}, el('div.name', {}, 'Vim keys'), el('div.hint', {}, 'Scroll with j and k, follow links with f')), el('button.switch', { type: 'button', role: 'switch', ariaLabel: 'Vim keys', ariaChecked: String(!!S.settings.vimKeys), onclick: () => choose('vimKeys', !S.settings.vimKeys) })),
+    ],
+  },
+
   ads: {
-    name: 'Ads',
     body: () => {
       const on = installed(BLOCKER.id);
+      show(on ? 'clean' : 'ads');
       return [
-        ...head('Ads and trackers', 'Drift doesn\u2019t block them itself. uBlock Origin Lite does: it\u2019s free, and made by the author of uBlock Origin.'),
-        el(`div.page-art${on ? '.clean' : ''}`, { ariaHidden: 'true' }, el('i.title'), el('i.ad.wide'), el('i.line'), el('i.line'), el('i.line.short'), el('i.ad'), el('i.line'), el('i.line'), el('i.line'), el('i.line.short'), el('i.line'), el('i.line'), el('i.line')),
-        el('div.card', {}, el('div.text', {}, el('div.name', {}, BLOCKER.name), el('div.hint', {}, on ? 'On. It\u2019s in the panel in the address box.' : adding.get(BLOCKER.id) === 'failed' ? 'It couldn\u2019t be fetched. Check the connection.' : 'An extension, from the Chrome Web Store')), adder(BLOCKER, 'primary')),
+        ...head(on ? 'No ads, then' : 'Block ads and trackers?', on ? 'uBlock Origin Lite is on. It\u2019s behind the button in the address box.' : 'Drift leaves this to uBlock Origin Lite. It\u2019s free, and made by the author of uBlock Origin.'),
+        el('div.card', {}, el('div.text', {}, el('div.name', {}, BLOCKER.name), el('div.hint', {}, adding.get(BLOCKER.id) === 'failed' ? 'It couldn\u2019t be fetched. Check the connection.' : 'An extension, from the Chrome Web Store')), adder(BLOCKER, 'primary')),
       ];
     },
     seen: () => (S.settings.offeredBlocker = true),
   },
 
-  look: {
-    name: 'Look and feel',
-    body: () => [
-      ...head('Look and feel', 'Each choice shows in the window straight away.'),
-      choice('Theme', 'theme', [['system', 'Match Windows'], ['dark', 'Dark'], ['light', 'Light']], (value) => (value === 'system' ? el('span.art.halves', {}, windowArt('dark'), windowArt('light')) : el('span.art', {}, windowArt(value)))),
-      choice('New tabs go', 'newTabRow', [['top', 'At the top'], ['bottom', 'At the end'], ['off', 'At the end, with no row']], (value) => el(`span.art.rows.${value}`, {}, el('i.new'), el('i'), el('i'), el('i'))),
-      choice('Ctrl+Tab goes', 'tabCycle', [['recent', 'To the tab used last'], ['order', 'Down the list']], (value) => el(`span.art.steps.${value}`, {}, el('i'), el('i'), el('i'), el('i'))),
-      el('div.choice', {}, el('div.label', {}, 'Vim keys'), el('div.vim', {}, el('div.hint', {}, 'Scroll with j and k, follow links with f. A ? lists the rest.'), el('button.switch', { type: 'button', role: 'switch', ariaLabel: 'Vim keys', ariaChecked: String(!!S.settings.vimKeys), onclick: () => choose('vimKeys', !S.settings.vimKeys) }))),
-    ],
-  },
-
   around: {
-    name: 'Look around',
-    body: () => [
-      ...head('What\u2019s different here'),
-      el('div.around', {},
-        el('div.things', { role: 'tablist' }, ...AROUND.map(([key, name, text, keys], index) => el('button.thing', { type: 'button', role: 'tab', ariaSelected: String(key === shown), onclick: () => showThing(key), onmouseenter: () => showThing(key), onfocus: () => showThing(key), 'data-thing': key }, el('span.name', {}, name), el('span.hint', {}, text), el('span.keys', {}, ...keys.map((each) => el('kbd', {}, each)))))),
-        tour(),
-      ),
-    ],
+    body: () => {
+      show(shown);
+      return [
+        ...head('A few things to know', 'Press the keys, and watch.'),
+        el('div.things', {}, ...AROUND.map(([key, name, text, keys]) => el('button.thing', { type: 'button', ariaPressed: String(key === shown), onclick: () => showThing(key), 'data-thing': key }, el('span.name', {}, name), el('span.hint', {}, text), el('span.keys', {}, ...keys.map((each) => el('kbd', {}, each)))))),
+      ];
+    },
   },
 
   standard: {
-    name: 'Default browser',
-    there: () => here.standing?.can,
+    there: () => !!here.standing?.can,
     body: () => (here.standing?.is
       ? head('Links open in Drift', 'It\u2019s this PC\u2019s default browser.')
       : [
@@ -150,32 +166,35 @@ const STEPS = {
 };
 
 const AROUND = [
-  ['kept', 'Essentials and pins', 'Essentials are tiles in every workspace. Pins stay at the top of one. Both go back to their own page when closed.', ['Ctrl+D', 'Ctrl+Shift+D']],
-  ['bar', 'One bar for everything', 'It comes to the middle when you want a page, a search or an open tab, and leaves after.', ['Ctrl+T', 'Ctrl+L']],
-  ['glance', 'Glance', 'Opens a link over the page you\u2019re on. Esc puts it away.', ['Alt+Click']],
+  ['bar', 'One bar for everything', 'Pages, searches and the tabs you have open.', ['Ctrl+T', 'Ctrl+L']],
+  ['kept', 'Essentials and pins', 'Kept at the top. Closing one only puts it to sleep.', ['Ctrl+D', 'Ctrl+Shift+D']],
+  ['glance', 'Glance', 'A link opened over the page you\u2019re on.', ['Alt+Click']],
   ['split', 'Split view', 'Two tabs side by side.', ['Ctrl+Alt+V']],
 ];
-let shown = 'kept';
+let shown = 'bar';
 
 function showThing(key) {
-  if (shown === key) return;
   shown = key;
-  for (const each of box.querySelectorAll('[data-thing]')) each.setAttribute('aria-selected', String(each.dataset.thing === key));
-  box.querySelector('.tour').dataset.show = key;
+  for (const each of box.querySelectorAll('[data-thing]')) each.setAttribute('aria-pressed', String(each.dataset.thing === key));
+  show(key);
 }
 
-/** A small Drift window that moves from one thing to the next. */
-function tour() {
-  const made = el('div.tour', { ariaHidden: 'true' },
-    el('div.side', {}, el('i.where'), el('div.tiles', {}, el('i'), el('i'), el('i')), el('i.pinned'), el('i.pinned'), el('i.gap'), el('i'), el('i'), el('i')),
-    el('div.sheet.one', {}, el('i.title'), el('i.line'), el('i.line'), el('i.line.link'), el('i.line.short')),
-    el('div.sheet.two', {}, el('i.title'), el('i.line'), el('i.line.short')),
+/** Puts a page made of lines in the small Drift, to show things on: 'page', 'ads', 'clean', or one
+ *  of AROUND. */
+function demo() {
+  const lines = (...kinds) => kinds.map((kind) => el(`i${kind && `.${kind}`}`));
+  return el('div', { id: 'demo', ariaHidden: 'true' },
+    el('div.sheet.one', {}, ...lines('title', 'ad', '', '', 'short', 'ad', '', 'link', '', 'short', '', '', 'short')),
+    el('div.sheet.two', {}, ...lines('title', '', '', 'short', '', 'short')),
     el('div.over'),
-    el('div.sheet.peek', {}, el('i.title'), el('i.line'), el('i.line'), el('i.line.short')),
-    el('div.seek', {}, el('i.typed'), el('i.line'), el('i.line')),
+    el('div.sheet.peek', {}, ...lines('title', '', '', 'short', '', '', 'short')),
+    el('div.seek', {}, ...lines('typed', '', '', '')),
   );
-  made.dataset.show = shown;
-  return made;
+}
+
+function show(what) {
+  scene = what;
+  app.dataset.scene = what;
 }
 
 const windowArt = (side) => el(`span.mini.${side}`, {}, el('i'), el('i'));
@@ -185,10 +204,10 @@ function choose(key, value) {
   fill();
 }
 
-function choice(label, key, options, art) {
+function choice(label, key, options, art, named = false) {
   const row = el('div.options', { role: 'radiogroup', ariaLabel: label });
   row.append(...options.map(([value, name]) => el('button.option', { type: 'button', role: 'radio', ariaChecked: String((S.settings[key] ?? options[0][0]) === value), onclick: () => choose(key, value), 'data-keep': `${key}.${value}` }, art(value), el('span.name', {}, name))));
-  return el('div.choice', {}, el('div.label', {}, label), row);
+  return el('div.choice', {}, named && el('div.label', {}, label), row);
 }
 
 // ---------- Bringing things over ----------
@@ -258,10 +277,9 @@ const step = () => STEPS[open.step];
 const nextLabel = () => {
   const { next } = step();
   const label = typeof next === 'function' ? next() : next;
-  const last = open.steps.at(-1) === open.step;
   if (label && label !== 'Continue') return label;
   if (label === '') return '';
-  return open.alone ? 'Done' : last ? 'Start browsing' : 'Continue';
+  return open.alone ? 'Done' : open.steps.at(-1) === open.step ? 'Start browsing' : 'Continue';
 };
 
 /** Puts the step's content in, in place of what was there. */
@@ -272,56 +290,36 @@ function fill() {
   const was = document.activeElement?.getAttribute?.('role') === 'switch';
   const top = [...body.querySelectorAll('.list')].map((list) => list.scrollTop);
   const made = step().body().filter(Boolean);
-  // A drawing that changes is the same one, so it can ease from what it was.
-  const art = body.querySelector('.page-art');
-  const next = made.find((each) => each.classList.contains('page-art'));
-  if (art && next) {
-    const classes = next.className;
-    made[made.indexOf(next)] = art;
-    body.replaceChildren(...made);
-    art.getBoundingClientRect();
-    art.className = classes;
-  } else {
-    body.replaceChildren(...made);
-  }
+  body.replaceChildren(...made);
   body.querySelectorAll('.list').forEach((list, index) => (list.scrollTop = top[index] ?? 0));
   if (keep) body.querySelector(`[data-keep="${keep}"]`)?.focus({ preventScroll: true });
   if (was) body.querySelector('[role=switch]')?.focus({ preventScroll: true });
   foot();
 }
 
-/** The line along the bottom: where you are, and the way on. */
+/** The way on, the way back and the way out. */
 function foot() {
   const line = box.querySelector('.foot');
   const label = nextLabel();
-  const first = open.step === 'hello';
-  const names = open.alone || first ? [] : open.steps.filter((key) => STEPS[key].name);
-  const key = [open.step, label, names.join()].join('|');
-  const go = line.querySelector('.primary');
+  const key = `${open.step}|${label}`;
   if (line.dataset.key !== key) {
     const focused = line.contains(document.activeElement);
     line.dataset.key = key;
-    line.replaceChildren(
-      el('nav', { ariaLabel: 'Steps' }, ...names.map((each) => el('button', { type: 'button', ariaCurrent: each === open.step ? 'step' : 'false', onclick: () => to(each) }, STEPS[each].name))),
-      ...[
-        !open.alone && button(first ? step().skip : 'Skip the rest', close, 'quiet'),
-        !open.alone && label === '' && button('Not now', forward),
-        open.alone && label !== 'Done' && button('Close', close, 'quiet'),
-        label && button(label, forward, 'primary'),
-      ].filter(Boolean),
-    );
-    // The last step has nothing after it to skip.
-    if (!open.alone && open.steps.at(-1) === open.step) line.querySelector('.quiet').remove();
-    if (focused) line.querySelector('.primary')?.focus({ preventScroll: true });
-  } else if (go) {
-    go.disabled = false;
+    line.replaceChildren(...[
+      label && button(label, forward, 'primary'),
+      !open.alone && label === '' && button('Not now', forward),
+      open.alone && label !== 'Done' && button('Close', close, 'quiet'),
+    ].filter(Boolean));
+    if (focused) line.querySelector('button')?.focus({ preventScroll: true });
   }
-  const button_ = line.querySelector('.primary');
-  if (button_) button_.disabled = open.step === 'bring' && over.stage === 'choose' && over.parts.length > 0 && !over.picked.size;
+  const go = line.querySelector('.primary');
+  if (go) go.disabled = open.step === 'bring' && over.stage === 'choose' && over.parts.length > 0 && !over.picked.size;
+  box.querySelector('.back').hidden = open.alone || open.step === 'hello';
+  box.querySelector('.skip').hidden = open.alone || open.steps.at(-1) === open.step;
 }
 
 /** Goes from what's shown to what's next: the old fades as the new settles in from the side it
- *  comes from. */
+ *  comes from, a line at a time. */
 function turn(by = 1) {
   if (!open) return;
   const old = box.querySelector('.body');
@@ -329,28 +327,31 @@ function turn(by = 1) {
   now.dataset.step = open.step;
   old.before(now);
   old.classList.replace('body', 'gone');
+  box.dataset.step = open.step;
+  show('page');
   fill();
   if (still()) old.remove();
   else {
-    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-10 * by}px)` }], { duration: 110, easing: 'ease-out', fill: 'forwards' }).finished.then(() => old.remove(), () => old.remove());
-    now.animate([{ opacity: 0, transform: `translateX(${18 * by}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, delay: 50, easing: GLIDE, fill: 'backwards' });
+    old.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-24 * by}px)` }], { duration: 130, easing: 'ease-out', fill: 'forwards' }).finished.then(() => old.remove(), () => old.remove());
+    [...now.children].forEach((each, index) => each.animate([{ opacity: 0, transform: `translateX(${36 * by}px)` }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 70 + Math.min(index, 4) * 45, easing: GLIDE, fill: 'backwards' }));
   }
   step().seen?.();
   saveSettings();
 }
 
-function to(key) {
-  if (!open || key === open.step) return;
-  const by = open.steps.indexOf(key) > open.steps.indexOf(open.step) ? 1 : -1;
-  open.step = key;
+/** Goes to the next step that's there to be taken, or back to the last one. */
+function go(by) {
+  let at = open.steps.indexOf(open.step) + by;
+  while (STEPS[open.steps[at]]?.there?.() === false) at += by;
+  if (at < 0) return;
+  if (!open.steps[at]) return close();
+  open.step = open.steps[at];
   turn(by);
 }
 
 function forward() {
   if (step().run && !step().run()) return;
-  const next = open.steps[open.steps.indexOf(open.step) + 1];
-  if (next) to(next);
-  else close();
+  go(1);
 }
 
 // ---------- Coming and going ----------
@@ -359,40 +360,71 @@ function forward() {
 export async function openWelcome(part = '') {
   const alone = part in STEPS;
   over = { stage: 'pick' };
-  shown = 'kept';
-  // It comes at once; what it needs to know about this PC arrives while the first step is read.
-  if (!alone) show('hello', Object.keys(STEPS).filter((key) => !STEPS[key].there), false);
+  shown = 'bar';
+  // It comes at once; what it needs to know about this PC arrives while the first words are read.
+  if (!alone) start('hello', Object.keys(STEPS), false);
   const [found, standing] = await Promise.all([browsers(), ask('default.state')]);
   here = { browsers: found, standing };
-  if (alone) return show(part, [part], true);
-  if (!open || open.alone) return;
-  open.steps = Object.keys(STEPS).filter((key) => STEPS[key].there?.() ?? true);
-  foot();
+  if (alone) start(part, [part], true);
 }
 
-function show(step, steps, alone) {
-  open = { step, steps, alone, front: current()?.id ?? null };
-  stay(box);
+function start(step, steps, alone) {
+  open = { step, steps, alone, front: current()?.id ?? null, compact: open?.compact ?? S.side.compact };
+  // The small Drift has its sidebar out, whatever the real one is set to.
+  closeBar(false);
+  S.side.compact = false;
+  app.inert = true;
+  $('demo')?.remove();
+  $('stage').append(demo());
+  show('page');
+  for (const each of app.getAnimations()) each.cancel();
+  document.body.classList.remove('growing');
   document.body.classList.add('welcoming');
-  box.replaceChildren(el('div.body'), el('div.foot'));
+  const tool = (name, icon, run) => el('button.icon', { type: 'button', title: name, ariaLabel: name, innerHTML: icons[icon], onclick: run });
+  const bare = tool('Back', 'back', () => go(-1));
+  bare.classList.add('back');
+  box.replaceChildren(
+    el('div.top', {}, bare, el('span.grow'), button('Skip', close, 'quiet.skip'), el('div.controls', {}, tool('Minimise', 'min', () => send('win.min')), tool('Maximise', 'max', () => send('win.max')), tool('Close', 'shut', () => send('win.close')))),
+    el('div.words', {}, el('div.body'), el('div.foot')),
+  );
+  box.dataset.step = step;
   box.querySelector('.body').dataset.step = step;
   box.hidden = false;
   fill();
-  box.querySelector('.foot .primary')?.focus({ preventScroll: true, focusVisible: false });
+  box.querySelector('.foot button')?.focus({ preventScroll: true, focusVisible: false });
   changed();
   report();
 }
 
-function close({ bar = true } = {}) {
+const GROW = 640;
+
+/** Puts the welcome away: the words fade, and the small Drift grows into the real one. */
+async function close({ bar = true } = {}) {
   if (!open) return;
+  const { compact } = open;
   open = null;
-  document.body.classList.remove('welcoming');
-  leave(box, { inner: null, done: () => {
-    box.hidden = true;
-    box.replaceChildren();
-    report();
-  } });
+  if (!still()) {
+    box.inert = true;
+    // From the first words the small one hasn't come out yet: it only settles in.
+    if (box.dataset.step === 'hello') app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: GROW / 2, easing: 'ease-out' });
+    document.body.classList.add('growing');
+    show('page');
+    reportWhileMoving(GROW + 60);
+    await new Promise((done) => setTimeout(done, GROW));
+    // Opened again before it had gone.
+    if (open) return;
+  }
+  document.body.classList.remove('welcoming', 'growing');
+  box.hidden = true;
+  box.inert = false;
+  box.replaceChildren();
+  app.inert = false;
+  delete app.dataset.scene;
+  const page = $('demo');
+  page?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: still() ? 0 : 180, easing: 'ease-out', fill: 'forwards' }).finished.then(() => page.remove(), () => {});
+  S.side.compact = compact;
   changed();
+  report();
   if (bar && !current()) openBar('new');
 }
 
@@ -426,6 +458,17 @@ on('window', async (message) => {
   here.standing = standing;
   turn();
 });
+
+// While it shows what the keys do, they do it there.
+const SHOWN = { t: 'bar', l: 'bar', d: 'kept', v: 'split' };
+window.addEventListener('keydown', (event) => {
+  if (open?.step !== 'around' || !event.ctrlKey || barOpen() || menuOpen()) return;
+  const key = SHOWN[event.key.toLowerCase()];
+  if (!key || (key === 'split') !== event.altKey) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  showThing(key);
+}, true);
 
 window.addEventListener('keydown', (event) => {
   if (!open || barOpen() || menuOpen() || event.defaultPrevented) return;

@@ -1,58 +1,144 @@
-/* The welcome, where the pages would be, and the card that mentions a newer Drift. */
+/* The welcome, over the whole window, and the card that mentions a newer Drift. */
 
-#stage { position: relative; }
-#welcome {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: grid;
-  /* Every step starts at the same place and ends on the same line, so only what's in it changes. */
-  grid-template-rows: minmax(0, 560px) auto;
-  align-content: center;
-  justify-items: center;
+/* ---------- The small Drift: the real interface, scaled down, beside the words ---------- */
+
+body.welcoming {
+  /* Its size on the screen, and how much smaller than itself it's drawn. */
+  --ms: 0.8;
+  --mw: min(56vw, 1060px);
+  --mh: min(100vh - 150px, var(--mw) * 0.66);
+  --mx: calc(100vw - var(--mw) - 56px);
+  --my: calc((100vh - var(--mh)) / 2 + 10px);
+}
+body.welcoming #app {
+  inset: auto;
+  left: var(--mx);
+  top: var(--my);
+  width: calc(var(--mw) / var(--ms));
+  height: calc(var(--mh) / var(--ms));
+  scale: var(--ms);
+  transform-origin: 0 0;
+  z-index: 10;
+  overflow: hidden;
+  border-radius: 16px;
   background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 30px 80px rgba(0, 0, 0, 0.28), 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition: opacity 0.4s ease-out, translate 0.6s var(--glide);
 }
-#welcome .body, #welcome .gone {
-  grid-area: 1 / 1;
-  width: min(784px, 100% - 56px);
-  height: 100%;
-  padding: 24px 16px 16px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  scrollbar-width: none;
+body.welcoming #sidebar, body.welcoming #sidebar > * { app-region: no-drag; }
+/* While the first words are read, it waits off to the side. */
+body.welcoming:has(#welcome[data-step="hello"]) #app { opacity: 0; translate: 60px 0; }
+/* At the end it grows into the window, and is the window. */
+body.welcoming.growing #app {
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  scale: 1;
+  opacity: 1;
+  translate: none;
+  border-radius: 0;
+  box-shadow: 0 0 0 0 transparent;
+  transition: left 0.64s var(--glide), top 0.64s var(--glide), width 0.64s var(--glide), height 0.64s var(--glide), scale 0.64s var(--glide), border-radius 0.64s var(--glide), box-shadow 0.64s var(--glide);
 }
-#welcome .gone { pointer-events: none; }
-#welcome [data-step="hello"] { display: flex; flex-direction: column; justify-content: center; }
+@media (max-width: 960px), (max-height: 520px) {
+  body.welcoming:not(.growing) #app { opacity: 0; pointer-events: none; }
+}
 
-#welcome h1 { margin: 0 0 6px; font-size: 26px; font-weight: 500; line-height: 1.2; letter-spacing: -0.02em; }
-#welcome .lede { margin: 0 0 26px; max-width: 52ch; font-size: 14px; line-height: 1.5; color: var(--muted); }
+/* Lines where tabs will be, until there are some. */
+body.welcoming:not(.growing) #tabs:empty::before {
+  content: "";
+  display: block;
+  height: 112px;
+  margin: 4px 10px;
+  background: repeating-linear-gradient(to bottom, transparent 0 13px, var(--field) 13px 23px, transparent 23px 38px) 0 0 / 72% 100% no-repeat;
+}
+
+/* The page it shows, made of lines, to show things on. */
+#stage { position: relative; }
+#demo { position: absolute; inset: var(--gap) var(--gap) var(--gap) 0; overflow: hidden; border-radius: var(--round); outline: 1px solid var(--line); background: var(--raised); z-index: 1; }
+#demo i { display: block; flex: none; height: 9px; border-radius: 4px; background: var(--faint); opacity: 0.28; transition: opacity 0.3s, background 0.3s, height 0.5s var(--glide), margin 0.5s var(--glide); }
+#demo .sheet { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; padding: 40px 48px; background: var(--raised); transition: left 0.5s var(--glide), right 0.5s var(--glide), top 0.5s var(--glide), bottom 0.5s var(--glide), opacity 0.3s ease-out; }
+#demo .title { width: 42%; height: 16px; margin-bottom: 10px; opacity: 0.55; }
+#demo .short { width: 62%; }
+#demo .link { width: 34%; }
+#demo .ad { height: 0; margin: -7px 0; opacity: 0; border-radius: 8px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+#app[data-scene="ads"] #demo .ad { height: 78px; margin: 4px 0; opacity: 1; }
+#demo .two { left: 100%; right: -50%; opacity: 0; box-shadow: -1px 0 0 var(--line); }
+#app[data-scene="split"] #demo .one { right: calc(50% + 4px); }
+#app[data-scene="split"] #demo .two { left: calc(50% + 4px); right: 0; opacity: 1; }
+#demo .over { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity 0.3s; }
+#app:is([data-scene="bar"], [data-scene="glance"]) #demo .over { opacity: 1; }
+#demo .peek { inset: 16% 10% -8% 10%; border-radius: 12px; box-shadow: var(--shadow); opacity: 0; }
+#app[data-scene="glance"] #demo .peek { inset: 7% 10% -8% 10%; opacity: 1; }
+#app[data-scene="glance"] #demo .link { background: var(--accent); opacity: 1; }
+#demo .seek { position: absolute; top: 30%; left: 18%; right: 18%; display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 14px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); opacity: 0; translate: 0 -10px; scale: 0.98; transition: opacity 0.25s, translate 0.4s var(--glide), scale 0.4s var(--glide); }
+#demo .seek .typed { width: 30%; height: 12px; margin-bottom: 6px; background: var(--accent); opacity: 0.9; }
+#app[data-scene="bar"] #demo .seek { opacity: 1; translate: none; scale: 1; }
+/* Essentials and pins: everything else steps back, and their places show even when they're empty. */
+#app #address, #app #tabs, #app .space-head, #app #new-tab, #app #demo { transition: opacity 0.3s; }
+#app[data-scene="kept"] :is(#address, #tabs, .space-head, #new-tab, #demo) { opacity: 0.3; }
+#app[data-scene="kept"] .head.place { display: flex !important; color: var(--accent-text); }
+#app[data-scene="kept"] .head.place .rule { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+/* ---------- The words ---------- */
+
+#welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: var(--bg);
+  animation: appear 0.3s ease-out;
+}
+body.growing #welcome { opacity: 0; transition: opacity 0.3s ease-out; }
+#welcome .top { position: absolute; inset: 0 0 auto; height: 44px; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 clamp(28px, 6vw - 12px, 84px); app-region: drag; z-index: 1; }
+#welcome .top > * { app-region: no-drag; }
+#welcome .top .icon { width: 30px; height: 30px; border-radius: 8px; color: var(--muted); transition: background 0.1s, color 0.1s; }
+#welcome .top .icon:hover { background: var(--hover); color: var(--text); }
+#welcome .controls { display: flex; gap: 2px; margin-left: 10px; }
+#welcome .controls .icon:last-child:hover { background: #c42b1c; color: #fff; }
+#welcome .words {
+  position: absolute;
+  top: 44px;
+  bottom: 0;
+  left: clamp(40px, 6vw, 96px);
+  width: min(480px, var(--mx) - clamp(40px, 6vw, 96px) - 56px);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 112px;
+}
+@media (max-width: 960px), (max-height: 520px) {
+  #welcome .words { left: 50%; translate: -50% 0; width: min(520px, 100vw - 64px); }
+}
+#welcome .body, #welcome .gone { grid-area: 1 / 1; align-self: center; max-height: 100%; padding: 16px 4px; overflow: hidden auto; scrollbar-width: none; }
+#welcome .gone { pointer-events: none; }
+#welcome .foot { grid-area: 2 / 1; display: flex; align-items: flex-start; gap: 8px; padding: 0 4px; }
+#welcome .foot button { height: 36px; padding: 0 18px; border-radius: 9px; font-size: 13.5px; }
+
+#welcome h1 { margin: 0 0 10px; font-size: 34px; font-weight: 500; line-height: 1.15; letter-spacing: -0.025em; text-wrap: balance; }
+#welcome .lede { margin: 0 0 30px; font-size: 15px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 #welcome .hint { font-size: 12px; line-height: 1.45; color: var(--muted); }
 #welcome .note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
-#welcome .wrong { margin: -12px 0 16px; color: var(--danger); }
+#welcome .wrong { margin: -16px 0 18px; color: var(--danger); }
 #welcome .done { flex: none; padding: 0 12px; color: var(--muted); }
 
-/* Drift's mark: the path draws itself, then the place it's heading for arrives. */
-#welcome .mark { width: 68px; margin-bottom: 26px; }
+/* The first words: Drift's mark draws itself, and the welcome comes a word at a time. */
+#welcome[data-step="hello"] .words { left: 0; right: 0; width: auto; justify-items: center; text-align: center; grid-template-rows: minmax(0, 1fr) 46%; translate: none; }
+#welcome[data-step="hello"] .foot { justify-content: center; }
+#welcome .mark { width: 92px; margin: 0 auto 34px; }
 #welcome .mark svg { display: block; width: 100%; overflow: visible; }
-#welcome .mark path { stroke-dasharray: 1 2; animation: draw 0.7s var(--glide) 0.1s backwards; }
-#welcome .mark circle { transform-box: fill-box; transform-origin: center; animation: land 0.3s var(--ease) 0.6s backwards; }
+#welcome .mark path { stroke-dasharray: 1 2; animation: draw 0.9s var(--glide) 0.15s backwards; }
+#welcome .mark circle { transform-box: fill-box; transform-origin: center; animation: land 0.35s var(--ease) 0.8s backwards; }
 @keyframes draw { from { stroke-dashoffset: 1.2; } }
-@keyframes land { from { opacity: 0; transform: scale(0.6); } }
+@keyframes land { from { opacity: 0; transform: scale(0.5); } }
+#welcome[data-step="hello"] h1 { font-size: clamp(40px, 5vw, 60px); margin-bottom: 14px; }
+#welcome h1 span { display: inline-block; margin-right: 0.24em; animation: word 0.7s var(--glide) calc(0.75s + var(--at) * 0.09s) backwards; }
+#welcome h1 span:last-child { margin-right: 0; }
+@keyframes word { from { opacity: 0; translate: 0 14px; filter: blur(4px); } }
+#welcome[data-step="hello"] .lede { font-size: 17px; animation: appear 0.6s ease-out 1.2s backwards; }
+#welcome[data-step="hello"] .foot button { animation: appear 0.6s ease-out 1.4s backwards; }
 
-/* ---------- Along the bottom ---------- */
+/* ---------- Buttons ---------- */
 
-#welcome .foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: min(784px, 100% - 56px);
-  height: 64px;
-  padding: 0 16px;
-}
-#welcome .foot nav { flex: 1; display: flex; gap: 18px; min-width: 0; overflow: hidden; }
-#welcome .foot nav button { color: var(--faint); white-space: nowrap; transition: color 0.16s; }
-#welcome .foot nav button:hover { color: var(--muted); }
-#welcome .foot nav button[aria-current="step"] { color: var(--text); }
 #welcome .plain, #welcome .quiet {
   height: 28px;
   padding: 0 12px;
@@ -67,6 +153,27 @@
 #welcome .quiet:hover { color: var(--text); background: var(--hover); }
 #welcome .link { margin-top: 14px; color: var(--muted); transition: color 0.12s; }
 #welcome .link:hover { color: var(--text); }
+
+/* ---------- Sites to keep ---------- */
+
+#welcome .sites { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 10px; }
+#welcome .site { display: grid; justify-items: center; gap: 7px; color: var(--muted); font-size: 12px; transition: color 0.14s; }
+#welcome .site img { box-sizing: content-box; width: 24px; height: 24px; padding: 17px; border-radius: 14px; background: var(--field); box-shadow: inset 0 0 0 1px transparent; transition: background 0.14s, box-shadow 0.14s, scale 0.14s var(--ease); }
+#welcome .site:hover img { background: var(--press); }
+#welcome .site:active img { scale: 0.95; }
+#welcome .site[aria-pressed="true"] { color: var(--text); }
+#welcome .site[aria-pressed="true"] img { background: var(--selected); box-shadow: inset 0 0 0 1.5px var(--text); }
+
+/* ---------- Things to know ---------- */
+
+#welcome .things { display: grid; gap: 2px; margin: 0 -12px; }
+#welcome .thing { display: grid; gap: 3px; padding: 10px 12px; border-radius: 10px; text-align: left; color: var(--muted); transition: background 0.16s, color 0.16s; }
+#welcome .thing:hover { color: var(--text); }
+#welcome .thing[aria-pressed="true"] { background: var(--hover); color: var(--text); }
+#welcome .thing .name { font-size: 14px; }
+#welcome .thing .keys { display: flex; gap: 5px; margin-top: 4px; }
+#welcome kbd { padding: 1px 6px; border-radius: 5px; font: inherit; font-size: 11px; color: var(--muted); background: var(--field); }
+#welcome .card + .card, #welcome .choice + .card { margin-top: 2px; }
 
 /* ---------- Lists and cards ---------- */
 
@@ -102,9 +209,8 @@
 
 /* ---------- Choices, each with a small drawing of what it does ---------- */
 
-#welcome .choice { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: start; padding: 14px 0; }
-#welcome .choice + .choice { border-top: 1px solid var(--line); }
-#welcome .choice .label { padding-top: 3px; color: var(--muted); }
+#welcome .choice { padding: 0 0 22px; }
+#welcome .choice .label { margin-bottom: 10px; color: var(--muted); }
 #welcome .options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 #welcome .option { display: grid; align-content: start; gap: 7px; text-align: left; color: var(--muted); border-radius: 9px; transition: color 0.14s; }
 #welcome .option:hover, #welcome .option[aria-checked="true"] { color: var(--text); }
@@ -146,82 +252,10 @@
 #welcome .steps i:nth-child(1) { background: var(--text); opacity: 0.9; }
 #welcome .steps.order i:nth-child(2), #welcome .steps.recent i:nth-child(4) { background: var(--accent); opacity: 1; }
 
-#welcome .vim { display: flex; align-items: center; gap: 16px; padding-top: 3px; }
-#welcome .vim .hint { flex: 1; }
 #welcome .switch { position: relative; width: 34px; height: 20px; flex: none; border-radius: 10px; background: var(--press); transition: background 0.14s; }
 #welcome .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.14s var(--ease), background 0.14s; }
 #welcome .switch[aria-checked="true"] { background: var(--text); }
 #welcome .switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--bg); }
-
-/* ---------- A page with its ads, and without ---------- */
-
-#welcome .page-art { display: flex; flex-direction: column; height: 210px; margin-bottom: 14px; padding: 20px 24px 0; overflow: hidden; border-radius: 10px; background: var(--field); }
-#welcome .page-art i { flex: none; height: 7px; margin-bottom: 10px; border-radius: 3px; background: var(--faint); opacity: 0.4; }
-#welcome .page-art .title { width: 44%; height: 11px; margin-bottom: 14px; opacity: 0.8; }
-#welcome .page-art .short { width: 68%; }
-#welcome .page-art .ad { height: 44px; margin-bottom: 14px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 26%, transparent); opacity: 1; transition: height 0.42s var(--glide), margin 0.42s var(--glide), opacity 0.2s ease-out; }
-#welcome .page-art.clean .ad { height: 0; margin-bottom: 0; opacity: 0; }
-
-/* ---------- Looking around ---------- */
-
-#welcome .around { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 28px; align-items: center; margin-top: 18px; }
-#welcome .things { display: grid; gap: 2px; margin-left: -12px; }
-#welcome .thing { display: grid; gap: 3px; padding: 10px 12px; border-radius: 9px; text-align: left; color: var(--muted); transition: background 0.16s, color 0.16s; }
-#welcome .thing[aria-selected="true"] { background: var(--hover); color: var(--text); }
-#welcome .thing .keys { display: flex; gap: 5px; margin-top: 3px; }
-#welcome kbd { padding: 1px 6px; border-radius: 5px; font: inherit; font-size: 11px; color: var(--muted); background: var(--field); }
-
-#welcome .tour { position: relative; aspect-ratio: 1.42; overflow: hidden; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-strong); }
-#welcome .tour i { display: block; border-radius: 3px; background: var(--faint); opacity: 0.35; transition: opacity 0.24s, background 0.24s; }
-#welcome .tour .side { position: absolute; inset: 14px auto 14px 12px; width: 21%; display: grid; align-content: start; gap: 8px; }
-#welcome .tour .side > i { height: 6px; }
-#welcome .tour .side .where { height: 13px; border-radius: 4px; opacity: 0.22; }
-#welcome .tour .side .gap { height: 1px; opacity: 0.25; }
-#welcome .tour .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-#welcome .tour .tiles i { height: 15px; border-radius: 4px; }
-#welcome .tour .sheet {
-  position: absolute;
-  top: 10px;
-  bottom: 10px;
-  left: calc(21% + 24px);
-  right: 10px;
-  display: grid;
-  align-content: start;
-  gap: 9px;
-  padding: 18px;
-  overflow: hidden;
-  border-radius: 8px;
-  background: var(--raised);
-  box-shadow: 0 0 0 1px var(--line);
-  transition: right 0.36s var(--glide), left 0.36s var(--glide), top 0.36s var(--glide), opacity 0.24s ease-out;
-}
-#welcome .tour .sheet i { height: 6px; }
-#welcome .tour .sheet .title { width: 46%; height: 10px; margin-bottom: 4px; opacity: 0.6; }
-#welcome .tour .sheet .short { width: 60%; }
-#welcome .tour .sheet .link { width: 38%; }
-#welcome .tour .two { left: 100%; right: -40%; opacity: 0; }
-#welcome .tour .over { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity 0.24s; }
-#welcome .tour .peek { top: 16%; bottom: 8%; left: 20%; right: 14%; opacity: 0; box-shadow: var(--shadow); }
-#welcome .tour .seek { position: absolute; top: 24%; left: 20%; right: 20%; display: grid; gap: 9px; padding: 12px; border-radius: 8px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); opacity: 0; transform: translateY(-6px) scale(0.985); transition: opacity 0.24s, transform 0.3s var(--glide); }
-#welcome .tour .seek i { height: 6px; }
-#welcome .tour .seek .typed { width: 34%; height: 9px; margin-bottom: 4px; opacity: 0.8; }
-#welcome .tour[data-show="kept"] .tiles i, #welcome .tour[data-show="kept"] .pinned { background: var(--accent); opacity: 0.9; }
-#welcome .tour[data-show="bar"] .over, #welcome .tour[data-show="glance"] .over { opacity: 1; }
-#welcome .tour[data-show="bar"] .seek { opacity: 1; transform: none; }
-#welcome .tour[data-show="bar"] .typed { background: var(--accent); opacity: 1; }
-#welcome .tour[data-show="glance"] .peek { opacity: 1; top: 8%; }
-#welcome .tour[data-show="glance"] .link { background: var(--accent); opacity: 1; }
-#welcome .tour[data-show="split"] .one { right: calc(39.5% - 4px); }
-#welcome .tour[data-show="split"] .two { left: calc(60.5% + 10px); right: 10px; opacity: 1; }
-
-@media (max-width: 860px) {
-  #welcome .around { grid-template-columns: minmax(0, 1fr); }
-  #welcome .tour { display: none; }
-  #welcome .foot nav { gap: 12px; }
-}
-@media (max-width: 720px) {
-  #welcome .foot nav { visibility: hidden; }
-}
 
 /* ---------- A newer Drift ---------- */
 

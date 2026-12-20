@@ -13,10 +13,11 @@ and run it. It installs for your account only and adds Drift to Windows' list of
 Prefer not to install anything? `Drift-<version>-Portable.exe` from the same page runs from
 wherever you put it and keeps its settings in a `Drift settings` folder beside itself.
 
-The first time it runs, Drift shows you round, and can bring your pinned tabs, open tabs,
-workspaces, history and search engine over from Zen or Firefox, or your history from Chrome or
-Edge. It lists the extensions you had, to add again if you want them. Passwords stay where they
-are. Every step can be skipped, and it's all in Settings, General later on.
+The first time it runs, Drift walks you through setting it up, with a small Drift beside the words
+that changes as you choose: the sites you open every day, dark or light, how tabs behave and ad
+blocking. It can bring your pinned tabs, open tabs, workspaces, history and search engine over from
+Zen or Firefox, or your history from Chrome or Edge, and it lists the extensions you had, to add
+again if you want them. Passwords stay where they are. Every step can be skipped, and it's all in Settings, General later on.
 
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
@@ -138,4 +139,5 @@ browsers in.
 ## Licence
 
 GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
-License (`assets/fonts/Geist-LICENSE.txt`).
+License (`assets/fonts/Geist-LICENSE.txt`). The site marks in the welcome are from
+[Simple Icons](https://simpleicons.org), under CC0.
