@@ -285,9 +285,16 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   border-radius: 50%;
   border: 1.6px solid var(--line-strong);
   border-top-color: var(--muted);
-  animation: spin 0.7s linear infinite;
+  /* In steps, 60 a second. Turning smoothly, it's drawn as often as the screen refreshes, and on
+     a fast screen that keeps a quarter of a processor core busy for as long as a page loads. */
+  animation: spin 0.7s steps(42) infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* With Windows set to show no animations, everything else is cut to nothing. A spinner cut to
+   nothing still runs, flickering and drawn as often as the screen refreshes: it keeps its turn. */
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 0.7s !important; }
+}
 
 #spaces { flex: 1; display: flex; justify-content: center; gap: 4px; min-width: 0; overflow: hidden; }
 .space {
