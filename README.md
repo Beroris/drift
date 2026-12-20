@@ -25,7 +25,8 @@ the start.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
-  that shows in every workspace. Closing one puts it to sleep instead of losing it.
+  that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
+  comes with the pointer, and the others slide aside to show where it will land.
 - **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
   move between them.
 - **Split view.** Two tabs side by side, with a divider you can drag.
@@ -40,7 +41,9 @@ the start.
 - **Menus that know what you clicked.** Right-click a link to open it in a new tab, in the
   background, beside the page or as a glance. Extensions add their own items.
 - **Settings for the engine underneath.** Tracking prevention, site permissions, clearing browsing
-  data, the download folder, and whether the keyboard's media keys are Drift's to answer.
+  data, the download folder, secure DNS, and whether the keyboard's media keys are Drift's to
+  answer. Site names are looked up the way Windows does, so names only your own network knows
+  work.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
   There's a setting if you'd rather they started.
 

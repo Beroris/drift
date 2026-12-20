@@ -120,6 +120,10 @@
           <div class="text"><div class="name">Microsoft Defender SmartScreen</div><div class="hint">Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.</div></div>
           <button class="switch" data-key="smartScreen" role="switch" aria-label="Microsoft Defender SmartScreen"></button>
         </div>
+        <div class="row">
+          <div class="text"><div class="name">Secure DNS</div><div class="hint">Looks site names up over an encrypted connection when one of Windows' DNS servers offers it, so your network can't see them. Off, names are looked up the way Windows does, which names that only your own network knows need.</div></div>
+          <button class="switch" data-key="secureDns" role="switch" aria-label="Secure DNS"></button>
+        </div>
       </div>
       <h3>Forms</h3>
       <div class="group">
@@ -283,7 +287,7 @@ const SHORTCUTS = [
   ]],
 ];
 /** Settings the engine is only told as it starts. */
-const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay'];
+const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns'];
 
 const $ = (id) => document.getElementById(id);
 const kept = await settings();

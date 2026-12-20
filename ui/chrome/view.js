@@ -272,6 +272,9 @@ export function reportWhileMoving(time = 260) {
   requestAnimationFrame(step);
 }
 
+/** While a tab is being dragged the sidebar is the drag's to arrange: see drag.js. */
+export const hold = { on: false };
+
 export function draw() {
   app.style.setProperty('--side', `${S.side.width}px`);
   app.classList.toggle('compact', S.side.compact);
@@ -283,7 +286,7 @@ export function draw() {
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
   $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
-  drawSidebar();
+  if (!hold.on) drawSidebar();
   drawStage();
   report();
 }

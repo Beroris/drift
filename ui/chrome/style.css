@@ -184,19 +184,64 @@ svg { display: block; }
 .tab .mini:hover { background: var(--press); color: var(--text); }
 .tab .close { display: none; }
 .tab:hover .close { display: grid; }
-.dragged { opacity: 0.45; }
-#drop-line { position: fixed; z-index: 9; border-radius: 1px; background: var(--muted); pointer-events: none; }
-/* While a tab is dragged, the places it could be pinned show even when they're empty. */
-body.dragging #pinned:empty, body.dragging #essentials:empty {
+/* ---------- A tab being dragged ---------- */
+
+/* The place it would land in: a gap the others have slid aside for. */
+.slot { flex: none; border-radius: var(--round); background: var(--field); animation: slot 0.2s var(--ease); }
+.slot.row { height: 36px; }
+.slot.tile { height: 46px; }
+@keyframes slot { from { opacity: 0; } }
+
+/* The tab itself, off the list and following the pointer. `down` is how it looks at rest: as
+   the row or tile it lifted from, and as the one it becomes when it lands. */
+#drag { position: fixed; left: 0; top: 0; z-index: 30; pointer-events: none; will-change: transform; }
+#drag .lifted {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: auto;
+  color: var(--text);
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 12px 32px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.18);
+  scale: 1.03;
+  transition: width 0.18s var(--ease), height 0.18s var(--ease), translate 0.18s var(--ease), scale 0.18s var(--ease), box-shadow 0.18s var(--ease), background 0.18s var(--ease), opacity 0.18s var(--ease);
+}
+#drag .lifted .favicon { transition: width 0.18s var(--ease), height 0.18s var(--ease); }
+#drag .lifted.tile { padding: 0; gap: 0; justify-content: center; }
+#drag .lifted.tile .label { display: none; }
+#drag .lifted.tile .favicon { width: 18px; height: 18px; }
+#drag .lifted.away { opacity: 0.55; scale: 0.98; }
+#drag .lifted.down { scale: 1; background: var(--hover); box-shadow: 0 0 0 1px transparent, 0 0 0 rgb(0 0 0 / 0), 0 0 0 rgb(0 0 0 / 0); }
+#drag .lifted.down.active { background: var(--selected); }
+#drag .lifted.tile.down { background: var(--press); }
+#drag .lifted.tile.down.active { background: var(--selected); box-shadow: 0 0 0 1px transparent, 0 0 0 rgb(0 0 0 / 0), inset 0 0 0 1px var(--line-strong); }
+
+/* The places a tab can be pinned to show while they're empty: once the tab is carried up towards
+   them (`pinning`), or when the drag itself has emptied one (`vacant`). Each is the size of what
+   lands in it, so nothing shifts when the tab arrives. */
+body.pinning #pinned:empty, body.pinning #essentials:empty, body.dragging #pinned.vacant, body.dragging #essentials.vacant {
   display: block;
   height: 36px;
-  margin-top: 8px;
   border-radius: var(--round);
   outline: 1px dashed var(--line-strong);
   outline-offset: -1px;
 }
-body.dragging #pinned:empty { margin-top: 0; margin-bottom: 2px; }
+body.pinning #essentials:empty, body.dragging #essentials.vacant { height: 46px; margin-top: 8px; }
+/* Which is which, while there's nothing in them to tell by. */
+body.pinning #pinned:empty::before, body.pinning #essentials:empty::before, body.dragging #pinned.vacant::before, body.dragging #essentials.vacant::before {
+  content: "Pinned";
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+body.pinning #essentials:empty::before, body.dragging #essentials.vacant::before { content: "Essentials"; }
+body.pinning #pinned:empty, body.dragging #pinned.vacant { margin-bottom: 2px; }
 body.dragging * { cursor: grabbing !important; }
+body.dragging .tab:not(.active):not(.lifted):hover { background: none; color: var(--muted); }
+body.dragging .tile:not(.active):hover { background: var(--field); }
 .split-mark { width: 12px; height: 12px; color: var(--faint); flex: none; }
 
 .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }

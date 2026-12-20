@@ -27,7 +27,7 @@ export const S = {
   settings: {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top',
+    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false,
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
