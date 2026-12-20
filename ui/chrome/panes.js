@@ -14,6 +14,7 @@ import { GLIDE, still } from './motion.js';
 import { MOST, leaves, without, renamed, beside, layoutOf, measure, shape, shut } from './layout.js';
 import { report, reportWhileMoving, overlay, toast, face, draw, stage as drawing } from './view.js';
 import { menu } from './menu.js';
+import { shownKey } from './keys.js';
 
 const GAP = 8;
 const ROUND = 10;
@@ -34,7 +35,8 @@ const ground = svg('svg', { id: 'ground', 'aria-hidden': 'true' });
 const mask = svg('mask', { id: 'holes', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
 mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }));
 ground.append(mask, svg('rect', { class: 'cover', width: '100%', height: '100%', mask: 'url(#holes)' }));
-const NOTHING = '<div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div>';
+/** The empty stage's words, with the key for a new tab as it is now, if it still has one. */
+const nothing = (key) => `<div class="blank">No tab open${key ? `<br>${key.split('+').map((part) => `<kbd>${part}</kbd>`).join(' ')} to open one` : ''}</div>`;
 /** What a private window says before it's used: what it does and, as plainly, what it doesn't. */
 const PRIVATE = `<div class="about-private">
   <h1>Private window</h1>
@@ -42,8 +44,8 @@ const PRIVATE = `<div class="about-private">
   <p>Files you download stay. The sites themselves, and whoever runs your network, can still see your visits. Extensions are off here.</p>
   <p class="keys"><kbd>Ctrl</kbd> <kbd>T</kbd> to open a tab</p>
 </div>`;
-const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: NOTHING });
-blank.dataset.kind = 'blank';
+const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: nothing('Ctrl+T') });
+blank.dataset.kind = 'blank:Ctrl+T';
 root.append(ground, blank);
 
 /** The panes drawn now, by tab: `{ el, hole, at, from, to, size, want }`. `at` is where it is,
@@ -179,10 +181,10 @@ function drawPanes() {
 
   blank.hidden = ids.length > 0;
   // A locked workspace's part of the stage is filled in by lock.js.
-  const kind = !ids.length && model.shut(here) ? `lock:${here.id}` : S.private ? 'private' : 'blank';
+  const kind = !ids.length && model.shut(here) ? `lock:${here.id}` : S.private ? 'private' : `blank:${shownKey('Ctrl+T')}`;
   if (blank.dataset.kind !== kind) {
     blank.dataset.kind = kind;
-    blank.innerHTML = kind === 'blank' ? NOTHING : kind === 'private' ? PRIVATE : '<div id="lock"></div>';
+    blank.innerHTML = kind.startsWith('blank:') ? nothing(kind.slice(6)) : kind === 'private' ? PRIVATE : '<div id="lock"></div>';
   }
   if (!ids.length) {
     const at = inset(box, box);

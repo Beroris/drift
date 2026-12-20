@@ -27,7 +27,7 @@
 #card .card-head .note { color: var(--soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #card .card-head .icon { width: 28px; height: 28px; margin-left: -6px; color: var(--faint); }
 #card .card-head .icon:hover { color: var(--text); background: var(--hover); }
-#card .again.busy svg { animation: spin 0.8s linear infinite; }
+#card .again.busy svg { animation: spin 0.8s steps(48) infinite; }
 
 #card .scroll {
   position: relative;

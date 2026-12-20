@@ -9,6 +9,9 @@ import * as history from './history.js';
 import { press, lend } from './keys.js';
 import { ACTIONS, commandsOf, keysOf, lettersOf, sayKey } from '../shared/actions.js';
 import { ENGINES, engineOf } from '../shared/engines.js';
+import { unloadRest } from './spaces.js';
+import { jobOf, start as translate, stop as stopTranslating } from './translate.js';
+import { zapCurrent } from './boost.js';
 
 const MOST = 20;
 
@@ -50,7 +53,7 @@ function clearing(words) {
 }
 
 const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]);
-const SECTIONS = { general: 'General', tabs: 'Tabs', search: 'Search', privacy: 'Privacy', media: 'Media and downloads', engine: 'Engine', shortcuts: 'Shortcuts' };
+const SECTIONS = { general: 'General', tabs: 'Tabs', spaces: 'Workspaces', links: 'Split view and Glance', live: 'Live', search: 'Search', privacy: 'Privacy', translation: 'Translation', media: 'Media and downloads', engine: 'Engine', shortcuts: 'Shortcuts' };
 const sectionOf = (words) => (words ? Object.entries(SECTIONS).find(([id, name]) => id.startsWith(words.toLowerCase()) || name.toLowerCase().startsWith(words.toLowerCase())) : null);
 const THEMES = { dark: 'dark', light: 'light', windows: 'system', system: 'system' };
 const engines = () => [...ENGINES, ...(S.settings.bangs ?? []).filter((bang) => bang.url.includes('%s'))];
@@ -198,6 +201,11 @@ export const DO = {
     say: ({ words }) => (current() ? `Glance at ${quoted(words)}` : no('Open a tab first')),
     run: ({ words }) => lent.goTo(words).then((url) => url && current() && model.openGlance(url, current().id)),
   },
+  'page.translate': {
+    say: () => (!/^https?:/.test(current()?.url ?? '') ? no('This page can’t be translated') : jobOf(current()) ? 'Show the page as it was' : 'Translate this page'),
+    run: () => (jobOf(current()) ? stopTranslating(current()) : translate(current())),
+  },
+  'page.zap': { say: () => (/^https?:/.test(current()?.url ?? '') ? '' : no('Nothing here to hide')), run: () => zapCurrent() },
   'page.print': { run: () => send('view.print', { id: front() }) },
   'page.devtools': { run: () => send('view.devtools', { id: front() }) },
   'page.source': {
@@ -208,7 +216,7 @@ export const DO = {
   'space.go': { say: ({ space: to }) => (to.id === S.space ? no(`Already in ${quoted(to.name)}`) : `Go to ${quoted(to.name)}`), run: ({ space: to }) => model.switchSpace(to.id) },
   'space.new': { say: ({ words }) => words && `New workspace called ${quoted(words)}`, run: ({ words }) => model.addSpace(words) },
   'space.rename': {
-    say: ({ words }) => `Rename ${quoted(space().name)} to ${quoted(words)}`,
+    say: ({ words }) => (model.shut(space()) ? no('Unlock it first') : `Rename ${quoted(space().name)} to ${quoted(words)}`),
     run: ({ words }) => {
       space().name = words;
       model.changed();
@@ -217,15 +225,25 @@ export const DO = {
   'space.remove': {
     say: ({ space: gone }) => {
       const held = gone.pinned.length + gone.tabs.length;
+      if (model.shut(gone)) return no('Unlock it first');
       return S.spaces.length < 2 ? no('It’s the only workspace') : `Delete ${quoted(gone.name)}${held ? ` and its ${held} ${held > 1 ? 'tabs' : 'tab'}, for good` : ''}`;
     },
     run: ({ space: gone }) => model.removeSpace(gone.id),
   },
   'layout.split': {
-    say: ({ ids, named }) => (!named ? (space().split ? 'Leave split view' : space().tabs.length < 2 || !space().tabs.includes(space().active) ? no('There’s no next tab to split with') : '') : ids[0] === space().active ? no('That tab is showing already') : `Split with ${these(ids)}`),
-    run: ({ ids, named }) => (named ? model.split(space().active, ids[0]) : press('layout.split')),
+    say: ({ ids, named }) => {
+      const here = space();
+      if (!here?.active) return no('Open a tab first');
+      if (named) return model.showing().includes(ids[0]) ? no('That tab is showing already') : `Split with ${these(ids)}`;
+      return S.glance || model.splitOf(here.active, here) || model.ordered().length > 1 ? '' : no('There’s no other tab to split with');
+    },
+    run: ({ ids, named }) => {
+      if (!named) press('layout.split');
+      else if (!model.split(space().active, ids[0])) toast('Four panes is the most a split holds', 3000, 'split');
+    },
   },
-  'layout.unsplit': { say: () => (space().split ? '' : no('Nothing is split')), run: model.unsplit },
+  'layout.unsplit': { say: () => (model.splitOf(space()?.active) ? '' : no('Nothing is split')), run: () => model.unsplit() },
+  'space.unloadothers': { say: () => (S.spaces.length < 2 ? no('It’s the only workspace') : ''), run: () => unloadRest() },
 
   'drift.settings': {
     say: ({ words }) => (!words ? '' : sectionOf(words) ? `Settings, ${sectionOf(words)[1]}` : no(`Settings has ${list(Object.values(SECTIONS))}`)),
@@ -285,7 +303,7 @@ const others = () => {
 function unload(ids) {
   for (const id of ids) {
     for (const each of S.spaces) {
-      if (each.split?.ids.includes(id)) each.split = null;
+      model.pull(each, id);
       if (each.active === id) each.active = null;
     }
     model.unload(id);
@@ -433,6 +451,9 @@ function start(action, args) {
   else press(action.id);
 }
 
+/** What a private window has none of: workspaces, extensions, and a second private window. */
+const APART = /^(space\.|tab\.move$|drift\.(private|extensions|restart)$)/;
+
 /** The rows for what's been typed, or null when it isn't a command. A row has `run`, or `put`
  *  for what it leaves to be typed after, or is `stuck`. */
 export function commandRows(typed) {
@@ -440,7 +461,7 @@ export function commandRows(typed) {
   if (!match) return null;
   const [, name, gap, text] = match;
   const called = name.toLowerCase();
-  const having = ACTIONS.filter((action) => commandsOf(action, S.settings).length);
+  const having = ACTIONS.filter((action) => commandsOf(action, S.settings).length && !(S.private && APART.test(action.id)));
   const exact = having.find((action) => commandsOf(action, S.settings).includes(called));
   if (gap) return exact ? rowsFor(exact, called, text) : null;
 

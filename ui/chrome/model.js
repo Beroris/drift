@@ -797,7 +797,7 @@ function rearrange(here, split, tree) {
 }
 
 /** Takes a tab out of the split it's in. */
-function pull(here, id) {
+export function pull(here, id) {
   const split = splitOf(id, here);
   if (split) rearrange(here, split, without(split.tree, id));
 }

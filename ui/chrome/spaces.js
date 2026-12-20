@@ -68,7 +68,7 @@ function nameField(value, typed, enter) {
 
 // ---------- Its menu ----------
 
-async function unloadRest() {
+export async function unloadRest() {
   const { gone, spared } = await unloadOthers();
   const busy = spared ? `${many(spared, 'tab')} still in use` : '';
   toast(gone ? [`Unloaded ${many(gone, 'tab')}`, busy].filter(Boolean).join(', ') : busy || 'Nothing to unload', 2400, 'sleep');

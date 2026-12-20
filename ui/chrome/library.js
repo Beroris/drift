@@ -559,9 +559,15 @@ files.watchFiles(() => {
   }
 });
 
-// Drift's old history page has gone. A tab still on it, from before, goes too.
+// Drift's old history page has gone. A tab still on it, from before, goes too: a pinned one or
+// an essential as well, which closing alone would only put to sleep.
 on('init', () => setTimeout(() => {
-  for (const tab of [...S.tabs.values()]) if (tab.url.startsWith(`${model.INTERNAL}history.html`)) model.closeTab(tab.id, { forget: true });
+  const old = `${model.INTERNAL}history.html`;
+  for (const tab of [...S.tabs.values()]) {
+    if (!tab.url.startsWith(old) && !tab.home?.startsWith(old)) continue;
+    if (model.keeps(tab.id)) model.unpin(tab.id);
+    model.closeTab(tab.id, { forget: true });
+  }
 }, 0));
 watch(() => {
   const tab = current();

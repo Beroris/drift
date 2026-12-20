@@ -10,6 +10,8 @@ const LISTED = new Set([
   'New tab', 'Close tab', 'Reopen closed tab', 'Go through tabs', 'Next or previous tab in the list', 'Move tab down or up', 'Go to one of the first eight tabs', 'Go to the last tab', 'Pin or unpin',
   'Add to or remove from essentials', 'Mute or unmute', 'Address bar', 'Copy the page\u2019s address', 'Back or forward', 'Reload', 'Find on the page', 'Zoom in, out, or back to normal', 'Print', 'Full screen',
   'Next or previous workspace', 'Split with the next tab', 'Leave split view', 'Hide or show the sidebar', 'History', 'Downloads', 'Extensions', 'Settings', 'Clear browsing data', 'Developer tools',
+  'New private window', 'Pop the page\u2019s video out, or put it back', 'The same, as a Markdown link', 'Take a screenshot', 'Glance at the link under the pointer', 'Keep the glance as a tab',
+  'Go to one of the first nine workspaces', 'Lock the workspaces that lock', 'Split with the next tab, side by side', 'The same, stacked or in a grid', 'Library: pages, downloads, closed tabs',
 ]);
 
 const drawn = (paths) => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;

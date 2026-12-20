@@ -57,7 +57,7 @@ body.inactive #controls button:not(:hover) { color: var(--faint); }
 #address .rest { color: var(--faint); }
 #address.said .lead { color: var(--accent-text); }
 #address .lead > *, #address .where > * { animation: appear 0.16s var(--ease); }
-#address .lead > .spinner { animation: spin 0.7s linear infinite; }
+#address .lead > .spinner { animation: spin 0.7s steps(42) infinite; }
 .spinner { width: 13px; height: 13px; border-radius: 50%; border: 1.6px solid var(--line-strong); border-top-color: var(--muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 

@@ -33,7 +33,7 @@
 /* How far along it is: a hairline along the foot of the card. */
 #toolcard .bar { position: relative; height: 2px; background: var(--line); overflow: hidden; }
 #toolcard .bar::after { content: ""; position: absolute; inset: 0; background: var(--text); transform-origin: left; transform: scaleX(var(--done, 0)); transition: transform 0.25s ease-out; }
-#toolcard .bar.busy::after { transform: none; right: 65%; animation: along 1.1s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+#toolcard .bar.busy::after { transform: none; right: 65%; animation: along 1.1s steps(66) infinite; }
 @keyframes along { from { translate: -100% 0; } to { translate: 290% 0; } }
 
 /* With a picture on it. */

@@ -17,7 +17,8 @@ The first time it runs, Drift walks you through setting it up, with a small Drif
 that changes as you choose: the sites you open every day, dark or light, how tabs behave and ad
 blocking. It can bring your pinned tabs, open tabs, workspaces, history and search engine over from
 Zen or Firefox, or your history from Chrome or Edge, and it lists the extensions you had, to add
-again if you want them. Passwords stay where they are. Every step can be skipped, and it's all in Settings, General later on.
+again if you want them. Passwords stay where they are. Every step can be skipped, and it's all in
+Settings, General later on.
 
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
@@ -195,6 +196,8 @@ Settings, Shortcuts, where you can change them.
 - A site's skip buttons can be missing the first time it plays, until it moves to its next track.
   Drift remembers the site after that.
 - A download that was cut off when Drift closed starts again from the beginning.
+- Clearing when Drift closes leaves the sites you list signed in only where workspaces share their
+  sign-ins. A workspace with its own is cleared whole.
 - Translating leaves out frames from other sites, text in pictures, and what's typed in boxes. A
   colour laid over a site isn't in its screenshots.
 - A whole-page screenshot stops after 30,000 pixels of page, for pages that never end.
@@ -222,9 +225,9 @@ it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
 
 The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
-`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that set, `DRIFT_UPDATE_FROM` is another address to look for
-updates at, and `DRIFT_IMPORT_FROM` a folder with `Roaming` and `Local` in it to look for other
-browsers in.
+`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that
+set, `DRIFT_UPDATE_FROM` is another address to look for updates at, and `DRIFT_IMPORT_FROM` a folder
+with `Roaming` and `Local` in it to look for other browsers in.
 
 Everything with a key or a command is listed in `ui/shared/actions.js`; its first lines say how to
 add one. `node scripts/sync-bangs.mjs` fetches the latest list of bangs.
