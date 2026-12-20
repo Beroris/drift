@@ -13,7 +13,7 @@
 //! handlers before it returns, and they borrow it too. Take what's needed out, then call.
 
 use crate::util::{contains, wide};
-use crate::{bridge, log, view};
+use crate::{bridge, log, mini, private, view};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,6 +25,7 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -40,10 +41,22 @@ pub const WM_APP_QUIT: u32 = WM_APP + 2;
 pub const COPY_OPEN: usize = 0x4452_4654;
 
 /// The colour of the window before the interface has drawn, and behind it after.
-const WM_MOUSELEAVE: u32 = 0x02A3;
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
-pub const DARK: u32 = 0x1b1b1b;
-pub const LIGHT: u32 = 0xf3f3f3;
+const DARK: u32 = 0x1b1b1b;
+const LIGHT: u32 = 0xf3f3f3;
+/// A private window's, which is always dark.
+const PRIVATE: u32 = 0x090909;
+
+pub fn ground(dark: bool) -> u32 {
+    if private::is() {
+        PRIVATE
+    } else if dark {
+        DARK
+    } else {
+        LIGHT
+    }
+}
 
 /// Which WebView2 something is meant for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -76,6 +89,8 @@ pub struct View {
     pub sound: String,
     /// The frames inside the page, which are told its volume too.
     pub frames: Vec<ICoreWebView2Frame2>,
+    /// In a mini window, which places it: see `mini.rs`.
+    pub mini: bool,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -308,7 +323,7 @@ pub fn emit(message: Value) {
 pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let colour = if dark { DARK } else { LIGHT };
+        let colour = ground(dark);
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS,
@@ -317,14 +332,14 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
             hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: CreateSolidBrush(colorref(colour)),
-            lpszClassName: CLASS,
+            lpszClassName: private::class(),
             ..Default::default()
         };
         RegisterClassExW(&class);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            CLASS,
-            w!("Drift"),
+            private::class(),
+            PCWSTR(private::title().as_ptr()),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -340,6 +355,7 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
             app.dark = dark;
         });
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        private::marked(hwnd);
         tint_frame(hwnd, dark);
         // One pixel of frame, so Windows still draws the window's shadow and rounds its corners.
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 });
@@ -363,7 +379,7 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
     }
 }
 
-fn colorref(rgb: u32) -> COLORREF {
+pub fn colorref(rgb: u32) -> COLORREF {
     COLORREF(((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16))
 }
 
@@ -385,7 +401,7 @@ pub fn set_dark(dark: bool) {
         app.hwnd
     });
     unsafe {
-        let brush = CreateSolidBrush(colorref(if dark { DARK } else { LIGHT }));
+        let brush = CreateSolidBrush(colorref(ground(dark)));
         let old = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
         if old != 0 {
             let _ = DeleteObject(HGDIOBJ(old as _));
@@ -393,6 +409,7 @@ pub fn set_dark(dark: bool) {
         tint_frame(hwnd, dark);
         let _ = InvalidateRect(Some(hwnd), None, true);
     }
+    mini::set_dark(dark);
 }
 
 pub fn client(hwnd: HWND) -> RECT {
@@ -408,7 +425,7 @@ pub fn client(hwnd: HWND) -> RECT {
 pub fn set_away(away: bool) {
     let controllers: Vec<_> = app(|app| {
         app.away = away;
-        app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect()
+        app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect()
     });
     for controller in controllers {
         unsafe {
@@ -444,7 +461,7 @@ pub fn arrange() {
             }
         }
         let panes = app.panes.clone();
-        for (id, view) in app.views.iter_mut() {
+        for (id, view) in app.views.iter_mut().filter(|(_, view)| !view.mini) {
             let pane = panes.iter().find(|pane| &pane.id == id);
             let shown = pane.is_some();
             let bounds = pane.map(|pane| pane.rect).filter(|rect| *rect != view.bounds);
@@ -512,23 +529,8 @@ pub fn arrange() {
             // A floating page has its corners cut round, since nothing is drawn over them.
             if change.bounds.is_some() || change.float.is_some() {
                 let bounds = change.rect;
-                if change.round > 0 {
-                    if let Some(clip) = device.as_ref().and_then(|device| device.CreateRectangleClip().ok()) {
-                        let round = change.round as f32;
-                        let _ = clip.SetLeft2(0.0);
-                        let _ = clip.SetTop2(0.0);
-                        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
-                        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
-                        let _ = clip.SetTopLeftRadiusX2(round);
-                        let _ = clip.SetTopLeftRadiusY2(round);
-                        let _ = clip.SetTopRightRadiusX2(round);
-                        let _ = clip.SetTopRightRadiusY2(round);
-                        let _ = clip.SetBottomLeftRadiusX2(round);
-                        let _ = clip.SetBottomLeftRadiusY2(round);
-                        let _ = clip.SetBottomRightRadiusX2(round);
-                        let _ = clip.SetBottomRightRadiusY2(round);
-                        let _ = change.visual.SetClip(&clip);
-                    }
+                if let Some(device) = device.as_ref().filter(|_| change.round > 0) {
+                    round_off(device, &change.visual, bounds, change.round);
                 }
             }
         }
@@ -555,6 +557,27 @@ pub fn arrange() {
     crate::rest::sync();
 }
 
+/// Cuts the corners of a view round. With `round` at 0 it's cut square.
+pub fn round_off(device: &IDCompositionDesktopDevice, visual: &IDCompositionVisual2, bounds: RECT, round: i32) {
+    unsafe {
+        let Ok(clip) = device.CreateRectangleClip() else { return };
+        let round = round as f32;
+        let _ = clip.SetLeft2(0.0);
+        let _ = clip.SetTop2(0.0);
+        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
+        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
+        let _ = clip.SetTopLeftRadiusX2(round);
+        let _ = clip.SetTopLeftRadiusY2(round);
+        let _ = clip.SetTopRightRadiusX2(round);
+        let _ = clip.SetTopRightRadiusY2(round);
+        let _ = clip.SetBottomLeftRadiusX2(round);
+        let _ = clip.SetBottomLeftRadiusY2(round);
+        let _ = clip.SetBottomRightRadiusX2(round);
+        let _ = clip.SetBottomRightRadiusY2(round);
+        let _ = visual.SetClip(&clip);
+    }
+}
+
 /// Gives a WebView2 the keyboard.
 pub fn focus(target: Target) {
     let controller = app(|app| {
@@ -578,8 +601,7 @@ pub fn focus(target: Target) {
 
 /// A test run's window that finds itself in front steps back at once: the window that was in
 /// front gets the keyboard again, and this one goes behind every other.
-fn step_back() {
-    let hwnd = app(|app| app.hwnd);
+pub fn step_back(hwnd: HWND) {
     unsafe {
         if GetForegroundWindow() != hwnd {
             return;
@@ -602,6 +624,7 @@ fn step_back() {
                 && cloaked == 0
                 && (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED)).0 == 0
                 && size.right > size.left
+                && GetWindowThreadProcessId(window, None) != GetCurrentThreadId()
                 && GetWindow(window, GW_OWNER).map_or(true, |owner| owner != hwnd);
             if ordinary {
                 let _ = SetForegroundWindow(window);
@@ -647,7 +670,7 @@ pub fn set_fullscreen(on: bool) {
     report_window();
 }
 
-fn point(lparam: LPARAM) -> POINT {
+pub fn point(lparam: LPARAM) -> POINT {
     POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
 }
 
@@ -732,6 +755,46 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
     }
 }
 
+/// The part of the top edge a place is on, which the window is sized by: Windows only keeps the
+/// other three once the title bar has gone.
+pub fn top_edge(hwnd: HWND, at: POINT) -> Option<LRESULT> {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let edge = unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+    if at.y >= edge {
+        return None;
+    }
+    let width = client(hwnd).right;
+    let corner = edge * 2;
+    let part = if at.x < corner {
+        HTTOPLEFT
+    } else if at.x >= width - corner {
+        HTTOPRIGHT
+    } else {
+        HTTOP
+    };
+    Some(LRESULT(part as isize))
+}
+
+/// Answers `WM_NCCALCSIZE` for a window with no title bar: the client area is the whole window,
+/// bar the edges it's sized by.
+pub fn no_title_bar(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        let sizes = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+        let top = sizes.rgrc[0].top;
+        let result = DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+        if result.0 != 0 {
+            return result;
+        }
+        sizes.rgrc[0].top = top;
+        // A maximised window hangs over the screen's edge by the width of its frame.
+        if IsZoomed(hwnd).as_bool() {
+            let dpi = GetDpiForWindow(hwnd);
+            sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        }
+        LRESULT(0)
+    }
+}
+
 /// What part of the window a place is: an edge to size it by, the strip to drag it by, or
 /// something to click.
 fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -745,18 +808,8 @@ fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let _ = ScreenToClient(hwnd, &mut at);
         let full = app(|app| app.restore.is_some());
         if !IsZoomed(hwnd).as_bool() && !full {
-            let dpi = GetDpiForWindow(hwnd);
-            let edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            if at.y < edge {
-                let width = client(hwnd).right;
-                let corner = edge * 2;
-                return LRESULT(if at.x < corner {
-                    HTTOPLEFT
-                } else if at.x >= width - corner {
-                    HTTOPRIGHT
-                } else {
-                    HTTOP
-                } as isize);
+            if let Some(edge) = top_edge(hwnd, at) {
+                return edge;
             }
         }
         // The interface marks what the window is dragged by, in its style sheet.
@@ -774,22 +827,7 @@ fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
 extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match message {
-            // No title bar: the client area is the whole window, bar the edges it's sized by.
-            WM_NCCALCSIZE if wparam.0 != 0 => {
-                let sizes = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
-                let top = sizes.rgrc[0].top;
-                let result = DefWindowProcW(hwnd, message, wparam, lparam);
-                if result.0 != 0 {
-                    return result;
-                }
-                sizes.rgrc[0].top = top;
-                // A maximised window hangs over the screen's edge by the width of its frame.
-                if IsZoomed(hwnd).as_bool() {
-                    let dpi = GetDpiForWindow(hwnd);
-                    sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                }
-                LRESULT(0)
-            }
+            WM_NCCALCSIZE if wparam.0 != 0 => no_title_bar(hwnd, wparam, lparam),
             WM_NCHITTEST => hit_test(hwnd, wparam, lparam),
             WM_SIZE => {
                 arrange();
@@ -814,7 +852,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_MOVE | WM_MOVING => {
                 // So a page's own pop-ups (a list, a tooltip) follow the window.
-                let controllers: Vec<_> = app(|app| app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect());
+                let controllers: Vec<_> = app(|app| app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect());
                 for controller in controllers {
                     let _ = controller.NotifyParentWindowPositionChanged();
                 }
@@ -852,7 +890,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_ACTIVATE => {
                 if crate::util::quiet() && (wparam.0 & 0xffff) != 0 {
-                    later(step_back);
+                    later(move || step_back(hwnd));
                 }
                 crate::away::activated((wparam.0 & 0xffff) != 0);
                 later(report_window);
@@ -897,6 +935,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_DESTROY => {
                 log!("window destroyed");
+                mini::close_all();
                 view::close_all();
                 PostQuitMessage(0);
                 LRESULT(0)

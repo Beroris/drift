@@ -121,6 +121,10 @@
           </select>
         </div>
         <div class="row">
+          <div class="text"><div class="name">Secure connections only</div><div class="hint">Asks every site for its secure version (https), which nobody between you and the site can read or change, and warns you before opening one that has none. Things on your own network open as they always did.</div></div>
+          <button class="switch" data-key="httpsOnly" role="switch" aria-label="Secure connections only"></button>
+        </div>
+        <div class="row">
           <div class="text"><div class="name">Microsoft Defender SmartScreen</div><div class="hint">Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.</div></div>
           <button class="switch" data-key="smartScreen" role="switch" aria-label="Microsoft Defender SmartScreen"></button>
         </div>
@@ -162,6 +166,28 @@
           <div class="text"><div class="hint" id="clear-note"></div></div>
           <button class="button danger" id="clear-go">Clear data</button>
         </div>
+      </div>
+      <h3>When Drift closes</h3>
+      <div class="group" id="leaving">
+        <div class="row">
+          <div class="text"><div class="name">Clear data every time Drift closes</div><div class="hint">You pick what goes. Your tabs, pins, settings and extensions always stay.</div></div>
+          <button class="switch" data-key="clearOnExit" role="switch" aria-label="Clear data every time Drift closes"></button>
+        </div>
+        <div class="fold" id="leaving-more"><div>
+          <label class="row"><input type="checkbox" value="history"><div class="text"><div class="name">History</div><div class="hint">The pages you've been to, and what the address bar offers from them.</div></div></label>
+          <label class="row"><input type="checkbox" value="cookies"><div class="text"><div class="name">Cookies and site data</div><div class="hint">What sites use to remember you. Clearing it signs you out everywhere except the sites listed below.</div></div></label>
+          <label class="row"><input type="checkbox" value="cache"><div class="text"><div class="name">Cached pictures and files</div><div class="hint">Copies kept to load pages faster. Sites load a little slower the next day.</div></div></label>
+          <label class="row"><input type="checkbox" value="downloads"><div class="text"><div class="name">Download list</div><div class="hint">The files themselves stay.</div></div></label>
+          <label class="row"><input type="checkbox" value="autofill"><div class="text"><div class="name">Saved form details and passwords</div><div class="hint">Only what Drift itself saved. A password manager extension keeps its own.</div></div></label>
+          <div class="fold" id="keep-more"><div>
+            <form class="row" id="keep-add">
+              <div class="text"><div class="name">Stay signed in to</div><div class="hint">Sites whose cookies and data are left alone, such as your email.</div></div>
+              <input class="field" id="keep-site" type="text" spellcheck="false" autocomplete="off" placeholder="example.com" aria-label="A site to stay signed in to">
+              <button class="button">Add</button>
+            </form>
+            <div id="keep-list"></div>
+          </div></div>
+        </div></div>
       </div>
       <h3>Site permissions</h3>
       <div class="group" id="permissions"></div>
@@ -260,6 +286,7 @@ const SHORTCUTS = [
     ['New tab', 'Ctrl+T'],
     ['Close tab', 'Ctrl+W'],
     ['Reopen closed tab', 'Ctrl+Shift+T'],
+    ['New private window', 'Ctrl+Shift+P'],
     ['Go through tabs', 'Ctrl+Tab', 'Ctrl+Shift+Tab'],
     ['Next or previous tab in the list', 'Ctrl+PgDn', 'Ctrl+PgUp'],
     ['Move tab down or up', 'Ctrl+Shift+PgDn', 'Ctrl+Shift+PgUp'],
@@ -281,6 +308,7 @@ const SHORTCUTS = [
     ['Print', 'Ctrl+P'],
     ['Full screen', 'F11'],
     ['Open a link in a new tab', 'Ctrl+Click'],
+    ['Open a link in a mini window', 'Shift+Click'],
     ['Glance at a link', 'Alt+Click'],
   ]],
   ['Workspaces and layout', [
@@ -296,6 +324,11 @@ const SHORTCUTS = [
     ['Settings', 'Ctrl+,'],
     ['Clear browsing data', 'Ctrl+Shift+Del'],
     ['Developer tools', 'F12'],
+  ]],
+  ['Mini windows', [
+    ['Open as a tab', 'Ctrl+O'],
+    ['Copy the page\u2019s address', 'Ctrl+Shift+C'],
+    ['Close', 'Ctrl+W'],
   ]],
   ['Vim keys, when they\u2019re on', [
     ['Scroll down or up', 'j', 'k'],
@@ -411,6 +444,59 @@ $('clear-go').addEventListener('click', async () => {
   $('clear-note').textContent = done ? 'Cleared.' : 'That couldn\u2019t be cleared.';
   if (kinds.includes('permissions')) listPermissions();
 });
+
+// ---------- Clearing as Drift closes ----------
+
+const leaving = [...document.querySelectorAll('#leaving input[type="checkbox"]')];
+
+function showLeaving() {
+  for (const box of leaving) box.checked = kept.clearKinds.includes(box.value);
+  $('leaving-more').classList.toggle('open', !!kept.clearOnExit);
+  $('leaving-more').inert = !kept.clearOnExit;
+  const cookies = kept.clearKinds.includes('cookies');
+  $('keep-more').classList.toggle('open', cookies);
+  $('keep-more').inert = !cookies;
+}
+document.querySelector('[data-key="clearOnExit"]').addEventListener('click', showLeaving);
+for (const box of leaving) {
+  box.addEventListener('change', () => {
+    set('clearKinds', leaving.filter((each) => each.checked).map((each) => each.value));
+    showLeaving();
+  });
+}
+
+/** The site in what was typed: `https://www.Example.com/in` is `example.com`. '' if there's none. */
+function siteOf(typed) {
+  try {
+    const name = new URL(typed.includes('://') ? typed : `https://${typed}`).hostname.replace(/^www\./, '');
+    return /^[a-z0-9.-]+$/.test(name) && (name.includes('.') || name === 'localhost') ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+function listKept() {
+  $('keep-list').replaceChildren(
+    ...kept.keepSites.map((site) => {
+      const remove = el('button.button.quiet', {}, 'Remove');
+      remove.addEventListener('click', () => {
+        set('keepSites', kept.keepSites.filter((each) => each !== site));
+        listKept();
+      });
+      return el('div.row.kept', {}, el('div.text', {}, el('div.name', {}, site)), remove);
+    }),
+  );
+}
+$('keep-add').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const site = siteOf($('keep-site').value.trim());
+  if (!site) return $('keep-site').select();
+  $('keep-site').value = '';
+  if (!kept.keepSites.includes(site)) set('keepSites', [...kept.keepSites, site].sort());
+  listKept();
+});
+showLeaving();
+listKept();
 
 // ---------- Site permissions ----------
 

@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, titleOf, shown, host } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, titleOf, shown, host, elsewhere } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -118,6 +118,7 @@ function choose(result, elsewhere) {
   const how = mode;
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
+  if (elsewhere(result.url)) return;
   const tab = current();
   if (how === 'edit' && tab && !elsewhere) navigate(tab.id, result.url);
   else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});

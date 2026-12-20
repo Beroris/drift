@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, warned, INTERNAL } from './model.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, still } from './motion.js';
@@ -185,7 +185,9 @@ function drawSidebar(fixed = false) {
   if (!here) return;
   drawLists(here, fixed);
   edges();
-  $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  if (S.private) {
+    if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
+  } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
 
   sync(
     $('spaces'),
@@ -214,7 +216,7 @@ function drawSidebar(fixed = false) {
   }
   reload.disabled = !tab;
 
-  const url = tab?.url ?? '';
+  const url = warned(tab?.url) || (tab?.url ?? '');
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);
@@ -235,6 +237,14 @@ function drawSidebar(fixed = false) {
   }
 }
 
+/** What a private window says before it's used: what it does and, as plainly, what it doesn't. */
+const PRIVATE = `<div class="pane empty"><div class="about-private">
+  <h1>Private window</h1>
+  <p>When you close this window, Drift forgets where you went in it, and signs you out of everything.</p>
+  <p>Files you download stay. The sites themselves, and whoever runs your network, can still see your visits. Extensions are off here.</p>
+  <p class="keys"><kbd>Ctrl</kbd> <kbd>T</kbd> to open a tab</p>
+</div></div>`;
+
 let staged = null;
 
 function drawStage() {
@@ -249,7 +259,7 @@ function drawStage() {
     if (!ids.length) {
       const cell = document.createElement('div');
       cell.className = 'cell';
-      cell.innerHTML = '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
+      cell.innerHTML = S.private ? PRIVATE : '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
       panes.append(cell);
     }
     ids.forEach((id, index) => {

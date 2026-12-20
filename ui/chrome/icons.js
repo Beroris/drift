@@ -49,6 +49,8 @@ export const icons = {
   text: line('<path d="M3 4.5h10M3 8h10M3 11.5h6"/>'),
   move: line('<path d="M8.5 3h-4A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13h7a1.5 1.5 0 0 0 1.5-1.5V8"/><path d="M9.75 2.75h3.5v3.5M13 3 8 8"/>'),
   trash: line('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 7.75a1.25 1.25 0 0 0 1.25 1.25h3.5a1.25 1.25 0 0 0 1.25-1.25l.5-7.75"/>'),
+  // A tab drawn in dashes: one that won't be remembered.
+  private: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25" stroke-dasharray="2.1 2.35"/>'),
   keys: line('<rect x="2" y="4" width="12" height="8" rx="2"/><path d="M4.75 6.75h.01M7 6.75h.01M9.25 6.75h.01M11.5 6.75h.01M5.5 9.5h5"/>'),
   min: hair('<path d="M0 5.5h10"/>'),
   max: hair('<rect x=".5" y=".5" width="9" height="9" rx="1.5"/>'),

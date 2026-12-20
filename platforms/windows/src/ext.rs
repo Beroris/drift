@@ -464,6 +464,10 @@ pub fn each(then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
 
 /// The extensions installed, for the interface to list.
 pub fn list(then: impl FnOnce(Value) + 'static) {
+    // None of them runs in a private window.
+    if crate::private::is() {
+        return then(json!([]));
+    }
     each(move |found| then(Value::Array(found.iter().filter_map(describe).collect())));
 }
 
@@ -684,6 +688,16 @@ pub fn tell_front() {
     }
 }
 
+/// Says something to the helper's page, if it's listening.
+pub fn say(message: &Value) {
+    let bridge = app(|app| app.bridge_ready.then(|| app.views.get(BRIDGE).map(|view| view.webview.clone())).flatten());
+    if let Some(bridge) = bridge {
+        unsafe {
+            let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message.to_string()).as_ptr()));
+        }
+    }
+}
+
 /// The interface says which page is in front.
 pub fn set_front(id: Option<String>) {
     if app(|app| std::mem::replace(&mut app.front, id.clone()) != id) {
@@ -697,7 +711,9 @@ pub fn heard(view: &str, message: &Value) {
         Some("bridge") if view == BRIDGE => {
             app(|app| app.bridge_ready = true);
             tell_front();
+            crate::leave::ask();
         }
+        Some("cleared") if view == BRIDGE => crate::leave::answered(message.get("ok").and_then(Value::as_bool).unwrap_or(false)),
         Some("size") if view != BRIDGE => {
             let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
             emit(json!({ "e": "popup", "id": view, "w": size("w"), "h": size("h") }));

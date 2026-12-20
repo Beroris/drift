@@ -1,0 +1,85 @@
+/* The frame of a mini window: a bar over the page, and the margin round it. The page itself is drawn
+   over `#page` by the host, which has the same numbers (platforms/windows/src/mini.rs). */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+body {
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.35 var(--font);
+  color: var(--text);
+  user-select: none;
+  cursor: default;
+  -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+svg { display: block; }
+
+#bar { height: 40px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 6px; app-region: drag; }
+#bar button { app-region: no-drag; }
+
+.icon, #controls button {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  color: var(--muted);
+  transition: background 0.12s, color 0.12s, scale 0.12s var(--ease);
+}
+.icon:hover, #controls button:hover { background: var(--hover); color: var(--text); }
+.icon:active { background: var(--press); scale: 0.94; }
+#controls button:active { background: var(--press); }
+#controls #win-close:hover { background: #c42b1c; color: #fff; }
+#controls { display: flex; gap: 2px; flex: none; margin-left: 2px; }
+body.inactive #controls button:not(:hover) { color: var(--faint); }
+#back { animation: appear 0.2s var(--ease); }
+@keyframes appear { from { opacity: 0; } }
+
+/* Where the page is. It's as wide as its words, and what's left of the bar drags the window. */
+#address {
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px 0 8px;
+  margin-right: auto;
+  border-radius: 7px;
+  transition: background 0.12s;
+}
+#address:hover { background: var(--hover); }
+#address .lead { flex: none; width: 16px; height: 16px; display: grid; place-items: center; color: var(--faint); transition: color 0.12s; }
+#address .where { min-width: 0; white-space: nowrap; overflow: hidden; }
+#address.long .where { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+#address .rest { color: var(--faint); }
+#address.said .lead { color: var(--accent-text); }
+#address .lead > *, #address .where > * { animation: appear 0.16s var(--ease); }
+#address .lead > .spinner { animation: spin 0.7s linear infinite; }
+.spinner { width: 13px; height: 13px; border-radius: 50%; border: 1.6px solid var(--line-strong); border-top-color: var(--muted); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+#keep {
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 7px;
+  margin-left: 6px;
+  border-radius: 7px;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, scale 0.12s var(--ease);
+}
+#keep:hover { background: var(--hover); color: var(--text); }
+#keep:active { background: var(--press); scale: 0.97; }
+/* In a narrow window the address needs the room more than the button's words do. */
+@media (max-width: 440px) {
+  #keep { padding: 0 6px; }
+  #keep .label { display: none; }
+}
+
+#page { flex: 1; min-height: 0; margin: 0 6px 6px; border-radius: 9px; box-shadow: 0 0 0 1px var(--line); }

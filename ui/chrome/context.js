@@ -109,6 +109,7 @@ on('context', (message) => {
       { label: 'Open link in background', icon: 'behind', run: () => open(link, { behind: true }) },
       { label: 'Open link in split view', icon: 'split', run: () => model.split(id, open(link, { behind: true }).id) },
       { label: 'Glance at link', icon: 'expand', keys: 'Alt+Click', run: () => model.openGlance(link, id) },
+      !S.private && /^https?:/i.test(link) && { label: 'Open link in private window', icon: 'private', run: () => send('private.open', { urls: [link] }) },
       null,
     );
   }

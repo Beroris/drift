@@ -162,6 +162,10 @@ svg { display: block; }
 }
 .head .rule { flex: 1; height: 1px; background: var(--line); }
 .space-head #space-name:empty { display: none; }
+/* A private window says so over its tabs, where the eye already is. */
+:root[data-private] #space-name { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+:root[data-private] #space-name svg { width: 16px; height: 16px; }
+:root[data-private] .space-head { height: 34px; }
 
 .tab {
   position: relative;
@@ -336,6 +340,10 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 }
 .pane.empty .blank { text-align: center; line-height: 1.9; }
 .pane.empty kbd { font: inherit; color: var(--muted); background: var(--field); padding: 2px 6px; border-radius: 5px; }
+.pane.empty .about-private { max-width: 340px; padding: 0 24px 8vh; line-height: 1.55; color: var(--muted); animation: appear 0.3s var(--ease); }
+.about-private h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.about-private p { margin: 0 0 10px; }
+.about-private .keys { margin-top: 22px; color: var(--faint); }
 .divider { width: 0; position: relative; z-index: 1; flex: none; }
 .divider::after { content: ""; position: absolute; top: 0; bottom: var(--gap); left: -5px; width: 10px; cursor: ew-resize; }
 
