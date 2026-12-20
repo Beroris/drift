@@ -388,6 +388,9 @@ pub fn command(from: &Target, message: Value) {
             let overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
             let only = message.get("only").and_then(Value::as_str).map(str::to_string);
             app(|app| {
+                if let Some(pane) = panes.iter().find(|pane| pane.round == 0) {
+                    app.stage = pane.rect;
+                }
                 app.panes = panes;
                 app.covers = covers;
                 app.overlay = overlay;

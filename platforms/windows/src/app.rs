@@ -104,6 +104,9 @@ pub struct App {
     pub order: Vec<String>,
     /// The pages the interface has put on the screen, the last on top.
     pub panes: Vec<Pane>,
+    /// Where the interface last put an ordinary page, or nowhere yet. A page that has no place
+    /// of its own yet is made this size, so it's laid out once, not again when it's first shown.
+    pub stage: RECT,
     /// The interface has something open over the pages and gets every click.
     pub overlay: bool,
     /// Parts of the window where the interface lies over a page, such as the sidebar slid out.
@@ -188,6 +191,7 @@ thread_local! {
         ui: None,
         views: HashMap::new(),
         pending: HashMap::new(),
+        stage: RECT::default(),
         order: Vec::new(),
         panes: Vec::new(),
         overlay: false,
@@ -446,10 +450,15 @@ pub fn arrange() {
             }
         }
         let panes = app.panes.clone();
+        let stage = app.stage;
         for (id, view) in app.views.iter_mut() {
             let pane = panes.iter().find(|pane| &pane.id == id);
             let shown = pane.is_some();
-            let bounds = pane.map(|pane| pane.rect).filter(|rect| *rect != view.bounds);
+            // A tab's page that has never had a place is the size of the page in front. Left
+            // without one, the engine gives it a size of its own choosing, and the page is laid
+            // out for that and then again for the real one when it's first shown.
+            let unplaced = pane.is_none() && view.bounds == RECT::default() && stage != RECT::default() && !id.starts_with('~');
+            let bounds = pane.map(|pane| pane.rect).or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
             let show = (shown != view.shown).then_some(shown);
             if let Some(bounds) = bounds {
                 view.bounds = bounds;
