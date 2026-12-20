@@ -232,7 +232,7 @@ function shortcut(combo) {
     case 'ctrl+m': case 'ctrl+shift+m':
       if (tab) {
         model.toggleMute(tab.id);
-        toast(tab.muted ? 'Tab muted' : 'Tab unmuted', 1400, tab.muted ? 'muted' : 'sound');
+        toast(tab.muted ? 'Tab muted' : 'Tab unmuted', 2000, tab.muted ? 'muted' : 'sound');
       }
       return true;
     case 'ctrl+alt+right': case 'ctrl+alt+e': model.stepSpace(1); return true;

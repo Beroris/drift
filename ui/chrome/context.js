@@ -137,7 +137,7 @@ on('context', (message) => {
     onClose: (picked) => {
       if (showing === serial) showing = 0;
       send('context.pick', { serial, command: picked?.command ?? null });
-      if (picked?.said) toast(picked.said, 1600, picked.icon ?? 'check');
+      if (picked?.said) toast(picked.said, 2200, picked.icon ?? 'check');
     },
   });
 });

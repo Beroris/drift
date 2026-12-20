@@ -158,13 +158,15 @@ function load(tab) {
   if (tab.muted) send('view.mute', { id: tab.id, on: true });
 }
 
-/** Opens a tab. It goes to the top of the workspace's list, or just under the tab that opened it. */
+/** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
+ *  top of the workspace's list with the row above the tabs, the end with it below or hidden. */
 export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
   S.tabs.set(tab.id, tab);
   const home = into ?? (opener ? spaceOf(opener) : space());
   const at = opener ? home.tabs.indexOf(opener) : -1;
   if (at >= 0) home.tabs.splice(at + 1, 0, tab.id);
+  else if (S.settings.newTabRow === 'bottom' || S.settings.newTabRow === 'off') home.tabs.push(tab.id);
   else home.tabs.unshift(tab.id);
   if (!behind) activate(tab.id);
   else if (!tab.loaded) load(tab);

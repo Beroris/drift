@@ -111,6 +111,11 @@ function drawSidebar() {
   sync($('essentials'), tabsOf(S.essentials), makeTile, updateTile);
   sync($('pinned'), tabsOf(here.pinned), makeRow, updateRow);
   sync($('tabs'), tabsOf(here.tabs), makeRow, updateRow);
+  // The tab that has just come to the front is brought into sight: a new one may be at the end.
+  if (drawSidebar.front !== here.active) {
+    drawSidebar.front = here.active;
+    [...$('lists').querySelectorAll('.tab[data-id]')].find((row) => row.dataset.id === here.active)?.scrollIntoView({ block: 'nearest' });
+  }
   // The row that opens a new tab: above the tabs, below them, or not there.
   const add = $('new-tab');
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
@@ -287,13 +292,13 @@ new ResizeObserver(() => report()).observe($('panes'));
 window.addEventListener('resize', report);
 
 /** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
-export function toast(text, time = 1600, icon = 'check') {
+export function toast(text, time = 2200, icon = 'check') {
   const box = $('toast');
   box.querySelector('.text').textContent = text;
   box.querySelector('.glyph').innerHTML = icons[icon] ?? '';
-  // Over the middle of the page, not of the window.
-  const stage = $('stage').getBoundingClientRect();
-  box.style.left = `${stage.left + stage.width / 2}px`;
+  // At the top right, under the offer to add an extension when that's showing.
+  const offer = $('offer');
+  box.style.top = `${offer.hidden ? 18 : Math.round(offer.getBoundingClientRect().bottom) + 8}px`;
   clearTimeout(toast.timer);
   clearTimeout(toast.gone);
   if (box.hidden) {
@@ -312,7 +317,7 @@ export function toast(text, time = 1600, icon = 'check') {
  *  while a page has the keyboard. */
 export async function copy(text, said = 'Copied', icon = 'copy') {
   const done = await ask('copy', { text });
-  toast(done ? said : 'Could not copy', done ? 1600 : 2600, done ? icon : 'close');
+  toast(done ? said : 'Could not copy', done ? 2200 : 3000, done ? icon : 'close');
   return !!done;
 }
 

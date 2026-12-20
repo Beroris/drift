@@ -296,7 +296,7 @@ body.dragging * { cursor: grabbing !important; }
 /* ---------- The floating address bar ---------- */
 
 /* A little above the middle, and higher in a window too short for its list to fit below. */
-#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 34vh, calc(100vh - 440px)); }
+#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 38vh, calc(100vh - 440px)); }
 #bar .box {
   width: min(680px, calc(100vw - 48px));
   background: var(--raised);
@@ -451,30 +451,30 @@ body.dragging * { cursor: grabbing !important; }
 #switcher .choice .title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #switcher .choice .sub { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); text-align: right; font-size: 12px; }
 
-/* A word on what was just done: small, at the foot of the page, gone in a moment. */
+/* A word on what was just done: at the top right of the window, gone in a moment. */
 #toast {
   position: fixed;
-  left: 50%;
-  bottom: 22px;
-  translate: -50% 0;
+  top: 18px;
+  right: 18px;
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 12px 0 10px;
-  max-width: min(420px, calc(100vw - 32px));
-  font-size: 12.5px;
+  gap: 9px;
+  height: 40px;
+  padding: 0 16px 0 13px;
+  max-width: min(420px, calc(100vw - 36px));
+  font-size: 13px;
+  font-weight: 500;
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
   pointer-events: none;
   transition: opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }
-#toast.out { opacity: 0; transform: translateY(4px); }
-#toast .glyph { display: grid; flex: none; color: var(--muted); }
+#toast.out { opacity: 0; transform: translateX(8px); }
+#toast .glyph { display: grid; flex: none; color: var(--accent-text); }
 #toast .glyph:empty { display: none; }
-#toast .glyph svg { width: 14px; height: 14px; }
+#toast .glyph svg { width: 16px; height: 16px; }
 #toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
