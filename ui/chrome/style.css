@@ -209,6 +209,10 @@ svg { display: block; }
 
 /* A tab that has just been closed: a copy of it, fading out where it was. */
 .ghost { position: fixed; margin: 0; z-index: 7; pointer-events: none; }
+/* What's in a folder while it opens or shuts. */
+.curtain { position: fixed; overflow: hidden; z-index: 6; pointer-events: none; }
+.curtain > div { position: absolute; left: 0; right: 0; }
+.curtain .tab { position: absolute; margin: 0; }
 /* A panel on its way out takes no clicks. */
 .leaving { pointer-events: none !important; }
 /* ---------- A tab being dragged ---------- */
@@ -621,3 +625,60 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 #toast .glyph:empty { display: none; }
 #toast .glyph svg { width: 16px; height: 16px; }
 #toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Folders, selected tabs and icons of your own ---------- */
+
+/* What's in a folder stands a little further in than the folder. */
+#lists > .list > * { margin-left: calc(var(--depth, 0) * 14px); width: auto; }
+.tab.folder .label { font-weight: 500; }
+.tab.folder .glyph { color: var(--muted); transition: color 0.12s; }
+.tab.folder:hover .glyph { color: var(--text); }
+/* Its front is let down while it's open. */
+.folder-front { transition: d 0.19s var(--glide); }
+.tab.folder.open .folder-front { d: path("M4.9 7.75 L15 7.75 L13.5 12 C13.3 12.6 12.75 13 12.1 13 L4 13 C3.2 13 2.5 12.3 2.75 11.5 Z"); }
+.tab.folder .turn { display: grid; width: 22px; place-items: center; color: var(--faint); opacity: 0; transition: opacity 0.12s, rotate 0.19s var(--glide); }
+.tab.folder:hover .turn { opacity: 1; }
+.tab.folder.open .turn { rotate: 90deg; }
+/* The folder a dragged tab would go into. */
+.tab.folder.aimed { background: var(--selected) !important; color: var(--text) !important; box-shadow: var(--rest); }
+.tab.folder.aimed .glyph { color: var(--text); }
+.slot { transition: opacity 0.14s var(--ease); }
+.slot.shut { opacity: 0; }
+#drag .lifted.over { width: 34px !important; height: 34px !important; translate: 12px -8px !important; padding: 0; gap: 0; justify-content: center; scale: 1; }
+#drag .lifted.over .label, #drag .lifted.over .count { display: none; }
+#drag .lifted.over.down.in { translate: -17px -17px !important; scale: 0.3; opacity: 0; background: var(--raised); }
+/* Several tabs carried as one: the one that was taken hold of, with the rest behind it. */
+#drag .lifted.several::after { content: ""; position: absolute; inset: 6px 5px -4px; z-index: -1; border-radius: inherit; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong); transition: inset 0.18s var(--ease); }
+#drag .lifted.several.down::after { inset: 0; }
+#drag .lifted .count { flex: none; padding-right: 4px; color: var(--faint); font-size: 11.5px; }
+#drag .lifted.tile .count { display: none; }
+
+.tab.picked:not(.active) { background: var(--press); color: var(--text); }
+.tile.picked:not(.active) { background: var(--selected); }
+.picked { box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0 1px transparent, 0 0 0 0 transparent, 0 0 0 0 transparent !important; }
+
+/* Back to the address it was pinned at: under the mouse, once the tab has left it. */
+.tab .back:not([hidden]) { display: none; opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s, display 0.12s allow-discrete; }
+.tab:hover .back:not([hidden]) { display: grid; opacity: 1; }
+@starting-style { .tab:hover .back:not([hidden]) { opacity: 0; } }
+.tile .back { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; color: var(--faint); opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s; }
+.tile .back svg { width: 12px; height: 12px; }
+.tile:hover .back { opacity: 1; }
+.tile .back:hover { background: var(--press); color: var(--text); }
+
+.favicon.mark { display: grid; place-items: center; border-radius: 0; font-size: 14px; line-height: 1; overflow: visible; }
+.favicon.mark svg { width: 100%; height: 100%; }
+.tile .favicon.mark { font-size: 16px; }
+
+/* A name being typed over, right where it stands. */
+.tab.naming { background: var(--field); color: var(--text); }
+.tab.naming .label, .tab.naming .side, .tab.naming .turn { display: none; }
+.tab input.naming { flex: 1; min-width: 0; height: 24px; margin: 0 4px 0 0; padding: 0; background: none; border: 0; outline: 0; font-weight: inherit; user-select: text; }
+.tab input.naming::placeholder { color: var(--faint); }
+.tab input.naming::selection { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Icons to choose from. */
+.menu .marks { padding: 2px 5px 5px; width: 254px; }
+.menu .marks .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 7px; }
+.menu .marks .icon { width: auto; height: 32px; }
+.menu .marks .icon svg { width: 16px; height: 16px; }

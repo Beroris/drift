@@ -6,6 +6,7 @@ import { S, current, changed, newTab, watch, saveSettings, host, toggleMute, set
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
+import { markdown } from './select.js';
 import { menu } from './menu.js';
 
 /** What a pop-up may be, as in other browsers. */
@@ -88,7 +89,10 @@ function openPanel() {
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
-    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url && { icon: 'link', label: 'Copy address', run: () => copy(tab.url, 'Address copied', 'link') } },
+    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url ? [
+      { icon: 'markdown', label: 'Copy as Markdown (Ctrl+Alt+Shift+C)', run: () => copy(markdown(tab), 'Copied as Markdown', 'markdown') },
+      { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(tab.url, 'Address copied', 'link') },
+    ] : [] },
     plays && {
       range: tab.volume ?? 1,
       name: 'Volume',

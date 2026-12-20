@@ -3,13 +3,16 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
-import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
+import { $, draw, report, reportWhileMoving, overlay, toast } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen } from './bar.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
+import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
+import { findFolder, openFolder } from './folders.js';
+import { copyMany, folderMenu, homeItems, manyMenu, moveItems, newFolder, pinMany, renameTab, tabIcon } from './tabs.js';
 import './drag.js';
 import './context.js';
 
@@ -177,7 +180,7 @@ on('vim', (message) => vim(String(message.do ?? ''), message.id));
 // ---------- Keyboard ----------
 
 function step(by) {
-  const ids = model.ordered();
+  const ids = model.inSight();
   if (!ids.length) return;
   const at = ids.indexOf(space().active);
   model.activate(ids[(at + by + ids.length) % ids.length]);
@@ -190,10 +193,11 @@ function toggleCompact() {
   reportWhileMoving();
 }
 
-function copyAddress() {
+/** Copies the address of the page in front, or of all the tabs selected. */
+function copyAddress(asMarkdown = false) {
   const tab = current();
-  if (!tab) return;
-  copy(tab.url, 'Address copied', 'link');
+  const ids = picked();
+  if (ids.length || tab) copyMany(ids.length ? ids : [tab.id], asMarkdown);
 }
 
 /** Opens one of Drift's own pages, or goes to the tab it's already open in. `part` is a section of it. */
@@ -211,7 +215,7 @@ function openPage(name, part = '') {
 /** Does what a Vim key in a page asked for. `from` is the page it was pressed in. */
 function vim(what, from) {
   if (!S.settings.vimKeys) return;
-  const ids = model.ordered();
+  const ids = model.inSight();
   switch (what) {
     case 'next': step(1); break;
     case 'prev': step(-1); break;
@@ -269,6 +273,7 @@ function vimKey(event) {
 /** Does what a shortcut stands for. True if it was one of ours. */
 function shortcut(combo) {
   const tab = current();
+  const many = picked();
   // With Ctrl still held from Ctrl+Tab, J and K step through the tabs as Tab does.
   if (switching() && (combo === 'ctrl+j' || combo === 'ctrl+k')) {
     cycle(combo === 'ctrl+j' ? 1 : -1);
@@ -276,7 +281,7 @@ function shortcut(combo) {
   }
   const digit = /^ctrl\+([1-9])$/.exec(combo);
   if (digit) {
-    const ids = model.ordered();
+    const ids = model.inSight();
     const id = digit[1] === '9' ? ids.at(-1) : ids[Number(digit[1]) - 1];
     if (id) model.activate(id);
     return true;
@@ -288,12 +293,13 @@ function shortcut(combo) {
       else if (barOpen()) closeBar();
       else if (S.popup) closePopup();
       else if (S.glance) model.closeGlance();
+      else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
       else return false;
       return true;
     case 'ctrl+t': case 'ctrl+n': openBar('new'); return true;
     case 'ctrl+l': case 'alt+d': case 'f6': case 'ctrl+k': case 'ctrl+e': openBar('edit'); return true;
-    case 'ctrl+w': case 'ctrl+f4': if (S.glance) model.closeGlance(); else if (tab) model.closeTab(tab.id); return true;
+    case 'ctrl+w': case 'ctrl+f4': if (S.glance) model.closeGlance(); else if (many.length) closeAll(many); else if (tab) model.closeTab(tab.id); return true;
     case 'ctrl+shift+t': model.reopen(); return true;
     // By the tab used last, or down the list: whichever the settings say.
     case 'ctrl+tab': if (S.settings.tabCycle === 'order') step(1); else cycle(1); return true;
@@ -305,7 +311,8 @@ function shortcut(combo) {
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
-    case 'ctrl+d': if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
+    case 'ctrl+alt+shift+c': copyAddress(true); return true;
+    case 'ctrl+d': if (many.length) pinMany(many); else if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
     case 'ctrl+m': case 'ctrl+shift+m':
       if (tab) {
@@ -365,8 +372,17 @@ sidebar.addEventListener('click', (event) => {
   if (item) {
     if (action === 'close') return model.closeTab(item.dataset.id);
     if (action === 'mute') return model.toggleMute(item.dataset.id);
+    if (action === 'home') {
+      // With Ctrl, the page it had got to is kept, in a tab behind.
+      if (event.ctrlKey) model.newTab(S.tabs.get(item.dataset.id).url, { behind: true });
+      return model.goHome(item.dataset.id);
+    }
+    if (findFolder(item.dataset.id)) return openFolder(item.dataset.id);
+    if (event.ctrlKey || event.shiftKey) return pick(item.dataset.id, { run: event.shiftKey, add: event.ctrlKey });
+    clearPicked();
     return model.activate(item.dataset.id);
   }
+  if (!event.target.closest('button, .address')) clearPicked();
 });
 
 sidebar.addEventListener('auxclick', (event) => {
@@ -387,7 +403,6 @@ function tabMenu(id, x, y) {
   const here = space();
   const pinned = model.isPinned(id);
   const essential = model.isEssential(id);
-  const others = S.spaces.filter((each) => each !== here);
   const listed = here.tabs.indexOf(id);
   menu(x, y, [
     { label: 'New tab below', icon: 'newtab', run: () => openBar('new', id) },
@@ -395,16 +410,21 @@ function tabMenu(id, x, y) {
     { label: 'Reload', icon: 'reload', keys: 'Ctrl+R', disabled: !tab.loaded, run: () => send('view.reload', { id }) },
     { label: 'Duplicate', icon: 'copy', run: () => model.duplicate(id) },
     { label: tab.muted ? 'Unmute' : 'Mute', icon: tab.muted ? 'sound' : 'muted', keys: 'Ctrl+M', run: () => model.toggleMute(id) },
-    { label: 'Copy address', icon: 'link', run: () => copy(tab.url, 'Address copied', 'link') },
+    { label: 'Copy address', icon: 'link', run: () => copyMany([id]) },
+    { label: 'Copy as Markdown', icon: 'markdown', run: () => copyMany([id], true) },
+    null,
+    { label: 'Rename', icon: 'rename', run: () => renameTab(id, x, y) },
+    { label: 'Change icon', icon: 'smile', run: () => tabIcon(id, x, y) },
     null,
     essential ? { label: 'Remove from essentials', icon: 'grid', run: () => model.unpin(id) } : { label: 'Add to essentials', icon: 'grid', keys: 'Ctrl+Shift+D', run: () => model.makeEssential(id) },
     pinned ? { label: 'Unpin', icon: 'pin', keys: 'Ctrl+D', run: () => model.unpin(id) } : !essential && { label: 'Pin', icon: 'pin', keys: 'Ctrl+D', run: () => model.pin(id) },
+    model.keeps(id) && { label: 'Pinned address', icon: 'home', items: homeItems(id, x, y) },
     here.split?.ids.includes(id)
       ? { label: 'Leave split view', icon: 'split', keys: 'Ctrl+Alt+U', run: model.unsplit }
       : here.active && here.active !== id && { label: 'Split with current tab', icon: 'split', run: () => model.split(here.active, id) },
-    others.length > 0 && !essential && { label: 'Move to workspace', icon: 'move', items: others.map((each) => ({ label: each.name, run: () => model.place(id, pinned ? 'pinned' : 'tabs', 0, each) })) },
+    !essential && { label: 'Move to', icon: 'move', items: moveItems([id]) },
     null,
-    { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => model.unload(id) },
+    { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => unloadAll([id]) },
     { label: model.keeps(id) ? 'Close and keep' : 'Close', icon: 'close', keys: 'Ctrl+W', run: () => model.closeTab(id) },
     listed >= 0 && { label: 'Close other tabs', disabled: here.tabs.length < 2, run: () => model.closeOthers(id) },
     listed >= 0 && { label: 'Close tabs below', disabled: listed === here.tabs.length - 1, run: () => model.closeOthers(id, { below: true }) },
@@ -426,13 +446,20 @@ sidebar.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   const item = event.target.closest('[data-id]');
   if (item?.closest('#spaces')) return spaceMenu(item.dataset.id, event.clientX, event.clientY);
+  if (item && findFolder(item.dataset.id)) return folderMenu(item.dataset.id, event.clientX, event.clientY);
+  const many = picked();
+  if (item && many.includes(item.dataset.id)) return manyMenu(many, event.clientX, event.clientY);
+  clearPicked();
   if (item) return tabMenu(item.dataset.id, event.clientX, event.clientY);
   // The top of the sidebar is the window's title bar, and gives the menu one would.
   if (event.target.closest('#caption') && !event.target.closest('button')) return send('win.menu');
+  // A new folder goes in the part of the list that was clicked.
+  const pinned = !!event.target.closest('#pinned, #pinned-head');
   menu(event.clientX, event.clientY, [
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
+    { label: 'New folder', icon: 'folder', run: () => newFolder([], { list: pinned ? 'pinned' : 'tabs' }) },
     { label: 'New workspace', icon: 'plus', run: newSpace },
     { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', icon: 'sidebar', keys: 'Ctrl+B', run: toggleCompact },
     null,
@@ -516,7 +543,7 @@ sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
 sidebar.addEventListener('mouseleave', () => {
   clearTimeout(hiding);
   hiding = setTimeout(() => {
-    if (!menuOpen() && !barOpen() && !S.popup && !document.body.classList.contains('dragging')) peek(false);
+    if (!menuOpen() && !barOpen() && !S.popup && !sidebar.querySelector('input.naming') && !document.body.classList.contains('dragging')) peek(false);
   }, 220);
 });
 

@@ -30,6 +30,14 @@ export const icons = {
   history: line('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.25l2 1.5"/>'),
   tab: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25"/>'),
   pin: line('<path d="M6 2.75h4l-.5 4 2 2.25h-7l2-2.25-.5-4ZM8 9v4.25"/>'),
+  // Back to the start: a pinned tab's own address.
+  home: line('<path d="M13.25 8h-7M9.25 4.75 6 8l3.25 3.25M2.75 4v8"/>'),
+  // A folder. Its front is let down when it's open: see `.folder-front` in the stylesheet.
+  folder: line('<path d="M2.5 11.5v-7C2.5 3.7 3.2 3 4 3h2.2l1.6 1.75H12c.8 0 1.5.7 1.5 1.5v1.5"/><path class="folder-front" d="M2.5 7.25 L13.5 7.25 L13.5 11.5 C13.5 12.3 12.8 13 12 13 L4 13 C3.2 13 2.5 12.3 2.5 11.5 Z"/>'),
+  unpack: line('<path d="M2.5 9.5v2A1.5 1.5 0 0 0 4 13h8a1.5 1.5 0 0 0 1.5-1.5v-2"/><path d="M8 10V3M5.25 5.5 8 2.75l2.75 2.75"/>'),
+  markdown: line('<path d="M2 11.25v-6.5L4.75 8 7.5 4.75v6.5M11.75 4.75v6.25M9.75 9.1l2 2.15 2-2.15"/>'),
+  rename: line('<path d="M6.5 3h3M8 3v10M6.5 13h3M5.25 5.5H3.5A1.25 1.25 0 0 0 2.25 6.75v2.5A1.25 1.25 0 0 0 3.5 10.5h1.75M10.75 5.5h1.75a1.25 1.25 0 0 1 1.25 1.25v2.5a1.25 1.25 0 0 1-1.25 1.25h-1.75"/>'),
+  smile: line('<circle cx="8" cy="8" r="5.5"/><path d="M5.75 9.5c.5.8 1.3 1.25 2.25 1.25s1.75-.45 2.25-1.25M6.25 6.5h.01M9.75 6.5h.01"/>'),
   check: line('<path d="m3.5 8.5 3 3 6-7"/>'),
   chevron: line('<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>'),
   copy: line('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),

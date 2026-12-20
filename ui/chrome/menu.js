@@ -144,6 +144,8 @@ function build(items) {
       const tools = make('div', 'tools');
       for (const each of item.tools) tools.append(tool(each));
       box.append(tools);
+    } else if (item.node) {
+      box.append(item.node);
     } else if (item.range !== undefined) {
       box.append(slider(item));
     } else if (item.heading) {
@@ -154,7 +156,7 @@ function build(items) {
       words.append(make('div', 'title', item.title));
       if (item.note) words.append(make('div', 'note', item.note));
       about.append(words);
-      if (item.tool) about.append(tool(item.tool));
+      for (const each of [item.tool ?? []].flat()) about.append(tool(each));
       box.append(about);
     } else if (item.input !== undefined) {
       const field = Object.assign(make('input', 'rename'), { value: item.value ?? '', placeholder: item.input, spellcheck: false });
@@ -162,7 +164,7 @@ function build(items) {
         if (event.key === 'Enter') {
           const text = field.value.trim();
           closeMenu();
-          if (text) item.done(text);
+          if (text || item.empty) item.done(text);
         }
         event.stopPropagation();
         if (event.key === 'Escape') closeMenu();
@@ -225,8 +227,9 @@ function build(items) {
  * Opens a menu at a place in the window. An item is `{ label, icon, keys, run, danger, disabled,
  * checked }`, with `items` in place of `run` for one that opens a menu of its own. Or it's
  * `{ tools: [{ icon, label, run, disabled, on }] }` for a row of buttons, `{ heading }`,
- * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`,
- * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in, or
+ * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`
+ * (or several, for a list of them), `{ node }` for something made elsewhere,
+ * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in (one that may be left `empty` says so), or
  * null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
  * gives the items of a menu a right click on it opens.
  *
