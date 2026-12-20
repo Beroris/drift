@@ -5,6 +5,7 @@
 <title>Settings</title>
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="page.css">
+<link rel="stylesheet" href="spaces.css">
 </head>
 <body class="settings">
 <div class="frame">
@@ -12,6 +13,7 @@
     <h1>Settings</h1>
     <a href="#general">General</a>
     <a href="#tabs">Tabs</a>
+    <a href="#spaces">Workspaces</a>
     <a href="#links">Split view and Glance</a>
     <a href="#live">Live</a>
     <a href="#search">Search</a>
@@ -91,6 +93,20 @@
           <button class="switch" data-key="restCovered" role="switch" aria-label="Rest when Drift can’t be seen"></button>
         </div>
       </div>
+    </section>
+
+    <section id="spaces" hidden>
+      <h2>Workspaces</h2>
+      <p class="lede">What a workspace keeps to itself, and what opens in it. Right-click one in the sidebar for its name, icon and colour.</p>
+      <h3>Own sign-ins</h3>
+      <div class="group" id="spaces-own"></div>
+      <p class="note">A workspace with its own sign-ins has its own cookies, and the same extensions as the rest, set up afresh. It uses some more memory while its tabs are open.</p>
+      <h3>Lock</h3>
+      <div class="group" id="spaces-lock"></div>
+      <p class="note">Locked, a workspace hides its tabs, its pages and where they’ve been. It keeps others at this PC out of them. It doesn’t encrypt the files Drift keeps.</p>
+      <h3>Sites</h3>
+      <div class="group" id="spaces-routes"></div>
+      <p class="note">New tabs and links to a site, its subdomains included, open in its workspace. A link on one of the site’s own pages opens beside that page.</p>
     </section>
 
     <section id="links" hidden>
@@ -347,6 +363,7 @@
 </div>
 <script type="module">
 import { ask, tell, on, settings, send, el } from './page.js';
+import { showSpaces } from './spaces.js';
 
 const ENGINES = [
   ['Google', 'https://www.google.com/search?q=%s'],
@@ -388,13 +405,15 @@ const SHORTCUTS = [
     ['Full screen', 'F11'],
     ['Open a link in a new tab', 'Ctrl+Click'],
     ['Glance at a link', CLICKS[kept.glanceKey]],
-    ['Glance at the link under the pointer', 'Ctrl+Alt+L'],
+    ['Glance at the link under the pointer', 'Ctrl+Alt+K'],
     ['Glance from the address bar', 'Shift+Enter'],
     ['Keep the glance as a tab', 'Ctrl+Alt+O'],
     ['Open a link in split view', CLICKS[kept.splitKey]],
   ]],
   ['Workspaces and layout', [
     ['Next or previous workspace', 'Ctrl+Alt+Right', 'Ctrl+Alt+Left'],
+    ['Go to one of the first nine workspaces', 'Alt+1', 'Alt+9'],
+    ['Lock the workspaces that lock', 'Ctrl+Alt+L'],
     ['Split with the next tab, side by side', 'Ctrl+Alt+V'],
     ['The same, stacked or in a grid', 'Ctrl+Alt+H', 'Ctrl+Alt+G'],
     ['Split with a tab in the sidebar', 'Alt+Click'],
@@ -448,6 +467,7 @@ function show() {
   document.title = `Settings: ${wanted.querySelector('h2').textContent}`;
   window.scrollTo(0, 0);
   if (wanted.id === 'privacy') listPermissions();
+  if (wanted.id === 'spaces') showSpaces();
 }
 window.addEventListener('hashchange', show);
 

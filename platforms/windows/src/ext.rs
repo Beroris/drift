@@ -13,7 +13,7 @@
 use crate::app::{self, Target, app, emit, from_worker};
 use crate::util::{self, wide};
 use crate::view::{self, flag, text};
-use crate::{bridge, log, net};
+use crate::{bridge, jars, log, net};
 use serde_json::{Map, Value, json};
 use std::ffi::c_void;
 use std::io::Read;
@@ -436,6 +436,11 @@ fn describe(extension: &ICoreWebView2BrowserExtension) -> Option<Value> {
 /// Every extension the profile holds, handed to `then`.
 pub fn each(then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
     let Some(profile) = profile() else { return then(Vec::new()) };
+    each_in(&profile, then);
+}
+
+/// The same, for one profile.
+pub fn each_in(profile: &ICoreWebView2Profile7, then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
     let mut then = Some(then);
     let got = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
         let mut found = Vec::new();
@@ -519,7 +524,10 @@ pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
             write_record(&id, store);
             load(&place, move |loaded| {
                 match loaded {
-                    Ok(extension) => then(describe(&extension).unwrap_or(Value::Null)),
+                    Ok(extension) => {
+                        then(describe(&extension).unwrap_or(Value::Null));
+                        jars::restock(Some(id));
+                    }
                     Err(error) => then(json!({ "error": error })),
                 }
                 changed();
@@ -541,6 +549,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
+                        jars::restock(None);
                         Ok(())
                     }));
                     extension.Enable(on, &done)
@@ -556,6 +565,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
+                        jars::restock(None);
                         Ok(())
                     }));
                     extension.Remove(&done)
@@ -677,10 +687,11 @@ pub fn tell_front() {
         let hidden: Vec<String> = unseen.chain(app.ui.as_ref()).map(|view| view.engine_id.clone()).filter(|id| !id.is_empty()).collect();
         (bridge, front, hidden)
     });
-    let Some(bridge) = bridge else { return };
     let message = json!({ "drift": "front", "front": front, "hidden": hidden }).to_string();
-    unsafe {
-        let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+    for bridge in bridge.into_iter().chain(jars::bridges()) {
+        unsafe {
+            let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+        }
     }
 }
 
@@ -698,7 +709,8 @@ pub fn heard(view: &str, message: &Value) {
             app(|app| app.bridge_ready = true);
             tell_front();
         }
-        Some("size") if view != BRIDGE => {
+        Some("bridge") if view.starts_with(BRIDGE) => jars::bridge_up(view),
+        Some("size") if !view.starts_with(BRIDGE) => {
             let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
             emit(json!({ "e": "popup", "id": view, "w": size("w"), "h": size("h") }));
         }
@@ -717,7 +729,16 @@ pub fn popup(id: &str, then: impl FnOnce(Value)) {
         app.popup = Some(name.clone());
         name
     });
-    view::create(Target::Page(name.clone()), Some(address), None);
+    // The pop-up of the extension as the page in front has it, with that page's sign-ins.
+    let jar = app(|app| app.front.clone()).map(|front| jars::of(&front)).unwrap_or_default();
+    let made = name.clone();
+    jars::helped(&jar.clone(), move || {
+        // Put away again before it was made.
+        if app(|app| app.popup.as_ref() == Some(&made)) {
+            jars::put(&made, &jar);
+            view::create(Target::Page(made), Some(address), None);
+        }
+    });
     then(json!(name));
 }
 

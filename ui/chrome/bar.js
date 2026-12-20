@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host, veiled } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -87,7 +87,7 @@ async function refresh() {
     : { kind: 'go', title: typed, sub: 'Go to address', url: toAddress(typed) };
   const needle = typed.toLowerCase();
   const open = [...S.tabs.values()]
-    .filter((tab) => tab.id !== S.glance?.id && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
+    .filter((tab) => tab.id !== S.glance?.id && !veiled(tab.id) && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
     .slice(0, 3)
     .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(tab.url), icon: tab.icon }));
   const seen = new Set([first.url]);

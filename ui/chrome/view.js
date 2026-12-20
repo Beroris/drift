@@ -1,11 +1,12 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, INTERNAL } from './model.js';
 import { rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
+import { dress, tone } from '../shared/looks.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -165,6 +166,34 @@ const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !
 /** The rows of a tree, folders among them: { id, depth } and a `tab` or a `folder`. */
 const listed = (tree) => rowsOf(tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held && !inFolder(row.tab)));
 
+/** A picture of a workspace's lists, for seeing it before it's there: see swipe.js. A locked
+ *  one keeps its tabs to itself. */
+export function pictureOf(each) {
+  const box = document.createElement('div');
+  const rows = (tree) => {
+    const list = Object.assign(document.createElement('div'), { className: 'list' });
+    for (const item of shut(each) ? [] : listed(tree ?? [])) {
+      const row = makeListed(item);
+      updateListed(row, item);
+      row.classList.toggle('active', item.id === each.active);
+      row.classList.remove('shown');
+      list.append(row);
+    }
+    return list;
+  };
+  const pinned = rows(each.tree);
+  const head = $('space-head').cloneNode(true);
+  head.querySelector('#space-name').textContent = each.name;
+  tone(head, each.hue);
+  const lock = $('unlock').cloneNode(true);
+  lock.hidden = !shut(each);
+  const add = $('new-tab').cloneNode(true);
+  add.hidden = shut(each) || add.dataset.at === 'off';
+  const last = rows(each.tabTree);
+  box.append(...(pinned.children.length ? [pinned] : []), head, lock, ...(add.dataset.at === 'bottom' ? [last, add] : [add, last]));
+  return box;
+}
+
 const scroller = $('lists');
 
 /** Whether the lists have more above or below than fits: the edge they run off fades out. */
@@ -183,7 +212,9 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: listed(here.tree), tabs: listed(here.tabTree) };
+  // A locked workspace keeps its tabs to itself.
+  const closed = shut(here);
+  const lists = { essentials: tabsOf(S.essentials), pinned: closed ? [] : listed(here.tree), tabs: closed ? [] : listed(here.tabTree) };
   const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => `${tab.id}${tab.depth ? `:${tab.depth}` : ''}`).join(','))].join('|');
   const was = arranged;
   arranged = shape;
@@ -201,9 +232,10 @@ function drawLists(here, fixed) {
     for (const row of pool.values()) row.remove();
     // The row that opens a new tab: above the tabs, below them, or not there.
     const add = $('new-tab');
+    $('unlock').hidden = !shut(here);
+    add.hidden = at === 'off' || shut(here);
     if (add.dataset.at !== at) {
       add.dataset.at = at;
-      add.hidden = at === 'off';
       if (at === 'bottom') $('tabs').after(add);
       else $('tabs').before(add);
     }
@@ -250,6 +282,15 @@ function drawSidebar(fixed = false) {
   drawLists(here, fixed);
   edges();
   $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  tone($('space-head'), here.hue);
+  // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
+  if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
+    app.classList.add('toning');
+    clearTimeout(tone.timer);
+    tone.timer = setTimeout(() => app.classList.remove('toning'), 280);
+  }
+  tone.last = here.hue ?? '';
+  tone(app, here.hue);
 
   sync(
     $('spaces'),
@@ -261,10 +302,19 @@ function drawSidebar(fixed = false) {
     },
     (chip, each) => {
       chip.classList.toggle('active', each.id === S.space);
-      chip.textContent = each.name.trim().slice(0, 2) || '·';
-      chip.title = each.name;
+      dress(chip, each);
+      chip.title = shut(each) ? `${each.name} (locked)` : each.name;
     },
   );
+
+  // More than the sidebar has room for at their full size: they close up, and the one you're in
+  // is always in sight.
+  const row = $('spaces');
+  row.classList.toggle('crowded', S.spaces.length * 32 > S.side.width - 84);
+  if (row.dataset.front !== S.space) {
+    row.dataset.front = S.space;
+    row.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 
   const tab = current();
   $('back').disabled = !tab?.back;

@@ -7,7 +7,7 @@
 // stays there until it's closed, even once the service has stopped listing it.
 
 import { ask, on } from './host.js';
-import { S, space, changed, watch, newTab, activate, closeTab, openGlance, current, titleOf, saveFolders, INTERNAL } from './model.js';
+import { S, space, shut, changed, watch, newTab, activate, closeTab, openGlance, current, titleOf, saveFolders, INTERNAL } from './model.js';
 import { $, face, hold, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { slide, arrive, depart, still } from './motion.js';
@@ -24,7 +24,8 @@ const EVERY = 15;
 /** How many seen entries a folder remembers. */
 const MEMORY = 300;
 
-const foldersHere = () => S.liveFolders.filter((folder) => folder.space === S.space);
+// A locked workspace keeps its live folders to itself, as it does its tabs.
+const foldersHere = () => (shut(space()) ? [] : S.liveFolders.filter((folder) => folder.space === S.space));
 const tabsOf = (folder) => [...S.tabs.values()].filter((tab) => tab.live?.folder === folder.id);
 const tabFor = (folder, entry) => tabsOf(folder).find((tab) => tab.live.entry === entry.id);
 

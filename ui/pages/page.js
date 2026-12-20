@@ -39,6 +39,7 @@ export const DEFAULTS = {
   siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
   gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, live: {},
   glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
+  routes: [], lockWith: '', lockAfter: 5,
 };
 
 // Dark or light is the interface's to say: it knows the setting, and what Windows is set to.

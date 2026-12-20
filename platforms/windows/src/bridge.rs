@@ -5,7 +5,7 @@
 
 use crate::app::{self, Pane, Target, app, emit};
 use crate::util::{self, wide};
-use crate::{ext, log, view};
+use crate::{ext, jars, lock, log, view};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -78,7 +78,8 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
             const OURS: &[&str] = &[
                 "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
-                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o",
+                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
+                "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -153,7 +154,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["history", "settings"];
 
@@ -246,8 +247,9 @@ const PERMISSIONS: &[(COREWEBVIEW2_PERMISSION_KIND, &str)] = &[
 ];
 
 /// Lists what websites have been allowed or refused: `[{ kind, name, origin, allowed }]`.
-fn permissions(answer: impl FnOnce(Value) + 'static) {
-    let Some(profile) = view::profile::<ICoreWebView2Profile4>() else { return answer(json!([])) };
+/// They're those of whoever asks: a page in a workspace with sign-ins of its own has its own.
+fn permissions(from: &Target, answer: impl FnOnce(Value) + 'static) {
+    let Some(profile) = jars::profile::<ICoreWebView2Profile4>(from) else { return answer(json!([])) };
     let listed = webview2_com::GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, list| {
         let mut found = Vec::new();
         if let Some(list) = list.filter(|_| result.is_ok()) {
@@ -273,7 +275,7 @@ fn permissions(answer: impl FnOnce(Value) + 'static) {
 }
 
 /// Clears what the engine has kept: `kinds` names what, `since` is how many seconds back, 0 for
-/// everything. Answers true once it's done.
+/// everything. Answers true once it's done, in every workspace's sign-ins.
 fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let Some(profile) = view::profile::<ICoreWebView2Profile2>() else { return answer(json!(false)) };
     let mut kinds = 0;
@@ -292,11 +294,21 @@ fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
         return answer(json!(false));
     }
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+    let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
+    clear_one(&profile, kinds, since, move |cleared| {
+        let each = std::rc::Rc::new(move |profile: &ICoreWebView2Profile, done: Box<dyn FnOnce(bool)>| match profile.cast::<ICoreWebView2Profile2>() {
+            Ok(profile) => clear_one(&profile, kinds, since, done),
+            Err(_) => done(false),
+        });
+        jars::everywhere(each, Box::new(move |rest| answer(json!(cleared && rest))));
+    });
+}
+
+fn clear_one(profile: &ICoreWebView2Profile2, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, since: f64, done: impl FnOnce(bool) + 'static) {
     let done = webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-        answer(json!(result.is_ok()));
+        done(result.is_ok());
         Ok(())
     }));
-    let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
     unsafe {
         let asked = if since > 0.0 {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs_f64()).unwrap_or(0.0);
@@ -401,6 +413,7 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             let address = message.get("url").and_then(Value::as_str).map(str::to_string);
             if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
+                jars::put(&id, word(&message, "jar"));
                 view::create(Target::Page(id), address, None);
             }
         }
@@ -502,11 +515,11 @@ pub fn command(from: &Target, message: Value) {
         "data.clear" => clear_data(&message, answer),
         "copy" => answer(json!(copy_text(hwnd, word(&message, "text")))),
         "folder.pick" => answer(pick_folder(hwnd).map_or(Value::Null, Value::String)),
-        "perm.list" => permissions(answer),
+        "perm.list" => permissions(from, answer),
         "perm.reset" => {
             let kind = COREWEBVIEW2_PERMISSION_KIND(number(&message, "kind"));
             let origin = wide(word(&message, "origin"));
-            match view::profile::<ICoreWebView2Profile4>() {
+            match jars::profile::<ICoreWebView2Profile4>(from) {
                 Some(profile) => unsafe {
                     let done = webview2_com::SetPermissionStateCompletedHandler::create(Box::new(move |result| {
                         answer(json!(result.is_ok()));
@@ -570,6 +583,14 @@ pub fn command(from: &Target, message: Value) {
         "ext.remove" => ext::change(id, None, answer),
         "ext.popup" => ext::popup(&id, answer),
         "ext.popup.close" => ext::close_popup(),
+        "jar.remove" => jars::remove(word(&message, "jar").to_string(), answer),
+        "lock.state" => lock::state(answer),
+        "lock.set" => lock::set(word(&message, "pin").to_string(), answer),
+        "lock.try" => lock::attempt(word(&message, "pin").to_string(), answer),
+        "lock.hello" => lock::hello(word(&message, "why").to_string(), answer),
+        "lock.clear" => lock::clear(),
+        "lock.watch" => lock::watch(message.get("on").and_then(Value::as_bool).unwrap_or(false), message.get("minutes").and_then(Value::as_f64).unwrap_or(5.0)),
+        "lock.shut" => lock::shut(),
         "log" => log!("ui: {}", word(&message, "text")),
         _ => {
             log!("unknown command {name}");

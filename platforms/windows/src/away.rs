@@ -193,6 +193,13 @@ fn keep(hwnd: HWND) {
     }
 }
 
+/// Rubs out the last picture: what it shows has been locked away.
+pub fn forget_picture() {
+    if let Some(hwnd) = window() {
+        wipe(hwnd);
+    }
+}
+
 /// Back to the window's plain colour, which is what shows at its edge while it's resized.
 fn wipe(hwnd: HWND) {
     unsafe {

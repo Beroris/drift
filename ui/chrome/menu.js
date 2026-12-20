@@ -53,7 +53,8 @@ function unfold(box, row) {
 function put(box, x, y, flip = null) {
   layer.append(box);
   open.push(box);
-  const { width, height } = box.getBoundingClientRect();
+  // Its size at rest: it's a little smaller while it opens.
+  const { offsetWidth: width, offsetHeight: height } = box;
   const left = flip !== null && x + width > window.innerWidth - 6 ? flip - width : x;
   box.style.left = `${Math.max(6, Math.min(left, window.innerWidth - width - 6))}px`;
   box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
@@ -140,18 +141,18 @@ function build(items) {
     }
     if (rule) box.append(make('div', 'sep'));
     rule = false;
-    if (item.tools) {
+    if (item.node) {
+      box.append(item.node);
+    } else if (item.tools) {
       const tools = make('div', 'tools');
       for (const each of item.tools) tools.append(tool(each));
       box.append(tools);
-    } else if (item.node) {
-      box.append(item.node);
     } else if (item.range !== undefined) {
       box.append(slider(item));
     } else if (item.heading) {
       box.append(make('div', 'heading', item.heading));
     } else if (item.title !== undefined) {
-      const about = make('div', 'about');
+      const about = make('div', item.long ? 'about long' : 'about');
       const words = make('div', 'words');
       words.append(make('div', 'title', item.title));
       if (item.note) words.append(make('div', 'note', item.note));
@@ -248,7 +249,7 @@ export function menu(x, y, items, { onClose, above = false, keyboard = false, wi
   overlay('menu', true);
   put(box, x, y);
   if (above) {
-    box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
+    box.style.top = `${Math.max(6, y - box.offsetHeight)}px`;
     grow(box, x, y);
   }
   if (from) grow(box, from.x, from.y);

@@ -20,6 +20,8 @@ import { ask, on, tell, el } from './page.js';
 
 const $ = (id) => document.getElementById(id);
 let visits = [];
+/** The workspaces that are locked now: where they've been isn't listed until they're opened. */
+let locked = new Set();
 
 const dayOf = (at) => {
   const day = new Date(at);
@@ -39,7 +41,8 @@ const hostOf = (url) => {
 
 function draw() {
   const words = $('find').value.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = visits.filter((visit) => words.every((word) => `${visit.u} ${visit.t}`.toLowerCase().includes(word))).slice(-600).reverse();
+  const open = visits.filter((visit) => !locked.has(visit.s));
+  const shown = open.filter((visit) => words.every((word) => `${visit.u} ${visit.t}`.toLowerCase().includes(word))).slice(-600).reverse();
   const days = new Map();
   for (const visit of shown) {
     const day = dayOf(visit.at);
@@ -69,7 +72,7 @@ function draw() {
       ),
     );
   }
-  $('days').replaceChildren(...(parts.length ? parts : [el('div.empty', {}, visits.length ? 'Nothing matches.' : 'No history yet.')]));
+  $('days').replaceChildren(...(parts.length ? parts : [el('div.empty', {}, open.length ? 'Nothing matches.' : 'No history yet.')]));
   $('clear').disabled = !visits.length;
 }
 
@@ -94,7 +97,17 @@ $('clear').addEventListener('click', () => {
   }, 2500);
 });
 on('history', () => setTimeout(load, 200));
-load();
+// Nothing is listed until it's known what may be.
+let told = false;
+on('spaces', (message) => {
+  const now = message.locked ? message.spaces.filter((each) => each.lock).map((each) => each.id) : [];
+  const same = told && now.length === locked.size;
+  locked = new Set(now);
+  if (!told) load();
+  else if (!same) draw();
+  told = true;
+});
+tell('spaces.ask');
 </script>
 </body>
 </html>

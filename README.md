@@ -40,8 +40,15 @@ the start.
   them. Hold it over a shut folder and the folder opens. A shut folder still shows the tab you're on.
 - **Several tabs at once.** `Ctrl` or `Shift` and click selects more than one, to drag, pin, close,
   unload, move, split or copy the addresses of together.
-- **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
-  move between them.
+- **Workspaces.** Separate sets of tabs for separate things, each with an icon and a colour if you
+  like. Swipe across the sidebar with two fingers to go from one to the next, or press `Alt+1` to
+  `Alt+9`. Give a site a workspace and its links open there. One click unloads the tabs of every
+  workspace but the one you're in.
+- **Separate sign-ins.** A workspace can keep its own, so two accounts on one site are two
+  workspaces. Your extensions come along. A workspace that doesn't costs nothing extra.
+- **A lock.** Put a workspace behind Windows Hello or a PIN, and it locks when you press
+  `Ctrl+Alt+L`, when Windows locks or sleeps, and after a few minutes with nobody there. It keeps
+  people out of your tabs. It isn't encryption.
 - **Split view.** Up to four pages at once: side by side, stacked or in a grid. Drag a tab onto the
   page and the others slide aside to show where it will land. Drag the dividers to share the room
   out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
@@ -108,9 +115,11 @@ the start.
 | `Ctrl+Alt+V`, `Ctrl+Alt+H`, `Ctrl+Alt+G` | Split side by side, stacked or in a grid |
 | `Ctrl+Alt+U` | Leave split view |
 | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
+| `Alt+1` to `Alt+9` | Go to a workspace by its place |
+| `Ctrl+Alt+L` | Lock the workspaces that lock |
 | `Alt` + click | Glance at a link. On a tab in the sidebar, open it beside the page |
 | `Ctrl+Alt` + click | Open a link beside the page |
-| `Ctrl+Alt+L` | Glance at the link under the mouse, or the one the keyboard is on |
+| `Ctrl+Alt+K` | Glance at the link under the mouse, or the one the keyboard is on |
 | `Ctrl+Alt+O` | Keep the glance as a tab |
 | `Shift+Enter` in the address bar | Open it as a glance |
 | `Ctrl+H` | History |
@@ -128,6 +137,8 @@ the start.
 - An extension shows its icon but not the badge or icon changes it makes while running.
 - A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
   games do, only mutes.
+- An extension in a workspace with its own sign-ins is set up and signed in apart from the same
+  one elsewhere.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 

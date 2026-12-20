@@ -863,10 +863,12 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_WTSSESSION_CHANGE => {
                 crate::away::session(wparam);
+                crate::lock::session(wparam);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_POWERBROADCAST => {
                 crate::away::power(wparam, lparam);
+                crate::lock::power(wparam);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_MOVE | WM_MOVING => {

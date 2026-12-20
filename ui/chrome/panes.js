@@ -34,7 +34,9 @@ const ground = svg('svg', { id: 'ground', 'aria-hidden': 'true' });
 const mask = svg('mask', { id: 'holes', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
 mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }));
 ground.append(mask, svg('rect', { class: 'cover', width: '100%', height: '100%', mask: 'url(#holes)' }));
-const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: '<div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div>' });
+const NOTHING = '<div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div>';
+const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: NOTHING });
+blank.dataset.kind = 'blank';
 root.append(ground, blank);
 
 /** The panes drawn now, by tab: `{ el, hole, at, from, to, size, want }`. `at` is where it is,
@@ -169,6 +171,12 @@ function drawPanes() {
   arranged = look;
 
   blank.hidden = ids.length > 0;
+  // A locked workspace's part of the stage is filled in by lock.js.
+  const kind = !ids.length && model.shut(here) ? `lock:${here.id}` : 'blank';
+  if (blank.dataset.kind !== kind) {
+    blank.dataset.kind = kind;
+    blank.innerHTML = kind === 'blank' ? NOTHING : '<div id="lock"></div>';
+  }
   if (!ids.length) {
     const at = inset(box, box);
     Object.assign(blank.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${at.w}px`, height: `${at.h}px` });

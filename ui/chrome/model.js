@@ -17,7 +17,7 @@
 // everything in it: a tab put in a pinned folder is pinned, and a folder can be moved between the
 // two with all it holds.
 
-import { send } from './host.js';
+import { send, ask } from './host.js';
 import { flat, foldersIn, idOf, locate, rowsOf, take, tidy } from './tree.js';
 import { MOST, leaves, without, renamed, beside, arranged, evened, layoutOf, restored } from './layout.js';
 
@@ -25,14 +25,19 @@ export const INTERNAL = 'drift://app/pages/';
 
 export const S = {
   /** Every tab by id. A tab is { id, url, title, icon, loaded, loading, back, forward, audible,
-   *  muted, volume, crashed, home, name, mark }. `home` is the address a pinned tab or an
+   *  muted, volume, crashed, home, name, mark, jar }. `home` is the address a pinned tab or an
    *  essential was pinned at: it's only gone back to when that's asked for (`goHome`). `name` and
-   *  `mark` are a name and an icon of the user's own, in place of the page's. */
+   *  `mark` are a name and an icon of the user's own, in place of the page's. `jar` is whose
+   *  sign-ins it has, when that isn't what its workspace says: see `jarOf`. */
   tabs: new Map(),
   /** Workspaces: { id, name, pinned: [ids], tree: [entries], tabs: [ids],
-   *  tabTree: [entries], active, splits }. A split is `{ tree, turn }`: how its panes are
-   *  arranged (see layout.js), and a count that goes up when they're shared out afresh. */
+   *  tabTree: [entries], active, splits, icon, hue, own, lock }. A split is `{ tree, turn }`: how
+   *  its panes are arranged (see layout.js), and a count that goes up when they're shared out
+   *  afresh. `icon` and `hue` are how it looks (shared/looks.js), `own` is true for one with
+   *  sign-ins of its own, and `lock` for one that locks. */
   spaces: [],
+  /** Whether the workspaces that lock are locked now. One lock shuts and opens them all. */
+  locked: false,
   /** Tabs shown as tiles in every workspace. */
   essentials: [],
   space: null,
@@ -57,6 +62,9 @@ export const S = {
     // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
     // 'off'. `clickFirst` is who has it when a site uses the same one: 'drift' or 'site'.
     glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
+    // Sites that open in a workspace of their own: { site, space }. And what opens the locked
+    // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
+    routes: [], lockWith: '', lockAfter: 5,
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
@@ -92,14 +100,14 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
-  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live });
+  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   send('store.set', {
     key: 'session',
     value: {
       v: 1,
       tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
-      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })) })),
+      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits, icon, hue, own, lock }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })), icon, hue, own, lock })),
       essentials: S.essentials,
       space: S.space,
       side: S.side,
@@ -143,7 +151,8 @@ export function saveFolders() {
 export const inFolder = (tab) => !!tab?.live && S.liveFolders.some((folder) => folder.id === tab.live.folder);
 
 export const space = () => S.spaces.find((space) => space.id === S.space) ?? S.spaces[0];
-export const current = () => S.tabs.get(space()?.active) ?? null;
+/** The tab in front, or null: in a locked workspace only an essential can be. */
+export const current = () => (veiled(space()?.active) ? null : S.tabs.get(space()?.active) ?? null);
 export const isEssential = (id) => S.essentials.includes(id);
 export const isPinned = (id) => S.spaces.some((space) => space.pinned.includes(id));
 export const keeps = (id) => isEssential(id) || isPinned(id);
@@ -156,6 +165,7 @@ export function spaceOf(id) {
 /** Tabs in the order they're listed, top to bottom, for stepping through with the keyboard. */
 export function ordered() {
   const here = space();
+  if (shut(here)) return [...S.essentials];
   const tabs = here?.tabs ?? [];
   const foldered = (id) => inFolder(S.tabs.get(id));
   return [...S.essentials, ...(here?.pinned ?? []), ...tabs.filter(foldered), ...tabs.filter((id) => !foldered(id))];
@@ -164,6 +174,7 @@ export function ordered() {
 /** The same, without the tabs that are out of sight in a folder that's shut. */
 export function inSight() {
   const here = space();
+  if (shut(here)) return [...S.essentials];
   const rows = (tree) => rowsOf(tree ?? [], showing()).filter((row) => !row.folder).map((row) => row.id);
   const foldered = (id) => inFolder(S.tabs.get(id));
   // A live folder's tabs are listed in it, between the pinned tabs and the rest.
@@ -176,9 +187,127 @@ export const splitOf = (id, here = space()) => here?.splits.find((each) => leave
 /** The pages showing: the active tab, and the tabs it's split with. */
 export function showing() {
   const here = space();
-  if (!here?.active || !S.tabs.has(here.active)) return [];
+  if (!here?.active || !S.tabs.has(here.active) || veiled(here.active)) return [];
+  if (shut(here)) return [here.active];
   const split = splitOf(here.active, here);
   return split ? leaves(split.tree).filter((id) => S.tabs.has(id)) : [here.active];
+}
+
+// ---------- Locked workspaces ----------
+
+/** Whether a workspace is locked now. */
+export const shut = (each) => S.locked && !!each?.lock;
+/** Whether any workspace locks at all. */
+export const lockable = () => S.spaces.some((each) => each.lock);
+
+/** Whether a tab is hidden: it's listed in a workspace that's locked. */
+export function veiled(id) {
+  return S.locked && !isEssential(id) && S.spaces.some((each) => each.lock && (each.pinned.includes(id) || each.tabs.includes(id)));
+}
+
+/** Locks every workspace that locks. Their pages stay as they are, out of sight. */
+export function lock() {
+  if (S.locked || !lockable()) return false;
+  if (S.glance && S.spaces.some((each) => each.lock && [...each.pinned, ...each.tabs].includes(S.glance.parent))) closeGlance();
+  S.locked = true;
+  if (!showing().length) send('ui.focus');
+  changed();
+  return true;
+}
+
+export function unlock() {
+  if (!S.locked) return;
+  S.locked = false;
+  const now = current();
+  if (now) activate(now.id);
+  changed();
+}
+
+// ---------- Sign-ins ----------
+
+/** Whose sign-ins a tab has: the id of the workspace that keeps them, or '' for the ones every
+ *  other workspace shares. A tab has its workspace's, unless it was opened with, or keeps, others:
+ *  a page's pop-up has the page's, and an essential goes on with those it was made with. */
+export function jarOf(tab) {
+  return tab.jar ?? usual(tab.id);
+}
+
+/** Whose sign-ins a tab listed where this one is would have. */
+function usual(id) {
+  if (isEssential(id)) return '';
+  const home = S.spaces.find((each) => each.pinned.includes(id) || each.tabs.includes(id));
+  return home?.own ? home.id : '';
+}
+
+/** Gives a tab these sign-ins, and says nothing of it when its workspace does already. */
+function keepJar(tab, jar) {
+  if (usual(tab.id) === jar) delete tab.jar;
+  else tab.jar = jar;
+}
+
+/** The engine's name for what a page is made with. */
+const jarName = (jar) => (jar ? { jar: `space-${jar}` } : {});
+
+/** Makes a tab's page again, with the sign-ins it has now. One that isn't showing waits until it's opened. */
+function remake(tab) {
+  if (!tab.loaded) return;
+  send('view.close', { id: tab.id });
+  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false });
+  if (showing().includes(tab.id)) load(tab);
+}
+
+/** Gives a workspace sign-ins of its own, or goes back to the ones the others share. Its tabs
+ *  load again either way. What it was signed in to is kept, in case it's turned on again. */
+export function setOwn(id, own) {
+  const each = S.spaces.find((other) => other.id === id);
+  if (!each || !!each.own === own) return;
+  const inside = [...each.pinned, ...each.tabs].map((other) => S.tabs.get(other)).filter(Boolean);
+  const before = new Map(inside.map((tab) => [tab, jarOf(tab)]));
+  each.own = own || undefined;
+  for (const [tab, jar] of before) {
+    delete tab.jar;
+    if (jarOf(tab) !== jar) remake(tab);
+  }
+  changed();
+}
+
+// ---------- Sites with a workspace of their own ----------
+
+/** The site a rule is about, from an address or a name typed: no `www.`, and nothing after it. */
+export function siteOf(text) {
+  try {
+    const { hostname, protocol } = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text.trim()}`);
+    return /^https?:$/.test(protocol) ? hostname.replace(/^www\./, '').replace(/\.$/, '') : '';
+  } catch {
+    return '';
+  }
+}
+
+/** The rule an address falls under: its site's, or failing that the nearest above it. */
+export function ruleFor(url) {
+  if (!S.settings.routes?.length || !/^https?:/i.test(url ?? '')) return null;
+  const site = siteOf(url);
+  return S.settings.routes
+    .filter((rule) => (site === rule.site || site.endsWith(`.${rule.site}`)) && S.spaces.some((each) => each.id === rule.space))
+    .sort((a, b) => b.site.length - a.site.length)[0] ?? null;
+}
+
+/** The workspace an address opens in, or null for wherever it would have. A page of the site
+ *  itself, open somewhere else, keeps its links where it is: it was put there. */
+export function routeFor(url, opener = null) {
+  const rule = ruleFor(url);
+  if (!rule || (opener && ruleFor(S.tabs.get(opener)?.url) === rule)) return null;
+  return S.spaces.find((each) => each.id === rule.space);
+}
+
+/** Has a site open in a workspace from now on, or with no workspace, wherever it's opened. */
+export function setRoute(site, into) {
+  const name = siteOf(site);
+  if (!name) return false;
+  S.settings.routes = [...(S.settings.routes ?? []).filter((rule) => rule.site !== name), ...(into ? [{ site: name, space: into }] : [])].sort((a, b) => a.site.localeCompare(b.site));
+  saveSettings();
+  changed();
+  return true;
 }
 
 // ---------- Addresses ----------
@@ -226,14 +355,14 @@ export function titleOf(tab) {
 // ---------- Tabs ----------
 
 function load(tab) {
-  if (tab.loaded) return;
+  if (tab.loaded || veiled(tab.id)) return;
   tab.loaded = true;
   tab.loading = true;
   tab.crashed = false;
   tab.seen = Date.now();
   // Which of its pages this is, for an answer about an earlier one that arrives late.
   tab.made = (tab.made ?? 0) + 1;
-  send('view.create', { id: tab.id, url: tab.url || 'about:blank' });
+  send('view.create', { id: tab.id, url: tab.url || 'about:blank', ...jarName(jarOf(tab)) });
   if (tab.muted) send('view.mute', { id: tab.id, on: true });
   if (tab.volume < 1) send('view.volume', { id: tab.id, level: tab.volume, settled: true });
 }
@@ -252,16 +381,22 @@ function listUnder(home, opener, id) {
 }
 
 /** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
- *  top of the workspace's list with the row above the tabs, the end with it below or hidden. */
-export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null } = {}) {
+ *  top of the workspace's list with the row above the tabs, the end with it below or hidden. A site
+ *  with a workspace of its own opens there, unless `into` says where. `jar` is whose sign-ins the
+ *  page has been made with already. */
+export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
   S.tabs.set(tab.id, tab);
-  const home = into ?? (opener ? spaceOf(opener) : space());
+  const from = opener ? spaceOf(opener) : shut(space()) ? S.spaces.find((each) => !shut(each)) ?? space() : space();
+  const home = into ?? routeFor(tab.url, opener) ?? from;
   if (!opener || !listUnder(home, opener, tab.id)) {
     inStep(home);
     home.tabTree[newAtEnd() ? 'push' : 'unshift'](tab.id);
     flatten(home);
   }
+  // What a page opens has that page's sign-ins, wherever in the workspace's lists the page is.
+  if (jar !== null) keepJar(tab, jar);
+  else if (opener && home === from && S.tabs.has(opener)) keepJar(tab, jarOf(S.tabs.get(opener)));
   if (!behind) activate(tab.id);
   else if (!tab.loaded) load(tab);
   changed();
@@ -289,8 +424,10 @@ export function activate(id) {
   tab.seen = Date.now();
   // When it was last the one in front, which is the order Ctrl+Tab walks in.
   tab.used = Date.now();
+  load(tab);
   for (const other of showing()) load(S.tabs.get(other));
-  send('view.focus', { id });
+  if (veiled(id)) send('ui.focus');
+  else send('view.focus', { id });
   changed();
 }
 
@@ -356,8 +493,9 @@ export function closeTab(id, { forget = false } = {}) {
 }
 
 export function reopen() {
-  const last = S.closed.pop();
-  if (!last) return;
+  const at = S.closed.findLastIndex((each) => !shut(S.spaces.find((other) => other.id === each.space)));
+  if (at < 0) return;
+  const [last] = S.closed.splice(at, 1);
   const home = S.spaces.find((each) => each.id === last.space) ?? space();
   const tab = newTab(last.url, { into: home });
   tab.title = last.title;
@@ -386,7 +524,7 @@ export function navigate(id, url) {
 
 export function duplicate(id) {
   const tab = S.tabs.get(id);
-  if (tab) newTab(tab.url, { opener: keeps(id) ? null : id });
+  if (tab) newTab(tab.url, { opener: keeps(id) ? null : id, into: spaceOf(id), jar: jarOf(tab) });
 }
 
 /** How loud a tab plays, from 0 to 1. `settled` is false while a slider is still being dragged:
@@ -425,13 +563,20 @@ function unlist(id) {
  * Moves tabs and folders, in the order given, to a place in a list: 'essentials', 'pinned' or
  * 'tabs' of a workspace (by default, the one the first of them is in). `index` is the place among
  * what's left once they've been taken out. Outside the essentials a place can be named instead:
- * just above the entry `before`, or at the end of `folder`.
+ * just above the entry `before`, or at the end of `folder`. Taken to another workspace a tab has
+ * that one's sign-ins; moved about, it keeps the ones it has.
  */
 export function arrange(ids, { list, index = Infinity, folder = null, before = null }, into = null) {
   for (const each of S.spaces) inStep(each);
   const found = ids.filter((id) => S.tabs.has(id) || S.spaces.some((each) => find(each, id)));
   if (!found.length) return;
   const home = into ?? S.spaces.find((each) => find(each, found[0])) ?? space();
+  // Where each tab was and whose sign-ins it had, before any of them is taken out.
+  const had = found
+    .flatMap((id) => (S.tabs.has(id) ? [id] : flat(S.spaces.map((each) => find(each, id)).find(Boolean)?.entry.items ?? [])))
+    .map((id) => S.tabs.get(id))
+    .filter(Boolean)
+    .map((tab) => ({ tab, was: S.spaces.find((each) => each.pinned.includes(tab.id) || each.tabs.includes(tab.id)), jar: jarOf(tab) }));
   const entries = found.map(unlist);
   const moved = flat(entries);
   if (list === 'essentials') {
@@ -453,6 +598,12 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
     delete tab.live;
     tab.home = list === 'tabs' ? undefined : tab.home || tab.url;
   }
+  for (const { tab, was, jar } of had) {
+    if (list !== 'essentials' && was && was !== home) {
+      delete tab.jar;
+      if (jarOf(tab) !== jar) remake(tab);
+    } else keepJar(tab, jar);
+  }
   // A split is one workspace's: a tab that has left for another leaves the split too.
   if (list !== 'essentials') for (const each of S.spaces) if (each !== home) for (const id of moved) pull(each, id);
   // A workspace can't go on showing a tab that has moved to another.
@@ -462,6 +613,7 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
     if (!each.active || has(each.active)) continue;
     each.active = each.tabs[0] ?? null;
     if (each === here && each.active) activate(each.active);
+    else if (each === here) send('ui.focus');
   }
   changed();
 }
@@ -538,8 +690,8 @@ export const makeEssential = (id) => place(id, 'essentials', Infinity);
 
 // ---------- Workspaces ----------
 
-export function addSpace(name) {
-  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] };
+export function addSpace(name, { icon, hue, own } = {}) {
+  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [], icon, hue, own: own || undefined };
   S.spaces.push(made);
   switchSpace(made.id);
   return made;
@@ -552,6 +704,8 @@ export function switchSpace(id) {
   S.space = id;
   const now = current();
   if (now) activate(now.id);
+  // Nothing to show: the keyboard doesn't stay with the page that was.
+  else send('ui.focus');
   changed();
 }
 
@@ -565,13 +719,46 @@ export function removeSpace(id) {
   if (S.spaces.length < 2) return;
   const gone = S.spaces.find((each) => each.id === id);
   if (!gone) return;
+  if (S.glance && spaceOf(S.glance.parent) === gone) closeGlance();
   for (const tab of [...gone.pinned, ...gone.tabs]) {
     send('view.close', { id: tab });
     S.tabs.delete(tab);
   }
+  const at = S.spaces.indexOf(gone);
   S.spaces = S.spaces.filter((each) => each !== gone);
-  if (S.space === id) switchSpace(S.spaces[0].id);
+  S.closed = S.closed.filter((each) => each.space !== id);
+  // What else had its sign-ins goes back to the shared ones, since these are about to go.
+  for (const tab of S.tabs.values()) {
+    if (tab.jar !== id) continue;
+    delete tab.jar;
+    remake(tab);
+  }
+  ask('jar.remove', { jar: `space-${id}` });
+  if (S.settings.routes?.some((rule) => rule.space === id)) {
+    S.settings.routes = S.settings.routes.filter((rule) => rule.space !== id);
+    saveSettings();
+  }
+  if (gone.lock && !lockable()) {
+    S.locked = false;
+    send('lock.clear');
+  }
+  if (S.space === id) switchSpace(S.spaces[Math.max(0, at - 1)].id);
   changed();
+}
+
+/** Frees the pages of every workspace but this one. What's in use is spared: a page that's
+ *  playing, loading or fetching a file. The essentials are every workspace's, so they stay. Gives
+ *  back how many went, and how many were spared. */
+export async function unloadOthers() {
+  const here = space();
+  const open = S.spaces.filter((each) => each !== here).flatMap((each) => [...each.pinned, ...each.tabs]).map((id) => S.tabs.get(id)).filter((tab) => tab?.loaded);
+  const done = await Promise.all(open.map(async (tab) => {
+    const made = tab.made;
+    const gone = !tab.loading && (await ask('view.unload', { id: tab.id }));
+    if (gone && S.tabs.get(tab.id)?.made === made) unload(tab.id, { closed: true });
+    return !!gone;
+  }));
+  return { gone: done.filter(Boolean).length, spared: done.filter((each) => !each).length };
 }
 
 // ---------- Split view and Glance ----------
@@ -720,8 +907,9 @@ export function openGlance(url, from) {
   const parent = S.glance?.id === from ? S.glance.parent : from;
   if (S.glance) closeGlance();
   const id = fresh();
-  S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false });
-  send('view.create', { id, url });
+  const jar = S.tabs.has(parent) ? jarOf(S.tabs.get(parent)) : '';
+  S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar });
+  send('view.create', { id, url, ...jarName(jar) });
   send('view.focus', { id });
   S.glance = { id, parent };
   changed();
@@ -746,6 +934,7 @@ export function keepGlance(beside = false, side = 'right') {
   S.glance = null;
   const home = spaceOf(parent);
   if (!listUnder(home, parent, id)) home.tabs.unshift(id);
+  keepJar(S.tabs.get(id), S.tabs.get(id).jar);
   const done = !beside || splitAt(id, parent, side);
   if (!beside || !done) activate(id);
   changed();
@@ -770,8 +959,14 @@ export function restore(session) {
       tabTree: each.tabTree ?? [],
       active: S.tabs.has(each.active) ? each.active : null,
       splits: (each.splits ?? (each.split ? [each.split] : [])).map((saved) => restored(saved, (id) => S.tabs.has(id))).filter(Boolean).map((tree) => ({ tree, turn: 0 })),
+      icon: each.icon,
+      hue: each.hue,
+      own: each.own,
+      lock: each.lock,
     }));
     for (const each of S.spaces) inStep(each);
+    // Drift closed is Drift locked.
+    S.locked = lockable();
     S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
     Object.assign(S.side, session.side ?? {});
   } else {
