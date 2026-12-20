@@ -98,12 +98,9 @@ svg { display: block; }
 .address .where.empty { color: var(--faint); }
 /* The one button in it: the extensions, and what can be done with the page. */
 .address #site { width: 26px; height: 26px; border-radius: 6px; color: var(--faint); margin-left: -4px; }
-/* Quiet under the pointer: the arrow brightens and the ground barely shows. It turns over while
-   its panel is out. */
+/* Quiet under the pointer: the glyph brightens and the ground barely shows. */
 .address #site:hover { background: color-mix(in srgb, var(--text) 4%, transparent); color: var(--text); }
 .address #site:active, .address #site.open, .address #site.on { background: var(--hover); color: var(--text); }
-.address #site svg { transition: rotate 0.18s var(--ease); }
-.address #site.open svg { rotate: 180deg; }
 
 #essentials {
   display: grid;
