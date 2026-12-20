@@ -18,8 +18,9 @@
 //!
 //! What counts as in use depends on the window. While Drift is the window being worked in, the
 //! page in front and the engine's own processes are in use, and only extensions and whatever
-//! else no page needs are rested. Once it has been left alone for a while, in sight or not,
-//! everything is fair game: the page in front is asked to use less too when the window can't
+//! else no page needs are rested. Once it has been left alone for a while, in sight or not
+//! (another window is in front, or nobody has touched the mouse or the keyboard), everything
+//! is fair game: the page in front is asked to use less too when the window can't
 //! be seen at all (see `away.rs`), and the processes behind it are rested with the others.
 
 use crate::app::{app, emit};
@@ -35,6 +36,8 @@ use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
 use windows::Win32::System::Memory::{SETPROCESSWORKINGSETSIZEEX_FLAGS, SetProcessWorkingSetSizeEx};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetTimer};
 use windows::core::Interface;
 
@@ -92,7 +95,8 @@ struct State {
     processes: HashMap<u32, Process>,
     /// When they were last looked over.
     looked: Option<Instant>,
-    /// When the window was last worked in: in front, or with the mouse over it.
+    /// When the window was last worked in: in front with the mouse or keyboard being touched,
+    /// or with the mouse over it.
     used: Option<Instant>,
 }
 
@@ -208,14 +212,14 @@ extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
             _ => {}
         }
     }
-    if in_use() {
-        used();
-    } else {
+    let worked = worked_in();
+    state(|state| match worked {
+        Some(when) => state.used = state.used.max(Some(when)),
         // One that has never been worked in has been left alone since it was first looked at.
-        state(|state| {
+        None => {
             state.used.get_or_insert_with(Instant::now);
-        });
-    }
+        }
+    });
     if state(|state| state.looked.is_none_or(|looked| looked.elapsed() >= PROCESSES_EVERY)) {
         state(|state| state.looked = Some(Instant::now()));
         look_over();
@@ -227,15 +231,35 @@ pub fn used() {
     state(|state| state.used = Some(Instant::now()));
 }
 
-/// Whether the window is the one being worked in right now. A test run's window is never in
-/// front and still stands for one that is, unless the test is about a window left alone: it says
-/// so with `DRIFT_AWAY`, as it does for one that's covered.
-fn in_use() -> bool {
-    if crate::util::quiet() && std::env::var_os("DRIFT_AWAY").is_none() {
-        return true;
+/// How long it has been since anyone touched the mouse or the keyboard, in any window.
+fn untouched() -> Duration {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe {
+        if !GetLastInputInfo(&mut last).as_bool() {
+            return Duration::ZERO;
+        }
+        Duration::from_millis(u64::from(GetTickCount().wrapping_sub(last.dwTime)))
+    }
+}
+
+/// When the window was last worked in, if it's the one in front: the last time the mouse or
+/// the keyboard was touched. Being in front isn't being used: someone reading a page, or gone
+/// to make tea, touches nothing, and what they're looking at can rest until they do. A page
+/// that's playing is another matter, and [`look_over`] keeps what it needs.
+///
+/// A test run's window is never in front and still stands for one that's being worked in,
+/// unless the test is about a window left alone: it says so with `DRIFT_AWAY`, as it does for
+/// one that's covered. With `DRIFT_FRONT` as well, its window stands for the one in front, and
+/// only the mouse and the keyboard decide.
+fn worked_in() -> Option<Instant> {
+    let now = Instant::now();
+    let quiet = crate::util::quiet();
+    if quiet && std::env::var_os("DRIFT_AWAY").is_none() {
+        return Some(now);
     }
     let (hwnd, away) = app(|app| (app.hwnd, app.away));
-    !away && unsafe { GetForegroundWindow() == hwnd }
+    let front = unsafe { GetForegroundWindow() == hwnd } || (quiet && std::env::var_os("DRIFT_FRONT").is_some());
+    (!away && front).then(|| now.checked_sub(untouched()).unwrap_or(now))
 }
 
 /// Whether the window has been left alone for long enough that nothing in it is in use.
