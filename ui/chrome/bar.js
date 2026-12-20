@@ -87,7 +87,7 @@ async function refresh() {
     : { kind: 'go', title: typed, sub: 'Go to address', url: toAddress(typed) };
   const needle = typed.toLowerCase();
   const open = [...S.tabs.values()]
-    .filter((tab) => tab.id !== S.glance?.id && tab.id !== current()?.id && ((tab.title ?? '').toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
+    .filter((tab) => tab.id !== S.glance?.id && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
     .slice(0, 3)
     .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(tab.url), icon: tab.icon }));
   const seen = new Set([first.url]);

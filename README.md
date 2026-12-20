@@ -32,6 +32,14 @@ the start.
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing
   pinned yet, the two places show as a heading and a line each.
+- **Pinned tabs know where they belong.** One keeps the address it was pinned at. Wander off, and a
+  button on the tab takes you back; nothing else does, not sleeping and not a restart. Right-click
+  the tab to change the address. Any tab can have a name and an icon of your own: double-click its
+  title to rename it.
+- **Folders.** Group pinned tabs in folders, and folders in folders. Drag a tab in, out or between
+  them. Hold it over a shut folder and the folder opens. A shut folder still shows the tab you're on.
+- **Several tabs at once.** `Ctrl` or `Shift` and click selects more than one, to drag, pin, close,
+  unload, move, split or copy the addresses of together.
 - **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
   move between them.
 - **Split view.** Two tabs side by side, with a divider you can drag.
@@ -76,6 +84,8 @@ the start.
 | `Ctrl+1` to `Ctrl+9` | Go to a tab by its place |
 | `Ctrl+M` | Mute or unmute the tab |
 | `Ctrl+Shift+C` | Copy the page's address |
+| `Ctrl+Alt+Shift+C` | Copy it as a Markdown link |
+| `Ctrl` or `Shift` + click a tab | Select several tabs. The keys that copy, pin and close then act on them all |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |

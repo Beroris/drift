@@ -1,9 +1,11 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, isAway, INTERNAL } from './model.js';
+import { rowsOf } from './tree.js';
+import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
-import { GLIDE, slide, arrive, depart, still } from './motion.js';
+import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -33,15 +35,19 @@ function sync(container, items, make, update, pool = null, fresh = null) {
   if (!pool) for (const element of have.values()) element.remove();
 }
 
-/** A tab's picture: its favicon, a spinner while it loads, or the first letter of its site. */
+/** A tab's picture: the one it was given, its favicon, or the first letter of its site, and a
+ *  spinner while it loads. */
 export function face(slot, tab) {
   const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
-  const key = tab.loading && tab.loaded ? 'spin' : icon ? `img:${icon}` : `letter:${letter}`;
+  const mark = tab.mark ? markup(tab.mark) : '';
+  const key = tab.loading && tab.loaded ? 'spin' : mark ? `mark:${tab.mark}` : icon ? `img:${icon}` : `letter:${letter}`;
   if (slot.dataset.face === key) return;
   slot.dataset.face = key;
   if (key === 'spin') {
     slot.innerHTML = '<span class="spinner"></span>';
+  } else if (mark) {
+    slot.innerHTML = `<span class="favicon mark">${mark}</span>`;
   } else if (icon) {
     const image = document.createElement('img');
     image.className = 'favicon';
@@ -65,7 +71,7 @@ function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
   return row;
 }
 
@@ -75,6 +81,7 @@ function updateRow(row, tab) {
   row.classList.toggle('active', tab.id === here.active);
   row.classList.toggle('shown', on.includes(tab.id) && tab.id !== here.active);
   row.classList.toggle('asleep', !tab.loaded);
+  row.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   const title = titleOf(tab);
@@ -89,25 +96,72 @@ function updateRow(row, tab) {
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
   row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : 'Close tab (Ctrl+W)';
+  wayBack(row, tab);
+}
+
+/** The button that takes a pinned tab back to its own address: there once it has left it. */
+function wayBack(element, tab) {
+  const button = element.querySelector('.back');
+  button.hidden = !isAway(tab);
+  if (!button.hidden) button.title = `Back to ${shown(tab.home).replace(/^https?:\/\/(www\.)?/, '')}\nWith Ctrl, keep this page in a tab of its own`;
+}
+
+function makeFolder() {
+  const row = document.createElement('div');
+  row.className = 'tab folder';
+  row.setAttribute('role', 'button');
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="turn">${icons.chevron}</span>`;
+  return row;
+}
+
+function updateFolder(row, folder) {
+  row.classList.toggle('open', !!folder.open);
+  row.setAttribute('aria-expanded', String(!!folder.open));
+  const slot = row.querySelector('.face');
+  const mark = folder.icon ? markup(folder.icon) : '';
+  const key = mark ? folder.icon : 'folder';
+  if (slot.dataset.face !== key) {
+    slot.dataset.face = key;
+    slot.innerHTML = mark ? `<span class="favicon mark">${mark}</span>` : `<span class="glyph">${icons.folder}</span>`;
+  }
+  const label = row.querySelector('.label');
+  if (label.textContent !== folder.name) label.textContent = folder.name;
+  row.title = folder.name;
+}
+
+/** How far in a row stands: by how many folders it's in, up to where it would get too narrow. */
+const inset = (row, depth) => row.style.setProperty('--depth', Math.min(depth, 5));
+
+const makePinned = (item) => (item.folder ? makeFolder() : makeRow());
+function updatePinned(row, item) {
+  inset(row, item.depth);
+  row.dataset.depth = item.depth;
+  if (item.folder) updateFolder(row, item.folder);
+  else updateRow(row, item.tab);
 }
 
 function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = '<span class="face"></span>';
+  tile.innerHTML = `<span class="face"></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 
 function updateTile(tile, tab) {
   tile.classList.toggle('active', tab.id === space().active);
   tile.classList.toggle('asleep', !tab.loaded);
+  tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
+  wayBack(tile, tab);
   face(tile.querySelector('.face'), tab);
   tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
+
+/** The rows of the pinned tabs, folders among them: { id, depth } and a `tab` or a `folder`. */
+const pinnedRows = (here) => rowsOf(here.tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held));
 
 const scroller = $('lists');
 
@@ -127,8 +181,8 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs) };
-  const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => tab.id).join(','))].join('|');
+  const lists = { essentials: tabsOf(S.essentials), pinned: pinnedRows(here), tabs: tabsOf(here.tabs) };
+  const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => `${tab.id}${tab.depth ? `:${tab.depth}` : ''}`).join(','))].join('|');
   const was = arranged;
   arranged = shape;
   const tiles = [...$('essentials').children];
@@ -140,8 +194,11 @@ function drawLists(here, fixed) {
     // A row keeps its element when it moves between the pinned tabs and the rest, so it can
     // slide from one to the other.
     const pool = new Map(rows.map((row) => [row.dataset.id, row]));
-    sync($('pinned'), lists.pinned, makeRow, updateRow, pool, fresh);
-    sync($('tabs'), lists.tabs, makeRow, updateRow, pool, fresh);
+    sync($('pinned'), lists.pinned, makePinned, updatePinned, pool, fresh);
+    sync($('tabs'), lists.tabs, makeRow, (row, tab) => {
+      inset(row, 0);
+      updateRow(row, tab);
+    }, pool, fresh);
     for (const row of pool.values()) row.remove();
     // The row that opens a new tab: above the tabs, below them, or not there.
     const add = $('new-tab');
@@ -175,10 +232,18 @@ function drawLists(here, fixed) {
   const gone = [...tiles.filter((tile) => !tiled.has(tile.dataset.id)), ...rows.filter((row) => !kept.has(row.dataset.id))]
     .map((element) => ({ element, box: element.getBoundingClientRect() }))
     .filter(({ element, box }) => element.classList.contains('tile') || (box.top >= inSight.top - 1 && box.bottom <= inSight.bottom + 1));
+  // A folder that has just been opened or shut: what's in it is uncovered or covered in place.
+  const turned = lists.pinned.filter(({ id, folder }) => folder && rows.some((row) => row.dataset.id === id && row.classList.contains('folder') && row.classList.contains('open') !== !!folder.open));
+  const folded = turned.length === 1 && !(fresh.length && gone.length);
   slide([...tiles, ...rows, ...scroller.children].filter((each) => !each.classList.contains('list')), lay);
-  for (const element of fresh) arrive(element);
-  for (const { element, box } of gone) depart(element, box, app);
+  if (folded && fresh.length) curtain(fresh.map((element) => ({ element, box: element.getBoundingClientRect() })), inSight, app, true);
+  else for (const element of fresh) arrive(element);
+  if (folded && gone.length) curtain(gone, inSight, app, false);
+  else for (const { element, box } of gone) depart(element, box, app);
 }
+
+/** Lists the tabs again in the middle of a drag, when a folder has opened under it. */
+export const relist = () => drawLists(space(), true);
 
 function drawSidebar(fixed = false) {
   const here = space();

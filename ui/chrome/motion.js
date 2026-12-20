@@ -29,7 +29,8 @@ export function slide(elements, change) {
 
 /** Slides `element` to where it is now from where `was` says it stood. */
 export function from(element, was) {
-  if (still() || !element.isConnected) return;
+  // What wasn't there to be seen has nowhere to slide from.
+  if (still() || !element.isConnected || (!was.width && !was.height)) return;
   const now = element.getBoundingClientRect();
   const dx = was.left - now.left;
   const dy = was.top - now.top;
@@ -55,6 +56,30 @@ export function depart(element, was, into) {
   Object.assign(ghost.style, { left: `${was.left}px`, top: `${was.top}px`, width: `${was.width}px`, height: `${was.height}px` });
   into.append(ghost);
   ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.96)' }], { duration: 130, easing: 'ease-out', fill: 'forwards' }).finished.then(() => ghost.remove(), () => ghost.remove());
+}
+
+/** Uncovers what's in a folder as it opens, or covers it as it shuts, along the edge of the rows
+ *  under it as they slide. `rows` are { element, box }, standing one under another, and `view` is
+ *  the part of the window they may show in. What's seen is a copy, put in `into`. */
+export function curtain(rows, view, into, opening) {
+  if (still() || !rows.length) return;
+  const top = rows[0].box.top;
+  const sheet = Object.assign(document.createElement('div'), { className: 'curtain' });
+  Object.assign(sheet.style, { left: `${view.left}px`, top: `${view.top}px`, width: `${view.width}px`, height: `${view.height}px` });
+  const inner = document.createElement('div');
+  Object.assign(inner.style, { top: `${top - view.top}px`, height: `${rows.at(-1).box.bottom - top}px` });
+  sheet.append(inner);
+  for (const { element, box } of rows) {
+    const copy = element.cloneNode(true);
+    delete copy.dataset.id;
+    Object.assign(copy.style, { left: `${box.left - view.left}px`, top: `${box.top - top}px`, width: `${box.width}px` });
+    inner.append(copy);
+    if (opening) element.animate([{ opacity: 0 }, { opacity: 0 }], SLIDE.duration);
+  }
+  into.append(sheet);
+  const ends = [{ clipPath: 'inset(0 0 100% 0)', opacity: 0.3 }, { clipPath: 'inset(0 0 0% 0)', opacity: 1 }];
+  const done = () => sheet.remove();
+  inner.animate(opening ? ends : ends.reverse(), { ...SLIDE, fill: 'forwards' }).finished.then(done, done);
 }
 
 const leaving = new WeakMap();
