@@ -15,7 +15,7 @@ import './context.js';
 
 const app = $('app');
 
-for (const [id, icon] of Object.entries({ site: 'tune', toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
+for (const [id, icon] of Object.entries({ site: 'down', toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
   $(id).innerHTML = icons[icon];
 }
 for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icons[slot.dataset.icon];

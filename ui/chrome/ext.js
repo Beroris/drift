@@ -109,7 +109,8 @@ function openPanel() {
     all.length > 0 && null,
     manage,
     { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
-  ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom } });
+  ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom }, onClose: () => $('site').classList.remove('open') });
+  $('site').classList.add('open');
 }
 
 $('site').addEventListener('click', () => {

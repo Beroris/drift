@@ -21,8 +21,8 @@ export const icons = {
   more: line('<path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2"/>'),
   shield: line('<path d="M8 2 3 4v3.75c0 3 2 5.25 5 6.25 3-1 5-3.25 5-6.25V4L8 2Z"/>'),
   puzzle: line('<path d="M6.5 3.5a1.5 1.5 0 0 1 3 0V4.5h2a1 1 0 0 1 1 1v2h-1a1.5 1.5 0 0 0 0 3h1v2a1 1 0 0 1-1 1h-2v-1a1.5 1.5 0 0 0-3 0v1h-2a1 1 0 0 1-1-1v-2h1a1.5 1.5 0 0 0 0-3h-1v-2a1 1 0 0 1 1-1h2V3.5Z"/>'),
-  // What the page in front offers: two sliders, their knobs solid so it isn't taken for Settings.
-  tune: line('<path d="M3 5h10M3 11h10"/><path d="M10 5h.01M6 11h.01" stroke-width="3.4"/>'),
+  // The address box's button: its panel drops out from under the box.
+  down: line('<path d="m4.75 6.5 3.25 3.25 3.25-3.25"/>'),
   download: line('<path d="M8 2.5v8M4.75 7.5 8 10.75l3.25-3.25M3 13.5h10"/>'),
   settings: line('<path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.75"/><circle cx="6.5" cy="11" r="1.75"/>'),
   split: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6"/>'),
