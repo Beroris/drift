@@ -294,11 +294,55 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
     Ok(())
 }
 
+/// Has a view's requests for Drift's own files come here to be answered, or stops them coming.
+///
+/// While they do, every request the view makes takes a detour through the host, and a page with
+/// hundreds of files loads a fifth slower. So the interface always has it on, and a tab only
+/// while it's on one of Drift's own pages.
+fn own_files(webview: &ICoreWebView2, on: bool) -> windows::core::Result<()> {
+    let filter = wide(&format!("{}*", bridge::SITE));
+    unsafe {
+        if on {
+            webview.AddWebResourceRequestedFilter(PCWSTR(filter.as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+        } else {
+            webview.RemoveWebResourceRequestedFilter(PCWSTR(filter.as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+        }
+    }
+}
+
+/// Whether a tab's page has Drift's own files answered here, and the navigation to one of Drift's
+/// pages that's still on its way, if there is one.
+#[derive(Default)]
+struct Ours {
+    on: std::cell::Cell<bool>,
+    coming: std::cell::Cell<Option<u64>>,
+}
+
+impl Ours {
+    /// A change the engine refuses is tried again the next time it's wanted.
+    fn set(&self, webview: &ICoreWebView2, on: bool) {
+        if self.on.get() != on && own_files(webview, on).is_ok() {
+            self.on.set(on);
+        }
+    }
+
+    /// With nothing of Drift's on its way, the page that's there decides. A page being left
+    /// keeps its files until the next one has taken its place, which it may never do.
+    fn settle(&self, webview: &ICoreWebView2) {
+        let there = unsafe { text(|value| webview.Source(value)) };
+        if self.coming.get().is_none() && !there.is_empty() && !there.starts_with(bridge::SITE) {
+            self.set(webview, false);
+        }
+    }
+}
+
 /// Answers a request for one of Drift's own files.
 fn serve(webview: &ICoreWebView2, pages_only: bool) -> windows::core::Result<()> {
     unsafe {
         let mut token = 0i64;
-        webview.AddWebResourceRequestedFilter(PCWSTR(wide(&format!("{}*", bridge::SITE)).as_ptr()), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+        if !pages_only {
+            own_files(webview, true)?;
+        }
         webview.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
@@ -405,14 +449,25 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let mut token = 0i64;
 
         let name = id.to_string();
+        let ours = std::rc::Rc::new(Ours::default());
+        let files = ours.clone();
         webview.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
                 let address = text(|value| arguments.Uri(value));
                 // Only Drift's own pages can talk to Drift. Set here, it holds for the page
                 // that's about to load.
-                if let Some(settings) = webview.and_then(|webview| webview.Settings().ok()) {
+                if let Some(settings) = webview.as_ref().and_then(|webview| webview.Settings().ok()) {
                     let _ = settings.SetIsWebMessageEnabled(address.starts_with(bridge::SITE));
+                }
+                // And only they are made of Drift's own files, which have to be there before
+                // the page asks for the first of them.
+                let mut number = 0u64;
+                let _ = arguments.NavigationId(&mut number);
+                crate::rest::going(&name, number);
+                files.coming.set(address.starts_with(bridge::SITE).then_some(number));
+                if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
+                    files.set(webview, true);
                 }
                 emit(json!({ "e": "view", "id": name, "loading": true, "pending": address }));
                 Ok(())
@@ -420,9 +475,11 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             &mut token,
         )?;
         let name = id.to_string();
+        let files = ours.clone();
         webview.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |webview, _| {
                 let Some(webview) = webview else { return Ok(()) };
+                files.settle(&webview);
                 emit(json!({ "e": "view", "id": name, "url": text(|value| webview.Source(value)) }));
                 Ok(())
             })),
@@ -450,6 +507,13 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         webview.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |webview, arguments| {
                 let (Some(webview), Some(arguments)) = (webview, arguments) else { return Ok(()) };
+                let mut number = 0u64;
+                let _ = arguments.NavigationId(&mut number);
+                crate::rest::arrived(&name, number);
+                if ours.coming.get() == Some(number) {
+                    ours.coming.set(None);
+                }
+                ours.settle(&webview);
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                 let ok = flag(|value| arguments.IsSuccess(value));
                 let _ = arguments.WebErrorStatus(&mut status);
@@ -522,6 +586,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     let _ = arguments.ProcessFailedKind(&mut kind);
                 }
                 log!("page {name}: process failed, kind {}", kind.0);
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                    crate::rest::stopped(&name);
+                }
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
                     emit(json!({ "e": "view", "id": name, "crashed": true, "loading": false }));
                 }
@@ -530,6 +597,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             &mut token,
         )?;
         new_windows_become_tabs(id, webview)?;
+        crate::rest::watch(id, webview);
         let name = id.to_string();
         webview.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
@@ -1045,6 +1113,7 @@ pub fn webview(id: &str) -> Option<ICoreWebView2> {
 
 /// Closes a page and frees its part of the browser.
 pub fn close(id: &str) {
+    crate::rest::forget(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.order.retain(|other| other != id);

@@ -402,6 +402,15 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "view.close" => view::close(&id),
+        // Closing a page that's been left alone, unless it turns out to be in use: answers
+        // whether it was closed.
+        "view.unload" => {
+            let free = !crate::rest::busy(&id);
+            if free {
+                view::close(&id);
+            }
+            answer(json!(free));
+        }
         "view.nav" => view::navigate(&id, word(&message, "url")),
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
             if let Some(webview) = view::webview(&id) {

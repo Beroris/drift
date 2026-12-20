@@ -44,8 +44,10 @@ the start.
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
-- **Easy on memory.** Tabs you haven't looked at for an hour give their memory back and load again
-  when you open them.
+- **Easy on memory.** A tab you've left carries on running, but after about half a minute Drift
+  starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
+  loads again when you open it; the settings let you change how long, or say never. A tab that is
+  playing sound, downloading or in the middle of loading a page is never unloaded on its own.
 - **Menus that know what you clicked.** Right-click a link to open it in a new tab, in the
   background, beside the page or as a glance. Extensions add their own items.
 - **Settings for the engine underneath.** Tracking prevention, site permissions, clearing browsing

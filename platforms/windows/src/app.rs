@@ -526,6 +526,7 @@ pub fn arrange() {
             let _ = device.Commit();
         }
     }
+    crate::rest::sync();
 }
 
 /// Gives a WebView2 the keyboard.

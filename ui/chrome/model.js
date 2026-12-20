@@ -154,6 +154,8 @@ function load(tab) {
   tab.loading = true;
   tab.crashed = false;
   tab.seen = Date.now();
+  // Which of its pages this is, for an answer about an earlier one that arrives late.
+  tab.made = (tab.made ?? 0) + 1;
   send('view.create', { id: tab.id, url: tab.url || 'about:blank' });
   if (tab.muted) send('view.mute', { id: tab.id, on: true });
 }
@@ -195,13 +197,18 @@ export function activate(id) {
   changed();
 }
 
-/** Frees a tab's page. The tab stays in the list and loads again when it's next opened. */
-export function unload(id) {
+/**
+ * Frees a tab's page. The tab stays in the list and loads again when it's next opened. `closed`
+ * is for a page the host has closed already: if the tab was opened while it did, it loads again
+ * now.
+ */
+export function unload(id, { closed = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab?.loaded) return;
-  send('view.close', { id });
-  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, crashed: false });
-  if (tab.home) tab.url = tab.home;
+  if (!closed) send('view.close', { id });
+  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false });
+  if (closed && showing().includes(id)) load(tab);
+  else if (tab.home) tab.url = tab.home;
   changed();
 }
 

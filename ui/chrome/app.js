@@ -60,9 +60,11 @@ on('init', (message) => {
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
   if (!tab) return;
-  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed']) {
+  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading']) {
     if (key in message) tab[key] = message[key];
   }
+  // A sound or a download that starts or stops is use, whenever the timer below next looks.
+  if ('audible' in message || 'downloading' in message) tab.seen = Date.now();
   if (tab.popup && 'url' in message && message.url && message.url !== 'about:blank') {
     tab.popup = false;
     // The page asked for a website and an ad blocker put its own page there instead: the tab was
@@ -143,14 +145,24 @@ on('page', (message) => {
   }
 });
 
-// Tabs left alone for long enough give their memory back. They load again when opened.
+// A tab left alone for long enough is unloaded, and loads again when it's opened. One that's
+// showing, playing, loading or fetching a file counts as in use.
 setInterval(() => {
-  const minutes = Number(S.settings.unload ?? 60);
-  if (!minutes) return;
+  const now = Date.now();
   const showing = new Set(model.showing());
+  const wait = Number(S.settings.unload ?? 60) * 60_000;
   for (const tab of S.tabs.values()) {
-    const idle = Date.now() - (tab.seen ?? 0);
-    if (tab.loaded && !tab.audible && !showing.has(tab.id) && tab.id !== S.glance?.id && idle > minutes * 60_000) model.unload(tab.id);
+    if (!tab.loaded) continue;
+    const busy = showing.has(tab.id) || tab.id === S.glance?.id || tab.audible || tab.loading || tab.downloading;
+    // `seen` is when it was last in use, so the wait starts when it's left, not when it's opened.
+    if (busy || !tab.seen) tab.seen = now;
+    // The host has the last word: it knows of a download or a sound the moment it starts. When
+    // it says yes, the page has already gone; if the tab has been given another since, the
+    // answer isn't about that one.
+    else if (wait && now - tab.seen > wait) {
+      const made = tab.made;
+      ask('view.unload', { id: tab.id }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
+    }
   }
 }, 60_000);
 
