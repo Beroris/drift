@@ -10,6 +10,8 @@ import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
+import * as updates from './update.js';
+import { openWelcome, firstRun } from './welcome.js';
 import './drag.js';
 import './context.js';
 
@@ -54,7 +56,7 @@ on('init', (message) => {
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
-  if (!current() && !S.tabs.size) openBar('new');
+  if (!firstRun(message, setSetting) && !current() && !S.tabs.size) openBar('new');
 });
 
 on('view', (message) => {
@@ -127,17 +129,22 @@ on('open', (message) => {
 
 on('glance', (message) => model.openGlance(message.url, message.id));
 
+function setSetting(key, value) {
+  S.settings[key] = value;
+  model.saveSettings();
+  send('settings.apply', { settings: S.settings });
+  applyTheme();
+  send('tell', { message: { e: 'settings', settings: S.settings } });
+  changed();
+}
+
 // One of Drift's own pages, in a tab, asking for something only the interface can do.
 on('page', (message) => {
   switch (message.what) {
-    case 'settings.set':
-      S.settings[message.key] = message.value;
-      model.saveSettings();
-      send('settings.apply', { settings: S.settings });
-      applyTheme();
-      send('tell', { message: { e: 'settings', settings: S.settings } });
-      changed();
-      break;
+    case 'settings.set': setSetting(message.key, message.value); break;
+    case 'welcome': openWelcome(message.part ?? ''); break;
+    case 'update.run': updates.run(); break;
+    case 'update.changed': updates.refresh(); break;
     case 'history.forget': history.forget(message.url); break;
     case 'history.clear': history.clear(Number(message.since) || 0); break;
     case 'restart': send('restart'); break;
@@ -460,7 +467,10 @@ $('add-space').addEventListener('click', newSpace);
 $('menu').addEventListener('click', () => {
   const from = $('menu').getBoundingClientRect();
   const tab = current();
+  const news = updates.menuItem();
   menu(from.left, from.top - 8, [
+    news,
+    news && null,
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,

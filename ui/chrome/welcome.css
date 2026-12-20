@@ -1,0 +1,253 @@
+/* The welcome, where the pages would be, and the card that mentions a newer Drift. */
+
+#stage { position: relative; }
+#welcome {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  /* Every step starts at the same place and ends on the same line, so only what's in it changes. */
+  grid-template-rows: minmax(0, 560px) auto;
+  align-content: center;
+  justify-items: center;
+  background: var(--bg);
+}
+#welcome .body, #welcome .gone {
+  grid-area: 1 / 1;
+  width: min(784px, 100% - 56px);
+  height: 100%;
+  padding: 24px 16px 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+#welcome .gone { pointer-events: none; }
+#welcome [data-step="hello"] { display: flex; flex-direction: column; justify-content: center; }
+
+#welcome h1 { margin: 0 0 6px; font-size: 26px; font-weight: 500; line-height: 1.2; letter-spacing: -0.02em; }
+#welcome .lede { margin: 0 0 26px; max-width: 52ch; font-size: 14px; line-height: 1.5; color: var(--muted); }
+#welcome .hint { font-size: 12px; line-height: 1.45; color: var(--muted); }
+#welcome .note { margin: 14px 0 0; font-size: 12px; color: var(--muted); }
+#welcome .wrong { margin: -12px 0 16px; color: var(--danger); }
+#welcome .done { flex: none; padding: 0 12px; color: var(--muted); }
+
+/* Drift's mark: the path draws itself, then the place it's heading for arrives. */
+#welcome .mark { width: 68px; margin-bottom: 26px; }
+#welcome .mark svg { display: block; width: 100%; overflow: visible; }
+#welcome .mark path { stroke-dasharray: 1 2; animation: draw 0.7s var(--glide) 0.1s backwards; }
+#welcome .mark circle { transform-box: fill-box; transform-origin: center; animation: land 0.3s var(--ease) 0.6s backwards; }
+@keyframes draw { from { stroke-dashoffset: 1.2; } }
+@keyframes land { from { opacity: 0; transform: scale(0.6); } }
+
+/* ---------- Along the bottom ---------- */
+
+#welcome .foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(784px, 100% - 56px);
+  height: 64px;
+  padding: 0 16px;
+}
+#welcome .foot nav { flex: 1; display: flex; gap: 18px; min-width: 0; overflow: hidden; }
+#welcome .foot nav button { color: var(--faint); white-space: nowrap; transition: color 0.16s; }
+#welcome .foot nav button:hover { color: var(--muted); }
+#welcome .foot nav button[aria-current="step"] { color: var(--text); }
+#welcome .plain, #welcome .quiet {
+  height: 28px;
+  padding: 0 12px;
+  flex: none;
+  border-radius: 7px;
+  transition: background 0.12s, color 0.12s;
+}
+#welcome .plain { background: var(--field); }
+#welcome .plain:hover { background: var(--press); }
+#welcome .plain:disabled { opacity: 0.5; }
+#welcome .quiet { color: var(--muted); }
+#welcome .quiet:hover { color: var(--text); background: var(--hover); }
+#welcome .link { margin-top: 14px; color: var(--muted); transition: color 0.12s; }
+#welcome .link:hover { color: var(--text); }
+
+/* ---------- Lists and cards ---------- */
+
+#welcome .list, #welcome .card { border: 1px solid var(--line); border-radius: 10px; }
+#welcome .list { max-height: min(324px, 48vh); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+#welcome .list .row { width: 100%; min-height: 44px; padding: 6px 8px 6px 14px; gap: 12px; text-align: left; transition: background 0.12s; }
+#welcome .list .row + .row { border-top: 1px solid var(--line); }
+#welcome button.row:hover, #welcome label.row:hover { background: var(--hover); }
+#welcome button.row:disabled { background: none; }
+#welcome .row .name { flex: 1; min-width: 0; }
+#welcome .list label.row { padding-right: 14px; }
+#welcome label.row .name { flex: none; }
+#welcome label.row .hint { flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#welcome .row .glyph { display: grid; color: var(--faint); }
+#welcome input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: background 0.12s;
+}
+#welcome input[type="checkbox"]::after { content: ""; width: 8px; height: 4px; margin-top: -2px; border: solid var(--bg); border-width: 0 0 1.6px 1.6px; rotate: -45deg; opacity: 0; transition: opacity 0.12s; }
+#welcome input[type="checkbox"]:checked { background: var(--text); box-shadow: none; }
+#welcome input[type="checkbox"]:checked::after { opacity: 1; }
+#welcome input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#welcome .card { display: flex; align-items: center; gap: 16px; padding: 12px 12px 12px 14px; }
+#welcome .card .text { flex: 1; min-width: 0; }
+
+/* ---------- Choices, each with a small drawing of what it does ---------- */
+
+#welcome .choice { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: start; padding: 14px 0; }
+#welcome .choice + .choice { border-top: 1px solid var(--line); }
+#welcome .choice .label { padding-top: 3px; color: var(--muted); }
+#welcome .options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#welcome .option { display: grid; align-content: start; gap: 7px; text-align: left; color: var(--muted); border-radius: 9px; transition: color 0.14s; }
+#welcome .option:hover, #welcome .option[aria-checked="true"] { color: var(--text); }
+#welcome .option .art {
+  position: relative;
+  height: 62px;
+  display: flex;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: box-shadow 0.14s, background 0.14s;
+}
+#welcome .option:hover .art { background: var(--press); }
+#welcome .option[aria-checked="true"] .art { box-shadow: inset 0 0 0 1.5px var(--text); }
+#welcome .option:focus-visible { outline-offset: 3px; }
+#welcome .art i { display: block; border-radius: 3px; background: var(--faint); opacity: 0.5; }
+
+/* A window, dark or light whatever Drift itself is. */
+#welcome .mini { flex: 1; margin: 12px 14px 0; padding: 6px 0 0 7px; border-radius: 6px 6px 0 0; display: flex; flex-direction: column; gap: 5px; }
+#welcome .mini.dark { background: #1b1b1b; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16); }
+#welcome .mini.light { background: #ffffff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.14); }
+#welcome .mini i { width: 42%; height: 5px; opacity: 1; }
+#welcome .mini i + i { width: 62%; opacity: 0.5; }
+#welcome .mini.dark i { background: #8c8c8c; }
+#welcome .mini.light i { background: #a8a8a8; }
+#welcome .halves .mini.dark { margin-right: 0; border-radius: 6px 0 0 0; }
+#welcome .halves .mini.light { margin-left: 0; border-radius: 0 6px 0 0; }
+
+#welcome .rows { flex-direction: column; justify-content: center; gap: 5px; padding: 0 22px; }
+#welcome .rows i { height: 6px; }
+#welcome .rows .new { background: var(--accent); opacity: 1; width: 60%; }
+#welcome .rows.bottom .new { order: 1; }
+#welcome .rows.off .new { display: none; }
+
+/* Tabs in the order Ctrl+Tab goes to them: the next is the brightest. */
+#welcome .steps { flex-direction: column; justify-content: center; gap: 5px; padding: 0 22px; }
+#welcome .steps i { height: 6px; opacity: 0.35; }
+#welcome .steps i:nth-child(1) { background: var(--text); opacity: 0.9; }
+#welcome .steps.order i:nth-child(2), #welcome .steps.recent i:nth-child(4) { background: var(--accent); opacity: 1; }
+
+#welcome .vim { display: flex; align-items: center; gap: 16px; padding-top: 3px; }
+#welcome .vim .hint { flex: 1; }
+#welcome .switch { position: relative; width: 34px; height: 20px; flex: none; border-radius: 10px; background: var(--press); transition: background 0.14s; }
+#welcome .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.14s var(--ease), background 0.14s; }
+#welcome .switch[aria-checked="true"] { background: var(--text); }
+#welcome .switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--bg); }
+
+/* ---------- A page with its ads, and without ---------- */
+
+#welcome .page-art { display: flex; flex-direction: column; height: 210px; margin-bottom: 14px; padding: 20px 24px 0; overflow: hidden; border-radius: 10px; background: var(--field); }
+#welcome .page-art i { flex: none; height: 7px; margin-bottom: 10px; border-radius: 3px; background: var(--faint); opacity: 0.4; }
+#welcome .page-art .title { width: 44%; height: 11px; margin-bottom: 14px; opacity: 0.8; }
+#welcome .page-art .short { width: 68%; }
+#welcome .page-art .ad { height: 44px; margin-bottom: 14px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 26%, transparent); opacity: 1; transition: height 0.42s var(--glide), margin 0.42s var(--glide), opacity 0.2s ease-out; }
+#welcome .page-art.clean .ad { height: 0; margin-bottom: 0; opacity: 0; }
+
+/* ---------- Looking around ---------- */
+
+#welcome .around { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 28px; align-items: center; margin-top: 18px; }
+#welcome .things { display: grid; gap: 2px; margin-left: -12px; }
+#welcome .thing { display: grid; gap: 3px; padding: 10px 12px; border-radius: 9px; text-align: left; color: var(--muted); transition: background 0.16s, color 0.16s; }
+#welcome .thing[aria-selected="true"] { background: var(--hover); color: var(--text); }
+#welcome .thing .keys { display: flex; gap: 5px; margin-top: 3px; }
+#welcome kbd { padding: 1px 6px; border-radius: 5px; font: inherit; font-size: 11px; color: var(--muted); background: var(--field); }
+
+#welcome .tour { position: relative; aspect-ratio: 1.42; overflow: hidden; border-radius: 12px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--line-strong); }
+#welcome .tour i { display: block; border-radius: 3px; background: var(--faint); opacity: 0.35; transition: opacity 0.24s, background 0.24s; }
+#welcome .tour .side { position: absolute; inset: 14px auto 14px 12px; width: 21%; display: grid; align-content: start; gap: 8px; }
+#welcome .tour .side > i { height: 6px; }
+#welcome .tour .side .where { height: 13px; border-radius: 4px; opacity: 0.22; }
+#welcome .tour .side .gap { height: 1px; opacity: 0.25; }
+#welcome .tour .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+#welcome .tour .tiles i { height: 15px; border-radius: 4px; }
+#welcome .tour .sheet {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: calc(21% + 24px);
+  right: 10px;
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  padding: 18px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line);
+  transition: right 0.36s var(--glide), left 0.36s var(--glide), top 0.36s var(--glide), opacity 0.24s ease-out;
+}
+#welcome .tour .sheet i { height: 6px; }
+#welcome .tour .sheet .title { width: 46%; height: 10px; margin-bottom: 4px; opacity: 0.6; }
+#welcome .tour .sheet .short { width: 60%; }
+#welcome .tour .sheet .link { width: 38%; }
+#welcome .tour .two { left: 100%; right: -40%; opacity: 0; }
+#welcome .tour .over { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity 0.24s; }
+#welcome .tour .peek { top: 16%; bottom: 8%; left: 20%; right: 14%; opacity: 0; box-shadow: var(--shadow); }
+#welcome .tour .seek { position: absolute; top: 24%; left: 20%; right: 20%; display: grid; gap: 9px; padding: 12px; border-radius: 8px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), var(--shadow); opacity: 0; transform: translateY(-6px) scale(0.985); transition: opacity 0.24s, transform 0.3s var(--glide); }
+#welcome .tour .seek i { height: 6px; }
+#welcome .tour .seek .typed { width: 34%; height: 9px; margin-bottom: 4px; opacity: 0.8; }
+#welcome .tour[data-show="kept"] .tiles i, #welcome .tour[data-show="kept"] .pinned { background: var(--accent); opacity: 0.9; }
+#welcome .tour[data-show="bar"] .over, #welcome .tour[data-show="glance"] .over { opacity: 1; }
+#welcome .tour[data-show="bar"] .seek { opacity: 1; transform: none; }
+#welcome .tour[data-show="bar"] .typed { background: var(--accent); opacity: 1; }
+#welcome .tour[data-show="glance"] .peek { opacity: 1; top: 8%; }
+#welcome .tour[data-show="glance"] .link { background: var(--accent); opacity: 1; }
+#welcome .tour[data-show="split"] .one { right: calc(39.5% - 4px); }
+#welcome .tour[data-show="split"] .two { left: calc(60.5% + 10px); right: 10px; opacity: 1; }
+
+@media (max-width: 860px) {
+  #welcome .around { grid-template-columns: minmax(0, 1fr); }
+  #welcome .tour { display: none; }
+  #welcome .foot nav { gap: 12px; }
+}
+@media (max-width: 720px) {
+  #welcome .foot nav { visibility: hidden; }
+}
+
+/* ---------- A newer Drift ---------- */
+
+#update {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(460px, calc(100vw - 36px));
+  height: 46px;
+  padding: 8px 8px 8px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: rise 0.14s var(--ease);
+}
+#update .glyph { display: grid; flex: none; color: var(--faint); }
+#update .text { flex: 1; min-width: 0; margin-right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#update .icon { width: 26px; height: 26px; }
+#update .quiet { color: var(--muted); padding: 0 6px; height: 28px; flex: none; transition: color 0.12s; }
+#update .quiet:hover { color: var(--text); }
+/* What's left once the card has gone. */
+#menu { position: relative; }
+#menu::after { content: ""; position: absolute; top: 5px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); opacity: 0; scale: 0.5; transition: opacity 0.2s, scale 0.2s var(--ease); }
+#menu.news::after { opacity: 1; scale: 1; }

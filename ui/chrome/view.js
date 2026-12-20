@@ -362,7 +362,7 @@ export function toast(text, time = 2200, icon = 'check') {
   box.querySelector('.text').textContent = text;
   box.querySelector('.glyph').innerHTML = icons[icon] ?? '';
   // At the top right, under the offer to add an extension when that's showing.
-  const offer = $('offer');
+  const offer = $('offer').hidden ? $('update') : $('offer');
   box.style.top = `${offer.hidden ? 18 : Math.round(offer.getBoundingClientRect().bottom) + 8}px`;
   clearTimeout(toast.timer);
   clearTimeout(toast.gone);

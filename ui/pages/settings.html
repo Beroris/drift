@@ -52,7 +52,32 @@
           <button class="button" id="default">Open settings</button>
         </div>
       </div>
-      <p class="note" id="about"></p>
+      <h3>Setting up</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Bring things over</div><div class="hint">Pinned tabs, open tabs, history and more, from Zen, Firefox, Chrome or Edge.</div></div>
+          <button class="button" id="bring">Choose a browser</button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Welcome</div><div class="hint">The short tour from the first time Drift ran.</div></div>
+          <button class="button" id="welcome">Show it</button>
+        </div>
+      </div>
+      <h3>Updates</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name" id="about">Drift</div><div class="hint" id="update-note"></div></div>
+          <button class="button" id="update-go" hidden></button>
+        </div>
+        <div class="row" id="update-mode" hidden>
+          <div class="text"><div class="name">New versions</div><div class="hint" id="update-how"></div></div>
+          <select data-key="updates" id="updates">
+            <option value="auto">Put in when Drift closes</option>
+            <option value="ask">Ask me first</option>
+            <option value="off">Don’t look for them</option>
+          </select>
+        </div>
+      </div>
     </section>
 
     <section id="tabs" hidden>
@@ -376,7 +401,50 @@ for (const control of document.querySelectorAll('[data-key]')) {
 
 $('default').addEventListener('click', () => send('default.open'));
 for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => tell('open', { url: button.dataset.open }));
+$('bring').addEventListener('click', () => tell('welcome', { part: 'bring' }));
+$('welcome').addEventListener('click', () => tell('welcome'));
 $('restart-go').addEventListener('click', () => tell('restart'));
+
+// ---------- Updates ----------
+
+let update = null;
+
+function showUpdate(note = '') {
+  const { offer, ready, failed, kind, checked } = update ?? {};
+  const how = { auto: 'Drift looks once a day, fetches a new version quietly, and puts it in when you close it.', ask: 'Drift looks once a day, and says when there\u2019s one. Nothing is fetched until you say so.', off: 'Drift only looks when you press Check now.' };
+  $('update-how').textContent = how[kept.updates] ?? how.auto;
+  const at = checked ? new Date(checked) : null;
+  const when = at && (at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString([], { day: 'numeric', month: 'long' }));
+  $('update-note').textContent = note || (
+    !kind ? 'This copy wasn\u2019t installed, so it doesn\u2019t update itself.'
+    : offer && failed ? `Drift ${offer.version} couldn\u2019t be put in. It can be fetched by hand.`
+    : offer && ready ? `Drift ${offer.version} is ready. Your tabs come back as they are.`
+    : offer ? `Drift ${offer.version} is out.`
+    : when ? `Up to date. Last looked ${at.toDateString() === new Date().toDateString() ? 'at' : 'on'} ${when}.` : '');
+  const go = $('update-go');
+  go.hidden = !kind;
+  $('update-mode').hidden = !kind;
+  go.disabled = false;
+  go.textContent = !offer ? 'Check now' : failed ? 'Get it' : ready ? 'Restart Drift' : 'Update and restart';
+}
+
+$('update-go').addEventListener('click', async () => {
+  if (update?.offer) return tell('update.run');
+  $('update-go').disabled = true;
+  $('update-note').textContent = 'Looking\u2026';
+  update = (await ask('update.check')) ?? update;
+  showUpdate(update?.error);
+  tell('update.changed');
+});
+$('updates').addEventListener('change', () => showUpdate());
+on('updates', async () => {
+  update = await ask('update.state');
+  showUpdate();
+});
+ask('update.state').then((state) => {
+  update = state;
+  showUpdate();
+});
 
 // ---------- Downloads ----------
 
