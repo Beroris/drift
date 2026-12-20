@@ -1,0 +1,993 @@
+//! What WebKit tells Drift about its web views, and asks of it: one object for every web view,
+//! which looks up which view it's about each time.
+
+use crate::app::{Download, app, emit, later};
+use crate::layout::Target;
+use crate::util::{self, ns};
+use crate::web::{self, SCHEME, SITE, WebView};
+use crate::{bridge, log};
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::NSUserInterfaceItemIdentification;
+use objc2_foundation::NSProgressReporting;
+use objc2_app_kit::{NSAlert, NSAlertStyle, NSMenu, NSModalResponse, NSOpenPanel, NSSecureTextField, NSTextField, NSView};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition};
+use objc2_web_kit::*;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::ffi::c_void;
+
+thread_local! {
+    static DELEGATE: RefCell<Option<Retained<Pages>>> = const { RefCell::new(None) };
+    static SCHEMES: RefCell<Option<Retained<Scheme>>> = const { RefCell::new(None) };
+    static MENU: RefCell<Option<Retained<MenuTarget>>> = const { RefCell::new(None) };
+    /// Hosts whose certificate the person chose to trust anyway, for this run.
+    static TRUSTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn delegate(mtm: MainThreadMarker) -> Retained<Pages> {
+    DELEGATE.with(|kept| kept.borrow_mut().get_or_insert_with(|| unsafe { msg_send![Pages::alloc(mtm), init] }).clone())
+}
+
+pub fn scheme_handler(mtm: MainThreadMarker) -> Retained<Scheme> {
+    SCHEMES.with(|kept| kept.borrow_mut().get_or_insert_with(|| unsafe { msg_send![Scheme::alloc(mtm), init] }).clone())
+}
+
+pub fn menu_target(mtm: MainThreadMarker) -> Retained<MenuTarget> {
+    MENU.with(|kept| kept.borrow_mut().get_or_insert_with(|| unsafe { msg_send![MenuTarget::alloc(mtm), init] }).clone())
+}
+
+/// What Drift calls the web view WebKit is talking about: the interface, a page, or nothing
+/// Drift knows.
+fn who(web: &WKWebView) -> Option<Target> {
+    let pointer = web as *const WKWebView;
+    app(|app| if app.is_ui(pointer) { Some(Target::Ui) } else { app.id_of(pointer).map(Target::Page) })
+}
+
+fn page_id(web: &WKWebView) -> Option<String> {
+    match who(web)? {
+        Target::Page(id) => Some(id),
+        Target::Ui => None,
+    }
+}
+
+fn address_of(web: &WKWebView) -> String {
+    util::url_text(unsafe { web.URL() }.as_deref())
+}
+
+fn is_drift(address: &str) -> bool {
+    address.starts_with(&format!("{SCHEME}:"))
+}
+
+define_class!(
+    /// Hears from every web view: how its loads go, what its page asks for, and what its
+    /// scripts say.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftPages"]
+    pub struct Pages;
+
+    unsafe impl NSObjectProtocol for Pages {}
+
+    unsafe impl WKNavigationDelegate for Pages {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide_action(&self, web: &WKWebView, action: &WKNavigationAction, decide: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+            let policy = decide_navigation(web, action);
+            decide.call((policy,));
+        }
+
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        fn decide_response(&self, _web: &WKWebView, response: &WKNavigationResponse, decide: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            // What WebKit can't show is downloaded, as are files the website says to save.
+            let attachment = unsafe { response.response() }.downcast::<NSHTTPURLResponse>().ok().and_then(|http| http.valueForHTTPHeaderField(&ns("Content-Disposition"))).is_some_and(|value| value.to_string().to_ascii_lowercase().starts_with("attachment"));
+            let main = unsafe { response.isForMainFrame() };
+            let policy = if unsafe { !response.canShowMIMEType() } || (attachment && main) { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
+            decide.call((policy,));
+        }
+
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            let Some(id) = page_id(web) else { return };
+            let pending = address_of(web);
+            emit(json!({ "e": "view", "id": id, "loading": true, "pending": pending }));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            let Some(id) = page_id(web) else { return };
+            let address = address_of(web);
+            // The frames that played sound were the old page's.
+            app(|app| {
+                if let Some(view) = app.views.get_mut(&id) {
+                    view.frames.clear();
+                    view.ours = false;
+                }
+            });
+            emit(json!({ "e": "view", "id": id, "url": address }));
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
+            match who(web) {
+                Some(Target::Page(id)) => {
+                    let error = app(|app| app.views.get(&id).and_then(|view| view.error.clone()));
+                    let (address, title) = (address_of(web), unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default());
+                    emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": error.is_none(), "error": error.map_or(0, |(_, code)| code), "url": address, "title": title }));
+                    report_history(web, &id);
+                }
+                Some(Target::Ui) => log!("interface loaded"),
+                None => {}
+            }
+        }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn failed_early(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            failed(web, error);
+        }
+
+        #[unsafe(method(webView:didFailNavigation:withError:))]
+        fn failed_late(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            failed(web, error);
+        }
+
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn challenged(&self, web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: &block2::DynBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>) {
+            authenticate(web, challenge, answer.copy());
+        }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn crashed(&self, web: &WKWebView) {
+            process_ended(web);
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn action_download(&self, web: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            start_download(web, download);
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn response_download(&self, web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+            start_download(web, download);
+        }
+    }
+
+    unsafe impl WKUIDelegate for Pages {
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn create(&self, web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
+            new_window(web, config, action)
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn closed(&self, web: &WKWebView) {
+            let Some(id) = page_id(web) else { return };
+            if let Some(popup) = id.strip_prefix('~') {
+                let _ = popup;
+                emit(json!({ "e": "popup", "id": id, "closed": true }));
+            } else {
+                emit(json!({ "e": "closed", "id": id }));
+            }
+        }
+
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn alert(&self, web: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn()>) {
+            let done = done.copy();
+            dialog(web, frame, &message.to_string(), Ask::Alert, Box::new(move |_| done.call(())));
+        }
+
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn confirm(&self, web: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(Bool)>) {
+            let done = done.copy();
+            dialog(web, frame, &message.to_string(), Ask::Confirm, Box::new(move |answer| done.call((Bool::new(answer.is_some()),))));
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn prompt(&self, web: &WKWebView, prompt: &NSString, default: Option<&NSString>, frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSString)>) {
+            let done = done.copy();
+            let default = default.map(|text| text.to_string()).unwrap_or_default();
+            dialog(web, frame, &prompt.to_string(), Ask::Prompt(default), Box::new(move |answer| {
+                match answer {
+                    Some(text) => {
+                        let text = ns(&text);
+                        done.call((Retained::as_ptr(&text) as *mut NSString,));
+                    }
+                    None => done.call((std::ptr::null_mut(),)),
+                }
+            }));
+        }
+
+        #[unsafe(method(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:))]
+        fn capture(&self, web: &WKWebView, origin: &WKSecurityOrigin, _frame: &WKFrameInfo, kind: WKMediaCaptureType, decide: &block2::DynBlock<dyn Fn(WKPermissionDecision)>) {
+            let decide = decide.copy();
+            let kind = match kind {
+                WKMediaCaptureType::Camera => Permission::Camera,
+                WKMediaCaptureType::Microphone => Permission::Microphone,
+                _ => Permission::Both,
+            };
+            ask_permission(web, &origin_text(origin), kind, Box::new(move |allowed| decide.call((if allowed { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },))));
+        }
+
+        #[unsafe(method(webView:requestDeviceOrientationAndMotionPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn motion(&self, _web: &WKWebView, _origin: &WKSecurityOrigin, _frame: &WKFrameInfo, decide: &block2::DynBlock<dyn Fn(WKPermissionDecision)>) {
+            // A Mac has no motion sensors to speak of.
+            decide.call((WKPermissionDecision::Deny,));
+        }
+
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(&self, web: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &block2::DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            let done = done.copy();
+            choose_files(web, unsafe { parameters.allowsMultipleSelection() }, unsafe { parameters.allowsDirectories() }, done);
+        }
+    }
+
+    unsafe impl WKScriptMessageHandler for Pages {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn heard(&self, _content: &WKUserContentController, message: &WKScriptMessage) {
+            heard(message);
+        }
+    }
+
+    unsafe impl WKDownloadDelegate for Pages {
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, done: &block2::DynBlock<dyn Fn(*mut NSURL)>) {
+            let path = download_path(download, &suggested.to_string());
+            match path {
+                Some(path) => {
+                    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
+                    done.call((Retained::as_ptr(&url) as *mut NSURL,));
+                }
+                None => done.call((std::ptr::null_mut(),)),
+            }
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn download_done(&self, download: &WKDownload) {
+            download_ended(download, None);
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
+            download_ended(download, Some(error.code()));
+        }
+    }
+
+    impl Pages {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe(&self, key: Option<&NSString>, object: Option<&AnyObject>, _change: Option<&NSDictionary>, _context: *mut c_void) {
+            let (Some(key), Some(web)) = (key, object.and_then(|object| object.downcast_ref::<WKWebView>())) else { return };
+            changed(web, &key.to_string());
+        }
+
+        /// macOS 27: a website asks where the Mac is.
+        #[unsafe(method(webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn location(&self, web: &WKWebView, origin: &WKSecurityOrigin, _frame: &WKFrameInfo, decide: &block2::DynBlock<dyn Fn(WKPermissionDecision)>) {
+            let decide = decide.copy();
+            ask_permission(web, &origin_text(origin), Permission::Location, Box::new(move |allowed| decide.call((if allowed { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },))));
+        }
+
+        /// A download started from WebKit's own right-click menu ("Download Linked File").
+        #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
+        fn menu_download(&self, web: &WKWebView, download: &WKDownload) {
+            start_download(web, download);
+        }
+    }
+);
+
+define_class!(
+    /// Answers for `drift://`: the interface's files, and Drift's own pages.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftScheme"]
+    pub struct Scheme;
+
+    unsafe impl NSObjectProtocol for Scheme {}
+
+    unsafe impl WKURLSchemeHandler for Scheme {
+        #[unsafe(method(webView:startURLSchemeTask:))]
+        fn start(&self, web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+            serve(web, task);
+        }
+
+        #[unsafe(method(webView:stopURLSchemeTask:))]
+        fn stop(&self, _web: &WKWebView, _task: &ProtocolObject<dyn WKURLSchemeTask>) {
+            // Every answer is given at once, so there's nothing left to stop.
+        }
+    }
+);
+
+define_class!(
+    /// Does what Drift's items in a right-click menu say.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftMenuTarget"]
+    pub struct MenuTarget;
+
+    unsafe impl NSObjectProtocol for MenuTarget {}
+
+    impl MenuTarget {
+        #[unsafe(method(pick:))]
+        fn pick(&self, item: &objc2_app_kit::NSMenuItem) {
+            let act = item.representedObject().and_then(|object| object.downcast::<NSString>().ok()).map(|text| text.to_string());
+            if let Some(act) = act.and_then(|text| serde_json::from_str::<Value>(&text).ok()) {
+                crate::menu::picked(act);
+            }
+        }
+    }
+);
+
+// ---------- Navigation ----------
+
+/// Whether a load may go ahead. A website can't send a page to one of Drift's own; a link clicked
+/// with Command held opens a tab; links to other apps go to them.
+fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
+    let request = unsafe { action.request() };
+    let address = util::url_text(request.URL().as_deref());
+    let target = who(web);
+    let main = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
+    let kind = unsafe { action.navigationType() };
+    let source = unsafe { action.sourceFrame() };
+    let from = source.as_ref().map(|frame| util::url_text(unsafe { frame.request() }.URL().as_deref())).unwrap_or_default();
+    if unsafe { action.shouldPerformDownload() } {
+        return WKNavigationActionPolicy::Download;
+    }
+    let Some(Target::Page(id)) = target else {
+        // The interface stays on its own page: anything else it's asked to load is a tab.
+        if target == Some(Target::Ui) && !address.starts_with(SITE) {
+            if main && !address.is_empty() && address != "about:blank" {
+                emit(json!({ "e": "open", "urls": [address] }));
+            }
+            return WKNavigationActionPolicy::Cancel;
+        }
+        return WKNavigationActionPolicy::Allow;
+    };
+    // The link on Drift's page for a certificate that wasn't trusted.
+    if let Some(token) = address.strip_prefix("drift://proceed/") {
+        let failed = app(|app| app.views.get_mut(&id).and_then(|view| if view.trust.as_deref() == Some(token) { view.trust.take().and(view.error.clone()) } else { None }));
+        if let Some((original, _)) = failed {
+            if let Some(host) = util::url(&original).and_then(|url| url.host()) {
+                TRUSTED.with(|trusted| trusted.borrow_mut().push(host.to_string()));
+            }
+            let id = id.clone();
+            later(move || web::navigate(&id, &original));
+        }
+        return WKNavigationActionPolicy::Cancel;
+    }
+    if is_drift(&address) {
+        let ours = app(|app| app.views.get(&id).is_some_and(|view| view.ours));
+        let allowed = ours || is_drift(&from) || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload;
+        if !allowed || !address.starts_with(SITE) {
+            log!("page {id}: load of {address} from {from} refused");
+            return WKNavigationActionPolicy::Cancel;
+        }
+        return WKNavigationActionPolicy::Allow;
+    }
+    let scheme = address.split(':').next().unwrap_or("").to_ascii_lowercase();
+    if !["http", "https", "about", "data", "blob", "file", "javascript", "chrome-extension", "webkit-extension", ""].contains(&scheme.as_str()) {
+        // mailto:, facetime: and the like belong to other apps, and only a click can send there.
+        if main && kind == WKNavigationType::LinkActivated {
+            if let Some(url) = util::url(&address) {
+                objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
+            }
+        }
+        return WKNavigationActionPolicy::Cancel;
+    }
+    // Command-click: a tab behind; with Shift, a tab in front. Middle click too.
+    let flags = unsafe { action.modifierFlags() };
+    let command = flags.contains(objc2_app_kit::NSEventModifierFlags::Command);
+    let middle = unsafe { action.buttonNumber() } == 2;
+    if kind == WKNavigationType::LinkActivated && (command || middle) && (scheme == "http" || scheme == "https") {
+        let behind = !flags.contains(objc2_app_kit::NSEventModifierFlags::Shift);
+        let opener = id.clone();
+        later(move || drop(open_tab(&opener, &address, true, behind, None)));
+        return WKNavigationActionPolicy::Cancel;
+    }
+    if main {
+        app(|app| {
+            if let Some(view) = app.views.get_mut(&id) {
+                view.error = None;
+            }
+        });
+    }
+    WKNavigationActionPolicy::Allow
+}
+
+/// Makes a tab for a page a website or a click opened, and tells the interface. With
+/// `config`, WebKit's configuration for it, which keeps the page that opened it as its opener.
+fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
+    let id = app(|app| app.fresh_id());
+    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind }));
+    // A page WebKit is waiting for loads by itself, once it has its view.
+    let web = web::create_page(&id, if config.is_some() { None } else { Some(address) }, config);
+    later(crate::window::arrange);
+    web
+}
+
+/// A tab for a link chosen from a page's right-click menu, in front or behind.
+pub fn open_tab_for(opener: &str, address: &str, behind: bool) {
+    open_tab(opener, address, true, behind, None);
+}
+
+/// A page asked for a new window, by a link or by script: it gets a tab. The page that asked
+/// stays its opener, which sign-in pop-ups rely on.
+fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction) -> Option<Retained<WKWebView>> {
+    let address = util::url_text(unsafe { action.request() }.URL().as_deref());
+    let opener = page_id(web)?;
+    // The Vim keys script asking for something: no window is made for it.
+    if web::keys_asked(&opener, &address) {
+        return None;
+    }
+    let user = if web::responds(action, objc2::sel!(_isUserInitiated)) { unsafe { msg_send![action, _isUserInitiated] } } else { true };
+    // An extension's pop-up opening a page has done its work: it becomes a plain tab.
+    if opener.starts_with('~') {
+        if !address.is_empty() {
+            emit(json!({ "e": "open", "urls": [address], "popup": true }));
+        }
+        return None;
+    }
+    let flags = unsafe { action.modifierFlags() };
+    let behind = flags.contains(objc2_app_kit::NSEventModifierFlags::Command) && !flags.contains(objc2_app_kit::NSEventModifierFlags::Shift);
+    let made = open_tab(&opener, &address, user, behind, Some(config))?;
+    Some(Retained::into_super(made))
+}
+
+/// A load that failed: Drift's own page says why, in place of the page, unless it was only
+/// stopped.
+fn failed(web: &WKWebView, error: &NSError) {
+    let Some(id) = page_id(web) else { return };
+    let code = error.code();
+    let domain = error.domain().to_string();
+    let info = error.userInfo();
+    let failing = info.objectForKey(&ns("NSErrorFailingURLStringKey")).and_then(|value| value.downcast::<NSString>().ok()).map(|text| text.to_string());
+    let address = failing.unwrap_or_else(|| address_of(web));
+    // Stopped, or WebKit handing the load to a download, or a frame load interrupted by a policy
+    // change: none of them is a failure to show.
+    let quiet = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && (code == 102 || code == 204));
+    if quiet || is_drift(&address) {
+        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "url": address_of(web) }));
+        return;
+    }
+    log!("page {id}: {address} failed: {domain} {code}");
+    let certificate = domain == "NSURLErrorDomain" && (-1206..=-1200).contains(&code);
+    let token = certificate.then(web::random_word);
+    app(|app| {
+        if let Some(view) = app.views.get_mut(&id) {
+            view.error = Some((address.clone(), code as i64));
+            view.trust = token.clone();
+        }
+    });
+    let description = error.localizedDescription().to_string();
+    let page = error_page(&address, &description, token.as_deref());
+    if let Some(url) = util::url(&address) {
+        unsafe { web.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&url), &ns(&page)) };
+    }
+    emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": code, "url": address }));
+}
+
+/// The page shown in place of one that didn't load.
+fn error_page(address: &str, description: &str, proceed: Option<&str>) -> String {
+    let host = util::url(address).and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_else(|| address.to_string());
+    let (title, detail) = match proceed {
+        Some(_) => ("This connection isn't private".to_string(), format!("{} The certificate {} sent can't be trusted, so someone could be listening in or pretending to be the site.", util::escape_html(description), util::escape_html(&host))),
+        None => (format!("Can't open {}", util::escape_html(&host)), util::escape_html(description)),
+    };
+    let button = match proceed {
+        Some(token) => format!("<p class=\"small\"><a href=\"drift://proceed/{token}\">Visit {} anyway</a></p>", util::escape_html(&host)),
+        None => "<p><a class=\"button\" href=\"\" onclick=\"location.reload(); return false\">Try again</a></p>".to_string(),
+    };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>{title}</title><style>\
+         :root {{ color-scheme: light dark; --bg: #f3f3f3; --fg: #1b1b1b; --dim: #6b6b6b; --line: #dcdcdc; }}\
+         @media (prefers-color-scheme: dark) {{ :root {{ --bg: #1b1b1b; --fg: #ececec; --dim: #9a9a9a; --line: #333333; }} }}\
+         html, body {{ margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.5 -apple-system, system-ui, sans-serif; }}\
+         main {{ max-width: 520px; margin: 0 auto; padding: 18vh 32px 0; }} h1 {{ font-size: 20px; font-weight: 600; margin: 0 0 10px; }}\
+         p {{ color: var(--dim); margin: 0 0 18px; overflow-wrap: anywhere; }} a {{ color: var(--fg); }} .small {{ font-size: 13px; }}\
+         .button {{ display: inline-block; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; transition: background 0.12s ease-out; }}\
+         .button:hover {{ background: color-mix(in srgb, var(--fg) 6%, transparent); }}</style></head>\
+         <body><main><h1>{title}</h1><p>{detail}</p><p class=\"small\">{}</p>{button}</main></body></html>",
+        util::escape_html(address)
+    )
+}
+
+/// Asks for a name and password, or decides about a certificate.
+fn authenticate(web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: RcBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>) {
+    // WebKit hands over a stand-in that passes messages on, which objc2's checks don't know:
+    // the two messages it's sent go straight to the runtime.
+    let space: Retained<objc2_foundation::NSURLProtectionSpace> = unsafe { raw_object(challenge, objc2::sel!(protectionSpace)) };
+    let failures: isize = unsafe { raw_integer(challenge, objc2::sel!(previousFailureCount)) };
+    let method = space.authenticationMethod().to_string();
+    let host = space.host().to_string();
+    if method == "NSURLAuthenticationMethodServerTrust" {
+        let trusted = TRUSTED.with(|trusted| trusted.borrow().contains(&host));
+        if trusted {
+            let trust: *mut c_void = unsafe { msg_send![&*space, serverTrust] };
+            if !trust.is_null() {
+                let credential: Retained<NSURLCredential> = unsafe { msg_send![NSURLCredential::class(), credentialForTrust: trust] };
+                answer.call((NSURLSessionAuthChallengeDisposition::UseCredential, Retained::as_ptr(&credential) as *mut _));
+                return;
+            }
+        }
+        answer.call((NSURLSessionAuthChallengeDisposition::PerformDefaultHandling, std::ptr::null_mut()));
+        return;
+    }
+    let asks = ["NSURLAuthenticationMethodHTTPBasic", "NSURLAuthenticationMethodHTTPDigest", "NSURLAuthenticationMethodDefault", "NSURLAuthenticationMethodNTLM"].contains(&method.as_str());
+    let shown = page_id(web).is_some_and(|id| app(|app| app.views.get(&id).is_some_and(|view| view.shown)));
+    let window = app(|app| app.window.clone());
+    let (Some(window), Some(mtm), true, true) = (window, MainThreadMarker::new(), asks, failures < 3) else {
+        answer.call((NSURLSessionAuthChallengeDisposition::PerformDefaultHandling, std::ptr::null_mut()));
+        return;
+    };
+    if !shown {
+        answer.call((NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge, std::ptr::null_mut()));
+        return;
+    }
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&ns(&format!("Sign in to {host}")));
+    let realm = space.realm().map(|realm| realm.to_string()).filter(|realm| !realm.is_empty());
+    let secure = space.receivesCredentialSecurely();
+    let mut said = match realm {
+        Some(realm) => format!("The site says: \u{201c}{realm}\u{201d}."),
+        None => String::new(),
+    };
+    if !secure {
+        said.push_str(" Your password will be sent unencrypted.");
+    }
+    alert.setInformativeText(&ns(said.trim()));
+    alert.addButtonWithTitle(&ns("Sign In"));
+    alert.addButtonWithTitle(&ns("Cancel"));
+    let holder = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 54.0)));
+    let user = NSTextField::initWithFrame(NSTextField::alloc(mtm), NSRect::new(NSPoint::new(0.0, 30.0), NSSize::new(260.0, 24.0)));
+    user.setPlaceholderString(Some(&ns("Name")));
+    let password = NSSecureTextField::initWithFrame(NSSecureTextField::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 24.0)));
+    password.setPlaceholderString(Some(&ns("Password")));
+    holder.addSubview(&user);
+    holder.addSubview(&password);
+    alert.setAccessoryView(Some(&holder));
+    alert.window().setInitialFirstResponder(Some(&user));
+    let (user_field, password_field) = (user.clone(), password.clone());
+    let done = RcBlock::new(move |response: NSModalResponse| {
+        if response == objc2_app_kit::NSAlertFirstButtonReturn {
+            let credential = NSURLCredential::credentialWithUser_password_persistence(&user_field.stringValue(), &password_field.stringValue(), objc2_foundation::NSURLCredentialPersistence::ForSession);
+            answer.call((NSURLSessionAuthChallengeDisposition::UseCredential, Retained::as_ptr(&credential) as *mut _));
+        } else {
+            answer.call((NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge, std::ptr::null_mut()));
+        }
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&done));
+}
+
+/// Sends a message that answers with an object, without objc2's checks.
+unsafe fn raw_object<T: objc2::Message>(to: &NSURLAuthenticationChallenge, selector: objc2::runtime::Sel) -> Retained<T> {
+    let send: unsafe extern "C-unwind" fn(*const NSURLAuthenticationChallenge, objc2::runtime::Sel) -> *mut T = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
+    unsafe { Retained::retain(send(to, selector)).expect("a protection space") }
+}
+
+unsafe fn raw_integer(to: &NSURLAuthenticationChallenge, selector: objc2::runtime::Sel) -> isize {
+    let send: unsafe extern "C-unwind" fn(*const NSURLAuthenticationChallenge, objc2::runtime::Sel) -> isize = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
+    unsafe { send(to, selector) }
+}
+
+/// The web content process of a page ended: it crashed, or macOS took its memory back. A page in
+/// sight loads again (unless it keeps crashing); one out of sight loads when it's next shown.
+fn process_ended(web: &WKWebView) {
+    match who(web) {
+        Some(Target::Ui) => {
+            log!("interface process ended; loading it again");
+            app(|app| app.ui_ready = false);
+            unsafe { web.reload() };
+        }
+        Some(Target::Page(id)) => {
+            let now = std::time::Instant::now();
+            let (shown, again) = app(|app| {
+                let Some(view) = app.views.get_mut(&id) else { return (false, false) };
+                let again = view.crashed.is_some_and(|when| now.duration_since(when).as_secs() < 10);
+                if view.shown {
+                    view.crashed = Some(now);
+                } else {
+                    view.dead = true;
+                }
+                (view.shown, again)
+            });
+            log!("page {id}: web content process ended (shown {shown}, again {again})");
+            if shown && again {
+                emit(json!({ "e": "view", "id": id, "crashed": true, "loading": false }));
+            } else if shown {
+                unsafe { web.reload() };
+            }
+        }
+        None => {}
+    }
+}
+
+/// Tells the interface what a page's history allows.
+fn report_history(web: &WKWebView, id: &str) {
+    emit(json!({ "e": "view", "id": id, "back": unsafe { web.canGoBack() }, "forward": unsafe { web.canGoForward() } }));
+}
+
+/// One of the things Drift watches on a web view changed.
+fn changed(web: &WKWebView, key: &str) {
+    let Some(id) = page_id(web) else { return };
+    match key {
+        "title" => {
+            let title = unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default();
+            emit(json!({ "e": "view", "id": id, "title": title }));
+        }
+        "URL" => {
+            let address = address_of(web);
+            if !address.is_empty() {
+                emit(json!({ "e": "view", "id": id, "url": address }));
+            }
+        }
+        "canGoBack" | "canGoForward" => report_history(web, &id),
+        "loading" => {
+            if unsafe { !web.isLoading() } {
+                emit(json!({ "e": "view", "id": id, "loading": false }));
+            }
+        }
+        "_isPlayingAudio" => {
+            emit(json!({ "e": "view", "id": id, "audible": web::is_playing(web), "muted": web::is_muted(web) }));
+        }
+        "fullscreenState" => {
+            let state = unsafe { web.fullscreenState() };
+            let full = state == WKFullscreenState::InFullscreen || state == WKFullscreenState::EnteringFullscreen;
+            let was = app(|app| app.views.get(&id).map(|view| view.round));
+            let _ = was;
+            emit(json!({ "e": "view", "id": id, "fullscreen": full }));
+        }
+        _ => {}
+    }
+}
+
+// ---------- What pages' scripts say ----------
+
+fn heard(message: &WKScriptMessage) {
+    let Some(web) = (unsafe { message.webView() }) else { return };
+    let frame = unsafe { message.frameInfo() };
+    let body = unsafe { message.body() };
+    let Some(text) = body.downcast_ref::<NSString>().map(|text| text.to_string()) else { return };
+    let Ok(said) = serde_json::from_str::<Value>(&text) else { return };
+    let world = unsafe { message.world() };
+    let world = unsafe { world.name() }.map(|name| name.to_string());
+    let main = unsafe { frame.isMainFrame() };
+    let origin = unsafe { frame.securityOrigin() };
+    let from_drift = unsafe { origin.protocol().to_string() == SCHEME && origin.host().to_string() == "app" };
+    let frame_address = util::url_text(unsafe { frame.request() }.URL().as_deref());
+    match who(&web) {
+        Some(Target::Ui) => {
+            // Only the interface's own page in its main frame, in the page's world.
+            if main && from_drift && world.is_none() && frame_address.starts_with(SITE) {
+                later(move || bridge::command(&Target::Ui, said));
+            }
+        }
+        Some(Target::Page(id)) => {
+            if world.as_deref() != Some("drift") {
+                return;
+            }
+            let word = |name: &str| said.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+            match word("k").as_str() {
+                "glance" if main && !id.starts_with('~') => {
+                    let url = word("url");
+                    if url.starts_with("http:") || url.starts_with("https:") {
+                        emit(json!({ "e": "glance", "url": url, "id": id }));
+                    }
+                }
+                "icon" if main => emit(json!({ "e": "view", "id": id, "icon": word("url") })),
+                "hover" => {
+                    let url = word("url");
+                    let shown = app(|app| app.views.get(&id).is_some_and(|view| view.shown));
+                    if shown {
+                        emit(json!({ "e": "hover", "id": id, "url": url }));
+                    }
+                }
+                "media" => app(|app| {
+                    if let Some(view) = app.views.get_mut(&id) {
+                        if view.frames.len() < 64 {
+                            view.frames.push(frame.retain());
+                        }
+                    }
+                }),
+                "ctx" => {
+                    if let Some(view) = app(|app| app.views.get(&id).map(|view| view.web.clone())) {
+                        *view.ivars().clicked.borrow_mut() = Some(said.clone());
+                    }
+                }
+                // One of Drift's own pages asking for something: only from Drift's own page, in
+                // the tab's main frame.
+                "up" if main && from_drift && frame_address.starts_with(SITE) => {
+                    if let Ok(asked) = serde_json::from_str::<Value>(&word("m")) {
+                        later(move || bridge::command(&Target::Page(id), asked));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None => {}
+    }
+}
+
+// ---------- drift:// ----------
+
+fn serve(web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
+    let request = unsafe { task.request() };
+    let address = util::url_text(request.URL().as_deref());
+    let document = util::url_text(request.mainDocumentURL().as_deref());
+    let is_ui = who(web) == Some(Target::Ui);
+    // A page in a tab may have Drift's files only for one of Drift's own pages, and never the
+    // interface's.
+    let allowed = document.starts_with(SITE) || (document.is_empty() && address.starts_with(SITE));
+    let found = if allowed { bridge::asset(&address, !is_ui) } else { None };
+    let Some(url) = request.URL() else { return };
+    let (status, kind, body): (isize, &str, std::borrow::Cow<'static, [u8]>) = match found {
+        Some((kind, body)) => (200, kind, body),
+        None => {
+            log!("drift file refused or missing: {address} for {document}");
+            (404, "text/plain; charset=utf-8", std::borrow::Cow::Borrowed(b"Not found"))
+        }
+    };
+    let headers = NSDictionary::from_slices(&[&*ns("Content-Type"), &*ns("Cache-Control"), &*ns("Access-Control-Allow-Origin")], &[&*ns(kind), &*ns("no-cache"), &*ns("drift://app")]);
+    let response = NSHTTPURLResponse::initWithURL_statusCode_HTTPVersion_headerFields(NSHTTPURLResponse::alloc(), &url, status, Some(&ns("HTTP/1.1")), Some(&headers));
+    let Some(response) = response else { return };
+    unsafe {
+        task.didReceiveResponse(&response);
+        task.didReceiveData(&NSData::with_bytes(&body));
+        task.didFinish();
+    }
+}
+
+// ---------- Dialogs ----------
+
+enum Ask {
+    Alert,
+    Confirm,
+    Prompt(String),
+}
+
+/// A page's alert, confirm or prompt, as a sheet on the window. A page out of sight is answered
+/// at once, as if dismissed, so a tab in the background can't hold the window.
+fn dialog(web: &WKWebView, frame: &WKFrameInfo, message: &str, ask: Ask, done: Box<dyn Fn(Option<String>)>) {
+    let shown = match who(web) {
+        Some(Target::Page(id)) => app(|app| app.views.get(&id).is_some_and(|view| view.shown)),
+        _ => false,
+    };
+    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (Some(window), Some(mtm), true) = (window, mtm, shown) else {
+        return done(None);
+    };
+    if window.attachedSheet().is_some() {
+        return done(None);
+    }
+    let origin = unsafe { frame.securityOrigin() };
+    let host = unsafe { origin.host() }.to_string();
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&ns(&if host.is_empty() { "This page says".to_string() } else { format!("{host} says") }));
+    let shortened: String = message.chars().take(2000).collect();
+    alert.setInformativeText(&ns(&shortened));
+    alert.addButtonWithTitle(&ns("OK"));
+    if !matches!(ask, Ask::Alert) {
+        alert.addButtonWithTitle(&ns("Cancel"));
+    }
+    let field = match &ask {
+        Ask::Prompt(default) => {
+            let field = NSTextField::initWithFrame(NSTextField::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 24.0)));
+            field.setStringValue(&ns(default));
+            alert.setAccessoryView(Some(&field));
+            alert.window().setInitialFirstResponder(Some(&field));
+            Some(field)
+        }
+        _ => None,
+    };
+    alert.setAlertStyle(NSAlertStyle::Informational);
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        if response == objc2_app_kit::NSAlertFirstButtonReturn {
+            done(Some(field.as_ref().map(|field| field.stringValue().to_string()).unwrap_or_default()));
+        } else {
+            done(None);
+        }
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
+}
+
+/// A file picker for a page's `<input type=file>`, as a sheet.
+fn choose_files(web: &WKWebView, many: bool, folders: bool, done: RcBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (Some(window), Some(mtm)) = (window, mtm) else {
+        return done.call((std::ptr::null_mut(),));
+    };
+    let _ = web;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setAllowsMultipleSelection(many);
+    panel.setCanChooseDirectories(folders);
+    panel.setCanChooseFiles(true);
+    let chosen = panel.clone();
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        if response == objc2_app_kit::NSModalResponseOK {
+            let urls = chosen.URLs();
+            done.call((Retained::as_ptr(&urls) as *mut _,));
+        } else {
+            done.call((std::ptr::null_mut(),));
+        }
+    });
+    panel.beginSheetModalForWindow_completionHandler(&window, &handler);
+}
+
+// ---------- Permissions ----------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    Camera,
+    Microphone,
+    Both,
+    Location,
+}
+
+impl Permission {
+    pub fn number(self) -> i64 {
+        match self {
+            Permission::Microphone => 1,
+            Permission::Camera => 2,
+            Permission::Location => 3,
+            Permission::Both => 4,
+        }
+    }
+
+    pub fn name(number: i64) -> &'static str {
+        match number {
+            1 => "Microphone",
+            2 => "Camera",
+            3 => "Location",
+            4 => "Camera and microphone",
+            _ => "Other",
+        }
+    }
+
+    fn asking(self) -> &'static str {
+        match self {
+            Permission::Microphone => "use your microphone",
+            Permission::Camera => "use your camera",
+            Permission::Both => "use your camera and microphone",
+            Permission::Location => "know your location",
+        }
+    }
+}
+
+fn origin_text(origin: &WKSecurityOrigin) -> String {
+    let (protocol, host, port) = unsafe { (origin.protocol().to_string(), origin.host().to_string(), origin.port()) };
+    if port > 0 { format!("{protocol}://{host}:{port}") } else { format!("{protocol}://{host}") }
+}
+
+/// What has been decided for websites: `[{ kind, origin, allowed }]`, kept in permissions.json.
+pub fn decided() -> Vec<Value> {
+    bridge::stored("permissions").as_array().cloned().unwrap_or_default()
+}
+
+/// Asks whether a website may use something, unless it was decided before; remembers the answer.
+fn ask_permission(web: &WKWebView, origin: &str, kind: Permission, decide: Box<dyn Fn(bool)>) {
+    let known = decided().into_iter().find(|entry| entry.get("origin").and_then(Value::as_str) == Some(origin) && entry.get("kind").and_then(Value::as_i64) == Some(kind.number()));
+    if let Some(allowed) = known.and_then(|entry| entry.get("allowed").and_then(Value::as_bool)) {
+        return decide(allowed);
+    }
+    let shown = page_id(web).is_some_and(|id| app(|app| app.views.get(&id).is_some_and(|view| view.shown)));
+    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (Some(window), Some(mtm), true) = (window, mtm, shown) else { return decide(false) };
+    if window.attachedSheet().is_some() {
+        return decide(false);
+    }
+    let host = util::url(origin).and_then(|url| url.host()).map(|host| host.to_string()).unwrap_or_else(|| origin.to_string());
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&ns(&format!("{host} wants to {}", kind.asking())));
+    alert.setInformativeText(&ns("You can change this later in Drift's settings, under Privacy."));
+    alert.addButtonWithTitle(&ns("Allow"));
+    alert.addButtonWithTitle(&ns("Don\u{2019}t Allow"));
+    let origin = origin.to_string();
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        let allowed = response == objc2_app_kit::NSAlertFirstButtonReturn;
+        let mut list = decided();
+        list.retain(|entry| !(entry.get("origin").and_then(Value::as_str) == Some(origin.as_str()) && entry.get("kind").and_then(Value::as_i64) == Some(kind.number())));
+        list.push(json!({ "kind": kind.number(), "origin": origin, "allowed": allowed }));
+        bridge::save("permissions", &Value::Array(list));
+        decide(allowed);
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
+}
+
+// ---------- Downloads ----------
+
+fn start_download(web: &WKWebView, download: &WKDownload) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*delegate(mtm)))) };
+    let tab = page_id(web);
+    let source = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
+    let number = app(|app| {
+        let number = app.downloads.iter().map(|each| each.number).max().unwrap_or(0) + 1;
+        app.downloads.push(Download { number, name: String::new(), path: None, source, tab: tab.clone(), done: false, failed: false, task: Some(download.retain()), bytes: 0, total: -1 });
+        number
+    });
+    log!("download {number} started");
+    if let Some(tab) = tab {
+        emit(json!({ "e": "view", "id": tab, "downloading": true }));
+    }
+    crate::menu::watch_downloads();
+}
+
+fn download_path(download: &WKDownload, suggested: &str) -> Option<std::path::PathBuf> {
+    let chosen = app(|app| app.settings.get("downloads").and_then(Value::as_str).unwrap_or("").to_string());
+    let folder = Some(std::path::PathBuf::from(&chosen)).filter(|folder| !chosen.is_empty() && folder.is_dir()).or_else(util::downloads_dir)?;
+    let name = util::safe_file_name(suggested);
+    let path = util::free_path(&folder, &name);
+    // Held, so a second download of the same name in the meantime gets the next one.
+    let _ = std::fs::write(&path, b"");
+    let pointer = download as *const WKDownload;
+    app(|app| {
+        if let Some(each) = app.downloads.iter_mut().find(|each| each.task.as_ref().is_some_and(|task| std::ptr::eq(Retained::as_ptr(task), pointer))) {
+            each.name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            each.path = Some(path.clone());
+        }
+    });
+    // WebKit won't write over a file, even an empty one Drift made.
+    let _ = std::fs::remove_file(&path);
+    Some(path)
+}
+
+fn download_ended(download: &WKDownload, error: Option<isize>) {
+    let pointer = download as *const WKDownload;
+    let tab = app(|app| {
+        let each = app.downloads.iter_mut().find(|each| each.task.as_ref().is_some_and(|task| std::ptr::eq(Retained::as_ptr(task), pointer)))?;
+        each.done = error.is_none();
+        each.failed = error.is_some();
+        if let Some(task) = each.task.take() {
+            let progress = task.progress();
+            each.bytes = progress.completedUnitCount();
+            each.total = progress.totalUnitCount();
+        }
+        let tab = each.tab.take();
+        log!("download {} ended: {:?}", each.number, error);
+        let tab = tab?;
+        let still = app.downloads.iter().any(|other| other.tab.as_deref() == Some(tab.as_str()));
+        (!still).then_some(tab)
+    });
+    if let Some(tab) = tab {
+        emit(json!({ "e": "view", "id": tab, "downloading": false }));
+    }
+    crate::menu::report_downloads();
+}
+
+// ---------- Right-click menus ----------
+
+/// Adds Drift's items to WebKit's menu for a right click on a link or an image: tabs in place of
+/// windows, glancing and splitting.
+pub fn fill_menu(web: &WebView, menu: &NSMenu) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(id) = page_id(web) else { return };
+    let clicked = web.ivars().clicked.borrow_mut().take().unwrap_or(Value::Null);
+    let link = clicked.get("link").and_then(Value::as_str).filter(|link| link.starts_with("http:") || link.starts_with("https:")).map(str::to_string);
+    let image = clicked.get("image").and_then(Value::as_str).filter(|image| image.starts_with("http:") || image.starts_with("https:") || image.starts_with("data:")).map(str::to_string);
+    let items = menu.itemArray();
+    let find = |name: &str| items.iter().position(|item| item.identifier().is_some_and(|identifier| identifier.to_string() == name));
+    let in_glance = id.starts_with('~');
+    if let (Some(link), Some(at)) = (link.as_ref(), find("WKMenuItemIdentifierOpenLinkInNewWindow")) {
+        menu.removeItemAtIndex(at as isize);
+        let mut place = at as isize;
+        for (title, act) in [("Open Link in New Tab", "tab"), ("Open Link in Background Tab", "background"), ("Open Link in Split View", "split"), ("Glance at Link", "glance")] {
+            if in_glance && act == "glance" {
+                continue;
+            }
+            let item = web::menu_item(title, json!({ "do": act, "url": link, "id": id }), mtm);
+            menu.insertItem_atIndex(&item, place);
+            place += 1;
+        }
+    }
+    let items = menu.itemArray();
+    let find = |name: &str| items.iter().position(|item| item.identifier().is_some_and(|identifier| identifier.to_string() == name));
+    if let (Some(image), Some(at)) = (image.as_ref(), find("WKMenuItemIdentifierOpenImageInNewWindow")) {
+        menu.removeItemAtIndex(at as isize);
+        let item = web::menu_item("Open Image in New Tab", json!({ "do": "tab", "url": image, "id": id }), mtm);
+        menu.insertItem_atIndex(&item, at as isize);
+    }
+    // Frames and media in windows of their own aren't how Drift works.
+    for name in ["WKMenuItemIdentifierOpenFrameInNewWindow", "WKMenuItemIdentifierOpenMediaInNewWindow"] {
+        let items = menu.itemArray();
+        if let Some(at) = items.iter().position(|item| item.identifier().is_some_and(|identifier| identifier.to_string() == name)) {
+            menu.removeItemAtIndex(at as isize);
+        }
+    }
+}

@@ -5,6 +5,7 @@ import { send } from './host.js';
 import { icons } from './icons.js';
 import { leave } from './motion.js';
 import { S } from './model.js';
+import { keys } from '../shared/platform.js';
 
 const layer = $('menus');
 let closing = null;
@@ -184,7 +185,7 @@ function build(items) {
         row.append(glyph);
       }
       row.append(make('span', 'name', item.label));
-      if (item.keys) row.append(make('span', 'keys', item.keys));
+      if (item.keys) row.append(make('span', 'keys', keys(item.keys)));
       if (item.items) {
         row.items = item.items;
         const more = make('span', 'more');

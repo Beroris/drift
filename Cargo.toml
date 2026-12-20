@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["platforms/windows"]
+members = ["platforms/windows", "platforms/macos"]
+default-members = ["platforms/windows"]
 
 [workspace.package]
 version = "1.7.4"

@@ -1,0 +1,753 @@
+//! The web views: the interface's, and one for each page.
+//!
+//! Every page has a script world of Drift's own ("drift") that the page can't see into: the one
+//! way a page in a tab can reach Drift is a message from there, and Drift only listens to what it
+//! expects (see `pages.rs`). Drift's own pages (settings, history, extensions) talk to it through
+//! that world too, and only they may.
+
+use crate::app::{View, app, emit, later};
+use crate::layout::Target;
+use crate::util::{self, ns};
+use crate::{log, pages};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Bool, ProtocolObject};
+use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::NSAppearanceCustomization;
+use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
+use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu, NSMenuItem, NSView};
+use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
+use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+
+/// Where Drift's own files are served from: a scheme of its own, which websites can't load from.
+pub const SCHEME: &str = "drift";
+pub const SITE: &str = "drift://app/";
+
+const UI_PORT: &str = include_str!("js/ui-port.js");
+const PAGE_PORT: &str = include_str!("js/drift-page-port.js");
+const PAGE_SCRIPT: &str = include_str!("js/page.js");
+const VOLUME: &str = include_str!("../../windows/src/volume.js");
+const VIM: &str = include_str!("../../windows/src/vim.js");
+
+/// The keys of a web view that Drift watches.
+pub const WATCHED: &[&str] = &["title", "URL", "canGoBack", "canGoForward", "loading", "_isPlayingAudio", "fullscreenState", "themeColor"];
+
+pub struct WebIvars {
+    /// It's the interface's.
+    pub ui: bool,
+    /// It's being watched (see WATCHED), so must be let go of before it goes.
+    pub watched: Cell<bool>,
+    /// Drift's items for the menu a right click is about to open: what was under the mouse.
+    pub clicked: RefCell<Option<Value>>,
+}
+
+define_class!(
+    /// A WKWebView that tells Drift when it's clicked and when it gets the keyboard.
+    #[unsafe(super(WKWebView, NSView, objc2_app_kit::NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftWebView"]
+    #[ivars = WebIvars]
+    pub struct WebView;
+
+    impl WebView {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if self.ivars().ui {
+                app(|app| app.pressed = Some(event.retain()));
+            }
+            unsafe {
+                let _: () = msg_send![super(self), mouseDown: event];
+            }
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> Bool {
+            let took: Bool = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if took.as_bool() {
+                let pointer = (self as *const WebView).cast::<WKWebView>();
+                let target = app(|app| if app.is_ui(pointer) { Some(Target::Ui) } else { app.id_of(pointer).map(Target::Page) });
+                if let Some(target) = target {
+                    let changed = app(|app| std::mem::replace(&mut app.focus, target.clone()) != target);
+                    if changed {
+                        emit(json!({ "e": "focus", "ui": target == Target::Ui }));
+                    }
+                }
+            }
+            took
+        }
+
+        /// The interface takes no drops: a file or link dragged over it goes to the page below,
+        /// or nowhere.
+        #[unsafe(method(registerForDraggedTypes:))]
+        fn register_dragged(&self, types: &objc2_foundation::NSArray<NSString>) {
+            if !self.ivars().ui {
+                unsafe {
+                    let _: () = msg_send![super(self), registerForDraggedTypes: types];
+                }
+            }
+        }
+
+        /// The engine's menu for a right click, with Drift's items for links and images.
+        #[unsafe(method(willOpenMenu:withEvent:))]
+        fn will_open_menu(&self, menu: &NSMenu, event: &NSEvent) {
+            pages::fill_menu(self, menu);
+            unsafe {
+                let _: () = msg_send![super(self), willOpenMenu: menu, withEvent: event];
+            }
+        }
+    }
+);
+
+impl WebView {
+    fn make(mtm: MainThreadMarker, config: &WKWebViewConfiguration, ui: bool) -> Retained<WebView> {
+        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None) });
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
+        unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
+    }
+
+    pub fn as_wk(&self) -> &WKWebView {
+        self
+    }
+}
+
+thread_local! {
+    static STORE: RefCell<Option<Retained<WKWebsiteDataStore>>> = const { RefCell::new(None) };
+    static SAFARI: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// Where websites keep their cookies and caches: the Mac's usual place, or for a copy with a data
+/// folder of its own, a store of its own named after that folder.
+pub fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
+    if let Some(store) = STORE.with(|store| store.borrow().clone()) {
+        return store;
+    }
+    let store = if util::own_profile() {
+        let uuid = profile_uuid();
+        let id = objc2_foundation::NSUUID::initWithUUIDString(objc2_foundation::NSUUID::alloc(), &ns(&uuid)).unwrap_or_else(objc2_foundation::NSUUID::new);
+        log!("own website data store {uuid}");
+        unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
+    } else {
+        unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
+    };
+    STORE.with(|kept| *kept.borrow_mut() = Some(store.clone()));
+    store
+}
+
+/// A UUID that stands for the data folder: the same folder, the same store.
+pub fn profile_uuid() -> String {
+    let digest = crate::crx::sha256(&[util::data_dir().to_string_lossy().as_bytes()]);
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x50;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+}
+
+/// What Drift adds to WebKit's user agent: Safari's own words, so websites treat it as Safari.
+pub fn agent_name() -> String {
+    SAFARI.with(|kept| {
+        if kept.borrow().is_empty() {
+            let version = safari_version().unwrap_or_else(|| "18.0".to_string());
+            *kept.borrow_mut() = format!("Version/{version} Safari/605.1.15");
+        }
+        kept.borrow().clone()
+    })
+}
+
+/// The version of the Safari on this Mac, such as "26.2".
+fn safari_version() -> Option<String> {
+    let text = std::fs::read("/Applications/Safari.app/Contents/Info.plist").ok()?;
+    let data = objc2_foundation::NSData::with_bytes(&text);
+    let list: Retained<AnyObject> = unsafe { msg_send![objc2_foundation::NSPropertyListSerialization::class(), propertyListWithData: &*data, options: 0usize, format: std::ptr::null_mut::<usize>(), error: std::ptr::null_mut::<*mut AnyObject>()] };
+    let value: Option<Retained<AnyObject>> = unsafe { msg_send![&*list, objectForKey: &*ns("CFBundleShortVersionString")] };
+    let value = value?.downcast::<NSString>().ok()?;
+    let text = value.to_string();
+    // Safari says only major.minor.
+    Some(text.split('.').take(2).collect::<Vec<_>>().join("."))
+}
+
+fn script(source: &str, page_world: bool, main_only: bool, mtm: MainThreadMarker) -> Retained<WKUserScript> {
+    let world = if page_world { unsafe { WKContentWorld::pageWorld(mtm) } } else { drift_world(mtm) };
+    unsafe { WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(WKUserScript::alloc(mtm), &ns(source), WKUserScriptInjectionTime::AtDocumentStart, main_only, &world) }
+}
+
+/// Drift's own script world in every page.
+pub fn drift_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+    unsafe { WKContentWorld::worldWithName(&ns("drift"), mtm) }
+}
+
+fn settings() -> Value {
+    app(|app| app.settings.clone())
+}
+
+fn setting_bool(name: &str, default: bool) -> bool {
+    settings().get(name).and_then(Value::as_bool).unwrap_or(default)
+}
+
+/// Makes the interface's web view, which loads at once.
+pub fn create_ui(mtm: MainThreadMarker) -> Retained<WebView> {
+    let config = unsafe { WKWebViewConfiguration::new(mtm) };
+    unsafe {
+        config.setWebsiteDataStore(&data_store(mtm));
+        config.setApplicationNameForUserAgent(Some(&ns(&agent_name())));
+        let scheme = pages::scheme_handler(mtm);
+        config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &ns(SCHEME));
+        let content = WKUserContentController::new(mtm);
+        content.addUserScript(&script(UI_PORT, true, true, mtm));
+        content.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*pages::delegate(mtm)), &WKContentWorld::pageWorld(mtm), &ns("drift"));
+        config.setUserContentController(&content);
+        config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All);
+    }
+    let web = WebView::make(mtm, &config, true);
+    unsafe {
+        // See-through wherever the interface draws nothing.
+        let _: () = msg_send![&*web, setValue: &*NSNumber::new_bool(false), forKey: &*ns("drawsBackground")];
+        web.setInspectable(util::dev() || cfg!(debug_assertions));
+        web.setAllowsMagnification(false);
+        // A test run sits behind other windows: the interface must still draw.
+        if util::quiet() {
+            set_occlusion(&web, false);
+        }
+        let delegate = pages::delegate(mtm);
+        web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    }
+    let view: &NSView = &web;
+    view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
+    if let Some(address) = util::url(&format!("{SITE}chrome/index.html")) {
+        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&address)) };
+    }
+    web
+}
+
+/// The scripts a page has, from what Drift knows of it now: the port for Drift's own pages,
+/// Drift's page script, and the volume and Vim keys scripts if they're wanted.
+fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMarker) {
+    let (level, vim) = app(|app| (app.volumes.get(id).copied(), app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false)));
+    unsafe {
+        content.removeAllUserScripts();
+        content.addUserScript(&script(PAGE_PORT, true, true, mtm));
+        content.addUserScript(&script(PAGE_SCRIPT, false, false, mtm));
+        if let Some(level) = level.filter(|level| *level < 1.0) {
+            content.addUserScript(&script(&sound_script(level), true, false, mtm));
+        }
+        if vim && !id.starts_with('~') {
+            content.addUserScript(&script(&keys_script(), false, false, mtm));
+        }
+    }
+}
+
+/// Sets up a configuration for a page: WebKit's own, for a page a website opened, or a new one.
+fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
+    let config = match given {
+        Some(given) => given.retain(),
+        None => {
+            let config = unsafe { WKWebViewConfiguration::new(mtm) };
+            unsafe {
+                config.setWebsiteDataStore(&data_store(mtm));
+                config.setApplicationNameForUserAgent(Some(&ns(&agent_name())));
+                let scheme = pages::scheme_handler(mtm);
+                config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &ns(SCHEME));
+                config.setPreferences(&WKPreferences::new(mtm));
+                crate::ext::attach(&config);
+            }
+            config
+        }
+    };
+    unsafe {
+        // Each page has its scripts and its line to Drift to itself.
+        let content = WKUserContentController::new(mtm);
+        give_scripts(id, &content, mtm);
+        content.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*pages::delegate(mtm)), &drift_world(mtm), &ns("drift"));
+        config.setUserContentController(&content);
+        let autoplay = settings().get("autoplay").and_then(Value::as_str).unwrap_or("").to_string();
+        config.setMediaTypesRequiringUserActionForPlayback(if autoplay == "block" { WKAudiovisualMediaTypes::Audio } else { WKAudiovisualMediaTypes::None });
+        let preferences = config.preferences();
+        preferences.setElementFullscreenEnabled(true);
+        preferences.setJavaScriptCanOpenWindowsAutomatically(false);
+        preferences.setFraudulentWebsiteWarningEnabled(setting_bool("smartScreen", false));
+        preferences.setTabFocusesLinks(false);
+    }
+    config
+}
+
+/// Makes a page's web view, out of sight, and keeps it under `id`. With `given`, WebKit's
+/// configuration for a page a website opened: the page that opened it stays its opener.
+pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
+    let mtm = MainThreadMarker::new()?;
+    let config = page_config(id, given, mtm);
+    let web = WebView::make(mtm, &config, false);
+    let delegate = pages::delegate(mtm);
+    unsafe {
+        web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+        web.setInspectable(true);
+        web.setAllowsBackForwardNavigationGestures(setting_bool("swipe", true));
+        web.setAllowsMagnification(true);
+        for key in WATCHED {
+            web.addObserver_forKeyPath_options_context(&delegate, &ns(key), objc2_foundation::NSKeyValueObservingOptions::New, std::ptr::null_mut());
+        }
+    }
+    web.ivars().watched.set(true);
+    apply_theme(&web);
+    set_occlusion(&web, setting_bool("restCovered", true));
+    let view: &NSView = &web;
+    view.setHidden(true);
+    let content = crate::window::content_view();
+    let ui = app(|app| app.ui.as_ref().map(|ui| ui.web.clone()));
+    if let Some(content) = &content {
+        // Under the interface; arrange() puts it in its place in the stack.
+        match &ui {
+            Some(ui) => content.addSubview_positioned_relativeTo(view, objc2_app_kit::NSWindowOrderingMode::Below, Some(ui)),
+            None => content.addSubview(view),
+        }
+    }
+    app(|app| {
+        app.views.insert(id.to_string(), View::new(web.clone()));
+        if !id.starts_with('~') {
+            app.order.insert(0, id.to_string());
+        }
+    });
+    if let Some(level) = app(|app| app.muted.get(id).copied()) {
+        set_muted(&web, level);
+    }
+    if let Some(address) = address {
+        navigate(id, address);
+    }
+    later(crate::window::arrange);
+    Some(web)
+}
+
+/// Sends a page somewhere.
+pub fn navigate(id: &str, address: &str) {
+    let Some(web) = app(|app| {
+        let view = app.views.get_mut(id)?;
+        if address.starts_with(&format!("{SCHEME}:")) {
+            view.ours = true;
+        }
+        view.error = None;
+        Some(view.web.clone())
+    }) else {
+        return;
+    };
+    load(&web, address);
+}
+
+pub fn load(web: &WKWebView, address: &str) {
+    let Some(url) = util::url(address).or_else(|| util::url(&address.replace(' ', "%20"))) else {
+        log!("not an address: {address}");
+        return;
+    };
+    unsafe {
+        if url.isFileURL() {
+            // A file can load the files beside it, as it would in any browser.
+            let folder = url.URLByDeletingLastPathComponent().unwrap_or_else(|| url.clone());
+            web.loadFileURL_allowingReadAccessToURL(&url, &folder);
+        } else {
+            web.loadRequest(&NSURLRequest::requestWithURL(&url));
+        }
+    }
+}
+
+/// Runs a script in a web view's main frame, in the page's world, and forgets it.
+pub fn run_script(web: &WKWebView, script: &str) {
+    unsafe { web.evaluateJavaScript_completionHandler(&ns(script), None) };
+}
+
+/// Runs a script in Drift's own world in a page's main frame.
+pub fn run_in_drift(web: &WKWebView, script: &str) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), None, &drift_world(mtm), None) };
+}
+
+/// Loads a page whose web content process ended while it was out of sight, now it's shown.
+pub fn reload_dead(web: &WebView) {
+    unsafe {
+        if web.URL().is_some() {
+            web.reload();
+        }
+    }
+}
+
+/// Tells one of Drift's own pages something, if it's still showing one.
+pub fn post_to_page(id: &str, message: &Value) {
+    let Some(web) = app(|app| app.views.get(id).map(|view| view.web.clone())) else { return };
+    let showing = util::url_text(unsafe { web.URL() }.as_deref());
+    if showing.starts_with(SITE) {
+        run_in_drift(&web, &format!("window.__driftDown && window.__driftDown({})", json!(message.to_string())));
+    }
+}
+
+/// Closes a page and frees its part of the browser.
+pub fn close(id: &str) {
+    let view = app(|app| {
+        app.volumes.remove(id);
+        app.muted.remove(id);
+        app.clicked.remove(id);
+        app.order.retain(|other| other != id);
+        app.layout.panes.retain(|pane| pane.id != id);
+        if app.front.as_deref() == Some(id) {
+            app.front = None;
+        }
+        if app.focus == Target::Page(id.to_string()) {
+            app.focus = Target::Ui;
+        }
+        app.views.remove(id)
+    });
+    if let Some(view) = view {
+        retire(&view.web);
+    }
+}
+
+/// Lets a web view go: stops it, stops watching it and takes it out of the window.
+pub fn retire(web: &WebView) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    unsafe {
+        web.stopLoading();
+        web.setNavigationDelegate(None);
+        web.setUIDelegate(None);
+        if web.ivars().watched.replace(false) {
+            let delegate = pages::delegate(mtm);
+            for key in WATCHED {
+                web.removeObserver_forKeyPath(&delegate, &ns(key));
+            }
+        }
+        // Its scripts' line to Drift goes with it.
+        let content = web.configuration().userContentController();
+        content.removeAllScriptMessageHandlers();
+        let _: () = msg_send![&**web, _close];
+    }
+    let view: &NSView = web;
+    view.removeFromSuperview();
+}
+
+/// Closes everything, as the window goes.
+pub fn close_all() {
+    let (views, ui) = app(|app| {
+        app.ui_ready = false;
+        app.order.clear();
+        app.layout = Default::default();
+        app.focus = Target::Ui;
+        (app.views.drain().map(|(_, view)| view.web).collect::<Vec<_>>(), app.ui.take())
+    });
+    for web in views {
+        retire(&web);
+    }
+    if let Some(ui) = ui {
+        unsafe {
+            ui.web.setNavigationDelegate(None);
+            ui.web.setUIDelegate(None);
+            ui.web.configuration().userContentController().removeAllScriptMessageHandlers();
+        }
+        let view: &NSView = &ui.web;
+        view.removeFromSuperview();
+    }
+}
+
+pub fn web(id: &str) -> Option<Retained<WebView>> {
+    app(|app| app.views.get(id).map(|view| view.web.clone()))
+}
+
+/// Gives the keyboard to a page, or to the interface.
+pub fn focus(target: Target) {
+    let (window, web) = app(|app| (app.window.clone(), app.view(&target).map(|view| view.web.clone())));
+    if let (Some(window), Some(web)) = (window, web) {
+        let view: &NSView = &web;
+        window.makeFirstResponder(Some(view));
+    }
+    app(|app| app.focus = target);
+}
+
+/// Websites that follow the system's colours follow Drift's, or what the settings choose.
+pub fn apply_theme(web: &WebView) {
+    let (theme, dark) = app(|app| (app.settings.get("siteTheme").and_then(Value::as_str).unwrap_or("").to_string(), app.dark));
+    let dark = match theme.as_str() {
+        "dark" => true,
+        "light" => false,
+        _ => dark,
+    };
+    let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
+    let view: &NSView = web;
+    view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+}
+
+/// Applies the settings to every page: a change to how scripts start shows from each page's next
+/// load, the rest at once.
+pub fn apply_everywhere() {
+    let pages: Vec<(String, Retained<WebView>)> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.web.clone())).collect());
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let swipe = setting_bool("swipe", true);
+    let warn = setting_bool("smartScreen", false);
+    let autoplay = settings().get("autoplay").and_then(Value::as_str).unwrap_or("").to_string();
+    let rest = setting_bool("restCovered", true);
+    for (id, web) in &pages {
+        apply_theme(web);
+        unsafe {
+            web.setAllowsBackForwardNavigationGestures(swipe);
+            let config = web.configuration();
+            config.preferences().setFraudulentWebsiteWarningEnabled(warn);
+            let _ = &autoplay;
+            set_occlusion(web, rest);
+        }
+        if !id.starts_with('~') {
+            let content = unsafe { web.configuration().userContentController() };
+            give_scripts(id, &content, mtm);
+        }
+    }
+}
+
+/// Whether a page that's covered by other windows is treated as hidden, and so rests.
+pub fn set_occlusion(web: &WKWebView, on: bool) {
+    let on = on && !util::quiet();
+    if responds(web, sel!(_setWindowOcclusionDetectionEnabled:)) {
+        unsafe {
+            let _: () = msg_send![web, _setWindowOcclusionDetectionEnabled: on];
+        }
+    }
+}
+
+pub fn responds(object: &AnyObject, selector: objc2::runtime::Sel) -> bool {
+    unsafe { msg_send![object, respondsToSelector: selector] }
+}
+
+// ---------- Sound ----------
+
+/// Mutes a page, or lets it play.
+pub fn set_muted(web: &WKWebView, on: bool) {
+    if responds(web, sel!(_setPageMuted:)) {
+        unsafe {
+            let _: () = msg_send![web, _setPageMuted: if on { 1usize } else { 0usize }];
+        }
+    }
+}
+
+pub fn is_muted(web: &WKWebView) -> bool {
+    if !responds(web, sel!(_mediaMutedState)) {
+        return false;
+    }
+    let state: usize = unsafe { msg_send![web, _mediaMutedState] };
+    state & 1 == 1
+}
+
+pub fn is_playing(web: &WKWebView) -> bool {
+    if !responds(web, sel!(_isPlayingAudio)) {
+        return false;
+    }
+    let playing: Bool = unsafe { msg_send![web, _isPlayingAudio] };
+    playing.as_bool()
+}
+
+/// The name of the event the volume script is spoken to with, made afresh each run so a page
+/// can't say it.
+fn sound_word() -> &'static String {
+    static WORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WORD.get_or_init(|| format!("drift-{}", random_word()))
+}
+
+pub fn random_word() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect()
+}
+
+fn sound_script(level: f64) -> String {
+    VOLUME.replace("__SWITCH__", sound_word()).replace("__LEVEL__", &format!("{level:.3}"))
+}
+
+/// Sets how loud a tab plays, from 0 to 1. The documents it's showing are told at once; with
+/// `settled`, the ones it loads from now on start at that level too.
+pub fn set_volume(id: &str, level: f64, settled: bool) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    let was = app(|app| if level < 1.0 { app.volumes.insert(id.to_string(), level) } else { app.volumes.remove(id) }).unwrap_or(1.0);
+    let Some((web, frames)) = app(|app| app.views.get(id).map(|view| (view.web.clone(), view.frames.clone()))) else { return };
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    if was < 1.0 || level < 1.0 {
+        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
+        let live = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
+        let world = unsafe { WKContentWorld::pageWorld(mtm) };
+        unsafe {
+            web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), None, &world, None);
+            for frame in frames.iter().filter(|frame| !frame.isMainFrame()) {
+                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), Some(frame), &world, None);
+            }
+        }
+    }
+    if settled {
+        let content = unsafe { web.configuration().userContentController() };
+        give_scripts(id, &content, mtm);
+    }
+}
+
+// ---------- Vim keys ----------
+
+fn keys_words() -> &'static (String, String) {
+    static WORDS: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| (random_word(), format!("drift-{}", random_word())))
+}
+
+fn keys_script() -> String {
+    let (key, switch) = keys_words();
+    VIM.replace("__KEY__", key).replace("__SWITCH__", switch)
+}
+
+/// What the Vim keys script asked for, by opening a window at `address`: the interface is told,
+/// if the request has the word only that script knows. Answers whether it was such a request.
+pub fn keys_asked(id: &str, address: &str) -> bool {
+    let word = format!("#{}.", keys_words().0);
+    let Some((_, asked)) = address.split_once(&word) else { return false };
+    let asked = asked.to_string();
+    let id = id.to_string();
+    later(move || match asked.strip_prefix("key.") {
+        Some(key) => keys_press(&id, key),
+        None => emit(json!({ "e": "vim", "id": id, "do": asked })),
+    });
+    true
+}
+
+fn keys_say(web: &WKWebView, detail: &str) {
+    run_in_drift(web, &format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {} }}))", json!(keys_words().1), json!(detail)));
+}
+
+/// Passes a key to the Vim keys script in a page's main frame.
+pub fn keys_press(id: &str, key: &str) {
+    if !setting_bool("vimKeys", false) || key.len() != 1 || !key.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return;
+    }
+    if let Some(web) = web(id) {
+        keys_say(&web, &format!("k{key}"));
+    }
+}
+
+/// Turns the Vim keys on or off in the pages that are showing now.
+pub fn apply_keys(was: bool) {
+    let wanted = setting_bool("vimKeys", false);
+    if was == wanted {
+        return;
+    }
+    let pages: Vec<Retained<WebView>> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, view)| view.web.clone()).collect());
+    for web in pages {
+        if wanted {
+            let live = format!("if (dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: '1' }}))) {{ {} }}", json!(keys_words().1), keys_script());
+            run_in_drift(&web, &live);
+        } else {
+            keys_say(&web, "0");
+        }
+    }
+}
+
+// ---------- Zoom, find, print, the inspector ----------
+
+pub fn set_zoom(id: &str, factor: f64) {
+    let factor = if factor.is_finite() { factor.clamp(0.25, 5.0) } else { 1.0 };
+    let Some(web) = app(|app| {
+        let view = app.views.get_mut(id)?;
+        view.zoom = factor;
+        Some(view.web.clone())
+    }) else {
+        return;
+    };
+    unsafe { web.setPageZoom(factor) };
+}
+
+/// Looks for `text` in a page, forwards or back from the last match, and answers with whether it
+/// was found and how many times it's there.
+pub fn find(id: &str, text: &str, back: bool, answer: impl FnOnce(Value) + 'static) {
+    let Some(web) = web(id) else { return answer(Value::Null) };
+    let Some(mtm) = MainThreadMarker::new() else { return answer(Value::Null) };
+    if text.is_empty() {
+        clear_find(&web);
+        return answer(json!({ "found": false, "count": 0 }));
+    }
+    let config = unsafe { objc2_web_kit::WKFindConfiguration::new(mtm) };
+    unsafe {
+        config.setBackwards(back);
+        config.setCaseSensitive(false);
+        config.setWraps(true);
+    }
+    let answer = RefCell::new(Some(answer));
+    let page = web.clone();
+    let query = text.to_string();
+    let done = block2::RcBlock::new(move |result: std::ptr::NonNull<objc2_web_kit::WKFindResult>| {
+        let found = unsafe { result.as_ref().matchFound() };
+        if let Some(answer) = answer.borrow_mut().take() {
+            count_matches(&page, &query, found, answer);
+        }
+    });
+    unsafe { web.findString_withConfiguration_completionHandler(&ns(text), Some(&config), &done) };
+}
+
+/// How many times the text is in the page, counted in Drift's own script world.
+fn count_matches(web: &WKWebView, text: &str, found: bool, answer: impl FnOnce(Value) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return answer(json!({ "found": found })) };
+    let script = format!(
+        "(() => {{ const q = {}.toLowerCase(); if (!q || !document.body) return 0; let n = 0; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); \
+         while (walk.nextNode() && n < 1000) {{ const node = walk.currentNode; const parent = node.parentElement; if (parent && (parent.closest('script,style,noscript') || !parent.getClientRects().length)) continue; \
+         const t = node.data.toLowerCase(); let i = t.indexOf(q); while (i >= 0 && n < 1000) {{ n++; i = t.indexOf(q, i + q.length); }} }} return n; }})()",
+        json!(text)
+    );
+    let answer = RefCell::new(Some(answer));
+    let done = block2::RcBlock::new(move |value: *mut AnyObject, _error: *mut objc2_foundation::NSError| {
+        let count = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<NSNumber>()).map_or(0, |number| number.integerValue());
+        if let Some(answer) = answer.borrow_mut().take() {
+            answer(json!({ "found": found, "count": count.max(i64::from(found) as isize) }));
+        }
+    });
+    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), None, &drift_world(mtm), Some(&done)) };
+}
+
+/// Takes away what finding left selected.
+pub fn clear_find(web: &WKWebView) {
+    run_in_drift(web, "getSelection()?.removeAllRanges()");
+}
+
+/// Prints a page, in the Mac's own print sheet.
+pub fn print(id: &str) {
+    let (Some(web), Some(window)) = (web(id), app(|app| app.window.clone())) else { return };
+    let info = objc2_app_kit::NSPrintInfo::sharedPrintInfo();
+    let operation = unsafe { web.printOperationWithPrintInfo(&info) };
+    operation.setShowsPrintPanel(true);
+    operation.setShowsProgressPanel(true);
+    // WebKit's print operation needs a view of the right size to lay the page out in.
+    if let Some(view) = operation.view() {
+        let frame = web.frame();
+        view.setFrame(frame);
+    }
+    unsafe { operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(&window, None, None, std::ptr::null_mut()) };
+}
+
+/// Opens Web Inspector for a web view.
+pub fn inspect(web: &WKWebView) {
+    unsafe {
+        web.setInspectable(true);
+        if responds(web, sel!(_inspector)) {
+            let inspector: Option<Retained<AnyObject>> = msg_send![web, _inspector];
+            if let Some(inspector) = inspector {
+                let _: () = msg_send![&*inspector, show];
+            }
+        }
+    }
+}
+
+/// A page that is busy shouldn't be put to rest: one playing sound, in full screen, or using the
+/// camera or microphone.
+pub fn busy(id: &str) -> bool {
+    let Some(web) = web(id) else { return false };
+    unsafe {
+        is_playing(&web)
+            || web.fullscreenState() != objc2_web_kit::WKFullscreenState::NotInFullscreen
+            || web.cameraCaptureState() != objc2_web_kit::WKMediaCaptureState::None
+            || web.microphoneCaptureState() != objc2_web_kit::WKMediaCaptureState::None
+    }
+}
+
+/// Makes a menu item that does `act` with Drift's menu target.
+pub fn menu_item(title: &str, act: Value, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
+    let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(title), Some(sel!(pick:)), &ns("")) };
+    let target = pages::menu_target(mtm);
+    unsafe {
+        item.setTarget(Some(&target));
+        item.setRepresentedObject(Some(&ns(&act.to_string())));
+    }
+    item
+}

@@ -12,6 +12,7 @@ import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
 import './drag.js';
 import './context.js';
+import { mac } from '../shared/platform.js';
 
 const app = $('app');
 
@@ -345,6 +346,9 @@ window.addEventListener('keydown', (event) => {
   const names = { ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Tab: 'tab' };
   const key = names[event.key] ?? event.key.toLowerCase();
   if (['control', 'shift', 'alt', 'meta'].includes(key)) return;
+  // On a Mac the host takes Command's shortcuts before any page sees them. Control and Option
+  // belong to text fields there (Control+K, Option+Left), all but Control+Tab.
+  if (mac && ((event.ctrlKey && key !== 'tab') || event.altKey || event.metaKey)) return;
   const combo = `${event.ctrlKey ? 'ctrl+' : ''}${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${key}`;
   const plain = !event.ctrlKey && !event.altKey && !/^f\d+$/.test(key) && key !== 'escape';
   if (plain) {

@@ -4,6 +4,7 @@ import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, I
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, still } from './motion.js';
+import { lights } from '../shared/platform.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -316,6 +317,9 @@ export function report() {
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
+    // What the numbers were multiplied by, and on a Mac where the window's buttons go.
+    scale,
+    lights: lights(scale),
   };
   const text = JSON.stringify(message);
   if (text === reported) return;
