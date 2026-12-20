@@ -66,6 +66,67 @@ function grow(box, x, y) {
   box.style.transformOrigin = `${Math.max(0, Math.min(width, x - left))}px ${Math.max(0, Math.min(height, y - top))}px`;
 }
 
+/** A button that needs no words. One that `stays` leaves the menu open, and what its `run` gives
+ *  back is how it looks from then on. */
+function tool(about) {
+  const button = make('button', 'icon');
+  const draw = (state) => {
+    button.innerHTML = icons[state.icon] ?? '';
+    button.title = state.label;
+    button.classList.toggle('on', !!state.on);
+  };
+  draw(about);
+  button.disabled = !!about.disabled;
+  button.addEventListener('click', () => {
+    if (about.stays) return draw(about.run?.() ?? about);
+    closeMenu(about);
+    about.run?.();
+  });
+  return button;
+}
+
+/** A slider with a button before it and a word after: `{ range, name, icon, label, on, text,
+ *  press, change }`. `press` and `change` give back how the row looks afterwards. */
+function slider(item) {
+  const row = make('div', 'range');
+  const field = Object.assign(make('input', ''), { type: 'range', min: 0, max: 100, step: 1, value: Math.round(item.range * 100), title: item.name });
+  field.setAttribute('aria-label', item.name);
+  const said = make('span', 'said');
+  let state = item;
+  const draw = (next) => {
+    state = { ...state, ...next };
+    said.textContent = state.text ?? '';
+    row.classList.toggle('off', !!state.on);
+    field.style.setProperty('--at', `${field.value}%`);
+  };
+  const button = tool({ ...item, stays: true, run: () => {
+    const next = item.press?.() ?? {};
+    draw(next);
+    return { ...state };
+  } });
+  const set = (settled) => {
+    const next = item.change?.(Number(field.value) / 100, settled) ?? {};
+    draw(next);
+    button.innerHTML = icons[state.icon] ?? '';
+    button.title = state.label;
+    button.classList.toggle('on', !!state.on);
+  };
+  field.addEventListener('input', () => set(false));
+  field.addEventListener('change', () => set(true));
+  // The wheel turns it too, a little at a time.
+  row.addEventListener('wheel', (event) => {
+    event.preventDefault();
+    field.value = Number(field.value) + (event.deltaY < 0 ? 5 : -5);
+    set(true);
+  }, { passive: false });
+  field.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') event.stopPropagation();
+  });
+  draw(item);
+  row.append(button, field, said);
+  return row;
+}
+
 function build(items) {
   const box = make('div', 'menu');
   const listed = items.filter((item) => item !== false && item !== undefined);
@@ -74,32 +135,26 @@ function build(items) {
   let rule = false;
   for (const item of listed) {
     if (item === null) {
-      rule = box.childElementCount > 0 && !box.lastElementChild.classList.contains('tools');
+      rule = box.childElementCount > 0 && !box.lastElementChild.matches('.tools, .range');
       continue;
     }
     if (rule) box.append(make('div', 'sep'));
     rule = false;
     if (item.tools) {
       const tools = make('div', 'tools');
-      for (const tool of item.tools) {
-        const button = make('button', 'icon');
-        button.innerHTML = icons[tool.icon] ?? '';
-        button.title = tool.label;
-        button.disabled = !!tool.disabled;
-        button.classList.toggle('on', !!tool.on);
-        button.addEventListener('click', () => {
-          closeMenu(tool);
-          tool.run?.();
-        });
-        tools.append(button);
-      }
+      for (const each of item.tools) tools.append(tool(each));
       box.append(tools);
+    } else if (item.range !== undefined) {
+      box.append(slider(item));
     } else if (item.heading) {
       box.append(make('div', 'heading', item.heading));
     } else if (item.title !== undefined) {
       const about = make('div', 'about');
-      about.append(make('div', 'title', item.title));
-      if (item.note) about.append(make('div', 'note', item.note));
+      const words = make('div', 'words');
+      words.append(make('div', 'title', item.title));
+      if (item.note) words.append(make('div', 'note', item.note));
+      about.append(words);
+      if (item.tool) about.append(tool(item.tool));
       box.append(about);
     } else if (item.input !== undefined) {
       const field = Object.assign(make('input', 'rename'), { value: item.value ?? '', placeholder: item.input, spellcheck: false });
@@ -170,8 +225,9 @@ function build(items) {
  * Opens a menu at a place in the window. An item is `{ label, icon, keys, run, danger, disabled,
  * checked }`, with `items` in place of `run` for one that opens a menu of its own. Or it's
  * `{ tools: [{ icon, label, run, disabled, on }] }` for a row of buttons, `{ heading }`,
- * `{ title, note }` for what the menu is about, `{ input, value, done }` for a line to type in,
- * or null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
+ * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`,
+ * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in, or
+ * null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
  * gives the items of a menu a right click on it opens.
  *
  * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.

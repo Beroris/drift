@@ -7,7 +7,7 @@ export const INTERNAL = 'drift://app/pages/';
 
 export const S = {
   /** Every tab by id. A tab is { id, url, title, icon, loaded, loading, back, forward, audible,
-   *  muted, crashed, home }. `home` is where a pinned tab or an essential goes back to. */
+   *  muted, volume, crashed, home }. `home` is where a pinned tab or an essential goes back to. */
   tabs: new Map(),
   /** Workspaces: { id, name, pinned: [ids], tabs: [ids], active, split: { ids, ratio } | null }. */
   spaces: [],
@@ -59,7 +59,7 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
-  const keep = ({ id, url, title, icon, home, muted, used }) => ({ id, url, title, icon, home, muted, used });
+  const keep = ({ id, url, title, icon, home, muted, volume, used }) => ({ id, url, title, icon, home, muted, volume, used });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   send('store.set', {
     key: 'session',
@@ -158,6 +158,7 @@ function load(tab) {
   tab.made = (tab.made ?? 0) + 1;
   send('view.create', { id: tab.id, url: tab.url || 'about:blank' });
   if (tab.muted) send('view.mute', { id: tab.id, on: true });
+  if (tab.volume < 1) send('view.volume', { id: tab.id, level: tab.volume, settled: true });
 }
 
 /** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
@@ -281,6 +282,18 @@ export function navigate(id, url) {
 export function duplicate(id) {
   const tab = S.tabs.get(id);
   if (tab) newTab(tab.url, { opener: keeps(id) ? null : id });
+}
+
+/** How loud a tab plays, from 0 to 1. `settled` is false while a slider is still being dragged:
+ *  the page follows at once, and the level is kept when the slider is let go. */
+export function setVolume(id, level, settled = true) {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  const next = Math.max(0, Math.min(1, Number(level) || 0));
+  if (next < 1) tab.volume = next;
+  else delete tab.volume;
+  if (tab.loaded) send('view.volume', { id, level: next, settled });
+  if (settled) changed();
 }
 
 export function toggleMute(id) {

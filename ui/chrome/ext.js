@@ -2,7 +2,7 @@
 // one that shows on a store's page.
 
 import { send, ask, on } from './host.js';
-import { S, current, changed, newTab, watch, saveSettings, host, isPinned, isEssential, pin, unpin, makeEssential, toggleMute, INTERNAL } from './model.js';
+import { S, current, changed, newTab, watch, saveSettings, host, toggleMute, setVolume, INTERNAL } from './model.js';
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -65,27 +65,44 @@ function standing(url) {
   return '';
 }
 
-/** Opens the panel under the address box: what can be done with the page in front, and the
+/** How a tab's sound stands: the glyph and the words for it. */
+function sound(tab) {
+  const level = tab.volume ?? 1;
+  return {
+    icon: tab.muted || level === 0 ? 'muted' : 'sound',
+    label: tab.muted ? 'Unmute' : 'Mute',
+    on: !!tab.muted,
+    text: tab.muted ? 'Muted' : `${Math.round(level * 100)}%`,
+  };
+}
+
+/** Opens the panel under the address box: the page in front, how loud it plays, and the
  *  extensions, each of which opens its pop-up. */
 function openPanel() {
   const box = $('address').getBoundingClientRect();
   const button = $('site').getBoundingClientRect();
   const tab = current();
   const id = tab?.id;
-  const pinned = !!id && isPinned(id);
-  const essential = !!id && isEssential(id);
   const all = enabled();
   const manage = { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  // Only a page from the web or from a file has sound to turn down.
+  const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
-    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url) },
-    tab && {
-      tools: [
-        { icon: 'link', label: 'Copy address', run: () => copy(tab.url, 'Address copied', 'link') },
-        { icon: 'pin', label: pinned ? 'Unpin' : 'Pin', on: pinned, disabled: essential, run: () => (pinned ? unpin(id) : pin(id)) },
-        { icon: 'grid', label: essential ? 'Remove from essentials' : 'Add to essentials', on: essential, run: () => (essential ? unpin(id) : makeEssential(id)) },
-        { icon: tab.muted ? 'muted' : 'sound', label: tab.muted ? 'Unmute' : 'Mute', on: tab.muted, run: () => toggleMute(id) },
-        { icon: 'print', label: 'Print', disabled: !tab.loaded, run: () => send('view.print', { id }) },
-      ],
+    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url && { icon: 'link', label: 'Copy address', run: () => copy(tab.url, 'Address copied', 'link') } },
+    plays && {
+      range: tab.volume ?? 1,
+      name: 'Volume',
+      ...sound(tab),
+      press: () => {
+        toggleMute(id);
+        return sound(tab);
+      },
+      // Moving the slider is asking to hear it.
+      change: (level, settled) => {
+        if (tab.muted) toggleMute(id);
+        setVolume(id, level, settled);
+        return sound(tab);
+      },
     },
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),

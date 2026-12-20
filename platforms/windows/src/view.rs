@@ -219,7 +219,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             },
         }
         device.Commit()?;
-        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new() };
+        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new() };
 
         let mut token = 0i64;
         let cursor_of = target.clone();
@@ -446,7 +446,23 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             app(|app| app.vim = true);
             give_keys(id, webview, false);
         }
+        // A tab that was turned down before its page was made.
+        if let Some(level) = app(|app| app.volumes.get(id).copied()) {
+            sound_keep(id, webview, level);
+        }
         let mut token = 0i64;
+        if let Ok(webview) = webview.cast::<ICoreWebView2_4>() {
+            let name = id.to_string();
+            webview.add_FrameCreated(
+                &FrameCreatedEventHandler::create(Box::new(move |_, arguments| {
+                    if let Some(frame) = arguments.and_then(|arguments| arguments.Frame().ok()) {
+                        frame_made(&name, frame);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
 
         let name = id.to_string();
         let ours = std::rc::Rc::new(Ours::default());
@@ -887,6 +903,116 @@ fn give_keys(id: &str, webview: &ICoreWebView2, now: bool) {
     }
 }
 
+/// The name of the event the volume script is spoken to with, made afresh each run so a page
+/// can't say it.
+fn sound_word() -> &'static String {
+    use std::hash::{BuildHasher, Hasher};
+    static WORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WORD.get_or_init(|| format!("drift-{}", (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect::<String>()))
+}
+
+fn sound_script(level: f64) -> String {
+    include_str!("volume.js").replace("__SWITCH__", sound_word()).replace("__LEVEL__", &format!("{level:.3}"))
+}
+
+/// Remembers a frame inside a page, and listens for the frames inside it in turn.
+fn frame_made(id: &str, frame: ICoreWebView2Frame) {
+    if let Ok(outer) = frame.cast::<ICoreWebView2Frame7>() {
+        let name = id.to_string();
+        let mut token = 0i64;
+        unsafe {
+            let _ = outer.add_FrameCreated(
+                &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, arguments| {
+                    if let Some(frame) = arguments.and_then(|arguments| arguments.Frame().ok()) {
+                        frame_made(&name, frame);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            );
+        }
+    }
+    let Ok(frame) = frame.cast::<ICoreWebView2Frame2>() else { return };
+    app(|app| {
+        if let Some(view) = app.views.get_mut(id) {
+            // The ones that have gone are dropped now and then, not on every new frame.
+            if view.frames.len() % 16 == 15 {
+                view.frames.retain(|frame| !flag(|value| unsafe { frame.IsDestroyed(value) }));
+            }
+            view.frames.push(frame);
+        }
+    });
+}
+
+/// Sets how loud a tab plays, from 0 to 1. The documents it's showing are told at once. With
+/// `settled`, the ones it loads from now on start at that level too; a slider that is still
+/// being dragged leaves that for when it's let go.
+pub fn set_volume(id: &str, level: f64, settled: bool) {
+    let level = if level.is_finite() { level.clamp(0.0, 1.0) } else { 1.0 };
+    let was = app(|app| if level < 1.0 { app.volumes.insert(id.to_string(), level) } else { app.volumes.remove(id) }).unwrap_or(1.0);
+    let found = app(|app| {
+        app.views.get_mut(id).map(|view| {
+            view.frames.retain(|frame| !flag(|value| unsafe { frame.IsDestroyed(value) }));
+            (view.webview.clone(), view.frames.clone())
+        })
+    });
+    let Some((webview, frames)) = found else { return };
+    if was < 1.0 || level < 1.0 {
+        // A document that has the script is told the level; one that hasn't is given the script,
+        // unless the level is back to full, which is how it plays without it.
+        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
+        let live = wide(&if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say });
+        let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe {
+            let _ = webview.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+            for frame in &frames {
+                let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+            }
+        }
+    }
+    if settled {
+        sound_keep(id, &webview, level);
+    }
+}
+
+/// Has every document a page loads from now on start at `level`, in place of the level it was
+/// last given.
+fn sound_keep(id: &str, webview: &ICoreWebView2, level: f64) {
+    let old = app(|app| app.views.get_mut(id).map(|view| std::mem::take(&mut view.sound)).unwrap_or_default());
+    if !old.is_empty() {
+        unsafe {
+            let _ = webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&old).as_ptr()));
+        }
+    }
+    if level >= 1.0 {
+        return;
+    }
+    let name = id.to_string();
+    let page = webview.clone();
+    let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
+        // Changed again before the engine answered: this one comes straight back out.
+        let kept = app(|app| {
+            let still = app.volumes.get(&name).is_some_and(|now| (now - level).abs() < 0.0005);
+            match app.views.get_mut(&name) {
+                Some(view) if still && view.sound.is_empty() => {
+                    view.sound = script.clone();
+                    true
+                }
+                _ => false,
+            }
+        });
+        if !kept {
+            unsafe {
+                let _ = page.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&script).as_ptr()));
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(&sound_script(level)).as_ptr()), &added);
+    }
+}
+
 /// Turns the Vim keys on or off in every page, when the settings have changed their mind.
 pub fn apply_keys() {
     let wanted = vim_wanted();
@@ -1116,6 +1242,7 @@ pub fn close(id: &str) {
     crate::rest::forget(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
+        app.volumes.remove(id);
         app.order.retain(|other| other != id);
         app.panes.retain(|pane| pane.id != id);
         let target = Target::Page(id.to_string());

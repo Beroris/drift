@@ -38,8 +38,10 @@ the start.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
   as a tab or beside the page.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
-  offers to add it. One button in the address box lists them, with what can be done to the page
-  beside them. Password managers and ad blockers work, pop-ups and all.
+  offers to add it. One button in the address box lists them. Password managers and ad blockers
+  work, pop-ups and all.
+- **A volume for each tab.** The same button has a slider for how loud the page in front plays,
+  beside mute. Drift keeps it with the tab.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
@@ -91,6 +93,8 @@ the start.
 
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
 - An extension shows its icon but not the badge or icon changes it makes while running.
+- A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
+  games do, only mutes.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 

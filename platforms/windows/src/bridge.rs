@@ -488,6 +488,7 @@ pub fn command(from: &Target, message: Value) {
             view::apply_keys();
         }
         "view.key" => view::keys_press(&id, word(&message, "key")),
+        "view.volume" => view::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), message.get("settled").and_then(Value::as_bool).unwrap_or(true)),
         "restart" => {
             app(|app| app.restart = true);
             quit();

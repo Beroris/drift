@@ -72,6 +72,10 @@ pub struct View {
     pub floating: bool,
     /// The name the engine gave the Vim keys script it runs in this page, when it has one.
     pub keys: String,
+    /// The name the engine gave the script that turns this page down, when it has one.
+    pub sound: String,
+    /// The frames inside the page, which are told its volume too.
+    pub frames: Vec<ICoreWebView2Frame2>,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -133,6 +137,8 @@ pub struct App {
     pub started: Value,
     /// Whether pages have been given the Vim keys, as the settings last said.
     pub vim: bool,
+    /// How loud each tab that has been turned down plays, from 0 to 1.
+    pub volumes: HashMap<String, f64>,
     /// A right click on a page that the interface is showing a menu for.
     pub context: Option<Context>,
     /// How many menus pages have asked for, so an answer can say which one it's for.
@@ -201,6 +207,7 @@ thread_local! {
         settings: Value::Null,
         started: Value::Null,
         vim: false,
+        volumes: HashMap::new(),
         context: None,
         menus: 0,
         right_click: None,
