@@ -20,6 +20,11 @@ impl Drop for Net {
 
 /// GETs `url`, following redirects, with no more than `limit` bytes back.
 pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
+    get_telling(url, limit, |_| {})
+}
+
+/// The same, telling `so_far` how many bytes have come each time more do.
+pub fn get_telling(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>, String> {
     let (secure, rest) = match url.strip_prefix("https://") {
         Some(rest) => (true, rest),
         None => (false, url.strip_prefix("http://").ok_or("Not a web address.")?),
@@ -74,6 +79,7 @@ pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
             if body.len() > limit {
                 return Err("The file is larger than expected.".into());
             }
+            so_far(body.len());
         }
         Ok(body)
     }

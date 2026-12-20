@@ -44,7 +44,7 @@ function unfold(box, row) {
   fold(box);
   if (!row?.items) return null;
   const from = row.getBoundingClientRect();
-  const inner = build(row.items);
+  const inner = build(typeof row.items === 'function' ? row.items() : row.items);
   put(inner, from.right - 2, from.top - 6, from.left + 2);
   return inner;
 }
@@ -149,6 +149,15 @@ function build(items) {
       box.append(tools);
     } else if (item.range !== undefined) {
       box.append(slider(item));
+    } else if (item.make) {
+      const made = item.make();
+      made.addEventListener('pointerenter', () => {
+        light(box, null);
+        fold(box);
+      });
+      box.append(made);
+    } else if (item.note !== undefined && item.title === undefined) {
+      box.append(make('div', 'said-below', item.note));
     } else if (item.heading) {
       box.append(make('div', 'heading', item.heading));
     } else if (item.title !== undefined) {
@@ -199,7 +208,8 @@ function build(items) {
         unfold(box, row);
       });
       row.addEventListener('click', () => {
-        if (item.items) return unfold(box, row);
+        // One that does something itself does it, and what's beside it opens under the mouse.
+        if (item.items && !item.run) return unfold(box, row);
         closeMenu(item);
         item.run?.();
       });
@@ -230,9 +240,11 @@ function build(items) {
  * `{ tools: [{ icon, label, run, disabled, on }] }` for a row of buttons, `{ heading }`,
  * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`
  * (or several, for a list of them), `{ node }` for something made elsewhere,
- * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in (one that may be left `empty` says so), or
- * null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
- * gives the items of a menu a right click on it opens.
+ * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in (one that may be left `empty` says so),
+ * `{ make }` for a row built elsewhere, `{ note }` for small print at the foot, or null for a rule.
+ * `items` may be a function, called as that menu opens; with a `run` too, a click runs it. An item
+ * may have an `image` to show in place of its icon, and `more`, which gives the items of a menu a
+ * right click on it opens.
  *
  * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.
  * `keyboard` takes the keyboard from the page, for a menu opened over one. `width` is the least

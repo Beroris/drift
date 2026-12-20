@@ -714,6 +714,7 @@ pub fn heard(view: &str, message: &Value) {
             let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
             emit(json!({ "e": "popup", "id": view, "w": size("w"), "h": size("h") }));
         }
+        Some("language") if view == BRIDGE => crate::page::language_heard(message),
         _ => {}
     }
 }

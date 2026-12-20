@@ -78,6 +78,15 @@ the start.
   downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
   or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
   setting to have it open over the page instead.
+- **Translates pages, on your PC.** The same button translates the page in front, from 57
+  languages, and shows the original again when you ask. It can always translate a language, and
+  never translate a site. Nothing on the page is sent anywhere: it uses Mozilla's translator, the
+  one in Firefox, and downloads a language (about 15 to 40 MB) the first time you need it.
+- **Restyle a site.** Click away the parts you don't want to see, lay a colour over it, or make it
+  dark. Drift remembers for each site, and you can undo any of it. Sites you haven't changed get
+  nothing added.
+- **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
+  showing or the whole page, however far down it goes. Copy it or save it.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
@@ -117,6 +126,7 @@ the start.
 | `Ctrl+Shift+C` | Copy the page's address |
 | `Ctrl+Alt+Shift+C` | Copy it as a Markdown link |
 | `Ctrl` or `Shift` + click a tab | Select several tabs. The keys that copy, pin and close then act on them all |
+| `Ctrl+Shift+S` | Take a screenshot |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |
@@ -151,6 +161,9 @@ the start.
 - A site's skip buttons can be missing the first time it plays, until it moves to its next track.
   Drift remembers the site after that.
 - A download that was cut off when Drift closed starts again from the beginning.
+- Translating leaves out frames from other sites, text in pictures, and what's typed in boxes. A
+  colour laid over a site isn't in its screenshots.
+- A whole-page screenshot stops after 30,000 pixels of page, for pages that never end.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 
@@ -176,4 +189,6 @@ set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a rel
 ## Licence
 
 GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
-License (`assets/fonts/Geist-LICENSE.txt`).
+License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot translator
+(`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
+under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).

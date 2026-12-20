@@ -17,6 +17,7 @@ mod live;
 mod lock;
 mod media;
 mod net;
+mod page;
 mod rest;
 mod util;
 mod view;

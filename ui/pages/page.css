@@ -23,7 +23,7 @@ a:hover { text-decoration-color: currentColor; }
 
 .group { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .row { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 10px 14px 10px 16px; }
-.row + .row, #calendars:not(:empty) + .row { border-top: 1px solid var(--line); }
+.row + .row, #calendars:not(:empty) + .row, #translate-always:not(:empty) + .row { border-top: 1px solid var(--line); }
 .row .text { flex: 1; min-width: 0; }
 .row .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .name small { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 6px; }

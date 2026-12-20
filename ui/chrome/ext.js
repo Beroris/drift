@@ -9,6 +9,9 @@ import { leave, stay } from './motion.js';
 import { markdown } from './select.js';
 import { menu } from './menu.js';
 import { pop } from './media.js';
+import { translateRow } from './translate.js';
+import { boostRow } from './boost.js';
+import { shotRow } from './shot.js';
 
 /** What a pop-up may be, as in other browsers. */
 const LARGEST = { w: 800, h: 600 };
@@ -109,6 +112,8 @@ function openPanel() {
         return sound(tab);
       },
     },
+    ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),
+    null,
     tab?.play?.video && { label: tab.play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),

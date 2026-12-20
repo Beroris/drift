@@ -18,6 +18,7 @@
     <a href="#live">Live</a>
     <a href="#search">Search</a>
     <a href="#privacy">Privacy</a>
+    <a href="#translation">Translation</a>
     <a href="#media">Media and downloads</a>
     <a href="#engine">Engine</a>
     <a href="#shortcuts">Shortcuts</a>
@@ -287,6 +288,29 @@
       <div class="group" id="permissions"></div>
     </section>
 
+    <section id="translation" hidden>
+      <h2>Translation</h2>
+      <p class="lede">Pages are translated on this PC, by Mozilla's translator. What's on them is never sent anywhere. Only the languages themselves are downloaded, from Mozilla.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Translate to</div></div>
+          <select id="translate-to"></select>
+        </div>
+      </div>
+      <h3>Always translate</h3>
+      <div class="group">
+        <div id="translate-always"></div>
+        <div class="row">
+          <div class="text"><div class="hint">Pages in these languages are translated as they open. With none here, Drift doesn't check what language pages are in.</div></div>
+          <select id="translate-add" aria-label="Add a language"></select>
+        </div>
+      </div>
+      <h3>Never translate these sites</h3>
+      <div class="group" id="translate-never"></div>
+      <h3>Languages on this PC</h3>
+      <div class="group" id="translate-kept"></div>
+    </section>
+
     <section id="media" hidden>
       <h2>Media and downloads</h2>
       <p class="lede">The keyboard's media keys, videos that start themselves, and where files go.</p>
@@ -371,6 +395,7 @@
 <script type="module">
 import { ask, tell, on, settings, send, el } from './page.js';
 import { showSpaces } from './spaces.js';
+import { translation } from './translation.js';
 
 const ENGINES = [
   ['Google', 'https://www.google.com/search?q=%s'],
@@ -405,6 +430,7 @@ const SHORTCUTS = [
     ['The same, with Alt', 'Alt+J', 'Alt+K'],
     ['Copy the page\u2019s address', 'Ctrl+Shift+C'],
     ['The same, as a Markdown link', 'Ctrl+Alt+Shift+C'],
+    ['Take a screenshot', 'Ctrl+Shift+S'],
     ['Back or forward', 'Alt+Left', 'Alt+Right'],
     ['Reload', 'Ctrl+R'],
     ['Find on the page', 'Ctrl+F'],
@@ -476,6 +502,7 @@ function show() {
   window.scrollTo(0, 0);
   if (wanted.id === 'privacy') listPermissions();
   if (wanted.id === 'spaces') showSpaces();
+  if (wanted.id === 'translation') loadTranslation();
 }
 window.addEventListener('hashchange', show);
 
@@ -660,6 +687,7 @@ on('settings', (message) => {
   Object.assign(kept, message.settings ?? {});
   showLive();
 });
+const loadTranslation = translation(kept, set);
 checkRestart();
 show();
 </script>

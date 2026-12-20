@@ -10,6 +10,8 @@ import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
+import { hideCard } from './toolcard.js';
+import { openShot } from './shot.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
 import { findFolder, openFolder } from './folders.js';
@@ -330,6 +332,7 @@ function shortcut(combo) {
       else if (barOpen()) closeBar();
       else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
+      else if (hideCard()) return true;
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -349,6 +352,7 @@ function shortcut(combo) {
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
+    case 'ctrl+shift+s': openShot(); return true;
     case 'ctrl+alt+shift+c': copyAddress(true); return true;
     case 'ctrl+d': if (many.length) pinMany(many); else if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
