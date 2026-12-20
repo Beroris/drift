@@ -1,29 +1,32 @@
-// Folders among the pinned tabs: making them, opening them, and taking them away. What a folder
+// Folders, among the pinned tabs or the ordinary ones: making them, opening them, and taking them away. What a folder
 // is and where it's kept is at the head of model.js.
 
-import { S, space, arrange, changed, fresh } from './model.js';
-import { flat, locate } from './tree.js';
+import { S, space, arrange, changed, find, flatten, fresh, newAtEnd } from './model.js';
+import { flat } from './tree.js';
 import { closeAll } from './select.js';
 
-/** The folder `id`, and the workspace it's in: { folder, home }, or null. */
+/** The folder `id`, the workspace it's in and which `list` of it: 'pinned' or 'tabs'. Or null. */
 export function findFolder(id) {
   for (const home of S.spaces) {
-    const at = locate(home.tree, id);
-    if (at?.entry.items) return { folder: at.entry, home };
+    const at = find(home, id);
+    if (at?.entry.items) return { folder: at.entry, home, list: at.list };
   }
   return null;
 }
 
-/** Makes a folder at the end of the pinned tabs, or inside `parent`, with `ids` moved into it.
- *  Made out of pinned tabs, it takes the place of the first of them. */
-export function addFolder(ids = [], { name = 'New folder', parent = null } = {}) {
+/** Makes a folder with `ids` moved into it, in the place of the first of them. Otherwise it goes
+ *  inside `parent`, or into a `list`: at the end of the pinned tabs, or where new tabs join the
+ *  ordinary ones. */
+export function addFolder(ids = [], { name = 'New folder', parent = null, list = 'tabs' } = {}) {
   const made = { id: fresh(), name, icon: '', open: true, items: [] };
   const inside = parent && findFolder(parent);
-  const first = !inside && ids.length ? locate(space().tree, ids[0]) : null;
+  const first = !inside && ids.length ? find(space(), ids[0]) : null;
   if (first) first.items.splice(first.index, 0, made);
-  else (inside?.folder.items ?? space().tree).push(made);
+  else if (inside) inside.folder.items.push(made);
+  else if (list === 'pinned') space().tree.push(made);
+  else space().tabTree[newAtEnd() ? 'push' : 'unshift'](made);
   if (inside) inside.folder.open = true;
-  if (ids.length) arrange(ids, { list: 'pinned', folder: made.id }, inside?.home ?? space());
+  if (ids.length) arrange(ids, { list: inside?.list ?? first?.list ?? list, folder: made.id }, inside?.home ?? space());
   changed();
   return made;
 }
@@ -44,11 +47,12 @@ export function describeFolder(id, more) {
   changed();
 }
 
-/** Takes the folder away and leaves what was in it, pinned, where it stood. */
+/** Takes the folder away and leaves what was in it where it stood. */
 export function unpack(id) {
   for (const home of S.spaces) {
-    const at = locate(home.tree, id);
+    const at = find(home, id);
     if (at) at.items.splice(at.index, 1, ...at.entry.items);
+    flatten(home);
   }
   changed();
 }
@@ -59,7 +63,7 @@ export function removeFolder(id) {
   if (!found) return;
   const ids = flat(found.folder.items);
   if (ids.length) arrange(ids, { list: 'tabs' }, found.home);
-  const at = locate(found.home.tree, id);
+  const at = find(found.home, id);
   at.items.splice(at.index, 1);
   closeAll(ids);
   changed();

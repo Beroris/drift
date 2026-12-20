@@ -1,23 +1,24 @@
 // What tabs there are, where they live, and what's on the screen. Everything that changes it is
 // here; drawing it is view.js's job.
 //
-// Pinned tabs and folders. Each workspace says twice how its pinned tabs stand:
+// Tabs and folders. Each workspace says twice how its tabs stand, pinned and ordinary alike:
 //
-//   pinned  every pinned tab's id, flat, in the order they're listed. This is what says whether a
-//           tab is pinned, and all that most code needs.
-//   tree    the same tabs as they're arranged: a list of entries, each a tab's id or a folder.
-//           A folder is { id, name, icon, open, items }, and its `items` are entries too, so
-//           folders nest. `icon` is a mark (see marks.js) or missing. Anything else put on a
-//           folder is saved and left alone, so a kind of folder that fills itself can keep what
-//           it needs there.
+//   pinned, tabs   every pinned tab's id and every ordinary one's, flat, in the order they're
+//                  listed. This is what says whether a tab is pinned, and all that most code needs.
+//   tree, tabTree  the same tabs as they're arranged: a list of entries, each a tab's id or a
+//                  folder. A folder is { id, name, icon, open, items }, and its `items` are
+//                  entries too, so folders nest. `icon` is a mark (see marks.js) or missing.
+//                  Anything else put on a folder is saved and left alone, so a kind of folder
+//                  that fills itself can keep what it needs there.
 //
 // `arrange` moves tabs and folders and keeps the two in step; folders.js makes, opens and removes
-// folders with it. Code that only touches `pinned` is fine too: `changed` puts the tree right.
-// Helpers for reading a tree are in tree.js. Folders hold pinned tabs only, so a tab that's put in
-// one is pinned, and one that's moved to the ordinary tabs has left its folder.
+// folders with it. Code that only touches the flat lists is fine too: `changed` puts the trees
+// right. Helpers for reading a tree are in tree.js. A folder is pinned or it isn't, and so is
+// everything in it: a tab put in a pinned folder is pinned, and a folder can be moved between the
+// two with all it holds.
 
 import { send } from './host.js';
-import { flat, idOf, locate, rowsOf, take, tidy } from './tree.js';
+import { flat, foldersIn, idOf, locate, rowsOf, take, tidy } from './tree.js';
 
 export const INTERNAL = 'drift://app/pages/';
 
@@ -27,8 +28,8 @@ export const S = {
    *  essential was pinned at: it's only gone back to when that's asked for (`goHome`). `name` and
    *  `mark` are a name and an icon of the user's own, in place of the page's. */
   tabs: new Map(),
-  /** Workspaces: { id, name, pinned: [ids], tree: [entries], tabs: [ids], active,
-   *  split: { ids, ratio } | null }. */
+  /** Workspaces: { id, name, pinned: [ids], tree: [entries], tabs: [ids],
+   *  tabTree: [entries], active, split: { ids, ratio } | null }. */
   spaces: [],
   /** Tabs shown as tiles in every workspace. */
   essentials: [],
@@ -88,7 +89,7 @@ export function save() {
     value: {
       v: 1,
       tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
-      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, active, split }) => ({ id, name, pinned, tree, tabs, active, split })),
+      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, split }) => ({ id, name, pinned, tree, tabs, tabTree, active, split })),
       essentials: S.essentials,
       space: S.space,
       side: S.side,
@@ -102,10 +103,26 @@ export function saveSettings() {
 
 export const fresh = () => Math.random().toString(36).slice(2, 10);
 
-/** Puts a workspace's tree and its flat list of pinned tabs in step with each other. */
+/** Puts a workspace's trees and its flat lists in step with each other. */
 function inStep(each) {
   each.tree = tidy(each.tree, each.pinned);
+  each.tabTree = tidy(each.tabTree, each.tabs);
+  flatten(each);
+}
+
+/** Reads the flat lists off the trees, after a change to those. */
+export function flatten(each) {
   each.pinned = flat(each.tree);
+  each.tabs = flat(each.tabTree);
+}
+
+/** Where a tab or a folder is in a workspace: what `locate` gives, and which `list` it's in. */
+export function find(each, id) {
+  for (const [list, tree] of [['pinned', each.tree], ['tabs', each.tabTree]]) {
+    const at = locate(tree ?? [], id);
+    if (at) return { ...at, list };
+  }
+  return null;
 }
 
 export const space = () => S.spaces.find((space) => space.id === S.space) ?? S.spaces[0];
@@ -128,7 +145,7 @@ export function ordered() {
 /** The same, without the tabs that are out of sight in a folder that's shut. */
 export function inSight() {
   const here = space();
-  return [...S.essentials, ...rowsOf(here?.tree ?? [], showing()).filter((row) => !row.folder).map((row) => row.id), ...(here?.tabs ?? [])];
+  return [...S.essentials, ...[here?.tree, here?.tabTree].flatMap((tree) => rowsOf(tree ?? [], showing())).filter((row) => !row.folder).map((row) => row.id)];
 }
 
 /** The pages showing: the active tab, and the tab it's split with. */
@@ -196,21 +213,38 @@ function load(tab) {
   if (tab.volume < 1) send('view.volume', { id: tab.id, level: tab.volume, settled: true });
 }
 
+/** Lists a new tab just under the tab `opener`, in the folder that one is in. In a folder that's
+ *  shut it would be out of sight, so it goes under the folder. False if `opener` isn't listed
+ *  among the ordinary tabs. */
+function listUnder(home, opener, id) {
+  inStep(home);
+  let at = locate(home.tabTree, opener);
+  if (!at) return false;
+  for (let up = at.folder; up; up = locate(home.tabTree, up.id).folder) if (!up.open) at = locate(home.tabTree, up.id);
+  at.items.splice(at.index + 1, 0, id);
+  flatten(home);
+  return true;
+}
+
 /** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
  *  top of the workspace's list with the row above the tabs, the end with it below or hidden. */
 export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
   S.tabs.set(tab.id, tab);
   const home = into ?? (opener ? spaceOf(opener) : space());
-  const at = opener ? home.tabs.indexOf(opener) : -1;
-  if (at >= 0) home.tabs.splice(at + 1, 0, tab.id);
-  else if (S.settings.newTabRow === 'bottom' || S.settings.newTabRow === 'off') home.tabs.push(tab.id);
-  else home.tabs.unshift(tab.id);
+  if (!opener || !listUnder(home, opener, tab.id)) {
+    inStep(home);
+    home.tabTree[newAtEnd() ? 'push' : 'unshift'](tab.id);
+    flatten(home);
+  }
   if (!behind) activate(tab.id);
   else if (!tab.loaded) load(tab);
   changed();
   return tab;
 }
+
+/** Whether something new joins the end of the ordinary tabs, and not the top. */
+export const newAtEnd = () => S.settings.newTabRow === 'bottom' || S.settings.newTabRow === 'off';
 
 export function activate(id) {
   const tab = S.tabs.get(id);
@@ -252,7 +286,9 @@ export function unload(id, { closed = false } = {}) {
 
 /** The tab to show once `id` is gone: the one below it, or the one above. */
 function neighbour(here, id) {
-  const list = here.tabs.includes(id) ? here.tabs : [...here.pinned, ...here.tabs];
+  // One out of sight in a shut folder is only gone to when there's nothing else.
+  const seen = rowsOf(here.tabTree, [id]).filter((row) => !row.folder).map((row) => row.id);
+  const list = seen.length > 1 && seen.includes(id) ? seen : here.tabs.includes(id) ? here.tabs : [...here.pinned, ...here.tabs];
   const loaded = list.filter((other) => other === id || S.tabs.get(other));
   const at = loaded.indexOf(id);
   return loaded[at + 1] ?? loaded[at - 1] ?? here.tabs.find((other) => other !== id) ?? null;
@@ -280,7 +316,7 @@ export function closeTab(id, { forget = false } = {}) {
   if (keeps(id)) {
     unload(id);
   } else {
-    if (!forget) S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id) });
+    if (!forget) S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
     if (S.closed.length > 25) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
@@ -297,8 +333,11 @@ export function reopen() {
   const home = S.spaces.find((each) => each.id === last.space) ?? space();
   const tab = newTab(last.url, { into: home });
   tab.title = last.title;
-  home.tabs = home.tabs.filter((id) => id !== tab.id);
-  home.tabs.splice(Math.min(Math.max(last.at, 0), home.tabs.length), 0, tab.id);
+  // Back where it was: in its folder if that's still there, above the tab that had taken its place.
+  const folder = last.folder && locate(home.tabTree, last.folder)?.entry;
+  const next = home.tabs.filter((id) => id !== tab.id)[Math.max(last.at, 0)];
+  if (folder) arrange([tab.id], { list: 'tabs', folder: folder.id, before: folder.items.includes(next) ? next : null }, home);
+  else arrange([tab.id], { list: 'tabs', index: last.at }, home);
   changed();
 }
 
@@ -348,9 +387,8 @@ function unlist(id) {
   let entry = null;
   S.essentials = S.essentials.filter((other) => other !== id);
   for (const each of S.spaces) {
-    entry ??= take(each.tree, id);
-    each.pinned = flat(each.tree);
-    each.tabs = each.tabs.filter((other) => other !== id);
+    entry ??= take(each.tree, id) ?? take(each.tabTree, id);
+    flatten(each);
   }
   return entry ?? id;
 }
@@ -358,25 +396,25 @@ function unlist(id) {
 /**
  * Moves tabs and folders, in the order given, to a place in a list: 'essentials', 'pinned' or
  * 'tabs' of a workspace (by default, the one the first of them is in). `index` is the place among
- * what's left once they've been taken out. Among the pinned tabs a place can be named instead:
+ * what's left once they've been taken out. Outside the essentials a place can be named instead:
  * just above the entry `before`, or at the end of `folder`.
  */
 export function arrange(ids, { list, index = Infinity, folder = null, before = null }, into = null) {
   for (const each of S.spaces) inStep(each);
-  const found = ids.filter((id) => S.tabs.has(id) || S.spaces.some((each) => locate(each.tree, id)));
+  const found = ids.filter((id) => S.tabs.has(id) || S.spaces.some((each) => find(each, id)));
   if (!found.length) return;
-  const home = into ?? S.spaces.find((each) => locate(each.tree, found[0]) || each.tabs.includes(found[0])) ?? space();
+  const home = into ?? S.spaces.find((each) => find(each, found[0])) ?? space();
   const entries = found.map(unlist);
   const moved = flat(entries);
-  if (list === 'pinned') {
-    const next = before ?? (folder || index >= home.pinned.length ? null : index <= 0 ? idOf(home.tree[0] ?? null) : home.pinned[index]);
-    const at = next && locate(home.tree, next);
-    if (at) at.items.splice(at.index, 0, ...entries);
-    else ((folder && locate(home.tree, folder)?.entry.items) || home.tree).push(...entries);
-    home.pinned = flat(home.tree);
+  if (list === 'essentials') {
+    S.essentials.splice(Math.min(Math.max(index, 0), S.essentials.length), 0, ...moved);
   } else {
-    const target = list === 'essentials' ? S.essentials : home.tabs;
-    target.splice(Math.min(Math.max(index, 0), target.length), 0, ...moved);
+    const tree = list === 'pinned' ? home.tree : home.tabTree;
+    const next = before ?? (folder || index >= home[list].length ? null : index <= 0 ? idOf(tree[0] ?? null) : home[list][index]);
+    const at = next && locate(tree, next);
+    if (at) at.items.splice(at.index, 0, ...entries);
+    else ((folder && locate(tree, folder)?.entry.items) || tree).push(...entries);
+    flatten(home);
   }
   for (const id of moved) {
     const tab = S.tabs.get(id);
@@ -399,13 +437,15 @@ export const place = (id, list, index, into = null) => arrange([id], { list, ind
 
 /** Moves a tab up or down the list, or the folder, it's in. */
 export function shift(id, by) {
-  const list = [S.essentials, ...S.spaces.map((each) => each.tabs)].find((each) => each.includes(id)) ?? S.spaces.map((each) => locate(each.tree, id)?.items).find(Boolean);
+  for (const each of S.spaces) inStep(each);
+  const list = S.essentials.includes(id) ? S.essentials : S.spaces.map((each) => find(each, id)?.items).find(Boolean);
   if (!list) return;
   const at = list.indexOf(id);
   const to = Math.max(0, Math.min(list.length - 1, at + by));
   if (to === at) return;
   list.splice(at, 1);
   list.splice(to, 0, id);
+  S.spaces.forEach(flatten);
   changed();
 }
 
@@ -447,7 +487,15 @@ export function closeOthers(id, { below = false } = {}) {
   const at = here.tabs.indexOf(id);
   const going = here.tabs.filter((other, index) => other !== id && (!below || (at >= 0 && index > at)));
   if (S.tabs.has(id) && going.length) activate(id);
+  // A folder left with nothing in it by this goes too.
+  const held = (tree) => new Set(foldersIn(tree).filter(({ folder }) => flat(folder.items).length).map(({ folder }) => folder.id));
+  inStep(here);
+  const was = held(here.tabTree);
   for (const other of going) closeTab(other);
+  inStep(here);
+  const now = held(here.tabTree);
+  for (const folder of was) if (!now.has(folder)) take(here.tabTree, folder);
+  changed();
 }
 
 export const pin = (id) => place(id, 'pinned', Infinity);
@@ -457,7 +505,7 @@ export const makeEssential = (id) => place(id, 'essentials', Infinity);
 // ---------- Workspaces ----------
 
 export function addSpace(name) {
-  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], active: null, split: null };
+  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], tabTree: [], active: null, split: null };
   S.spaces.push(made);
   switchSpace(made.id);
   return made;
@@ -537,8 +585,7 @@ export function keepGlance(beside = false) {
   const { id, parent } = S.glance;
   S.glance = null;
   const home = spaceOf(parent);
-  const at = home.tabs.indexOf(parent);
-  home.tabs.splice(at >= 0 ? at + 1 : 0, 0, id);
+  if (!listUnder(home, parent, id)) home.tabs.unshift(id);
   if (beside) split(parent, id);
   else activate(id);
   changed();
@@ -559,6 +606,7 @@ export function restore(session) {
       pinned: known(each.pinned),
       tree: each.tree ?? [],
       tabs: known(each.tabs),
+      tabTree: each.tabTree ?? [],
       active: S.tabs.has(each.active) ? each.active : null,
       split: each.split && known(each.split.ids).length === 2 ? each.split : null,
     }));
@@ -566,7 +614,7 @@ export function restore(session) {
     S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
     Object.assign(S.side, session.side ?? {});
   } else {
-    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], active: null, split: null }];
+    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, split: null }];
     S.space = S.spaces[0].id;
   }
   S.ready = true;

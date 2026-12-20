@@ -50,7 +50,8 @@ function stepAway(ids) {
     const at = list.indexOf(here.active);
     return [...list.slice(at + 1), ...list.slice(0, Math.max(at, 0)).reverse()].find((id) => !ids.includes(id) && !S.tabs.get(id)?.held);
   };
-  const next = near(here.tabs) ?? near(inSight());
+  const seen = inSight();
+  const next = near(seen.filter((id) => here.tabs.includes(id))) ?? near(seen);
   if (next) activate(next);
   return !!next;
 }

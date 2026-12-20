@@ -453,11 +453,13 @@ sidebar.addEventListener('contextmenu', (event) => {
   if (item) return tabMenu(item.dataset.id, event.clientX, event.clientY);
   // The top of the sidebar is the window's title bar, and gives the menu one would.
   if (event.target.closest('#caption') && !event.target.closest('button')) return send('win.menu');
+  // A new folder goes in the part of the list that was clicked.
+  const pinned = !!event.target.closest('#pinned, #pinned-head');
   menu(event.clientX, event.clientY, [
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
-    { label: 'New folder', icon: 'folder', run: () => newFolder() },
+    { label: 'New folder', icon: 'folder', run: () => newFolder([], { list: pinned ? 'pinned' : 'tabs' }) },
     { label: 'New workspace', icon: 'plus', run: newSpace },
     { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', icon: 'sidebar', keys: 'Ctrl+B', run: toggleCompact },
     null,

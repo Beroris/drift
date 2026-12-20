@@ -1,4 +1,4 @@
-// The pinned tabs of a workspace as they're arranged: a list of entries, each a tab's id or a
+// The tabs of a workspace as they're arranged, the pinned ones or the ordinary ones: a list of entries, each a tab's id or a
 // folder, `{ id, name, icon, open, items }`, whose `items` are entries in turn. Nothing here knows
 // about tabs beyond their ids: see the head of model.js for how it fits in.
 
@@ -40,11 +40,11 @@ export function rowsOf(items, on, depth = 0) {
   });
 }
 
-/** Makes the arrangement agree with `pinned`, which says which tabs are pinned: one that isn't
- *  any more goes, and one that's new joins at the end, or the start if it's the first. Also puts
- *  right whatever a session read from disk may have wrong. */
-export function tidy(items, pinned) {
-  const wanted = new Set(pinned);
+/** Makes the arrangement agree with `ids`, the flat list of which tabs there are: one that's gone
+ *  goes, and one that's new joins under the tab before it, or at the very top or bottom if that's
+ *  where it is. Also puts right whatever a session read from disk may have wrong. */
+export function tidy(items, ids) {
+  const wanted = new Set(ids);
   const keep = (list) =>
     (Array.isArray(list) ? list : []).flatMap((entry) => {
       if (!isFolder(entry)) return wanted.delete(entry) ? [entry] : [];
@@ -54,6 +54,12 @@ export function tidy(items, pinned) {
       return [entry];
     });
   const kept = keep(items);
-  for (const id of wanted) pinned[0] === id ? kept.unshift(id) : kept.push(id);
+  for (const id of wanted) {
+    const index = ids.indexOf(id);
+    const above = index > 0 && index < ids.length - 1 && locate(kept, ids[index - 1]);
+    if (above) above.items.splice(above.index + 1, 0, id);
+    else if (index === 0) kept.unshift(id);
+    else kept.push(id);
+  }
   return kept;
 }

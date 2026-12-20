@@ -1,5 +1,6 @@
 // Dragging tabs in the sidebar: to reorder them, to pin one, to make one an essential, or to put
-// one in a folder. A folder is dragged the same way, and so are several tabs selected together.
+// one in a folder. A folder is dragged the same way, anywhere but among the essentials, and so are
+// several tabs selected together.
 //
 // The tab itself is what moves. It lifts off its list and follows the pointer, the others slide
 // aside to open the place it would land in, and on release it settles into that place. Over a
@@ -32,6 +33,11 @@ const PITCH = 38;
 /** Everything in the sidebar that shifts when the open place moves. */
 const movable = () => [...lists.essentials.children, ...lists.pinned.children, ...lists.tabs.children, ...$('lists').children].filter((each) => !each.hidden && !each.classList.contains('slot') && !each.classList.contains('list'));
 
+/** The rows of both lists. */
+const rowsIn = () => [...lists.pinned.children, ...lists.tabs.children];
+
+const treeOf = (list) => (list === 'pinned' ? space().tree : space().tabTree);
+
 /** Slides to its new place whatever `change` moved, instead of letting it jump there. */
 const slide = (change) => glide(movable(), change);
 
@@ -40,14 +46,14 @@ const others = (container) => [...container.children].filter((each) => each.data
 
 /** Where a tab whose top left corner is at `x`, `y` belongs: { list, index }, or null when it has
  *  been carried off the sidebar. The lists have rows or tiles of one size, so the place is the
- *  nearest one, and it changes when the tab is half way to the next. `only` is the one list that
- *  will do, for a folder. */
-function target(pointer, x, y, only = null) {
+ *  nearest one, and it changes when the tab is half way to the next. With `rows`, only the
+ *  lists of rows will do, as for a folder. */
+function target(pointer, x, y, rows = false) {
   const side = sidebar.getBoundingClientRect();
   if (pointer.x > side.right + AWAY || pointer.x < side.left - AWAY) return null;
   let best = null;
   for (const [name, container] of Object.entries(lists)) {
-    if (only && name !== only) continue;
+    if (rows && name === 'essentials') continue;
     const area = container.getBoundingClientRect();
     // A list with nothing in it has no height. Its heading stands for it while that's showing,
     // and the tabs' own list is always there to drop on.
@@ -79,19 +85,19 @@ function target(pointer, x, y, only = null) {
 }
 
 /**
- * Where among the pinned tabs a row whose top is at `y` belongs. Between two rows there may be
+ * Where in one of the lists of rows, 'pinned' or 'tabs', a row whose top is at `y` belongs. Between two rows there may be
  * more than one place: under the last tab of a folder is both the end of the folder and the place
  * after it. The tab goes further in while it's nearer the row above and further out once it's past
  * that, or wherever it's been moved to sideways (`aside`, in pixels). `slot` is the open place, and
  * `now` is where the last call put it, which it has to be clearly moved away from. `ids` are
  * what's being dragged, and `sprung` the folders that have opened to let it in. Gives { list, index, folder, before, depth }, or with `onto` when it's over a folder.
  */
-function among(y, slot, now, ids, aside, sprung) {
-  const rows = others(lists.pinned);
-  const tree = space().tree;
-  const p = (y - lists.pinned.getBoundingClientRect().top) / PITCH;
+function among(list, y, slot, now, ids, aside, sprung) {
+  const rows = others(lists[list]);
+  const tree = treeOf(list);
+  const p = (y - lists[list].getBoundingClientRect().top) / PITCH;
   // Which place the open one is, if it's in this list: the rows under it stand one further down.
-  const open = lists.pinned.contains(slot) && !slot.classList.contains('flat') ? rows.filter((row) => slot.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).length : -1;
+  const open = lists[list].contains(slot) && !slot.classList.contains('flat') ? rows.filter((row) => slot.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_PRECEDING).length : -1;
 
   let index = Math.max(0, Math.min(rows.length, Math.round(p)));
   for (let at = 0; at < rows.length; at++) {
@@ -102,7 +108,7 @@ function among(y, slot, now, ids, aside, sprung) {
     // Coming at it, it's over the folder from half way. Most of the way past, it's beyond it.
     const [above, below] = open < 0 ? [-0.55, 0.55] : at >= open ? [-0.55, 0.3] : [-0.3, 0.55];
     if (by <= above || by >= below) continue;
-    if (!ready) return { list: 'pinned', index: now?.index ?? at, onto: folder.id, folder: folder.id, before: null, depth: 0 };
+    if (!ready) return { list, index: now?.index ?? at, onto: folder.id, folder: folder.id, before: null, depth: 0 };
     // It has just opened under the tab, which is let in at the top.
     index = at + 1;
   }
@@ -131,11 +137,11 @@ function among(y, slot, now, ids, aside, sprung) {
   }
   let pick = Math.max(0, Math.min(places.length - 1, Math.floor((p - index + 0.5) * places.length)));
   if (Math.abs(aside) > ASIDE) pick = aside > 0 ? 0 : places.length - 1;
-  else if (now && !now.onto && now.list === 'pinned' && now.index === index) {
+  else if (now && !now.onto && now.list === list && now.index === index) {
     const was = places.findIndex((place) => place.folder === now.folder);
     if (was >= 0 && Math.abs((p - index + 0.5) * places.length - was - 0.5) < 0.5 + places.length * 0.27) pick = was;
   }
-  return { list: 'pinned', index, ...places[pick] };
+  return { list, index, ...places[pick] };
 }
 
 const same = (a, b) => a.list === b.list && a.index === b.index && (a.folder ?? null) === (b.folder ?? null) && a.onto === b.onto;
@@ -189,7 +195,7 @@ sidebar.addEventListener('pointerdown', (event) => {
     let flat = false;
     for (const [name, head] of Object.entries(heads)) {
       const container = lists[name];
-      const show = dragging && !ended && !others(container).length && (pinning || (container.contains(item) && !container.contains(slot)));
+      const show = dragging && !ended && !(folder && name === 'essentials') && !others(container).length && (pinning || (container.contains(item) && !container.contains(slot)));
       const aimed = show && container.contains(slot);
       head.classList.toggle('aimed', aimed);
       flat ||= aimed;
@@ -226,7 +232,7 @@ sidebar.addEventListener('pointerdown', (event) => {
     const over = to?.onto ?? null;
     if ((drop?.onto ?? null) === over) return;
     clearTimeout(springing);
-    for (const row of lists.pinned.children) row.classList.toggle('aimed', row.dataset.id === over);
+    for (const row of rowsIn()) row.classList.toggle('aimed', row.dataset.id === over);
     slot.classList.toggle('shut', !!over);
     lifted.classList.toggle('over', !!over);
     shape();
@@ -247,21 +253,21 @@ sidebar.addEventListener('pointerdown', (event) => {
   const unfold = () => {
     const container = slot.parentElement;
     const next = slot.nextElementSibling;
-    const had = new Set(lists.pinned.children);
+    const had = new Set(rowsIn());
     slide(() => {
       relist();
       container.insertBefore(slot, next?.parentElement === container ? next : null);
     });
-    const fresh = [...lists.pinned.children].filter((row) => !had.has(row) && row !== slot && !row.hidden);
+    const fresh = rowsIn().filter((row) => !had.has(row) && row !== slot && !row.hidden);
     curtain(fresh.map((element) => ({ element, box: element.getBoundingClientRect() })), $('lists').getBoundingClientRect(), $('app'), true);
   };
 
   /** Carried up towards the top, the empty places a tab can be pinned to are named: the lists
    *  slide down to make room for their headings, away from the pointer. */
   const reveal = () => {
-    if (folder || document.body.classList.contains('pinning')) return;
-    const rows = [lists.pinned, lists.tabs].map((container) => container.getBoundingClientRect());
-    const first = rows.find((area) => area.height) ?? rows[1];
+    if (document.body.classList.contains('pinning')) return;
+    const areas = [lists.pinned, lists.tabs].map((container) => container.getBoundingClientRect());
+    const first = areas.find((area) => area.height) ?? areas[1];
     // Half a row above the first place there is: it can only be headed for somewhere new.
     if (pointer.y - grip.y * size().height > first.top - 18) return;
     slide(() => {
@@ -273,8 +279,8 @@ sidebar.addEventListener('pointerdown', (event) => {
   const aim = () => {
     const { width, height } = size();
     const y = pointer.y - grip.y * height;
-    const to = target(pointer, pointer.x - grip.x * width, y, folder ? 'pinned' : null);
-    return to?.list === 'pinned' ? among(y, slot, drop, ids, pointer.x - from.x, sprung) : to;
+    const to = target(pointer, pointer.x - grip.x * width, y, !!folder);
+    return to && to.list !== 'essentials' ? among(to.list, y, slot, drop, ids, pointer.x - from.x, sprung) : to;
   };
 
   const follow = () => {
@@ -329,8 +335,7 @@ sidebar.addEventListener('pointerdown', (event) => {
     // A folder is carried shut, and tabs selected together as one: the rest of what's being
     // moved leaves its place, and the list closes up.
     const gone = new Set([...ids, ...(folder ? flat(folder.items) : [])]);
-    const rows = [...lists.essentials.children, ...lists.pinned.children, ...lists.tabs.children];
-    away = rows.filter((row) => row.dataset.id !== id && (gone.has(row.dataset.id) || (folder && locate(folder.items, row.dataset.id))));
+    away = [...lists.essentials.children, ...rowsIn()].filter((row) => row.dataset.id !== id && (gone.has(row.dataset.id) || (folder && locate(folder.items, row.dataset.id))));
     const stood = away.map((row) => [row, row.getBoundingClientRect()]);
     item.hidden = true;
     slide(() => {
@@ -342,8 +347,8 @@ sidebar.addEventListener('pointerdown', (event) => {
       row.hidden = true;
     }
     home = { list, index: [...others(lists[list]), slot].sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)).indexOf(slot) };
-    if (list === 'pinned') {
-      const at = locate(space().tree, id);
+    if (list !== 'essentials') {
+      const at = locate(treeOf(list), id);
       const next = at.items.slice(at.index + 1).find((entry) => !ids.includes(entry.id ?? entry));
       Object.assign(home, { folder: at.folder?.id ?? null, before: next ? next.id ?? next : null, depth: Number(item.dataset.depth) });
     }
@@ -406,7 +411,7 @@ sidebar.addEventListener('pointerdown', (event) => {
     // The headings have done their work: they go, the place the tab is headed for opens if it
     // was one of theirs, and everything slides to where it will stay while the tab comes down.
     const landed = { ...drop };
-    const onFolder = landed.onto && [...lists.pinned.children].find((row) => row.dataset.id === landed.onto);
+    const onFolder = landed.onto && rowsIn().find((row) => row.dataset.id === landed.onto);
     slide(() => {
       document.body.classList.remove('pinning');
       label();
@@ -424,21 +429,21 @@ sidebar.addEventListener('pointerdown', (event) => {
     // Folders that only opened to let the tab look in are shut again.
     const shut = [...sprung].filter((each) => !landed.folder || (each.id !== landed.folder && !locate(each.items, landed.folder)));
     for (const each of shut) each.open = false;
-    const was = new Set([...lists.essentials.children, ...lists.pinned.children, ...lists.tabs.children].filter((row) => !row.hidden));
+    const was = new Set([...lists.essentials.children, ...rowsIn()].filter((row) => !row.hidden));
     settle();
     const land = () => {
       slot.remove();
       item.hidden = false;
       for (const row of away) row.hidden = false;
-      // Among the pinned tabs the place is named by what's around it, not by a number.
-      if (changed) arrange(ids, landed.list === 'pinned' ? { ...landed, index: Infinity } : landed, landed.list === 'essentials' ? null : space());
+      // In a list of rows the place is named by what's around it, not by a number.
+      if (changed) arrange(ids, landed.list === 'essentials' ? landed : { ...landed, index: Infinity }, landed.list === 'essentials' ? null : space());
       // The tab has already been seen to its place: the list is redrawn with nothing moving.
       draw(true);
     };
     // Anything else that comes back or moves as it lands is seen to do so.
     if (away.length || onFolder || shut.length) {
       slide(land);
-      for (const row of [...lists.essentials.children, ...lists.pinned.children, ...lists.tabs.children]) if (!was.has(row) && row !== item) arrive(row);
+      for (const row of [...lists.essentials.children, ...rowsIn()]) if (!was.has(row) && row !== item) arrive(row);
     } else land();
     flight.remove();
   };

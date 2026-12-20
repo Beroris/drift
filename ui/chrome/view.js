@@ -129,12 +129,10 @@ function updateFolder(row, folder) {
   row.title = folder.name;
 }
 
-/** How far in a row stands: by how many folders it's in, up to where it would get too narrow. */
-const inset = (row, depth) => row.style.setProperty('--depth', Math.min(depth, 5));
-
-const makePinned = (item) => (item.folder ? makeFolder() : makeRow());
-function updatePinned(row, item) {
-  inset(row, item.depth);
+const makeListed = (item) => (item.folder ? makeFolder() : makeRow());
+function updateListed(row, item) {
+  // How far in it stands: by how many folders it's in, up to where it would get too narrow.
+  row.style.setProperty('--depth', Math.min(item.depth, 5));
   row.dataset.depth = item.depth;
   if (item.folder) updateFolder(row, item.folder);
   else updateRow(row, item.tab);
@@ -160,8 +158,8 @@ function updateTile(tile, tab) {
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
 
-/** The rows of the pinned tabs, folders among them: { id, depth } and a `tab` or a `folder`. */
-const pinnedRows = (here) => rowsOf(here.tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held));
+/** The rows of a tree, folders among them: { id, depth } and a `tab` or a `folder`. */
+const listed = (tree) => rowsOf(tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held));
 
 const scroller = $('lists');
 
@@ -181,7 +179,7 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: pinnedRows(here), tabs: tabsOf(here.tabs) };
+  const lists = { essentials: tabsOf(S.essentials), pinned: listed(here.tree), tabs: listed(here.tabTree) };
   const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => `${tab.id}${tab.depth ? `:${tab.depth}` : ''}`).join(','))].join('|');
   const was = arranged;
   arranged = shape;
@@ -194,11 +192,8 @@ function drawLists(here, fixed) {
     // A row keeps its element when it moves between the pinned tabs and the rest, so it can
     // slide from one to the other.
     const pool = new Map(rows.map((row) => [row.dataset.id, row]));
-    sync($('pinned'), lists.pinned, makePinned, updatePinned, pool, fresh);
-    sync($('tabs'), lists.tabs, makeRow, (row, tab) => {
-      inset(row, 0);
-      updateRow(row, tab);
-    }, pool, fresh);
+    sync($('pinned'), lists.pinned, makeListed, updateListed, pool, fresh);
+    sync($('tabs'), lists.tabs, makeListed, updateListed, pool, fresh);
     for (const row of pool.values()) row.remove();
     // The row that opens a new tab: above the tabs, below them, or not there.
     const add = $('new-tab');
@@ -233,7 +228,7 @@ function drawLists(here, fixed) {
     .map((element) => ({ element, box: element.getBoundingClientRect() }))
     .filter(({ element, box }) => element.classList.contains('tile') || (box.top >= inSight.top - 1 && box.bottom <= inSight.bottom + 1));
   // A folder that has just been opened or shut: what's in it is uncovered or covered in place.
-  const turned = lists.pinned.filter(({ id, folder }) => folder && rows.some((row) => row.dataset.id === id && row.classList.contains('folder') && row.classList.contains('open') !== !!folder.open));
+  const turned = [...lists.pinned, ...lists.tabs].filter(({ id, folder }) => folder && rows.some((row) => row.dataset.id === id && row.classList.contains('folder') && row.classList.contains('open') !== !!folder.open));
   const folded = turned.length === 1 && !(fresh.length && gone.length);
   slide([...tiles, ...rows, ...scroller.children].filter((each) => !each.classList.contains('list')), lay);
   if (folded && fresh.length) curtain(fresh.map((element) => ({ element, box: element.getBoundingClientRect() })), inSight, app, true);

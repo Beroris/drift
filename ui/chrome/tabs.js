@@ -8,7 +8,7 @@ import { send } from './host.js';
 import { icons } from './icons.js';
 import { menu, closeMenu } from './menu.js';
 import { MARKS, markup, emojiIn } from './marks.js';
-import { flat, foldersIn, locate } from './tree.js';
+import { flat, foldersIn } from './tree.js';
 import { addFolder, describeFolder, findFolder, openFolder, removeFolder, unpack } from './folders.js';
 import { addresses, clearPicked, closeAll, unloadAll } from './select.js';
 
@@ -70,10 +70,10 @@ export function renameFolder(id) {
   });
 }
 
-/** Makes a folder and asks what to call it. */
-export function newFolder(ids = [], parent = null) {
+/** Makes a folder and asks what to call it. `more` says where it goes: see `addFolder`. */
+export function newFolder(ids = [], more = {}) {
   clearPicked();
-  renameFolder(addFolder(ids, { parent }).id);
+  renameFolder(addFolder(ids, more).id);
 }
 
 // ---------- Icons ----------
@@ -151,19 +151,26 @@ export function moveItems(ids) {
   const here = space();
   const self = ids.length === 1 && findFolder(ids[0]);
   const inside = new Set(self ? [self.folder, ...foldersIn(self.folder.items).map((each) => each.folder)] : []);
-  const rows = foldersIn(here.tree).filter(({ folder }) => !inside.has(folder));
-  const list = (id) => (self || model.isPinned(id) ? 'pinned' : 'tabs');
-  const into = (folder) => {
-    model.arrange(ids, { list: 'pinned', folder }, here);
-    clearPicked();
-  };
-  const nested = locate(here.tree, ids[0])?.folder;
+  const list = (id) => (self ? self.list : model.isPinned(id) ? 'pinned' : 'tabs');
+  const nested = model.find(here, ids[0])?.folder;
+  const rows = (kind, tree) => foldersIn(tree).filter(({ folder }) => !inside.has(folder)).map(({ folder, depth }) => ({
+    label: `${'\u2002\u2002'.repeat(depth)}${folder.name}`,
+    icon: 'folder',
+    disabled: ids.length === 1 && nested === folder,
+    run: () => {
+      model.arrange(ids, { list: kind, folder: folder.id }, here);
+      clearPicked();
+    },
+  }));
+  const pinned = rows('pinned', here.tree);
   return [
+    pinned.length > 0 && { heading: 'Pinned folder' },
+    ...pinned,
     { heading: 'Folder' },
-    ...rows.map(({ folder, depth }) => ({ label: `${'\u2002\u2002'.repeat(depth)}${folder.name}`, icon: 'folder', disabled: ids.length === 1 && nested === folder, run: () => into(folder.id) })),
+    ...rows('tabs', here.tabTree),
     { label: 'New folder', icon: 'plus', run: () => newFolder(ids) },
-    ids.every((id) => locate(here.tree, id)?.folder) && { label: 'Out of the folder', icon: 'unpack', run: () => {
-      model.arrange(ids, { list: 'pinned', before: nested.id }, here);
+    ids.every((id) => model.find(here, id)?.folder) && { label: 'Out of the folder', icon: 'unpack', run: () => {
+      model.arrange(ids, { list: model.find(here, nested.id).list, before: nested.id }, here);
       clearPicked();
     } },
     S.spaces.length > 1 && { heading: 'Workspace' },
@@ -182,13 +189,14 @@ export function moveItems(ids) {
 export function folderMenu(id, x, y) {
   const found = findFolder(id);
   if (!found) return;
-  const { folder } = found;
+  const { folder, home, list } = found;
   const ids = flat(folder.items);
   menu(x, y, [
     { label: folder.open ? 'Close folder' : 'Open folder', icon: 'folder', run: () => openFolder(id) },
     { label: 'Rename', icon: 'rename', run: () => renameFolder(id) },
     { label: 'Change icon', icon: 'smile', run: () => pickMark(x, y, folder.icon, 'Use the folder icon', (mark) => describeFolder(id, { mark })) },
-    { label: 'New folder inside', icon: 'plus', run: () => newFolder([], id) },
+    { label: 'New folder inside', icon: 'plus', run: () => newFolder([], { parent: id }) },
+    { label: list === 'pinned' ? 'Unpin folder' : 'Pin folder', icon: 'pin', run: () => model.arrange([id], list === 'pinned' ? { list: 'tabs', index: 0 } : { list: 'pinned' }, home) },
     { label: 'Move to', icon: 'move', items: moveItems([id]) },
     null,
     { label: 'Copy addresses', icon: 'link', disabled: !ids.length, run: () => copyMany(ids) },

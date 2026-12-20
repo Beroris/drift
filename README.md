@@ -36,7 +36,7 @@ the start.
   button on the tab takes you back; nothing else does, not sleeping and not a restart. Right-click
   the tab to change the address. Any tab can have a name and an icon of your own: double-click its
   title to rename it.
-- **Folders.** Group pinned tabs in folders, and folders in folders. Drag a tab in, out or between
+- **Folders.** Group tabs in folders, pinned or not, and folders in folders. Drag a tab in, out or between
   them. Hold it over a shut folder and the folder opens. A shut folder still shows the tab you're on.
 - **Several tabs at once.** `Ctrl` or `Shift` and click selects more than one, to drag, pin, close,
   unload, move, split or copy the addresses of together.

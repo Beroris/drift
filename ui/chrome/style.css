@@ -622,7 +622,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 /* ---------- Folders, selected tabs and icons of your own ---------- */
 
 /* What's in a folder stands a little further in than the folder. */
-#pinned > * { margin-left: calc(var(--depth, 0) * 14px); width: auto; }
+#lists > .list > * { margin-left: calc(var(--depth, 0) * 14px); width: auto; }
 .tab.folder .label { font-weight: 500; }
 .tab.folder .glyph { color: var(--muted); transition: color 0.12s; }
 .tab.folder:hover .glyph { color: var(--text); }
