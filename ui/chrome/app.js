@@ -18,6 +18,8 @@ import { findFolder, openFolder } from './folders.js';
 import { copyMany, folderMenu, homeItems, manyMenu, moveItems, newFolder, pinMany, renameTab, tabIcon } from './tabs.js';
 import { openLibrary, closeLibrary, libraryOpen, libraryListens } from './library.js';
 import { pop, playing } from './media.js';
+import * as updates from './update.js';
+import { openWelcome, firstRun } from './welcome.js';
 import './drag.js';
 import './swipe.js';
 import './context.js';
@@ -75,7 +77,7 @@ on('init', (message) => {
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
-  if (!current() && !S.tabs.size) openBar('new');
+  if (!firstRun(message, setSetting) && !current() && !S.tabs.size) openBar('new');
   if (model.shut(space()) && !current()) focusLock();
 });
 
@@ -164,19 +166,26 @@ on('open', (message) => {
 
 on('glance', (message) => model.openGlance(message.url, message.id));
 
+function setSetting(key, value) {
+  S.settings[key] = value;
+  model.saveSettings();
+  send('settings.apply', { settings: S.settings });
+  applyTheme();
+  send('tell', { message: { e: 'settings', settings: S.settings } });
+  changed();
+}
+
 // One of Drift's own pages, in a tab, asking for something only the interface can do.
 on('page', (message) => {
   switch (message.what) {
     case 'settings.set':
       // What opens the lock isn't changed from outside it.
       if (S.locked && String(message.key).startsWith('lock')) break;
-      S.settings[message.key] = message.value;
-      model.saveSettings();
-      send('settings.apply', { settings: S.settings });
-      applyTheme();
-      send('tell', { message: { e: 'settings', settings: S.settings } });
-      changed();
+      setSetting(message.key, message.value);
       break;
+    case 'welcome': openWelcome(message.part ?? ''); break;
+    case 'update.run': updates.run(); break;
+    case 'update.changed': updates.refresh(); break;
     case 'history.forget': history.forget(message.url); break;
     case 'history.clear': history.clear(Number(message.since) || 0); break;
     case 'restart': send('restart'); break;
@@ -562,7 +571,10 @@ $('add-space').addEventListener('click', newSpace);
 $('menu').addEventListener('click', () => {
   const from = $('menu').getBoundingClientRect();
   const tab = current();
+  const news = updates.menuItem();
   menu(from.left, from.top - 8, [
+    news,
+    news && null,
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     !S.private && { label: 'New private window', icon: 'private', keys: 'Ctrl+Shift+P', run: openPrivate },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },

@@ -5,7 +5,7 @@
 
 use crate::app::{self, Pane, Target, app, emit};
 use crate::util::{self, wide};
-use crate::{ext, jars, leave, lock, log, mini, private, secure, view};
+use crate::{ext, import, jars, leave, lock, log, mini, private, secure, update, view};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -180,7 +180,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -198,6 +198,38 @@ fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
         let ideas = crate::net::get(&address, 64 * 1024).ok().and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
         app::from_worker(move || answer.open()(ideas));
     });
+}
+
+/// Does `work` on a worker thread, and hands what it comes to back to `answer` on this one.
+fn elsewhere(work: impl FnOnce() -> Value + Send + 'static, answer: impl FnOnce(Value) + 'static) {
+    let answer = app::Parcel::new(answer);
+    std::thread::spawn(move || {
+        let value = work();
+        app::from_worker(move || answer.open()(value));
+    });
+}
+
+/// Whether links open in Drift, and whether Windows would offer it: only an installed copy has
+/// told Windows that it's a browser. Asks, and changes nothing.
+fn default_state() -> Value {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::Win32::UI::Shell::{AL_EFFECTIVE, AT_URLPROTOCOL, ApplicationAssociationRegistration, IApplicationAssociationRegistration};
+    unsafe {
+        let mut path = [0u16; 1024];
+        let mut size = size_of_val(&path) as u32;
+        let known = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Drift\\shell\\open\\command"), None, RRF_RT_REG_SZ, None, Some(path.as_mut_ptr() as _), Some(&mut size)).is_ok();
+        let command = String::from_utf16_lossy(&path[..(size as usize / 2).min(path.len())]).to_lowercase();
+        let here = std::env::current_exe().map(|exe| exe.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let can = known && !here.is_empty() && command.contains(&here);
+        let chosen = CoCreateInstance::<_, IApplicationAssociationRegistration>(&ApplicationAssociationRegistration, None, CLSCTX_INPROC_SERVER).and_then(|asked| asked.QueryCurrentDefault(w!("https"), AT_URLPROTOCOL, AL_EFFECTIVE)).ok();
+        let name = chosen.map(|name| {
+            let text = name.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(name.0 as _));
+            text
+        });
+        json!({ "can": can, "is": can && name.as_deref() == Some("DriftHTML") })
+    }
 }
 
 /// Puts text on the clipboard. The interface can't do it itself while a page has the keyboard:
@@ -408,6 +440,9 @@ pub fn command(from: &Target, message: Value) {
                     "settings": load("settings"),
                     "systemDark": crate::system_dark(),
                     "open": crate::startup_addresses(),
+                    // A test run only shows the welcome when it's the welcome being tested, and a
+                    // private window never does.
+                    "welcome": !private::is() && (!util::quiet() || std::env::var_os("DRIFT_WELCOME").is_some()),
                 }));
                 app::report_window();
                 mini::tell();
@@ -565,6 +600,24 @@ pub fn command(from: &Target, message: Value) {
         "media.act" => crate::media::act(&id, &message, answer),
         "media.known" => crate::media::known(&message),
         "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
+        "update.state" => answer(update::state()),
+        "update.said" => update::said(),
+        // Looks for a newer version: now, or with `due`, only if it's been a day.
+        "update.check" => {
+            if message.get("due").and_then(Value::as_bool).unwrap_or(false) && !update::due() {
+                answer(update::state());
+            } else {
+                elsewhere(update::check, answer);
+            }
+        }
+        "update.fetch" => elsewhere(update::fetch, answer),
+        "update.install" => {
+            app(|app| (app.update, app.restart) = (true, true));
+            quit();
+        }
+        "import.sources" => elsewhere(import::sources, answer),
+        "import.read" => elsewhere(move || import::read(&id), answer),
+        "default.state" => answer(default_state()),
         "restart" => {
             app(|app| app.restart = true);
             quit();

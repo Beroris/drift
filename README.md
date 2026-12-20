@@ -13,6 +13,12 @@ and run it. It installs for your account only and adds Drift to Windows' list of
 Prefer not to install anything? `Drift-<version>-Portable.exe` from the same page runs from
 wherever you put it and keeps its settings in a `Drift settings` folder beside itself.
 
+The first time it runs, Drift walks you through setting it up, with a small Drift beside the words
+that changes as you choose: the sites you open every day, dark or light, how tabs behave and ad
+blocking. It can bring your pinned tabs, open tabs, workspaces, history and search engine over from
+Zen or Firefox, or your history from Chrome or Edge, and it lists the extensions you had, to add
+again if you want them. Passwords stay where they are. Every step can be skipped, and it's all in Settings, General later on.
+
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
@@ -96,6 +102,9 @@ the start.
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
+- **Keeps itself current.** Once a day, while you're using it, Drift looks for a new version. It
+  fetches it quietly, checks it's the one that was published, and puts it in when you close Drift.
+  Settings can have it ask first, or not look. The portable exe replaces itself and keeps its name.
 - **Easy on memory.** A tab you've left carries on running, but after about half a minute Drift
   starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
   loads again when you open it; the settings let you change how long, or say never. A tab that is
@@ -164,6 +173,7 @@ the start.
 
 ## What it doesn't do yet
 
+- Folders of pinned tabs brought over from Zen are laid out flat.
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
 - An extension shows its icon but not the badge or icon changes it makes while running.
 - A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
@@ -194,13 +204,20 @@ To build the installer and the portable exe into `dist/`, install Inno Setup 6
 pwsh scripts/package-windows.ps1
 ```
 
+Copies of Drift learn of a new version from one small file, `update.json`, at the address in
+`platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
+it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
+
 The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
-`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one.
+`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that set, `DRIFT_UPDATE_FROM` is another address to look for
+updates at, and `DRIFT_IMPORT_FROM` a folder with `Roaming` and `Local` in it to look for other
+browsers in.
 
 ## Licence
 
 GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
 License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot translator
 (`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
-under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/).
+under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The site marks in the welcome are from
+[Simple Icons](https://simpleicons.org), under CC0.

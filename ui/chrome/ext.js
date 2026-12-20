@@ -231,7 +231,7 @@ const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
 
 /** Asked once, the first time Drift runs: whether to block ads. */
 function blockerOffer() {
-  if (!listed || !S.ready || S.settings.offeredBlocker || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
+  if (!listed || !S.ready || S.settings.offeredBlocker || S.settings.welcome === 'later' || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
   return { id: BLOCKER, store: 'chrome', name: 'uBlock Origin Lite', text: 'Block ads and trackers with uBlock Origin Lite?', once: true };
 }
 
@@ -247,7 +247,7 @@ let adding = null;
 function drawOffer() {
   const card = $('offer');
   const offer = offerNow();
-  if (!offer || S.popup || S.glance || S.private) {
+  if (!offer || S.popup || S.glance || S.private || document.body.classList.contains('welcoming')) {
     leave(card);
     return;
   }

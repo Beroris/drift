@@ -174,6 +174,10 @@ pub struct App {
     pub right_click: Option<(Target, POINT, std::time::Instant)>,
     /// Start again once the window has closed.
     pub restart: bool,
+    /// Put the new version in once the window has closed, because somebody asked for it.
+    pub update: bool,
+    /// The installer is closing this copy to replace it.
+    pub replacing: bool,
     tasks: Vec<Box<dyn FnOnce()>>,
 }
 
@@ -241,6 +245,8 @@ thread_local! {
         menus: 0,
         right_click: None,
         restart: false,
+        update: false,
+        replacing: false,
         tasks: Vec::new(),
     });
 }
@@ -988,6 +994,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                 LRESULT(1)
             }
             WM_APP_QUIT => {
+                app(|app| app.replacing = true);
                 later(|| bridge::quit());
                 LRESULT(1)
             }

@@ -74,6 +74,21 @@ export function unplay(visit, from = 0) {
   save();
 }
 
+/** Takes in another browser's visits, keeping the newest of them all. */
+export function bring(theirs) {
+  const all = new Map(visits.map((visit) => [visit.u, visit]));
+  for (const { u, t, n, at } of theirs) {
+    if (!kept(u)) continue;
+    const ours = all.get(u);
+    if (!ours) all.set(u, { u, t, i: '', n, at });
+    else Object.assign(ours, { t: ours.t || t, n: Math.max(ours.n, n), at: Math.max(ours.at, at) });
+  }
+  visits = [...all.values()].sort((a, b) => a.at - b.at).slice(-MOST);
+  clearTimeout(saving);
+  send('store.set', { key: 'history', value: { v: 1, visits } });
+  tellPages();
+}
+
 /** Visits matching every word typed, the most used and most recent first. */
 export function find(typed, limit = 5) {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
