@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drift</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="mini.css">
+<script type="module" src="mini-frame.js"></script>
+</head>
+<body>
+<header id="bar">
+  <button class="icon" id="back" title="Back (Alt+Left)" hidden></button>
+  <button id="address" title="Copy address (Ctrl+Shift+C)">
+    <span class="lead"></span>
+    <span class="where"></span>
+  </button>
+  <button id="keep" title="Open as a tab (Ctrl+O)"><span class="glyph"></span><span class="label">Open as tab</span></button>
+  <div id="controls">
+    <button id="win-min" aria-label="Minimise" title="Minimise"></button>
+    <button id="win-max" aria-label="Maximise"></button>
+    <button id="win-close" aria-label="Close" title="Close (Ctrl+W)"></button>
+  </div>
+</header>
+<div id="page"></div>
+</body>
+</html>

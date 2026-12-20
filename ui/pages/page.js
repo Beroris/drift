@@ -40,6 +40,7 @@ export const DEFAULTS = {
   gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, live: {},
   glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
   routes: [], lockWith: '', lockAfter: 5,
+  httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],
 };
 
 // Dark or light is the interface's to say: it knows the setting, and what Windows is set to.

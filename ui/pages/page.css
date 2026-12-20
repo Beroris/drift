@@ -146,6 +146,15 @@ label.row input[type="checkbox"]:checked::after {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.25 8.5 2.5 2.5 5-6'/%3E%3C/svg%3E") center / 16px no-repeat;
 }
 
+/* Rows that only matter while the one above them is on: they open out under it, and fold away. */
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.22s var(--glide), opacity 0.18s var(--ease); }
+.fold.open { grid-template-rows: 1fr; opacity: 1; }
+.fold > div { min-height: 0; overflow: hidden; }
+.fold .row { border-top: 1px solid var(--line); }
+#keep-add .field { width: 180px; flex: none; font-family: inherit; font-size: 13px; }
+.row.kept { min-height: 42px; padding-top: 6px; padding-bottom: 6px; }
+.row.kept .name { font-weight: 400; }
+
 /* What only a restart will bring in. */
 #restart {
   position: sticky;

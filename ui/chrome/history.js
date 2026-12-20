@@ -25,6 +25,12 @@ function save() {
   }, 1500);
 }
 
+/** Writes down what hasn't been yet, as Drift closes: what it's to wipe is worked out from it. */
+export function flush() {
+  clearTimeout(saving);
+  if (loaded) send('store.set', { key: 'history', value: { v: 1, visits } });
+}
+
 const kept = (url) => /^https?:/.test(url) && !url.startsWith(INTERNAL);
 
 /** Notes that a page was opened. */
@@ -117,4 +123,4 @@ export function clear(since = 0) {
   tellPages();
 }
 
-export const suggestions = (typed) => (S.settings.suggest === false || typed.length > 60 ? Promise.resolve([]) : ask('suggest', { q: typed }));
+export const suggestions = (typed) => (S.settings.suggest === false || S.private || typed.length > 60 ? Promise.resolve([]) : ask('suggest', { q: typed }));

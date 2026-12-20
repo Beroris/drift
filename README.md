@@ -65,6 +65,11 @@ the start.
 - **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
   issues from GitHub, unread mail from Gmail, or the latest posts from any site with a feed. What
   has come since you last looked stands out.
+- **Small windows for pop-ups.** When a website asks for a window of its own, as a sign-in or a
+  popped-out player does, it gets a small one with just the page and its address. `Ctrl+O` makes
+  it a tab without loading it again. Hold `Shift` and click a link to open one yourself.
+- **Private windows.** `Ctrl+Shift+P` opens one. It's always dark, and once it's closed Drift
+  forgets where you went in it and the cookies it was given. Extensions don't run there.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
   offers to add it. One button in the address box lists them. Password managers and ad blockers
   work, pop-ups and all.
@@ -107,6 +112,10 @@ the start.
   data, the download folder, secure DNS, and whether the keyboard's media keys are Drift's to
   answer. Site names are looked up the way Windows does, so names only your own network knows
   work.
+- **Secure connections only, if you want it.** Drift asks every site for its secure version, and
+  warns you before opening one that has none. Your own network is left alone.
+- **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
+  it closes, and leave the sites you list signed in.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
   There's a setting if you'd rather they started.
 
@@ -118,6 +127,7 @@ the start.
 | `Ctrl+L` | Change the address |
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Shift+T` | Reopen the tab you closed |
+| `Ctrl+Shift+P` | New private window |
 | `Ctrl+Tab` | Back to the tab you were on last. Hold `Ctrl` and keep pressing `Tab` for older ones |
 | `Ctrl+PgDn`, `Ctrl+PgUp` | Next or previous tab in the list |
 | `Ctrl+Shift+PgDn`, `Ctrl+Shift+PgUp` | Move the tab down or up |
@@ -140,6 +150,8 @@ the start.
 | `Ctrl+Alt+K` | Glance at the link under the mouse, or the one the keyboard is on |
 | `Ctrl+Alt+O` | Keep the glance as a tab |
 | `Shift+Enter` in the address bar | Open it as a glance |
+| `Shift` + click | Open a link in a small window |
+| `Ctrl+O` | Make a small window's page a tab |
 | `Ctrl+H`, `Alt+Shift+L` | Library |
 | `Ctrl+J` | Library, at your downloads |
 | `Alt+P` | Pop the page's video out, or put it back |

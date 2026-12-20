@@ -5,7 +5,7 @@
 
 use crate::app::{self, Pane, Target, app, emit};
 use crate::util::{self, wide};
-use crate::{ext, jars, lock, log, view};
+use crate::{ext, jars, leave, lock, log, mini, private, secure, view};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -87,7 +87,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
                 "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
                 "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
-                "alt+p", "alt+shift+l", "ctrl+shift+s",
+                "alt+p", "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -112,10 +112,28 @@ fn load(key: &str) -> Value {
 
 /// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
 pub fn save(key: &str, value: &Value) {
+    // A private window leaves nothing behind.
+    if private::is() {
+        return;
+    }
     let Some(path) = store_path(key) else { return };
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
+    }
+}
+
+/// Writes one of the files Drift keeps.
+pub fn keep(key: &str, value: &Value) {
+    save(key, value);
+}
+
+/// Removes one of them.
+pub fn discard(key: &str) {
+    if !private::is()
+        && let Some(path) = store_path(key)
+    {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -162,12 +180,12 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
 /// Text made safe to put in an address's query.
-fn encoded(text: &str) -> String {
+pub fn encoded(text: &str) -> String {
     text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
@@ -293,7 +311,7 @@ fn permissions(from: &Target, answer: impl FnOnce(Value) + 'static) {
 
 /// Clears what the engine has kept: `kinds` names what, `since` is how many seconds back, 0 for
 /// everything. Answers true once it's done, in every workspace's sign-ins.
-fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
+pub fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let Some(profile) = view::profile::<ICoreWebView2Profile2>() else { return answer(json!(false)) };
     let mut kinds = 0;
     for kind in message.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
@@ -319,6 +337,16 @@ fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
         });
         jars::everywhere(each, Box::new(move |rest| answer(json!(cleared && rest))));
     });
+}
+
+/// Clears what sites have kept in every workspace that has sign-ins of its own, and in none of
+/// the ones that share theirs.
+pub fn clear_sites_apart(done: impl FnOnce(bool) + 'static) {
+    let each = std::rc::Rc::new(move |profile: &ICoreWebView2Profile, done: Box<dyn FnOnce(bool)>| match profile.cast::<ICoreWebView2Profile2>() {
+        Ok(profile) => clear_one(&profile, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE, 0.0, done),
+        Err(_) => done(false),
+    });
+    jars::everywhere(each, Box::new(done));
 }
 
 fn clear_one(profile: &ICoreWebView2Profile2, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, since: f64, done: impl FnOnce(bool) + 'static) {
@@ -368,16 +396,22 @@ pub fn command(from: &Target, message: Value) {
                 app.ui_ready = true;
                 std::mem::take(&mut app.outbox)
             });
-            emit(json!({
-                "e": "init",
-                "version": env!("CARGO_PKG_VERSION"),
-                "dev": util::dev(),
-                "session": load("session"),
-                "settings": load("settings"),
-                "systemDark": crate::system_dark(),
-                "open": crate::startup_addresses(),
-            }));
-            app::report_window();
+            // What an earlier run was cut short of wiping goes before any tab loads.
+            leave::settle(|| {
+                let own = |key: &str| if private::is() { Value::Null } else { load(key) };
+                emit(json!({
+                    "e": "init",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "dev": util::dev(),
+                    "private": private::is(),
+                    "session": own("session"),
+                    "settings": load("settings"),
+                    "systemDark": crate::system_dark(),
+                    "open": crate::startup_addresses(),
+                }));
+                app::report_window();
+                mini::tell();
+            });
             let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()));
             if let Some(webview) = webview {
                 for text in waiting {
@@ -445,6 +479,7 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(free));
         }
         "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
             if let Some(webview) = view::webview(&id) {
                 unsafe {
@@ -520,6 +555,7 @@ pub fn command(from: &Target, message: Value) {
             view::apply_everywhere();
             view::apply_keys();
             crate::away::check();
+            leave::changed();
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
@@ -558,7 +594,9 @@ pub fn command(from: &Target, message: Value) {
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
             let key = word(&message, "key");
-            answer(if *from == Target::Ui || PAGE_STORES.contains(&key) { load(key) } else { Value::Null });
+            // A private window knows the settings, and nothing of where the ordinary one has been.
+            let kept = !private::is() || key == "settings";
+            answer(if kept && (*from == Target::Ui || PAGE_STORES.contains(&key)) { load(key) } else { Value::Null });
         }
         // A page of Drift's own with something for the interface, which owns tabs and settings.
         "ui" => {
@@ -607,10 +645,17 @@ pub fn command(from: &Target, message: Value) {
             crate::page::forget_languages(message.get("hashes").unwrap_or(&Value::Null));
             answer(Value::Null);
         }
-        "quit" => unsafe {
-            save_window(hwnd);
-            let _ = DestroyWindow(hwnd);
-        },
+        "quit" => finish(hwnd),
+        "private.open" => private::open(message.get("urls").and_then(Value::as_array).map(|urls| urls.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()),
+        "main.open" => private::open_outside(word(&message, "url").to_string()),
+        "win.front" => mini::front(),
+        "secure.back" => {
+            if let Target::Page(page) = from {
+                secure::back(page);
+            }
+        }
+        "secure.allow" => answer(json!(secure::allow(word(&message, "url")))),
+        _ if name.starts_with("mini.") => answer(mini::command(&name, &id, &message)),
         "keys" => {
             let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             app(|app| app.keys = keys);
@@ -648,18 +693,24 @@ pub fn quit() {
             emit(json!({ "e": "quit" }));
             SetTimer(Some(hwnd), 1, 800, Some(give_up));
         } else {
-            save_window(hwnd);
-            let _ = DestroyWindow(hwnd);
+            finish(hwnd);
         }
     }
 }
 
 extern "system" fn give_up(hwnd: HWND, _: u32, _: usize, _: u32) {
+    finish(hwnd);
+}
+
+/// Closes the window, and Drift with it, once what's to be wiped on the way out has been.
+fn finish(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), 1);
-        save_window(hwnd);
-        let _ = DestroyWindow(hwnd);
     }
+    save_window(hwnd);
+    leave::finish(hwnd, move || unsafe {
+        let _ = DestroyWindow(hwnd);
+    });
 }
 
 /// Remembers where the window is, for next time.
@@ -710,13 +761,7 @@ pub fn show_window(hwnd: HWND) {
 /// come to the front.
 pub fn open_from_outside(text: &str) {
     let addresses: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    let hwnd = app(|app| app.hwnd);
-    unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(hwnd);
-    }
+    mini::front();
     emit(json!({ "e": "open", "urls": addresses }));
 }
 

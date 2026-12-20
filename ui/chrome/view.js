@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, INTERNAL } from './model.js';
 import { rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
@@ -281,7 +281,9 @@ function drawSidebar(fixed = false) {
   if (!here) return;
   drawLists(here, fixed);
   edges();
-  $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  if (S.private) {
+    if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
+  } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
   tone($('space-head'), here.hue);
   // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
   if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
@@ -328,7 +330,7 @@ function drawSidebar(fixed = false) {
   }
   reload.disabled = !tab;
 
-  const url = tab?.url ?? '';
+  const url = warned(tab?.url) || (tab?.url ?? '');
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);

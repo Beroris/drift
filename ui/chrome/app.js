@@ -25,6 +25,7 @@ import { cardOpen } from './card.js';
 import { newFolderItems } from './livefolders.js';
 import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
 import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
+import { redrawMinis } from './mini.js';
 
 const app = $('app');
 
@@ -46,12 +47,14 @@ let themed = null;
 
 function applyTheme() {
   const wanted = S.settings.theme ?? 'system';
-  const isDark = wanted === 'system' ? S.systemDark : wanted === 'dark';
+  // A private window is always dark, whatever the rest of Drift is, so it's told at a glance.
+  const isDark = S.private || (wanted === 'system' ? S.systemDark : wanted === 'dark');
   document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
   if (themed === isDark) return;
   themed = isDark;
   send('theme', { dark: isDark });
   send('tell', { message: { e: 'theme', dark: isDark } });
+  redrawMinis();
 }
 
 on('system', (message) => {
@@ -65,6 +68,8 @@ on('init', (message) => {
   Object.assign(S.settings, message.settings ?? {});
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
+  S.private = !!message.private;
+  document.documentElement.toggleAttribute('data-private', S.private);
   // For poking at from the developer tools.
   if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
   applyTheme();
@@ -202,6 +207,7 @@ setInterval(() => {
 
 on('quit', () => {
   model.save();
+  history.flush();
   send('quit');
 });
 
@@ -237,10 +243,17 @@ function copyAddress(asMarkdown = false) {
 function openPage(name, part = '') {
   const url = `${model.INTERNAL}${name}.html`;
   const to = part ? `${url}#${part}` : url;
+  if (model.elsewhere(to)) return;
   const open = [...S.tabs.values()].find((tab) => tab.url.startsWith(url) && model.ordered().includes(tab.id));
   if (!open) return model.newTab(to);
   model.activate(open.id);
   if (part) model.navigate(open.id, to);
+}
+
+/** Opens a private window, or brings the one that's open to the front. */
+function openPrivate() {
+  if (S.private) openBar('new');
+  else send('private.open');
 }
 
 // ---------- Vim keys ----------
@@ -339,6 +352,7 @@ function shortcut(combo) {
       else return false;
       return true;
     case 'ctrl+t': case 'ctrl+n': openBar('new'); return true;
+    case 'ctrl+shift+p': case 'ctrl+shift+n': openPrivate(); return true;
     case 'ctrl+l': case 'alt+d': case 'f6': case 'ctrl+k': case 'ctrl+e': openBar('edit'); return true;
     case 'ctrl+w': case 'ctrl+f4': if (S.glance) model.closeGlance(); else if (many.length) closeAll(many); else if (tab) model.closeTab(tab.id); return true;
     case 'ctrl+shift+t': model.reopen(); return true;
@@ -550,16 +564,17 @@ $('menu').addEventListener('click', () => {
   const tab = current();
   menu(from.left, from.top - 8, [
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
+    !S.private && { label: 'New private window', icon: 'private', keys: 'Ctrl+Shift+P', run: openPrivate },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
     { label: 'Library', icon: 'library', keys: 'Ctrl+H', run: () => openLibrary() },
     { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', run: () => openLibrary('file') },
-    { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
+    !S.private && { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
     null,
     { label: 'Print', icon: 'print', keys: 'Ctrl+P', disabled: !tab, run: () => send('view.print', { id: tab.id }) },
     { label: 'Developer tools', icon: 'inspect', keys: 'F12', disabled: !tab, run: () => send('view.devtools', { id: tab.id }) },
     null,
-    { label: 'Clear browsing data', icon: 'trash', keys: 'Ctrl+Shift+Del', run: () => openPage('settings', 'privacy') },
+    !S.private && { label: 'Clear browsing data', icon: 'trash', keys: 'Ctrl+Shift+Del', run: () => openPage('settings', 'privacy') },
     { label: 'Keyboard shortcuts', icon: 'keys', run: () => openPage('settings', 'shortcuts') },
     { label: 'Settings', icon: 'settings', keys: 'Ctrl+,', run: () => openPage('settings') },
   ], { above: true });

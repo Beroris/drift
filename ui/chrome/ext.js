@@ -89,7 +89,8 @@ function openPanel() {
   const tab = current();
   const id = tab?.id;
   const all = enabled();
-  const manage = { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  // Extensions don't run in a private window, so there are none to list.
+  const manage = !S.private && { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
@@ -119,7 +120,7 @@ function openPanel() {
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
     all.length > 0 && null,
     manage,
-    { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
+    !S.private && { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
   ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom }, onClose: () => $('site').classList.remove('open') });
   $('site').classList.add('open');
 }
@@ -246,7 +247,7 @@ let adding = null;
 function drawOffer() {
   const card = $('offer');
   const offer = offerNow();
-  if (!offer || S.popup || S.glance) {
+  if (!offer || S.popup || S.glance || S.private) {
     leave(card);
     return;
   }

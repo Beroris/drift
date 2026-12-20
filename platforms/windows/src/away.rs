@@ -172,13 +172,12 @@ pub fn kept() -> bool {
 
 /// Paints the window itself with what it shows now. The pages are drawn over the window, so
 /// this is only seen once they stop.
-fn keep(hwnd: HWND) {
+pub fn paint(hwnd: HWND) -> bool {
     unsafe {
         let mut size = RECT::default();
         if IsIconic(hwnd).as_bool() || GetClientRect(hwnd, &mut size).is_err() || size.right <= 0 || size.bottom <= 0 {
-            return;
+            return false;
         }
-        let _ = KillTimer(Some(hwnd), WIPE);
         let onto = GetDC(Some(hwnd));
         let memory = CreateCompatibleDC(Some(onto));
         let picture = CreateCompatibleBitmap(onto, size.right, size.bottom);
@@ -189,8 +188,20 @@ fn keep(hwnd: HWND) {
         let _ = DeleteObject(picture.into());
         let _ = DeleteDC(memory);
         ReleaseDC(Some(hwnd), onto);
-        state(|state| state.kept = taken);
+        taken
     }
+}
+
+/// Does that for the main window, and remembers it.
+fn keep(hwnd: HWND) {
+    if unsafe { IsIconic(hwnd).as_bool() } {
+        return;
+    }
+    unsafe {
+        let _ = KillTimer(Some(hwnd), WIPE);
+    }
+    let taken = paint(hwnd);
+    state(|state| state.kept = taken);
 }
 
 /// Rubs out the last picture: what it shows has been locked away.
@@ -258,10 +269,12 @@ pub fn check() {
     let front = unsafe { GetForegroundWindow() == hwnd };
     // A test's window is behind every other and may need to count as seen all the same.
     let open = std::env::var_os("DRIFT_AWAY").is_some_and(|value| value == "open");
-    let away = wanted && unsafe { IsIconic(hwnd).as_bool() || locked || dark || cloaked(hwnd) || (!front && !moving && !open && covered(hwnd)) };
+    let hidden = |hwnd: HWND, front: bool| wanted && unsafe { IsIconic(hwnd).as_bool() || locked || dark || cloaked(hwnd) || (!front && !moving && !open && covered(hwnd)) };
+    let away = hidden(hwnd, front);
     apply(away);
+    crate::mini::look(|mini| hidden(mini, unsafe { GetForegroundWindow() == mini }));
     // In front, nothing can cover it without coming to the front first, and that is heard.
-    let every = if away { AWAY_EVERY } else if front || !wanted { 0 } else { SEEN_EVERY };
+    let every = if away { AWAY_EVERY } else if !wanted || (front && !crate::mini::watching()) { 0 } else { SEEN_EVERY };
     if state(|state| std::mem::replace(&mut state.every, every)) != every {
         unsafe {
             if every == 0 {

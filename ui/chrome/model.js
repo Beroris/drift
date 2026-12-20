@@ -65,6 +65,7 @@ export const S = {
     // Sites that open in a workspace of their own: { site, space }. And what opens the locked
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
+    httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
@@ -73,6 +74,8 @@ export const S = {
   /** Folders that fill themselves: { id, space, source, scope, name, open, limit, seen, gone }. See
    *  livefolders.js. A tab opened from one has `live: { folder, entry }`. */
   liveFolders: [],
+  /** This is a private window: nothing is kept, and extensions don't run. */
+  private: false,
   ready: false,
 };
 
@@ -331,15 +334,37 @@ export function isSearch(typed) {
   return !!address && address.startsWith(S.settings.search.split('%s')[0]) && !typed.trim().startsWith(S.settings.search.split('%s')[0]);
 }
 
+const WARNING = `${INTERNAL}insecure.html?`;
+
+/** The site a page of Drift's is warning about, for having no secure version; '' for any other
+ *  page. That's the address to show, not the warning's own. */
+export function warned(url) {
+  try {
+    return url?.startsWith(WARNING) ? decodeURIComponent(url.slice(WARNING.length)) : '';
+  } catch {
+    return '';
+  }
+}
+
+/** Drift's own pages belong to the ordinary window: from a private one they're opened there.
+ *  True if that's where this one went. */
+export function elsewhere(url) {
+  if (!S.private || !url?.startsWith(INTERNAL) || warned(url)) return false;
+  send('main.open', { url });
+  return true;
+}
+
 /** An address as it's shown: Drift's own pages get a short name of their own. */
 export function shown(url) {
   if (!url || url === 'about:blank') return '';
+  if (warned(url)) return warned(url);
   if (url.startsWith(INTERNAL)) return 'drift://' + url.slice(INTERNAL.length).replace(/\.html.*$/, '');
   return url;
 }
 
 export function host(url) {
   try {
+    url = warned(url) || url;
     if (url.startsWith(INTERNAL)) return shown(url);
     const parsed = new URL(url);
     return parsed.host.replace(/^www\./, '') || parsed.protocol.replace(':', '');
@@ -973,7 +998,7 @@ export function restore(session) {
     Object.assign(S.side, session.side ?? {});
     S.closed = Array.isArray(session.closed) ? session.closed.filter((each) => typeof each?.url === 'string') : [];
   } else {
-    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] }];
+    S.spaces = [{ id: fresh(), name: S.private ? 'Private' : 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] }];
     S.space = S.spaces[0].id;
   }
   S.ready = true;

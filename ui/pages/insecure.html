@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>No secure version</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="page.css">
+<style>
+  body { min-height: 100vh; padding: 0 24px; display: grid; align-content: center; }
+  main { width: 100%; max-width: 440px; padding-bottom: 8vh; }
+  h1 { margin-bottom: 10px; overflow-wrap: anywhere; }
+  p { margin: 0 0 10px; color: var(--muted); line-height: 1.55; }
+  .buttons { display: flex; gap: 8px; margin-top: 24px; }
+  .note { margin: 14px 0 0; padding: 0; }
+  .buttons .button { height: 32px; padding: 0 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><span id="site"></span> has no secure version</h1>
+  <p>Drift asked for one and didn’t get an answer it can trust. What’s left is a plain connection: anyone between you and the site, such as the owner of the Wi-Fi you’re on, could read what you see and type, or change it.</p>
+  <p>That’s often fine for reading. Don’t enter a password or a card number there.</p>
+  <div class="buttons">
+    <button class="button primary" id="back">Go back</button>
+    <button class="button" id="on">Open it anyway</button>
+  </div>
+  <p class="note">If you open it, Drift won’t ask about this site again until it’s restarted.</p>
+</main>
+<script type="module">
+import { ask, send } from './page.js';
+
+const url = decodeURIComponent(location.search.slice(1));
+const plain = /^http:\/\//i.test(url) ? url : '';
+const site = plain ? new URL(plain).hostname : 'This site';
+document.getElementById('site').textContent = site.replace(/^www\./, '');
+document.title = `${site.replace(/^www\./, '')} isn’t secure`;
+// The host knows which of the pages before this one was the last to load.
+document.getElementById('back').addEventListener('click', () => send('secure.back'));
+document.getElementById('on').addEventListener('click', async () => {
+  if (plain && (await ask('secure.allow', { url: plain }))) location.replace(plain);
+});
+</script>
+</body>
+</html>

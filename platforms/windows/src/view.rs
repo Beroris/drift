@@ -2,7 +2,7 @@
 
 use crate::app::{self, Context, Target, View, app, emit, later};
 use crate::util::{self, key_held, wide};
-use crate::{bridge, ext, jars, links, log};
+use crate::{bridge, ext, jars, links, log, mini, private, secure};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -83,29 +83,34 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
 pub fn start() {
     let kept = bridge::stored("settings");
     app(|app| app.settings = kept);
-    attempt(0, true);
+    attempt(0, true, private::is());
 }
 
 /// The engine is already running with other switches: `ERROR_INVALID_STATE`, as an HRESULT.
 const RUNNING_OTHERWISE: HRESULT = HRESULT(0x8007139Fu32 as i32);
 
-fn attempt(tries: u32, extra: bool) {
+/// `join` is for an engine that another run of Drift has started, and keeps its switches.
+fn attempt(tries: u32, extra: bool, join: bool) {
     let folder = wide(&util::profile_dir().to_string_lossy());
-    let (arguments, started) = switches(&app(|app| app.settings.clone()), extra);
+    let kept = app(|app| app.settings.clone());
+    let (arguments, started) = switches(&if join { private::with_running(&kept) } else { kept }, extra);
     let typed = !started["flags"].as_str().unwrap_or("").is_empty();
     let made = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, environment| {
         let Some(environment) = environment.filter(|_| result.is_ok()) else {
             log!("no environment: {result:?}");
             let code = result.err().map(|error| error.code());
-            if code == Some(RUNNING_OTHERWISE) && tries < 40 {
+            if code == Some(RUNNING_OTHERWISE) && !join && tries >= 8 && private::window().is_some() {
+                // It's a private window that holds it open, with the switches of an earlier run.
+                later(move || attempt(0, extra, true));
+            } else if code == Some(RUNNING_OTHERWISE) && tries < 40 {
                 // The last run's engine is still closing, as it is just after a restart.
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(250));
-                    app::from_worker(move || attempt(tries + 1, extra));
+                    app::from_worker(move || attempt(tries + 1, extra, join));
                 });
             } else if typed {
                 // A switch typed into the settings may be what stopped it.
-                later(move || attempt(0, false));
+                later(move || attempt(0, false, join));
             } else {
                 bridge::fatal("Drift needs the Microsoft Edge WebView2 Runtime, and couldn't start it.");
             }
@@ -113,6 +118,7 @@ fn attempt(tries: u32, extra: bool) {
         };
         let _ = util::ENGINE.set(unsafe { text(|value| environment.BrowserVersionString(value)) });
         log!("environment ready: {}", util::engine());
+        private::note_switches(&started);
         app(|app| {
             app.environment = Some(environment);
             app.started = started;
@@ -171,6 +177,11 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         (app.environment.clone(), app.hwnd)
     });
     let jar = if let Target::Page(id) = &target { jars::of(id) } else { String::new() };
+    // A page in a mini window belongs to that window from the start.
+    let hwnd = match &target {
+        Target::Page(id) => mini::window(id).unwrap_or(hwnd),
+        Target::Ui => hwnd,
+    };
     let then = Handoff(then);
     let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment3>().ok()) else { return };
     let made = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, comp| {
@@ -191,10 +202,25 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         Some((environment, options)) => unsafe { environment.CreateCoreWebView2CompositionControllerWithOptions(hwnd, &options, &made) },
         // A page never ends up among the shared sign-ins when it was to have its own.
         None if !jar.is_empty() => Err(windows::core::Error::from(E_NOTIMPL)),
-        None => unsafe { environment.CreateCoreWebView2CompositionController(hwnd, &made) },
+        None => make(hwnd, &made),
     };
     if let Err(error) = asked {
         log!("create failed: {error:?}");
+    }
+}
+
+/// Has the engine make a view for a window. In a private window it's made InPrivate, or not at
+/// all.
+pub fn make(hwnd: HWND, made: &ICoreWebView2CreateCoreWebView2CompositionControllerCompletedHandler) -> windows::core::Result<()> {
+    let environment = app(|app| app.environment.clone()).ok_or(E_FAIL)?;
+    unsafe {
+        if !private::is() {
+            return environment.cast::<ICoreWebView2Environment3>()?.CreateCoreWebView2CompositionController(hwnd, made);
+        }
+        let environment = environment.cast::<ICoreWebView2Environment10>()?;
+        let options = environment.CreateCoreWebView2ControllerOptions()?;
+        options.SetIsInPrivateModeEnabled(true)?;
+        environment.CreateCoreWebView2CompositionControllerWithOptions(hwnd, &options, made)
     }
 }
 
@@ -218,13 +244,15 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
         let visual = device.CreateVisual()?;
         comp.SetRootVisualTarget(&visual)?;
         controller.SetIsVisible(false)?;
+        let small = matches!(target, Target::Page(id) if mini::hang(id, &visual));
         match target {
             Target::Ui => root.AddVisual(&visual, true, &pages)?,
+            Target::Page(_) if small => {}
             // Below no other, which puts it in front of them all.
             Target::Page(_) => pages.AddVisual(&visual, false, None::<&IDCompositionVisual>)?,
         }
         device.Commit()?;
-        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), placed: RECT::default(), cut: false, shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new() };
+        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), placed: RECT::default(), cut: false, shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new(), mini: small };
 
         let mut token = 0i64;
         let cursor_of = target.clone();
@@ -238,7 +266,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                         view.cursor = cursor;
                     }
                     app.hover.as_ref() == Some(&cursor_of)
-                });
+                }) || matches!(&cursor_of, Target::Page(id) if mini::over(id));
                 if over && !cursor.is_invalid() {
                     windows::Win32::UI::WindowsAndMessaging::SetCursor(Some(cursor));
                 }
@@ -249,6 +277,10 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
         let focus_of = target.clone();
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                // What has the keyboard in a mini window is no business of the main one's.
+                if matches!(&focus_of, Target::Page(id) if mini::has(id)) {
+                    return Ok(());
+                }
                 app(|app| app.focus = focus_of.clone());
                 match &focus_of {
                     Target::Ui => emit(json!({ "e": "focus", "ui": true })),
@@ -268,7 +300,9 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 app::focus(Target::Ui);
                 learn_engine_id(&Target::Ui, &webview);
                 later(apply_profile);
-                later(ext::start);
+                if !private::is() {
+                    later(ext::start);
+                }
             }
             Target::Page(id) => {
                 if id.starts_with('~') {
@@ -279,11 +313,12 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 learn_engine_id(target, &webview);
                 app(|app| {
                     app.views.insert(id.clone(), view);
-                    if !id.starts_with('~') {
+                    if !id.starts_with('~') && !small {
                         app.order.push(id.clone());
                     }
                 });
                 app::arrange();
+                mini::filled(id);
                 then.give(&webview);
                 if let Some(address) = address {
                     crate::media::starting(id, &webview, &address);
@@ -375,12 +410,9 @@ fn serve(webview: &ICoreWebView2, pages_only: bool) -> windows::core::Result<()>
     Ok(())
 }
 
-fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
+/// Sets up a view that shows part of the interface: the whole of it, or a mini window's frame.
+pub fn setup_frame(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
     unsafe {
-        // See-through wherever the interface draws nothing, so the pages under it show.
-        if let Ok(controller) = controller.cast::<ICoreWebView2Controller2>() {
-            let _ = controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
-        }
         let settings = webview.Settings()?;
         let _ = settings.SetIsStatusBarEnabled(false);
         let _ = settings.SetIsZoomControlEnabled(false);
@@ -404,6 +436,22 @@ fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> wi
             let _ = settings.SetIsNonClientRegionSupportEnabled(true);
         }
         serve(webview, false)?;
+        // Painted from the first frame, so a new window never flashes white.
+        if let Ok(controller) = controller.cast::<ICoreWebView2Controller2>() {
+            let shade = app::ground(app(|app| app.dark)) as u8;
+            let _ = controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: shade, G: shade, B: shade });
+        }
+    }
+    Ok(())
+}
+
+fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
+    unsafe {
+        setup_frame(controller, webview)?;
+        // See-through wherever the interface draws nothing, so the pages under it show.
+        if let Ok(controller) = controller.cast::<ICoreWebView2Controller2>() {
+            let _ = controller.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
+        }
         let mut token = 0i64;
         webview.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(|_, arguments| {
@@ -420,11 +468,15 @@ fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> wi
             })),
             &mut token,
         )?;
-        // The interface never opens a window of its own.
+        // The only windows the interface opens are the frames of mini windows.
         webview.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(|_, arguments| {
                 if let Some(arguments) = arguments {
                     arguments.SetHandled(true)?;
+                    let named = arguments.cast::<ICoreWebView2NewWindowRequestedEventArgs2>().map(|named| text(|value| named.Name(value))).unwrap_or_default();
+                    if named.starts_with(mini::FRAME) && text(|value| arguments.Uri(value)).starts_with(bridge::SITE) {
+                        mini::dress(&named, &arguments)?;
+                    }
                 }
                 Ok(())
             })),
@@ -491,6 +543,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 // the page asks for the first of them.
                 let mut number = 0u64;
                 let _ = arguments.NavigationId(&mut number);
+                if secure::starting(&name, &arguments, &address, number) {
+                    return Ok(());
+                }
                 crate::rest::going(&name, number);
                 files.coming.set(address.starts_with(bridge::SITE).then_some(number));
                 if let Some(webview) = webview.as_ref() {
@@ -520,6 +575,19 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             })),
             &mut token,
         )?;
+        // The first of a page to arrive says its site has answered.
+        let name = id.to_string();
+        webview.add_ContentLoading(
+            &ContentLoadingEventHandler::create(Box::new(move |_, arguments| {
+                if let Some(arguments) = arguments.filter(|arguments| !flag(|value| arguments.IsErrorPage(value))) {
+                    let mut number = 0u64;
+                    let _ = arguments.NavigationId(&mut number);
+                    secure::answered(&name, number);
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
         let name = id.to_string();
         webview.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |webview, _| {
@@ -544,14 +612,17 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let (Some(webview), Some(arguments)) = (webview, arguments) else { return Ok(()) };
                 let mut number = 0u64;
                 let _ = arguments.NavigationId(&mut number);
+                let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                let ok = flag(|value| arguments.IsSuccess(value));
+                let _ = arguments.WebErrorStatus(&mut status);
+                if secure::ended(&name, number, ok, status) {
+                    return Ok(());
+                }
                 crate::rest::arrived(&name, number);
                 if ours.coming.get() == Some(number) {
                     ours.coming.set(None);
                 }
                 ours.settle(&webview);
-                let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
-                let ok = flag(|value| arguments.IsSuccess(value));
-                let _ = arguments.WebErrorStatus(&mut status);
                 emit(json!({
                     "e": "view", "id": name, "loading": false, "done": true, "ok": ok, "error": status.0,
                     "url": text(|value| webview.Source(value)), "title": text(|value| webview.DocumentTitle(value)),
@@ -598,8 +669,12 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let full = flag(|value| webview.ContainsFullScreenElement(value));
                 let name = name.clone();
                 later(move || {
-                    emit(json!({ "e": "view", "id": name, "fullscreen": full }));
-                    app::set_fullscreen(full);
+                    emit(json!({ "e": "view", "id": &name, "fullscreen": full }));
+                    if mini::has(&name) {
+                        mini::set_fullscreen(&name, full);
+                    } else {
+                        app::set_fullscreen(full);
+                    }
                 });
                 Ok(())
             })),
@@ -665,6 +740,13 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let mut key = 0u32;
                 arguments.VirtualKey(&mut key)?;
                 let (ctrl, shift, alt) = (key_held(VK_CONTROL), key_held(VK_SHIFT), key_held(VK_MENU));
+                if mini::has(&name) {
+                    if let Some(shortcut) = mini::shortcut(key as u16, ctrl, shift, alt) {
+                        arguments.SetHandled(true)?;
+                        emit(json!({ "e": "mini", "id": name, "key": shortcut }));
+                    }
+                    return Ok(());
+                }
                 if let Some((shortcut, take)) = bridge::shortcut(key as u16, ctrl, shift, alt) {
                     if take {
                         arguments.SetHandled(true)?;
@@ -791,7 +873,7 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         // A page lying over the interface would hide a menu drawn by it: it keeps the engine's.
-        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
+        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
         let Some(origin) = place else { return Ok(()) };
         // The menu opens where the mouse was let go, which the window knows to the pixel. Asked
         // for from the keyboard, it opens where the engine says.
@@ -1113,15 +1195,20 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
                     format!("h{now:x}{}", app.next_id)
                 });
-                // Shift held: the link was asked for in a window of its own, which here is a tab
-                // in front. Ctrl held: a tab behind.
+                // Ctrl held: a tab behind, unless Shift is held with it.
                 let behind = key_held(VK_CONTROL) && !key_held(VK_SHIFT);
                 // Asked for at a size of its own, it's a pop-up that belongs to the page, such as a
                 // sign-in, and not a link going somewhere.
                 let sized = arguments.WindowFeatures().is_ok_and(|features| flag(|value| features.HasSize(value)) || flag(|value| features.HasPosition(value)));
                 // The engine only takes a view from the same jar as the page.
                 jars::put(&id, &jars::of(&opener));
-                emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
+                // One that asked for a window rather than a tab gets a mini one.
+                let shape = mini::wanted(&arguments, by_user, key_held(VK_SHIFT) && !key_held(VK_CONTROL));
+                if shape.is_some_and(|shape| mini::open(&id, &opener, &shape).is_ok()) {
+                    emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
+                } else {
+                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
+                }
                 let arguments = arguments.clone();
                 let from = opener.clone();
                 create(
@@ -1252,6 +1339,7 @@ pub fn close(id: &str) {
     crate::rest::forget(id);
     crate::media::forget(id);
     crate::page::closed(id);
+    secure::forget(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.volumes.remove(id);
@@ -1267,7 +1355,7 @@ pub fn close(id: &str) {
         (app.views.remove(id), app.pages.clone(), app.device.clone())
     });
     jars::left(id);
-    let Some(view) = view else { return };
+    let Some(view) = view else { return mini::closed(id) };
     // A menu the page is waiting on is let go of first: see `new_windows_become_tabs`.
     if let Some(context) = app(|app| if app.context.as_ref().is_some_and(|context| context.id == id) { app.context.take() } else { None }) {
         unsafe {
@@ -1288,6 +1376,7 @@ pub fn close(id: &str) {
             let _ = device.Commit();
         }
     }
+    mini::closed(id);
 }
 
 /// Closes everything, as the window goes.

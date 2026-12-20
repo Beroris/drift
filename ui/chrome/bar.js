@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host, veiled } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host, veiled, elsewhere } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -113,15 +113,16 @@ async function refresh() {
   show();
 }
 
-function choose(result, elsewhere, over = false) {
+function choose(result, aside, over = false) {
   if (!result) return;
   const how = mode;
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
+  if (elsewhere(result.url)) return;
   const tab = current();
   // With Shift held, over the page in front.
   if (over && tab) return openGlance(result.url, S.glance?.id ?? tab.id);
-  if (how === 'edit' && tab && !elsewhere) navigate(tab.id, result.url);
+  if (how === 'edit' && tab && !aside) navigate(tab.id, result.url);
   else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});
 }
 

@@ -70,6 +70,14 @@
   --lean: 5%;
 }
 
+/* A private window: the dark side, a good deal darker. */
+:root[data-private] {
+  --bg: #090909;
+  --raised: #1a1a1a;
+  --raised-2: #222222;
+  --faint: #7c7c7c;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

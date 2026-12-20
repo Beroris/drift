@@ -12,13 +12,17 @@ mod bridge;
 mod downloads;
 mod ext;
 mod jars;
+mod leave;
 mod links;
 mod live;
 mod lock;
 mod media;
+mod mini;
 mod net;
 mod page;
+mod private;
 mod rest;
+mod secure;
 mod util;
 mod view;
 
@@ -45,7 +49,9 @@ pub fn system_dark() -> bool {
 
 /// Hands addresses to the copy that's running, or asks it to quit. Returns true if there was one.
 fn pass_to_running(addresses: &[String], quit: bool) -> bool {
-    let Ok(running) = (unsafe { FindWindowW(app::CLASS, None) }) else { return false };
+    let find = |class| unsafe { FindWindowW(class, None) }.ok();
+    // Private windows are only looked for to be closed: nothing else is theirs to be handed.
+    let Some(running) = find(app::CLASS).or_else(|| if quit { find(private::CLASS) } else { None }) else { return false };
     if running.is_invalid() {
         return false;
     }
@@ -75,7 +81,7 @@ fn pass_to_running(addresses: &[String], quit: bool) -> bool {
 fn main() {
     if std::env::args().any(|argument| argument == "--quit") {
         // Every copy closes, whichever data folder it uses, so the exe is free to replace.
-        for _ in 0..4 {
+        for _ in 0..8 {
             if !pass_to_running(&[], true) {
                 break;
             }
@@ -92,7 +98,8 @@ fn main() {
         }
     }
     // A copy with its own data folder is its own browser: tests run beside the real one.
-    let own = std::env::var_os("DRIFT_DATA_DIR").is_some();
+    // So is a private window, which runs beside the window it was opened from.
+    let own = std::env::var_os("DRIFT_DATA_DIR").is_some() || private::is();
     if !own {
         unsafe {
             let _mutex = CreateMutexW(None, true, w!("Local\\DriftBrowserRunning"));
@@ -116,7 +123,9 @@ fn main() {
             }
         };
         bridge::show_window(hwnd);
-        ext::tidy();
+        if !private::is() {
+            ext::tidy();
+        }
         view::start();
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -129,6 +138,8 @@ fn main() {
     }
     // Some settings only take hold when the engine starts, so Drift starts again for them.
     if app::app(|app| app.restart) {
+        // Not while a private window holds it open with the old ones.
+        private::close();
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).arg(format!("--after={}", std::process::id())).spawn();
         }

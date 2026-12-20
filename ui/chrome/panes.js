@@ -35,6 +35,13 @@ const mask = svg('mask', { id: 'holes', maskUnits: 'userSpaceOnUse', x: 0, y: 0,
 mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }));
 ground.append(mask, svg('rect', { class: 'cover', width: '100%', height: '100%', mask: 'url(#holes)' }));
 const NOTHING = '<div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div>';
+/** What a private window says before it's used: what it does and, as plainly, what it doesn't. */
+const PRIVATE = `<div class="about-private">
+  <h1>Private window</h1>
+  <p>When you close this window, Drift forgets where you went in it, and signs you out of everything.</p>
+  <p>Files you download stay. The sites themselves, and whoever runs your network, can still see your visits. Extensions are off here.</p>
+  <p class="keys"><kbd>Ctrl</kbd> <kbd>T</kbd> to open a tab</p>
+</div>`;
 const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: NOTHING });
 blank.dataset.kind = 'blank';
 root.append(ground, blank);
@@ -172,10 +179,10 @@ function drawPanes() {
 
   blank.hidden = ids.length > 0;
   // A locked workspace's part of the stage is filled in by lock.js.
-  const kind = !ids.length && model.shut(here) ? `lock:${here.id}` : 'blank';
+  const kind = !ids.length && model.shut(here) ? `lock:${here.id}` : S.private ? 'private' : 'blank';
   if (blank.dataset.kind !== kind) {
     blank.dataset.kind = kind;
-    blank.innerHTML = kind === 'blank' ? NOTHING : '<div id="lock"></div>';
+    blank.innerHTML = kind === 'blank' ? NOTHING : kind === 'private' ? PRIVATE : '<div id="lock"></div>';
   }
   if (!ids.length) {
     const at = inset(box, box);
