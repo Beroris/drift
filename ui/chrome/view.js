@@ -1,7 +1,7 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
 import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
-import { send } from './host.js';
+import { send, ask } from './host.js';
 import { icons } from './icons.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -111,6 +111,15 @@ function drawSidebar() {
   sync($('essentials'), tabsOf(S.essentials), makeTile, updateTile);
   sync($('pinned'), tabsOf(here.pinned), makeRow, updateRow);
   sync($('tabs'), tabsOf(here.tabs), makeRow, updateRow);
+  // The row that opens a new tab: above the tabs, below them, or not there.
+  const add = $('new-tab');
+  const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
+  if (add.dataset.at !== at) {
+    add.dataset.at = at;
+    add.hidden = at === 'off';
+    if (at === 'bottom') $('tabs').after(add);
+    else $('tabs').before(add);
+  }
   $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
 
   sync(
@@ -277,12 +286,34 @@ export function draw() {
 new ResizeObserver(() => report()).observe($('panes'));
 window.addEventListener('resize', report);
 
-export function toast(text, time = 1600) {
+/** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
+export function toast(text, time = 1600, icon = 'check') {
   const box = $('toast');
-  box.textContent = text;
-  box.hidden = false;
+  box.querySelector('.text').textContent = text;
+  box.querySelector('.glyph').innerHTML = icons[icon] ?? '';
+  // Over the middle of the page, not of the window.
+  const stage = $('stage').getBoundingClientRect();
+  box.style.left = `${stage.left + stage.width / 2}px`;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (box.hidden = true), time);
+  clearTimeout(toast.gone);
+  if (box.hidden) {
+    box.classList.add('out');
+    box.hidden = false;
+    box.getBoundingClientRect();
+  }
+  box.classList.remove('out');
+  toast.timer = setTimeout(() => {
+    box.classList.add('out');
+    toast.gone = setTimeout(() => (box.hidden = true), 180);
+  }, time);
+}
+
+/** Puts text on the clipboard and says so. The host does it: the engine refuses the interface
+ *  while a page has the keyboard. */
+export async function copy(text, said = 'Copied', icon = 'copy') {
+  const done = await ask('copy', { text });
+  toast(done ? said : 'Could not copy', done ? 1600 : 2600, done ? icon : 'close');
+  return !!done;
 }
 
 export { isEssential };

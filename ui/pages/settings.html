@@ -67,6 +67,14 @@
           </select>
         </div>
         <div class="row">
+          <div class="text"><div class="name">New tab row</div><div class="hint">The row in the sidebar that opens a new tab. Ctrl+T works wherever it is.</div></div>
+          <select data-key="newTabRow">
+            <option value="top">Above the tabs</option>
+            <option value="bottom">Below the tabs</option>
+            <option value="off">Hidden</option>
+          </select>
+        </div>
+        <div class="row">
           <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
           <select data-key="unload" data-number>
             <option value="0">Never</option>
@@ -153,11 +161,15 @@
 
     <section id="media" hidden>
       <h2>Media and downloads</h2>
-      <p class="lede">The keyboard's media keys, and where files go.</p>
+      <p class="lede">The keyboard's media keys, videos that start themselves, and where files go.</p>
       <div class="group">
         <div class="row">
           <div class="text"><div class="name">Media keys control Drift</div><div class="hint">Play, pause and skip on the keyboard act on what's playing in Drift, and Windows shows it in its media controls. Off, the keys are left to your other apps.</div></div>
           <button class="switch" data-key="mediaKeys" role="switch" aria-label="Media keys control Drift"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Videos start on their own</div><div class="hint">Off, a video with sound waits for you to press play when its page opens. Silent videos still play, and so does anything on a page you've clicked in.</div></div>
+          <button class="switch" data-key="autoplay" role="switch" aria-label="Videos start on their own"></button>
         </div>
       </div>
       <h3>Downloads</h3>
@@ -271,7 +283,7 @@ const SHORTCUTS = [
   ]],
 ];
 /** Settings the engine is only told as it starts. */
-const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags'];
+const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay'];
 
 const $ = (id) => document.getElementById(id);
 const kept = await settings();

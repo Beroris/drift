@@ -19,8 +19,9 @@ the start.
 ## What it does
 
 - **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward, and
-  the window's own buttons, so pages get the full height of the window. Drag its edge to resize
-  it, or press `Ctrl+B` to tuck it away until the mouse reaches the window's left edge.
+  the window's own buttons in one row at the top, so pages get the full height of the window.
+  Drag its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the
+  window's left edge.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
@@ -31,7 +32,8 @@ the start.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
   as a tab or beside the page.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
-  offers to add it. Password managers and ad blockers work, pop-ups and all.
+  offers to add it. Their buttons sit in the address box. Password managers and ad blockers work,
+  pop-ups and all.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
 - **Easy on memory.** Tabs you haven't looked at for an hour give their memory back and load again
   when you open them.
@@ -39,6 +41,8 @@ the start.
   background, beside the page or as a glance. Extensions add their own items.
 - **Settings for the engine underneath.** Tracking prevention, site permissions, clearing browsing
   data, the download folder, and whether the keyboard's media keys are Drift's to answer.
+- **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
+  There's a setting if you'd rather they started.
 
 ## Keys
 

@@ -3,7 +3,7 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
-import { $, draw, report, reportWhileMoving, overlay, toast } from './view.js';
+import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen } from './bar.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
@@ -50,7 +50,7 @@ on('init', (message) => {
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
   // For poking at from the developer tools.
-  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit };
+  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast };
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
@@ -180,7 +180,7 @@ function toggleCompact() {
 function copyAddress() {
   const tab = current();
   if (!tab) return;
-  navigator.clipboard.writeText(tab.url).then(() => toast('Address copied'));
+  copy(tab.url, 'Address copied', 'link');
 }
 
 /** Opens one of Drift's own pages, or goes to the tab it's already open in. `part` is a section of it. */
@@ -229,7 +229,12 @@ function shortcut(combo) {
     case 'ctrl+shift+c': copyAddress(); return true;
     case 'ctrl+d': if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
-    case 'ctrl+m': case 'ctrl+shift+m': if (tab) model.toggleMute(tab.id); return true;
+    case 'ctrl+m': case 'ctrl+shift+m':
+      if (tab) {
+        model.toggleMute(tab.id);
+        toast(tab.muted ? 'Tab muted' : 'Tab unmuted', 1400, tab.muted ? 'muted' : 'sound');
+      }
+      return true;
     case 'ctrl+alt+right': case 'ctrl+alt+e': model.stepSpace(1); return true;
     case 'ctrl+alt+left': case 'ctrl+alt+q': model.stepSpace(-1); return true;
     case 'ctrl+alt+v': case 'ctrl+alt+h': splitWithNext(); return true;
@@ -309,7 +314,7 @@ function tabMenu(id, x, y) {
     { label: 'Reload', icon: 'reload', keys: 'Ctrl+R', disabled: !tab.loaded, run: () => send('view.reload', { id }) },
     { label: 'Duplicate', icon: 'copy', run: () => model.duplicate(id) },
     { label: tab.muted ? 'Unmute' : 'Mute', icon: tab.muted ? 'sound' : 'muted', keys: 'Ctrl+M', run: () => model.toggleMute(id) },
-    { label: 'Copy address', icon: 'link', run: () => navigator.clipboard.writeText(tab.url).then(() => toast('Address copied')) },
+    { label: 'Copy address', icon: 'link', run: () => copy(tab.url, 'Address copied', 'link') },
     null,
     essential ? { label: 'Remove from essentials', icon: 'grid', run: () => model.unpin(id) } : { label: 'Add to essentials', icon: 'grid', keys: 'Ctrl+Shift+D', run: () => model.makeEssential(id) },
     pinned ? { label: 'Unpin', icon: 'pin', keys: 'Ctrl+D', run: () => model.unpin(id) } : !essential && { label: 'Pin', icon: 'pin', keys: 'Ctrl+D', run: () => model.pin(id) },

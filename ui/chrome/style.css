@@ -46,12 +46,13 @@ input { font: inherit; color: inherit; }
 
 .row { display: flex; align-items: center; gap: 2px; }
 /* The top of the sidebar is what the window is dragged by, and where its three buttons are. */
-.row.caption { height: 40px; flex: none; app-region: drag; }
+.row.caption { height: 40px; flex: none; margin-bottom: 4px; app-region: drag; }
 .row.caption > #controls, .row.caption > button { app-region: no-drag; }
-.row.top { height: 34px; flex: none; margin-bottom: 6px; app-region: drag; }
-.row.top > button { app-region: no-drag; }
-#controls { display: flex; gap: 2px; margin-left: -2px; }
-#controls button { width: 30px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); transition: background 0.1s, color 0.1s; }
+/* In a narrow sidebar the buttons give up width before any of them is pushed out. */
+.row.caption > .icon { flex: 0 1 auto; width: 28px; min-width: 20px; height: 28px; }
+.row.caption > #toggle { margin-left: -2px; }
+#controls { display: flex; gap: 2px; margin-right: -2px; flex: 0 1 auto; min-width: 0; }
+#controls button { flex: 0 1 auto; width: 28px; min-width: 20px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); transition: background 0.1s, color 0.1s; }
 #controls button:hover { background: var(--hover); color: var(--text); }
 #controls button:active { background: var(--press); }
 #controls #win-close:hover { background: #c42b1c; color: #fff; }
@@ -92,7 +93,9 @@ svg { display: block; }
 .address .where .rest { color: var(--faint); }
 .address .where.empty { color: var(--faint); }
 .address .tools { display: flex; gap: 1px; flex: none; }
-.address .tools .icon { width: 26px; height: 26px; }
+.address .tools:empty { display: none; }
+.address .tools .icon { width: 26px; height: 26px; border-radius: 6px; }
+.address .tools .icon:hover { background: var(--selected); }
 .address .count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); margin-left: -2px; padding-right: 3px; }
 
 #essentials {
@@ -167,7 +170,8 @@ svg { display: block; }
 .tab .glyph { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--faint); }
 .tab .hint { font-size: 11px; color: var(--faint); opacity: 0; transition: opacity 0.12s; padding-right: 4px; }
 .tab.new:hover .hint { opacity: 1; }
-.tab.new { margin-bottom: 2px; }
+.tab.new { margin-bottom: 2px; flex: none; }
+.tab.new[data-at="bottom"] { margin: 2px 0 0; }
 .tab .side { display: flex; align-items: center; gap: 0; flex: none; }
 .tab .mini {
   width: 22px;
@@ -291,7 +295,8 @@ body.dragging * { cursor: grabbing !important; }
 
 /* ---------- The floating address bar ---------- */
 
-#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: 18vh; }
+/* A little above the middle, and higher in a window too short for its list to fit below. */
+#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 34vh, calc(100vh - 440px)); }
 #bar .box {
   width: min(680px, calc(100vw - 48px));
   background: var(--raised);
@@ -384,7 +389,6 @@ body.dragging * { cursor: grabbing !important; }
 
 /* ---------- Extensions ---------- */
 
-#extensions { display: flex; gap: 2px; min-width: 0; overflow: hidden; app-region: no-drag; }
 .icon.ext img { width: 16px; height: 16px; object-fit: contain; }
 
 /* An extension's pop-up: a view of its own, shown through this hole. */
@@ -447,16 +451,30 @@ body.dragging * { cursor: grabbing !important; }
 #switcher .choice .title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #switcher .choice .sub { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); text-align: right; font-size: 12px; }
 
+/* A word on what was just done: small, at the foot of the page, gone in a moment. */
 #toast {
   position: fixed;
   left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
+  bottom: 22px;
+  translate: -50% 0;
   z-index: 40;
-  padding: 8px 14px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  max-width: min(420px, calc(100vw - 32px));
+  font-size: 12.5px;
+  color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
-  box-shadow: var(--shadow);
-  animation: rise 0.14s var(--ease);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  pointer-events: none;
+  transition: opacity 0.16s var(--ease), transform 0.16s var(--ease);
 }
+#toast.out { opacity: 0; transform: translateY(4px); }
+#toast .glyph { display: grid; flex: none; color: var(--muted); }
+#toast .glyph:empty { display: none; }
+#toast .glyph svg { width: 14px; height: 14px; }
+#toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -45,10 +45,16 @@ export function extensionShortcut(combo) {
 
 // ---------- Buttons ----------
 
+/** How many buttons the address box has room for beside the address. */
+const MOST = 3;
+
 function drawButtons() {
   const row = $('extensions');
-  const list = enabled();
-  const key = list.map((extension) => `${extension.id}:${extension.version}`).join(',') + `|${S.popup?.ext ?? ''}`;
+  const all = enabled();
+  // With more than fit, the last place goes to a button that lists the rest.
+  const list = all.length > MOST ? all.slice(0, MOST - 1) : all;
+  const rest = all.slice(list.length);
+  const key = all.map((extension) => `${extension.id}:${extension.version}`).join(',') + `|${S.popup?.ext ?? ''}`;
   if (row.dataset.key === key) return;
   row.dataset.key = key;
   row.replaceChildren(
@@ -70,11 +76,27 @@ function drawButtons() {
       return button;
     }),
   );
+  if (rest.length) {
+    const more = document.createElement('button');
+    more.className = 'icon ext';
+    more.id = 'ext-more';
+    more.title = 'More extensions';
+    more.innerHTML = icons.puzzle;
+    more.classList.toggle('on', rest.some((extension) => extension.id === S.popup?.ext));
+    row.append(more);
+  }
 }
 
 $('extensions').addEventListener('click', (event) => {
   const id = event.target.closest('[data-ext]')?.dataset.ext;
-  if (id) togglePopup(id);
+  if (id) return togglePopup(id);
+  const more = event.target.closest('#ext-more')?.getBoundingClientRect();
+  if (!more) return;
+  menu(more.left, more.bottom + 6, [
+    ...enabled().slice(MOST - 1).map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', run: () => togglePopup(extension.id) })),
+    null,
+    { label: 'Manage extensions', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) },
+  ]);
 });
 
 $('extensions').addEventListener('contextmenu', (event) => {
@@ -113,7 +135,7 @@ async function togglePopup(id) {
     if (extension.options) newTab(extension.options);
     return;
   }
-  const from = document.querySelector(`[data-ext="${id}"]`)?.getBoundingClientRect();
+  const from = (document.querySelector(`[data-ext="${id}"]`) ?? $('ext-more'))?.getBoundingClientRect();
   // With the sidebar tucked away there's no button to hang it from.
   const anchor = from && from.right > 0 ? { x: from.left, y: from.bottom + 6 } : { x: 12, y: 46 };
   const view = await ask('ext.popup', { id });

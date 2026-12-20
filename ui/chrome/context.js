@@ -5,7 +5,7 @@ import { on, send } from './host.js';
 import * as model from './model.js';
 import { S } from './model.js';
 import { menu, closeMenu } from './menu.js';
-import { toast } from './view.js';
+import { toast, copy } from './view.js';
 
 /**
  * The engine's items, by the name it gives each: the picture it gets here, and a shorter label
@@ -40,6 +40,9 @@ const KNOWN = {
   viewPageSource: null,
 };
 
+/** What's said once one of the engine's own copying items has been picked. */
+const SAID = { copyLinkLocation: 'Link copied', copyImageLocation: 'Image address copied', copyImage: 'Image copied' };
+
 /** A label without the marks Windows menus carry: `&` before a letter, a shortcut after a tab. */
 const plain = (label) => label.replace(/\t.*$/, '').replace(/&(.)/g, '$1');
 
@@ -65,6 +68,7 @@ function rows(items, top = true) {
         checked: item.kind === 'check' || item.kind === 'radio' ? item.checked : undefined,
         command: item.command,
         name: item.name,
+        said: SAID[item.name],
       });
     }
   }
@@ -95,7 +99,7 @@ on('context', (message) => {
         { icon: 'back', label: 'Back', disabled: !tab.back, run: () => send('view.back', { id }) },
         { icon: 'forward', label: 'Forward', disabled: !tab.forward, run: () => send('view.forward', { id }) },
         tab.loading ? { icon: 'close', label: 'Stop', run: () => send('view.stop', { id }) } : { icon: 'reload', label: 'Reload', run: () => send('view.reload', { id }) },
-        { icon: 'copy', label: 'Copy page address', run: () => navigator.clipboard.writeText(tab.url).then(() => toast('Address copied')) },
+        { icon: 'copy', label: 'Copy page address', run: () => copy(tab.url, 'Address copied', 'link') },
       ],
     });
   }
@@ -133,6 +137,7 @@ on('context', (message) => {
     onClose: (picked) => {
       if (showing === serial) showing = 0;
       send('context.pick', { serial, command: picked?.command ?? null });
+      if (picked?.said) toast(picked.said, 1600, picked.icon ?? 'check');
     },
   });
 });

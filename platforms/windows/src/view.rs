@@ -35,7 +35,7 @@ pub fn flag(get: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
 /// into the settings by hand.
 fn switches(kept: &Value, extra: bool) -> (String, Value) {
     let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
-    let (media, screen, gpu) = (on("mediaKeys", true), on("smartScreen", false), on("gpu", true));
+    let (media, screen, gpu, autoplay) = (on("mediaKeys", true), on("smartScreen", false), on("gpu", true), on("autoplay", false));
     let typed = kept.get("flags").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let mut off: Vec<String> = ["msWebOOUI", "msPdfOOUI"].map(String::from).to_vec();
     if !screen {
@@ -46,6 +46,12 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
         off.push("HardwareMediaKeyHandling".into());
     }
     let mut rest: Vec<String> = Vec::new();
+    // A video with sound waits for a click on its page. Without the feature, sites the engine
+    // counts as "often played" would start anyway.
+    if !autoplay {
+        off.push("MediaEngagementBypassAutoplayPolicies".into());
+        rest.push("--autoplay-policy=document-user-activation-required".into());
+    }
     if !gpu {
         rest.push("--disable-gpu".into());
     }
@@ -63,7 +69,7 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
         let port = std::env::var("DRIFT_DEV_PORT").ok().and_then(|port| port.parse::<u16>().ok()).unwrap_or(9229);
         rest.push(format!("--remote-debugging-port={port}"));
     }
-    let started = json!({ "mediaKeys": media, "smartScreen": screen, "gpu": gpu, "flags": if extra { typed.as_str() } else { "" } });
+    let started = json!({ "mediaKeys": media, "smartScreen": screen, "gpu": gpu, "autoplay": autoplay, "flags": if extra { typed.as_str() } else { "" } });
     (format!("--disable-features={} {}", off.join(","), rest.join(" ")).trim().to_string(), started)
 }
 

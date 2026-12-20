@@ -173,6 +173,46 @@ fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
     });
 }
 
+/// Puts text on the clipboard. The interface can't do it itself while a page has the keyboard:
+/// the engine lets only the focused document write there.
+fn copy_text(hwnd: HWND, text: &str) -> bool {
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    let text = wide(text);
+    unsafe {
+        // Another program may hold the clipboard for a moment.
+        let mut open = false;
+        for _ in 0..5 {
+            if OpenClipboard(Some(hwnd)).is_ok() {
+                open = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        if !open {
+            return false;
+        }
+        let mut done = false;
+        if EmptyClipboard().is_ok()
+            && let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)
+        {
+            let to = GlobalLock(block) as *mut u16;
+            if !to.is_null() {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), to, text.len());
+                let _ = GlobalUnlock(block);
+                // Once it's handed over, the clipboard owns the block.
+                done = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(block.0))).is_ok();
+            }
+            if !done {
+                let _ = GlobalFree(Some(block));
+            }
+        }
+        let _ = CloseClipboard();
+        done
+    }
+}
+
 /// Asks for a folder, in Windows' own dialog. None if it was shut without one being chosen.
 fn pick_folder(hwnd: HWND) -> Option<String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
@@ -442,6 +482,7 @@ pub fn command(from: &Target, message: Value) {
             quit();
         }
         "data.clear" => clear_data(&message, answer),
+        "copy" => answer(json!(copy_text(hwnd, word(&message, "text")))),
         "folder.pick" => answer(pick_folder(hwnd).map_or(Value::Null, Value::String)),
         "perm.list" => permissions(answer),
         "perm.reset" => {

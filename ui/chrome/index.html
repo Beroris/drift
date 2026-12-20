@@ -11,25 +11,21 @@
 <div id="app">
   <aside id="sidebar">
     <div class="row caption" id="caption">
+      <button class="icon" id="toggle" title="Hide sidebar (Ctrl+B)"></button>
+      <button class="icon" id="back" title="Back (Alt+Left)"></button>
+      <button class="icon" id="forward" title="Forward (Alt+Right)"></button>
+      <button class="icon" id="reload" title="Reload (Ctrl+R)"></button>
+      <span class="grow"></span>
       <div id="controls">
         <button id="win-min" aria-label="Minimise" title="Minimise"></button>
         <button id="win-max" aria-label="Maximise"></button>
         <button id="win-close" aria-label="Close" title="Close"></button>
       </div>
-      <span class="grow"></span>
-      <button class="icon" id="toggle" title="Hide sidebar (Ctrl+B)"></button>
-    </div>
-    <div class="row top">
-      <div id="extensions"></div>
-      <span class="grow"></span>
-      <button class="icon" id="back" title="Back (Alt+Left)"></button>
-      <button class="icon" id="forward" title="Forward (Alt+Right)"></button>
-      <button class="icon" id="reload" title="Reload (Ctrl+R)"></button>
     </div>
     <div class="address" id="address" role="button" tabindex="-1">
       <span class="lead" id="address-lead"></span>
       <span class="where" id="address-text"></span>
-      <span class="tools" id="address-tools"></span>
+      <div class="tools" id="extensions"></div>
     </div>
     <div id="essentials"></div>
     <div id="lists">
@@ -70,6 +66,6 @@
 </div>
 <div id="switcher" hidden><div class="box" role="listbox" aria-label="Tabs, most recent first"></div></div>
 <div id="menus"></div>
-<div id="toast" hidden></div>
+<div id="toast" role="status" hidden><span class="glyph"></span><span class="text"></span></div>
 </body>
 </html>
