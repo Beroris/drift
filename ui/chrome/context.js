@@ -107,7 +107,7 @@ on('context', (message) => {
     items.push(
       { label: 'Open link in new tab', icon: 'newtab', run: () => open(link) },
       { label: 'Open link in background', icon: 'behind', run: () => open(link, { behind: true }) },
-      { label: 'Open link in split view', icon: 'split', run: () => model.split(id, open(link, { behind: true }).id) },
+      { label: 'Open link in split view', icon: 'split', run: () => model.split(id, open(link, { behind: true, into: model.spaceOf(id) }).id) },
       { label: 'Glance at link', icon: 'expand', keys: 'Alt+Click', run: () => model.openGlance(link, id) },
       null,
     );

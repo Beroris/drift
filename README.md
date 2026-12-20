@@ -32,8 +32,15 @@ the start.
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing
   pinned yet, the two places show as a heading and a line each.
-- **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
-  move between them.
+- **Workspaces.** Separate sets of tabs for separate things, each with an icon and a colour if you
+  like. Swipe across the sidebar with two fingers to go from one to the next, or press `Alt+1` to
+  `Alt+9`. Give a site a workspace and its links open there. One click unloads the tabs of every
+  workspace but the one you're in.
+- **Separate sign-ins.** A workspace can keep its own, so two accounts on one site are two
+  workspaces. Your extensions come along. A workspace that doesn't costs nothing extra.
+- **A lock.** Put a workspace behind Windows Hello or a PIN, and it locks when you press
+  `Ctrl+Alt+L`, when Windows locks or sleeps, and after a few minutes with nobody there. It keeps
+  people out of your tabs. It isn't encryption.
 - **Split view.** Two tabs side by side, with a divider you can drag.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
   as a tab or beside the page.
@@ -82,6 +89,8 @@ the start.
 | `Ctrl+Alt+V` | Split with the next tab |
 | `Ctrl+Alt+U` | Leave split view |
 | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
+| `Alt+1` to `Alt+9` | Go to a workspace by its place |
+| `Ctrl+Alt+L` | Lock the workspaces that lock |
 | `Alt` + click | Glance at a link |
 | `Ctrl+H` | History |
 | `Ctrl+J` | Downloads |
@@ -98,6 +107,8 @@ the start.
 - An extension shows its icon but not the badge or icon changes it makes while running.
 - A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
   games do, only mutes.
+- An extension in a workspace with its own sign-ins is set up and signed in apart from the same
+  one elsewhere.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 

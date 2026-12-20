@@ -4,7 +4,8 @@
 import { send, ask, on } from './host.js';
 import { S, INTERNAL } from './model.js';
 
-/** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms }. Newest last. */
+/** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms, s: the workspace it was
+ *  last in, when there's more than one }. Newest last. */
 let visits = [];
 let loaded = false;
 let saving = 0;
@@ -26,7 +27,7 @@ function save() {
 const kept = (url) => /^https?:/.test(url) && !url.startsWith(INTERNAL);
 
 /** Notes that a page was opened. */
-export function visited(url, title, icon) {
+export function visited(url, title, icon, where = '') {
   if (!loaded || !kept(url)) return;
   const at = visits.findIndex((visit) => visit.u === url);
   const visit = at >= 0 ? visits.splice(at, 1)[0] : { u: url, t: '', i: '', n: 0, at: 0 };
@@ -34,6 +35,8 @@ export function visited(url, title, icon) {
   visit.at = Date.now();
   if (title) visit.t = title;
   if (icon) visit.i = icon;
+  if (where) visit.s = where;
+  else delete visit.s;
   visits.push(visit);
   if (visits.length > MOST) visits.splice(0, visits.length - MOST);
   save();
@@ -53,8 +56,10 @@ export function find(typed, limit = 5) {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const now = Date.now();
+  const hidden = new Set(S.locked ? S.spaces.filter((each) => each.lock).map((each) => each.id) : []);
   return visits
     .filter((visit) => {
+      if (hidden.has(visit.s)) return false;
       const text = `${visit.u} ${visit.t}`.toLowerCase();
       return words.every((word) => text.includes(word));
     })
@@ -71,6 +76,13 @@ export function find(typed, limit = 5) {
 
 function tellPages() {
   send('tell', { message: { e: 'history' } });
+}
+
+/** Forgets where a workspace has been, for one that was locked when it was deleted. */
+export function forgetSpace(id) {
+  visits = visits.filter((visit) => visit.s !== id);
+  save();
+  tellPages();
 }
 
 export function forget(url) {

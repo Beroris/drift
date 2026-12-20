@@ -5,6 +5,7 @@
 <title>Drift</title>
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="spaces.css">
 <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -32,10 +33,14 @@
     <div id="lists">
       <div class="head place" id="pinned-head" hidden><span>Pinned</span><span class="rule"></span></div>
       <div id="pinned" class="list"></div>
-      <div class="head space-head">
+      <div class="head space-head" id="space-head">
         <span id="space-name"></span>
         <span class="rule"></span>
       </div>
+      <button class="tab" id="unlock" hidden>
+        <span class="glyph" data-icon="lock"></span>
+        <span class="label">Locked</span>
+      </button>
       <button class="tab new" id="new-tab">
         <span class="glyph" data-icon="plus"></span>
         <span class="label">New tab</span>

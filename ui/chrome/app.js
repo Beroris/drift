@@ -11,7 +11,10 @@ import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
 import './drag.js';
+import './swipe.js';
 import './context.js';
+import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
+import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 
 const app = $('app');
 
@@ -21,6 +24,9 @@ for (const [id, icon] of Object.entries({ site: 'rows', toggle: 'sidebar', back:
 for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icons[slot.dataset.icon];
 
 watch(draw);
+watch(drawLock);
+watch(watchIdle);
+watch(tellSpaces);
 
 // ---------- Theme ----------
 
@@ -50,11 +56,12 @@ on('init', (message) => {
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
   // For poking at from the developer tools.
-  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast };
+  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
   if (!current() && !S.tabs.size) openBar('new');
+  if (model.shut(space()) && !current()) focusLock();
 });
 
 on('view', (message) => {
@@ -74,7 +81,7 @@ on('view', (message) => {
   }
   if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
   if ('icon' in message) tab.icon = message.icon;
-  if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon);
+  if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
   else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
@@ -90,13 +97,28 @@ const SETTLE = 80;
 function release(tab) {
   if (!tab.held || !S.tabs.has(tab.id)) return;
   tab.held = false;
+  // One opened behind a lock waits there.
+  if (model.veiled(tab.id)) return changed();
   model.activate(tab.id);
 }
 
 on('opened', (message) => {
   const opener = S.glance?.id === message.opener ? S.glance.parent : message.opener;
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
-  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb });
+  // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.
+  const home = model.spaceOf(opener);
+  const route = message.sized ? null : model.routeFor(message.url, opener);
+  if (route && route !== home) {
+    const behind = message.behind || model.veiled(opener);
+    // The host's page has the opener's sign-ins, so the link is opened afresh with its own.
+    send('view.close', { id: message.id });
+    const sent = model.newTab(message.url, { into: route, behind });
+    if (behind) toast(`Opened in ${route.name}`, 2200, 'globe');
+    else sent.from = opener;
+    return;
+  }
+  const jar = model.jarOf(S.tabs.get(opener) ?? { jar: '' });
+  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar });
   tab.popup = fromWeb;
   if (message.behind) tab.from = null;
   if (fromWeb && !message.behind) {
@@ -131,6 +153,8 @@ on('glance', (message) => model.openGlance(message.url, message.id));
 on('page', (message) => {
   switch (message.what) {
     case 'settings.set':
+      // What opens the lock isn't changed from outside it.
+      if (S.locked && String(message.key).startsWith('lock')) break;
       S.settings[message.key] = message.value;
       model.saveSettings();
       send('settings.apply', { settings: S.settings });
@@ -274,6 +298,12 @@ function shortcut(combo) {
     cycle(combo === 'ctrl+j' ? 1 : -1);
     return true;
   }
+  const place = /^alt\+([1-9])$/.exec(combo);
+  if (place) {
+    const to = S.spaces[Number(place[1]) - 1];
+    if (to) model.switchSpace(to.id);
+    return true;
+  }
   const digit = /^ctrl\+([1-9])$/.exec(combo);
   if (digit) {
     const ids = model.ordered();
@@ -315,6 +345,7 @@ function shortcut(combo) {
       return true;
     case 'ctrl+alt+right': case 'ctrl+alt+e': model.stepSpace(1); return true;
     case 'ctrl+alt+left': case 'ctrl+alt+q': model.stepSpace(-1); return true;
+    case 'ctrl+alt+l': lockNow(); return true;
     case 'ctrl+alt+v': case 'ctrl+alt+h': splitWithNext(); return true;
     case 'ctrl+alt+u': model.unsplit(); return true;
     case 'ctrl+h': openPage('history'); return true;
@@ -403,6 +434,7 @@ function tabMenu(id, x, y) {
       ? { label: 'Leave split view', icon: 'split', keys: 'Ctrl+Alt+U', run: model.unsplit }
       : here.active && here.active !== id && { label: 'Split with current tab', icon: 'split', run: () => model.split(here.active, id) },
     others.length > 0 && !essential && { label: 'Move to workspace', icon: 'move', items: others.map((each) => ({ label: each.name, run: () => model.place(id, pinned ? 'pinned' : 'tabs', 0, each) })) },
+    routeItem(tab),
     null,
     { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => model.unload(id) },
     { label: model.keeps(id) ? 'Close and keep' : 'Close', icon: 'close', keys: 'Ctrl+W', run: () => model.closeTab(id) },
@@ -412,14 +444,11 @@ function tabMenu(id, x, y) {
 }
 
 function spaceMenu(id, x, y) {
-  const each = S.spaces.find((other) => other.id === id);
-  if (!each) return;
-  menu(x, y, [
-    { heading: 'Workspace name' },
-    { input: 'Name', value: each.name, done: (name) => { each.name = name; changed(); } },
-    null,
-    { label: 'Delete workspace', icon: 'trash', danger: true, disabled: S.spaces.length < 2, run: () => model.removeSpace(id) },
-  ]);
+  const items = spaceItems(id);
+  // One asked for at the foot of the sidebar opens upwards, clear of the row it's about.
+  const foot = $('spaces').getBoundingClientRect();
+  const above = y >= foot.top;
+  if (items.length) menu(x, above ? foot.top - 6 : y, items, { keyboard: true, above });
 }
 
 sidebar.addEventListener('contextmenu', (event) => {
@@ -427,12 +456,14 @@ sidebar.addEventListener('contextmenu', (event) => {
   const item = event.target.closest('[data-id]');
   if (item?.closest('#spaces')) return spaceMenu(item.dataset.id, event.clientX, event.clientY);
   if (item) return tabMenu(item.dataset.id, event.clientX, event.clientY);
+  if (event.target.closest('#space-head, #unlock') && S.spaces.length > 1) return spaceMenu(S.space, event.clientX, event.clientY);
   // The top of the sidebar is the window's title bar, and gives the menu one would.
   if (event.target.closest('#caption') && !event.target.closest('button')) return send('win.menu');
   menu(event.clientX, event.clientY, [
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
+    { label: 'This workspace', icon: 'tab', items: spaceItems(S.space) },
     { label: 'New workspace', icon: 'plus', run: newSpace },
     { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', icon: 'sidebar', keys: 'Ctrl+B', run: toggleCompact },
     null,
@@ -440,9 +471,9 @@ sidebar.addEventListener('contextmenu', (event) => {
   ]);
 });
 
-function newSpace(event) {
+function newSpace() {
   const from = $('add-space').getBoundingClientRect();
-  menu(from.left, from.top - 84, [{ heading: 'New workspace' }, { input: 'Name', value: '', done: (name) => model.addSpace(name) }]);
+  menu(from.left, from.top - 8, newSpaceItems(), { above: true, keyboard: true });
 }
 
 $('new-tab').addEventListener('click', () => openBar('new'));

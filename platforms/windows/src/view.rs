@@ -2,7 +2,7 @@
 
 use crate::app::{self, Context, Target, View, app, emit, later};
 use crate::util::{self, key_held, wide};
-use crate::{bridge, ext, log};
+use crate::{bridge, ext, jars, log};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -170,6 +170,7 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         }
         (app.environment.clone(), app.hwnd)
     });
+    let jar = if let Target::Page(id) = &target { jars::of(id) } else { String::new() };
     let then = Handoff(then);
     let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment3>().ok()) else { return };
     let made = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, comp| {
@@ -186,7 +187,13 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         }
         Ok(())
     }));
-    if let Err(error) = unsafe { environment.CreateCoreWebView2CompositionController(hwnd, &made) } {
+    let asked = match jars::options(&environment, &jar) {
+        Some((environment, options)) => unsafe { environment.CreateCoreWebView2CompositionControllerWithOptions(hwnd, &options, &made) },
+        // A page never ends up among the shared sign-ins when it was to have its own.
+        None if !jar.is_empty() => Err(windows::core::Error::from(E_NOTIMPL)),
+        None => unsafe { environment.CreateCoreWebView2CompositionController(hwnd, &made) },
+    };
+    if let Err(error) = asked {
         log!("create failed: {error:?}");
     }
 }
@@ -282,7 +289,11 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 app::arrange();
                 then.give(&webview);
                 if let Some(address) = address {
-                    let _ = webview.Navigate(PCWSTR(wide(&address).as_ptr()));
+                    // In a jar that has only now been opened, once its extensions are there.
+                    let page = webview.clone();
+                    jars::enter(&jars::of(id), &webview, move || {
+                        let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
+                    });
                 }
                 // The interface asked for the keyboard to go to this page before it existed.
                 if app(|app| app.focus == Target::Page(id.clone())) {
@@ -678,7 +689,7 @@ fn apply(webview: &ICoreWebView2) {
     }
 }
 
-/// The browser profile every page shares, as whichever of its interfaces is asked for.
+/// The browser profile the interface is in, and every page that isn't in a jar of its own, as whichever of its interfaces is asked for.
 pub fn profile<T: Interface>() -> Option<T> {
     let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()))?;
     unsafe { webview.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast().ok() }
@@ -687,9 +698,14 @@ pub fn profile<T: Interface>() -> Option<T> {
 /// Applies the settings that belong to the profile: how websites are coloured, how hard trackers
 /// are blocked, and where downloads go.
 pub fn apply_profile() {
+    for profile in profile::<ICoreWebView2Profile>().into_iter().chain(jars::open().into_iter().map(|(_, profile)| profile)) {
+        apply_profile_to(&profile);
+    }
+}
+
+pub fn apply_profile_to(profile: &ICoreWebView2Profile) {
     let (kept, dark) = app(|app| (app.settings.clone(), app.dark));
     let word = |name: &str| kept.get(name).and_then(Value::as_str).unwrap_or("");
-    let Some(profile) = profile::<ICoreWebView2Profile>() else { return };
     unsafe {
         let scheme = match word("siteTheme") {
             "dark" => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
@@ -1111,7 +1127,12 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 // Shift held: the link was asked for in a window of its own, which here is a tab
                 // in front. Ctrl held: a tab behind.
                 let behind = key_held(VK_CONTROL) && !key_held(VK_SHIFT);
-                emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind }));
+                // Asked for at a size of its own, it's a pop-up that belongs to the page, such as a
+                // sign-in, and not a link going somewhere.
+                let sized = arguments.WindowFeatures().is_ok_and(|features| flag(|value| features.HasSize(value)) || flag(|value| features.HasPosition(value)));
+                // The engine only takes a view from the same jar as the page.
+                jars::put(&id, &jars::of(&opener));
+                emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
                 let arguments = arguments.clone();
                 let from = opener.clone();
                 create(
@@ -1168,7 +1189,7 @@ fn setup_unseen(id: &str, webview: &ICoreWebView2, address: Option<String>) -> w
             &WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
                 let from = text(|value| arguments.Source(value));
-                let trusted = if name == ext::BRIDGE { from.starts_with(&format!("chrome-extension://{}/", ext::HELPER)) } else { from.starts_with("chrome-extension://") };
+                let trusted = if name.starts_with(ext::BRIDGE) { from.starts_with(&format!("chrome-extension://{}/", ext::HELPER)) } else { from.starts_with("chrome-extension://") };
                 if !trusted {
                     return Ok(());
                 }
@@ -1189,7 +1210,7 @@ fn setup_unseen(id: &str, webview: &ICoreWebView2, address: Option<String>) -> w
                 }
             }
         };
-        if id == ext::BRIDGE {
+        if id.starts_with(ext::BRIDGE) {
             go();
             return Ok(());
         }
@@ -1254,6 +1275,7 @@ pub fn close(id: &str) {
         }
         (app.views.remove(id), app.pages.clone(), app.device.clone())
     });
+    jars::left(id);
     let Some(view) = view else { return };
     // A menu the page is waiting on is let go of first: see `new_windows_become_tabs`.
     if let Some(context) = app(|app| if app.context.as_ref().is_some_and(|context| context.id == id) { app.context.take() } else { None }) {

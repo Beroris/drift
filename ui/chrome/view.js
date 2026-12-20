@@ -1,9 +1,10 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, still } from './motion.js';
+import { dress, tone } from '../shared/looks.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -109,6 +110,36 @@ function updateTile(tile, tab) {
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
 
+/** A workspace as the sidebar lists it: a locked one keeps its tabs to itself. */
+const listed = (each) => (shut(each) ? { ...each, pinned: [], tabs: [] } : each);
+
+/** A picture of a workspace's lists, for seeing it before it's there: see swipe.js. */
+export function pictureOf(each) {
+  const box = document.createElement('div');
+  const rows = (ids) => {
+    const list = Object.assign(document.createElement('div'), { className: 'list' });
+    for (const tab of tabsOf(ids)) {
+      const row = makeRow();
+      updateRow(row, tab);
+      row.classList.toggle('active', tab.id === each.active);
+      row.classList.remove('shown');
+      list.append(row);
+    }
+    return list;
+  };
+  const { pinned, tabs } = listed(each);
+  const head = $('space-head').cloneNode(true);
+  head.querySelector('#space-name').textContent = each.name;
+  tone(head, each.hue);
+  const lock = $('unlock').cloneNode(true);
+  lock.hidden = !shut(each);
+  const add = $('new-tab').cloneNode(true);
+  add.hidden = shut(each) || add.dataset.at === 'off';
+  const last = rows(tabs);
+  box.append(...(pinned.length ? [rows(pinned)] : []), head, lock, ...(add.dataset.at === 'bottom' ? [last, add] : [add, last]));
+  return box;
+}
+
 const scroller = $('lists');
 
 /** Whether the lists have more above or below than fits: the edge they run off fades out. */
@@ -127,7 +158,8 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs) };
+  const seen = listed(here);
+  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(seen.pinned), tabs: tabsOf(seen.tabs) };
   const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => tab.id).join(','))].join('|');
   const was = arranged;
   arranged = shape;
@@ -145,9 +177,10 @@ function drawLists(here, fixed) {
     for (const row of pool.values()) row.remove();
     // The row that opens a new tab: above the tabs, below them, or not there.
     const add = $('new-tab');
+    $('unlock').hidden = !shut(here);
+    add.hidden = at === 'off' || shut(here);
     if (add.dataset.at !== at) {
       add.dataset.at = at;
-      add.hidden = at === 'off';
       if (at === 'bottom') $('tabs').after(add);
       else $('tabs').before(add);
     }
@@ -186,6 +219,15 @@ function drawSidebar(fixed = false) {
   drawLists(here, fixed);
   edges();
   $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  tone($('space-head'), here.hue);
+  // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
+  if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
+    app.classList.add('toning');
+    clearTimeout(tone.timer);
+    tone.timer = setTimeout(() => app.classList.remove('toning'), 280);
+  }
+  tone.last = here.hue ?? '';
+  tone(app, here.hue);
 
   sync(
     $('spaces'),
@@ -197,8 +239,8 @@ function drawSidebar(fixed = false) {
     },
     (chip, each) => {
       chip.classList.toggle('active', each.id === S.space);
-      chip.textContent = each.name.trim().slice(0, 2) || '·';
-      chip.title = each.name;
+      dress(chip, each);
+      chip.title = shut(each) ? `${each.name} (locked)` : each.name;
     },
   );
 
@@ -241,7 +283,8 @@ function drawStage() {
   const here = space();
   const ids = showing();
   const ratio = here?.split?.ratio ?? 0.5;
-  const key = ids.join(',');
+  const closed = !ids.length && shut(here);
+  const key = closed ? `lock:${here.id}` : ids.join(',');
   const panes = $('panes');
   if (key !== staged) {
     staged = key;
@@ -249,7 +292,8 @@ function drawStage() {
     if (!ids.length) {
       const cell = document.createElement('div');
       cell.className = 'cell';
-      cell.innerHTML = '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
+      // A locked workspace's is filled in by lock.js.
+      cell.innerHTML = closed ? '<div class="pane empty"><div id="lock"></div></div>' : '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
       panes.append(cell);
     }
     ids.forEach((id, index) => {

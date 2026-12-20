@@ -1,0 +1,7 @@
+/* The workspaces in Settings. */
+
+.toned { --tone: oklch(var(--tone-l) var(--tone-c) var(--hue)); }
+.row .badge { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--field); color: var(--tone, var(--muted)); font-size: 11px; font-weight: 600; }
+.row .badge svg { display: block; }
+.add-route input { flex: 1; min-width: 0; font-family: inherit; font-size: 13px; }
+.switch:disabled, select:disabled { opacity: 0.45; pointer-events: none; }
