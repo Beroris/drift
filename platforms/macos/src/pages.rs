@@ -394,7 +394,7 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
 
 /// Makes a tab for a page a website or a click opened, and tells the interface. With
 /// `config`, WebKit's configuration for it, which keeps the page that opened it as its opener.
-fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
+pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let id = app(|app| app.fresh_id());
     emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind }));
     // A page WebKit is waiting for loads by itself, once it has its view.
@@ -456,7 +456,7 @@ fn failed(web: &WKWebView, error: &NSError) {
             view.trust = token.clone();
         }
     });
-    let description = error.localizedDescription().to_string();
+    let description = util::error_text(&error);
     let page = error_page(&address, &description, token.as_deref());
     if let Some(url) = util::url(&address) {
         unsafe { web.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&url), &ns(&page)) };
@@ -607,6 +607,7 @@ fn report_history(web: &WKWebView, id: &str) {
 /// One of the things Drift watches on a web view changed.
 fn changed(web: &WKWebView, key: &str) {
     let Some(id) = page_id(web) else { return };
+    crate::ext::tab_changed(&id, key);
     match key {
         "title" => {
             let title = unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default();
@@ -672,6 +673,10 @@ fn heard(message: &WKScriptMessage) {
                     }
                 }
                 "icon" if main => emit(json!({ "e": "view", "id": id, "icon": word("url") })),
+                "size" if main && id.starts_with("~popup") => {
+                    let size = |name: &str| said.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
+                    emit(json!({ "e": "popup", "id": id, "w": size("w"), "h": size("h") }));
+                }
                 "hover" => {
                     let url = word("url");
                     let shown = app(|app| app.views.get(&id).is_some_and(|view| view.shown));

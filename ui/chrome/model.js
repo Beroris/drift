@@ -113,7 +113,7 @@ export function toAddress(typed) {
   if (!text) return null;
   if (text.startsWith('drift://app/')) return text;
   if (/^drift:\/?\/?/i.test(text)) return INTERNAL + text.replace(/^drift:\/?\/?/i, '').replace(/\/$/, '') + '.html';
-  if (/^(https?|file|about|edge|chrome|chrome-extension|view-source|data|blob):/i.test(text)) return text;
+  if (/^(https?|file|about|edge|chrome|chrome-extension|webkit-extension|view-source|data|blob):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
   const looksLikeHost = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/.*)?$/i.test(text) || /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(text);
   if (looksLikeHost && !/\s/.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;

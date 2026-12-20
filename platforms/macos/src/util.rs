@@ -165,3 +165,11 @@ mod tests {
         assert_eq!(encoded("a b/ü"), "a%20b%2F%C3%BC");
     }
 }
+
+/// What an error says, asked without objc2's debug checks: some of WebKit's errors are proxies
+/// (WKNSError) that answer `localizedDescription` without the class saying it has it.
+pub fn error_text(error: &objc2_foundation::NSError) -> String {
+    let send: unsafe extern "C-unwind" fn(*const objc2_foundation::NSError, objc2::runtime::Sel) -> *mut NSString = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
+    let text = unsafe { send(error, objc2::sel!(localizedDescription)) };
+    unsafe { text.as_ref() }.map(|text| text.to_string()).unwrap_or_default()
+}

@@ -109,7 +109,7 @@ fn run(asked: &Value, reply: Reply) {
             let done = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
                 if let Some(error) = unsafe { error.as_ref() } {
                     let info = error.userInfo();
-                    let message = info.objectForKey(&ns("WKJavaScriptExceptionMessage")).and_then(|value| value.downcast::<objc2_foundation::NSString>().ok()).map(|value| value.to_string()).unwrap_or_else(|| error.localizedDescription().to_string());
+                    let message = info.objectForKey(&ns("WKJavaScriptExceptionMessage")).and_then(|value| value.downcast::<objc2_foundation::NSString>().ok()).map(|value| value.to_string()).unwrap_or_else(|| util::error_text(&error));
                     return reply.send(json!({ "error": message }));
                 }
                 let text = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<objc2_foundation::NSString>()).map(|text| text.to_string()).unwrap_or_else(|| "null".to_string());

@@ -27,6 +27,7 @@ pub const SITE: &str = "drift://app/";
 const UI_PORT: &str = include_str!("js/ui-port.js");
 const PAGE_PORT: &str = include_str!("js/drift-page-port.js");
 const PAGE_SCRIPT: &str = include_str!("js/page.js");
+const POPUP_SCRIPT: &str = include_str!("js/popup.js");
 const VOLUME: &str = include_str!("../../windows/src/volume.js");
 const VIM: &str = include_str!("../../windows/src/vim.js");
 
@@ -236,6 +237,9 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
         if vim && !id.starts_with('~') {
             content.addUserScript(&script(&keys_script(), false, false, mtm));
         }
+        if id.starts_with("~popup") {
+            content.addUserScript(&script(POPUP_SCRIPT, false, true, mtm));
+        }
     }
 }
 
@@ -277,7 +281,9 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
 /// configuration for a page a website opened: the page that opened it stays its opener.
 pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let mtm = MainThreadMarker::new()?;
-    let config = page_config(id, given, mtm);
+    // An extension's own page has to be in a web view the extension set up.
+    let extension = if given.is_none() { address.and_then(crate::ext::config_for) } else { None };
+    let config = page_config(id, given.or(extension.as_deref()), mtm);
     let web = WebView::make(mtm, &config, false);
     let delegate = pages::delegate(mtm);
     unsafe {
@@ -312,6 +318,9 @@ pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConf
     });
     if let Some(level) = app(|app| app.muted.get(id).copied()) {
         set_muted(&web, level);
+    }
+    if !id.starts_with('~') {
+        crate::ext::opened(id);
     }
     if let Some(address) = address {
         navigate(id, address);
@@ -397,6 +406,7 @@ pub fn close(id: &str) {
         app.views.remove(id)
     });
     if let Some(view) = view {
+        crate::ext::closed(id);
         retire(&view.web);
     }
 }

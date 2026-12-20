@@ -16,9 +16,14 @@ const WORDS = [
   ['The keyboard\u2019s media keys, videos that start themselves, and where files go.', 'Videos that start themselves, and where files go.'],
   ["The keyboard's media keys, videos that start themselves, and where files go.", 'Videos that start themselves, and where files go.'],
   ['With two fingers on a touchpad, or one on a touch screen.', 'With two fingers on the trackpad.'],
+  ['Extensions made for Chrome and Edge work in Drift. Drift checks for new versions once a day and puts them in place the next time it starts.', 'Drift runs extensions made for Chrome through WebKit, which has most of what they use but not all of it. Some, among them 1Password and Bitwarden, don\u2019t run yet; their Mac apps fill passwords in Safari. Drift checks for new versions once a day and puts them in place the next time it starts.'],
   ['Ctrl+Tab goes through tabs', 'Control-Tab goes through tabs'],
   ['By most recent, one press flips back to the tab you were on last. Hold Ctrl and keep pressing Tab to reach older ones.', 'By most recent, one press flips back to the tab you were on last. Hold Control and keep pressing Tab to reach older ones.'],
 ];
+
+/** Extensions whose Chrome versions WebKit can't run: tried, and their background stops as it
+ *  starts (1Password needs chrome.notifications; Bitwarden doesn't know the browser it's in). */
+const NOT_ON_MAC = ['1Password', 'Bitwarden'];
 
 /** Settings WebKit can't honour on a Mac, by the setting each row changes. */
 const HIDDEN = ['tracking', 'secureDns', 'savePasswords', 'autofill', 'mediaKeys', 'gpu', 'flags'];
@@ -68,6 +73,15 @@ function start() {
       if (!rows.length || ![...rows].every((row) => row.hidden)) continue;
       group.hidden = true;
       if (group.previousElementSibling?.matches('h3')) group.previousElementSibling.hidden = true;
+    }
+    // Extensions worth adding that can't run here aren't offered.
+    const more = document.getElementById('more');
+    if (more) {
+      for (const row of more.querySelectorAll('.row')) {
+        if (NOT_ON_MAC.includes(row.querySelector('.name')?.textContent)) row.hidden = true;
+      }
+      const head = document.getElementById('more-head');
+      if (head && ![...more.querySelectorAll('.row')].some((row) => !row.hidden)) head.hidden = more.hidden = true;
     }
     for (const element of root.querySelectorAll('[title]')) {
       const title = element.getAttribute('title');

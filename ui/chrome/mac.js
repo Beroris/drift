@@ -239,5 +239,7 @@ function start() {
       const tab = model.newTab(message.url, { opener, behind: true });
       if (tab && opener) model.split(opener, tab.id);
     }
+    // An extension asked for one of the tabs to be shown.
+    if (message.do === 'activate' && S.tabs.has(message.id)) model.activate(message.id);
   });
 }

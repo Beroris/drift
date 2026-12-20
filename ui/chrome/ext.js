@@ -60,7 +60,7 @@ function standing(url) {
   if (url.startsWith('https://')) return 'Connection is secure';
   if (url.startsWith('http://')) return 'Connection is not secure';
   if (url.startsWith(INTERNAL)) return 'Part of Drift';
-  if (url.startsWith('chrome-extension://')) return 'An extension\u2019s page';
+  if (url.startsWith('chrome-extension://') || url.startsWith('webkit-extension://')) return 'An extension\u2019s page';
   if (url.startsWith('file:')) return 'A file on this computer';
   return '';
 }
