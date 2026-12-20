@@ -7,6 +7,8 @@ import { $, overlay } from './view.js';
 import { icons } from './icons.js';
 import { find, suggestions } from './history.js';
 import { leave, stay, highlight } from './motion.js';
+import { commandRows } from './commands.js';
+import * as search from './search.js';
 
 const bar = $('bar');
 const input = $('bar-input');
@@ -19,10 +21,15 @@ let picked = 0;
 let turn = 0;
 /** The tab a new one is to be listed under, when it was asked for from that tab's menu. */
 let under = null;
+/** The site being searched, picked with Tab. */
+let site = null;
+/** The list being looked up, for a key pressed before it's there. */
+let looking = null;
 
 export const barOpen = () => mode !== null;
 
-export function openBar(how, below = null) {
+/** `typed` is something to start with in place of nothing, or the address. */
+export function openBar(how, below = null, typed = null) {
   const tab = current();
   under = below;
   mode = how === 'edit' && tab ? 'edit' : 'new';
@@ -30,18 +37,22 @@ export function openBar(how, below = null) {
   bar.hidden = false;
   overlay('bar', true);
   send('ui.focus');
-  input.value = mode === 'edit' ? shown(tab.url) : '';
+  input.value = typed ?? (mode === 'edit' ? shown(tab.url) : '');
   $('bar-lead').innerHTML = icons.search;
   results = [];
+  list.scrollTop = 0;
+  searchIn(null);
   show();
   input.focus();
-  input.select();
+  if (typed === null) input.select();
+  else refresh();
 }
 
 export function closeBar(refocus = true) {
   if (!barOpen()) return;
   mode = null;
   turn++;
+  search.dropTable();
   leave(bar, { inner: bar.querySelector('.box') });
   overlay('bar', false);
   const tab = current();
@@ -53,38 +64,92 @@ function show() {
   list.replaceChildren(
     ...results.map((result, index) => {
       const row = document.createElement('div');
-      row.className = 'result' + (index === picked ? ' on' : '');
+      row.className = 'result' + (index === picked ? ' on' : '') + (result.stuck ? ' stuck' : '');
       row.dataset.index = index;
       const glyph = document.createElement('span');
       glyph.className = 'glyph';
       if (result.icon) {
         const image = Object.assign(document.createElement('img'), { className: 'favicon', src: result.icon, alt: '' });
-        image.onerror = () => (glyph.innerHTML = icons.globe);
+        image.onerror = () => (glyph.innerHTML = icons[result.glyph] ?? icons.globe);
         glyph.append(image);
       } else {
-        glyph.innerHTML = icons[result.kind === 'search' || result.kind === 'idea' ? 'search' : result.kind === 'tab' ? 'tab' : result.kind === 'past' ? 'history' : 'globe'];
+        glyph.innerHTML = icons[result.glyph] ?? icons[result.kind === 'search' || result.kind === 'idea' ? 'search' : result.kind === 'tab' ? 'tab' : result.kind === 'past' ? 'history' : 'globe'];
       }
       row.append(glyph, Object.assign(document.createElement('span'), { className: 'title', textContent: result.title }));
       if (result.sub) row.append(Object.assign(document.createElement('span'), { className: 'sub', textContent: result.sub }));
       else row.append(Object.assign(document.createElement('span'), { className: 'sub' }));
-      row.append(Object.assign(document.createElement('span'), { className: 'action', textContent: result.kind === 'tab' ? 'Switch to tab' : '' }));
+      if (result.kind === 'command') {
+        if (result.keys) row.append(Object.assign(document.createElement('span'), { className: 'keys', textContent: result.keys }));
+        row.append(Object.assign(document.createElement('span'), { className: 'word', textContent: result.word }));
+      } else row.append(Object.assign(document.createElement('span'), { className: 'action', textContent: result.kind === 'tab' ? 'Switch to tab' : '' }));
       return row;
     }),
   );
   highlight(list, list.children[picked] ?? null);
+  if (results.length > 9) list.children[picked]?.scrollIntoView({ block: 'nearest' });
 }
 
-async function refresh() {
+/** Makes the bar search one site, or with null, go back to searching everything. */
+function searchIn(next, words = '') {
+  const chip = $('bar-site');
+  if (next) input.value = words;
+  if (!next && !site) return;
+  site = next;
+  chip.textContent = next?.name ?? '';
+  chip.hidden = !next;
+  input.placeholder = next ? `Search ${next.name}` : 'Search or enter an address';
+}
+
+/** Says what Tab would do, at the end of the line being typed. */
+function hint(typed) {
+  const offered = site || !typed ? null : search.offeredSite(typed);
+  $('bar-tab').hidden = !offered;
+  if (offered) $('bar-tab-says').textContent = `Search ${offered.site.name}`;
+}
+
+const webSearch = (typed) => ({ kind: 'search', title: typed, sub: `Search ${search.engine().name}`, url: toAddress(typed) });
+
+/** Where what was typed goes when nothing else is picked: a site it names, or an address or a
+ *  search as ever. { first, words, other }: `words` are what's looked for, without a bang, and
+ *  `other` is the row after it for when a keyword wasn't meant as one. */
+async function meant(typed) {
+  const asked = site ? { site, words: typed } : search.hasBang(typed) ? await search.banged(typed) : null;
+  const keyword = asked ? null : search.keyworded(typed);
+  const at = asked ?? keyword;
+  if (at) {
+    const url = search.on(at.site, at.words);
+    const first = at.words ? { kind: 'search', title: at.words, sub: `Search ${at.site.name}`, url } : { kind: 'go', title: at.site.name, sub: host(url), url };
+    return { first, words: at.words, on: at.site, other: keyword && webSearch(typed) };
+  }
+  return { first: isSearch(typed) ? webSearch(typed) : { kind: 'go', title: typed, sub: 'Go to address', url: toAddress(typed) }, words: typed };
+}
+
+/** The address for what was typed, for a command that takes one. */
+export const goTo = async (typed) => {
+  const { first } = await meant(typed);
+  search.dropTable();
+  return first.url;
+};
+
+const refresh = () => (looking = lookUp());
+
+async function lookUp() {
   const typed = input.value.trim();
   const mine = ++turn;
   picked = 0;
+  hint(typed);
   if (!typed) {
     results = [];
     return show();
   }
-  const first = isSearch(typed)
-    ? { kind: 'search', title: typed, sub: 'Search the web', url: toAddress(typed) }
-    : { kind: 'go', title: typed, sub: 'Go to address', url: toAddress(typed) };
+  const commands = site ? null : commandRows(input.value.trimStart());
+  if (commands) {
+    results = commands;
+    return show();
+  }
+  const { first, words, on, other } = await meant(typed);
+  if (mine !== turn) return;
+  if (on) return lookOn(on, words, first, other, mine);
   const needle = typed.toLowerCase();
   const open = [...S.tabs.values()]
     .filter((tab) => tab.id !== S.glance?.id && tab.id !== current()?.id && ((tab.title ?? '').toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
@@ -113,8 +178,67 @@ async function refresh() {
   show();
 }
 
+/** The list for a search of one site: pages of it you've been to, and ideas unless the site is
+ *  one of the owner's own, whose words are nobody else's business. */
+async function lookOn(where, words, first, other, mine) {
+  const front = host(where.url).split('.').slice(-2).join('.');
+  const past = words && !where.url.startsWith('?') ? find(`${words} ${front}`, 8).filter((visit) => `.${host(visit.url)}`.endsWith(`.${front}`)).slice(0, 4) : [];
+  results = [first, ...(other ? [other] : []), ...past.map((visit) => ({ kind: 'past', title: visit.title || shown(visit.url), sub: shown(visit.url), url: visit.url, icon: visit.icon }))];
+  show();
+  if (!words || where.own) return;
+  const ideas = await suggestions(words);
+  if (mine !== turn) return;
+  const more = (Array.isArray(ideas) ? ideas : []).filter((idea) => typeof idea === 'string' && idea.toLowerCase() !== words.toLowerCase()).slice(0, 4);
+  results = [...results, ...more.map((idea) => ({ kind: 'idea', title: idea, url: search.on(where, idea) }))].slice(0, 9);
+  show();
+}
+
+/** Enter, before or after the list is there. */
+async function enter(elsewhere) {
+  const at = turn;
+  await looking;
+  if (!barOpen() || at !== turn) return;
+  if (!results.length && site) return choose({ kind: 'go', url: search.on(site, '') }, elsewhere);
+  choose(results[picked], elsewhere);
+}
+
+/** Tab: finishes a command's name, or searches the site that's been named. With neither, it
+ *  goes down the list. */
+async function tab() {
+  const result = results[picked];
+  if (result?.kind === 'command') {
+    if (result.word.startsWith('/') && !/\s/.test(input.value.trim())) {
+      input.value = `${result.word} `;
+      refresh();
+    }
+    return;
+  }
+  const at = turn;
+  const near = results.find((each) => each.kind === 'past' || each.kind === 'tab');
+  const found = site ? null : await search.tabbedSite(input.value, near?.url ?? S.tabs.get(near?.id)?.url);
+  if (at !== turn || !barOpen()) return;
+  if (found) {
+    searchIn(found.site, found.words);
+    refresh();
+  } else move(1);
+}
+
+function move(by) {
+  if (!results.length) return;
+  picked = (picked + by + results.length) % results.length;
+  show();
+}
+
 function choose(result, elsewhere) {
-  if (!result) return;
+  if (!result || result.stuck) return;
+  if (result.put) {
+    input.value = result.put;
+    return refresh();
+  }
+  if (result.run) {
+    closeBar();
+    return result.run();
+  }
   const how = mode;
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
@@ -131,20 +255,25 @@ function way(event) {
   return event.code === 'KeyJ' ? 1 : event.code === 'KeyK' ? -1 : 0;
 }
 
-input.addEventListener('input', refresh);
+input.addEventListener('input', () => refresh());
 input.addEventListener('keydown', (event) => {
   const by = way(event);
   if (by) {
     event.preventDefault();
     // Ctrl+J and Ctrl+K mean other things when the bar is shut.
     event.stopPropagation();
-    if (!results.length) return;
-    picked = (picked + by + results.length) % results.length;
-    show();
+    move(by);
+  } else if (event.key === 'Tab' && !event.ctrlKey && !event.altKey) {
+    event.preventDefault();
+    if (event.shiftKey) move(-1);
+    else tab();
+  } else if (event.key === 'Backspace' && site && !input.value) {
+    event.preventDefault();
+    searchIn(null);
+    refresh();
   } else if (event.key === 'Enter') {
     event.preventDefault();
-    const typed = input.value.trim();
-    choose(results[picked] ?? (typed ? { kind: 'go', url: toAddress(typed) } : null), event.altKey);
+    enter(event.altKey);
   } else if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -164,4 +293,6 @@ list.addEventListener('click', (event) => {
 });
 bar.addEventListener('pointerdown', (event) => {
   if (event.target === bar) closeBar();
+  // A row may leave more to be typed, so the line keeps the keyboard.
+  else if (event.target !== input) event.preventDefault();
 });

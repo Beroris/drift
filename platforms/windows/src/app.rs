@@ -131,6 +131,11 @@ pub struct App {
     pub bridge_ready: bool,
     /// Shortcuts that belong to extensions, which Drift takes from a page as it does its own.
     pub keys: Vec<String>,
+    /// Shortcuts the owner has given something to, and ones Drift knows that they've let go of.
+    pub taken: Vec<String>,
+    pub freed: Vec<String>,
+    /// The Shortcuts page is waiting for a key, so the interface gets them all.
+    pub recording: bool,
     /// The settings as the interface last gave them, or as they were on disk at the start.
     pub settings: Value,
     /// The settings the browser engine was started with, which only a restart changes.
@@ -206,6 +211,9 @@ thread_local! {
         popup: None,
         bridge_ready: false,
         keys: Vec::new(),
+        taken: Vec::new(),
+        freed: Vec::new(),
+        recording: false,
         settings: Value::Null,
         started: Value::Null,
         vim: false,

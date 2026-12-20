@@ -3,6 +3,7 @@
 
 import { send, ask, on } from './host.js';
 import { S, INTERNAL } from './model.js';
+import { engineOf, fill } from '../shared/engines.js';
 
 /** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms }. Newest last. */
 let visits = [];
@@ -88,4 +89,8 @@ export function clear(since = 0) {
   tellPages();
 }
 
-export const suggestions = (typed) => (S.settings.suggest === false || typed.length > 60 ? Promise.resolve([]) : ask('suggest', { q: typed }));
+/** What people often search for that starts with what's typed, from the engine in use and no other. */
+export function suggestions(typed) {
+  const from = engineOf(S.settings).suggest;
+  return !from || S.settings.suggest === false || typed.length > 60 ? Promise.resolve([]) : ask('suggest', { url: fill(from, typed) });
+}
