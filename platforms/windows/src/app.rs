@@ -120,8 +120,8 @@ pub struct App {
     /// What it's to be told once it is.
     pub outbox: Vec<String>,
     pub next_id: u32,
-    /// The window's place before it went full screen.
-    pub restore: Option<(WINDOW_STYLE, WINDOWPLACEMENT)>,
+    /// The window's style and place before it went full screen.
+    pub restore: Option<(WINDOW_STYLE, RECT)>,
     pub dark: bool,
     /// The page the interface says is in front, for extensions that ask.
     pub front: Option<String>,
@@ -630,18 +630,21 @@ pub fn set_fullscreen(on: bool) {
                 return;
             }
             let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
-            let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-            let _ = GetWindowPlacement(hwnd, &mut placement);
+            let mut place = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut place);
             let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
-            app(|app| app.restore = Some((style, placement)));
+            app(|app| app.restore = Some((style, place)));
             SetWindowLongW(hwnd, GWL_STYLE, (style & !WS_OVERLAPPEDWINDOW).0 as i32);
             let area = monitor.rcMonitor;
-            let _ = SetWindowPos(hwnd, Some(HWND_TOP), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
-        } else if let Some((style, placement)) = app(|app| app.restore.take()) {
+            // A test run fills the screen from behind every other window, as it does everything.
+            let (above, quietly) = if crate::util::quiet() { (HWND_BOTTOM, SWP_NOACTIVATE) } else { (HWND_TOP, SET_WINDOW_POS_FLAGS(0)) };
+            let _ = SetWindowPos(hwnd, Some(above), area.left, area.top, area.right - area.left, area.bottom - area.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | quietly);
+        } else if let Some((style, place)) = app(|app| app.restore.take()) {
             SetWindowLongW(hwnd, GWL_STYLE, style.0 as i32);
-            let _ = SetWindowPlacement(hwnd, &placement);
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+            // Back to the very place it had. A maximised window stays maximised all through full
+            // screen, and Windows wouldn't hang its frame back over the screen's edge by itself.
+            let _ = SetWindowPos(hwnd, None, place.left, place.top, place.right - place.left, place.bottom - place.top, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
         }
     }
     report_window();
@@ -783,8 +786,9 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                     return result;
                 }
                 sizes.rgrc[0].top = top;
-                // A maximised window hangs over the screen's edge by the width of its frame.
-                if IsZoomed(hwnd).as_bool() {
+                // A maximised window hangs over the screen's edge by the width of its frame. In
+                // full screen it's still maximised but has no frame, and sits right on the edge.
+                if IsZoomed(hwnd).as_bool() && !app(|app| app.restore.is_some()) {
                     let dpi = GetDpiForWindow(hwnd);
                     sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
                 }

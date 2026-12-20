@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "drift-windows"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "embed-resource",
  "serde",
