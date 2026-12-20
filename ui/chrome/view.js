@@ -244,6 +244,15 @@ function drawSidebar(fixed = false) {
     },
   );
 
+  // More than the sidebar has room for at their full size: they close up, and the one you're in
+  // is always in sight.
+  const row = $('spaces');
+  row.classList.toggle('crowded', S.spaces.length * 32 > S.side.width - 84);
+  if (row.dataset.front !== S.space) {
+    row.dataset.front = S.space;
+    row.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
   const tab = current();
   $('back').disabled = !tab?.back;
   $('forward').disabled = !tab?.forward;

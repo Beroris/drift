@@ -20,7 +20,7 @@ const ENOUGH = 0.28;
 /** Nothing heard for this long: the fingers have stopped short, and the lists go back. */
 const QUIET = 140;
 /** And for this long: whatever comes next is a new swipe. */
-const GAP = 120;
+const GAP = 220;
 /** At the first and last workspace the lists give this much and no more. */
 const GIVE = 22;
 const TIME = { duration: 220, easing: GLIDE };
@@ -94,7 +94,7 @@ function back() {
   glide(x, ghost, x + by * width, by * width);
 }
 
-function follow(by) {
+function follow(by, now) {
   if (!swipe) {
     rest();
     swipe = { x: 0, by: 0, ghost: null, timer: 0 };
@@ -115,7 +115,7 @@ function follow(by) {
   if (swipe.ghost) shift(swipe.ghost, swipe.x + side * width);
   clearTimeout(swipe.timer);
   if (to && Math.abs(pushed) > width * ENOUGH) {
-    spent = { size: Math.abs(by), at: performance.now() };
+    spent = { size: Math.abs(by), at: now };
     return settle(side);
   }
   swipe.timer = setTimeout(back, QUIET);
@@ -125,7 +125,8 @@ const pixels = (event, delta) => (event.deltaMode === 1 ? delta * 30 : delta);
 
 sidebar.addEventListener('wheel', (event) => {
   if (S.spaces.length < 2 || event.ctrlKey || hold.on) return;
-  const now = performance.now();
+  // When it happened, not when there was time for it: a page opening can hold the rest up.
+  const now = event.timeStamp;
   const gap = now - last;
   last = now;
   const dx = pixels(event, event.deltaX);
@@ -145,13 +146,13 @@ sidebar.addEventListener('wheel', (event) => {
     across = 0;
     down = 0;
   }
-  if (swipe) return follow(dx);
+  if (swipe) return follow(dx, now);
   across += dx;
   down += dy;
   if (Math.abs(across) > START && Math.abs(across) > Math.abs(down) * 1.5) {
     const so = across;
     across = 0;
-    return follow(so);
+    return follow(so, now);
   }
   // Up and down over the row of workspaces goes through them.
   if (event.target.closest('#spaces') && Math.abs(down) >= 60) {

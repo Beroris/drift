@@ -15,8 +15,11 @@
 /* ---------- The row of them at the foot of the sidebar ---------- */
 
 /* With more than fit, they close up before any is pushed out. */
-#spaces .space { flex: 0 1 auto; min-width: 16px; overflow: hidden; }
-#spaces .space:has(svg) { flex: 0 1 28px; padding: 0; }
+#spaces { justify-content: safe center; }
+#spaces .space { flex: none; }
+#spaces .space:has(svg) { width: 28px; padding: 0; }
+#spaces.crowded { gap: 0; }
+#spaces.crowded .space { flex: 0 1 26px; min-width: 18px; padding: 0; border-radius: 6px; font-size: 10px; }
 .space.toned:is(.active, :hover) { color: var(--tone); }
 .space-head.toned #space-name { color: color-mix(in oklab, var(--faint), var(--tone) 70%); }
 #sidebar { overscroll-behavior-x: none; }
