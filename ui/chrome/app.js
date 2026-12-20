@@ -15,6 +15,8 @@ import { findFolder, openFolder } from './folders.js';
 import { copyMany, folderMenu, homeItems, manyMenu, moveItems, newFolder, pinMany, renameTab, tabIcon } from './tabs.js';
 import './drag.js';
 import './context.js';
+import { cardOpen } from './card.js';
+import { newFolderItems } from './livefolders.js';
 
 const app = $('app');
 
@@ -460,6 +462,7 @@ sidebar.addEventListener('contextmenu', (event) => {
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
     { label: 'New folder', icon: 'folder', run: () => newFolder([], { list: pinned ? 'pinned' : 'tabs' }) },
+    { label: 'New live folder', icon: 'live', items: newFolderItems(event.clientX, event.clientY) },
     { label: 'New workspace', icon: 'plus', run: newSpace },
     { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', icon: 'sidebar', keys: 'Ctrl+B', run: toggleCompact },
     null,
@@ -543,7 +546,7 @@ sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
 sidebar.addEventListener('mouseleave', () => {
   clearTimeout(hiding);
   hiding = setTimeout(() => {
-    if (!menuOpen() && !barOpen() && !S.popup && !sidebar.querySelector('input.naming') && !document.body.classList.contains('dragging')) peek(false);
+    if (!menuOpen() && !barOpen() && !S.popup && !cardOpen() && !sidebar.querySelector('input.naming') && !document.body.classList.contains('dragging')) peek(false);
   }, 220);
 });
 

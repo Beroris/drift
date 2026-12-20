@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, isAway, INTERNAL } from './model.js';
+import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, isAway, inFolder, INTERNAL } from './model.js';
 import { rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
@@ -67,6 +67,9 @@ export function face(slot, tab) {
   }
 }
 
+/** Whether a tab's own tooltip is kept away, because it has a card instead: see card.js. */
+export const hush = { title: () => false };
+
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
@@ -86,7 +89,7 @@ function updateRow(row, tab) {
   const label = row.querySelector('.label');
   const title = titleOf(tab);
   if (label.textContent !== title) label.textContent = title;
-  row.title = `${title}\n${shown(tab.url)}`;
+  row.title = hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`;
   const sound = row.querySelector('.sound');
   const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
   if (sound.dataset.state !== noisy) {
@@ -152,14 +155,14 @@ function updateTile(tile, tab) {
   tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   wayBack(tile, tab);
   face(tile.querySelector('.face'), tab);
-  tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
+  tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
 
 /** The rows of a tree, folders among them: { id, depth } and a `tab` or a `folder`. */
-const listed = (tree) => rowsOf(tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held));
+const listed = (tree) => rowsOf(tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held && !inFolder(row.tab)));
 
 const scroller = $('lists');
 

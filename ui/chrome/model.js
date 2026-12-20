@@ -50,11 +50,16 @@ export const S = {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
     gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
+    // What may show news, and how: see live.js. A source is off until it's turned on here.
+    live: {},
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
   window: { maximised: false, active: true, fullscreen: false },
   closed: [],
+  /** Folders that fill themselves: { id, space, source, scope, name, open, limit, seen, gone }. See
+   *  livefolders.js. A tab opened from one has `live: { folder, entry }`. */
+  liveFolders: [],
   ready: false,
 };
 
@@ -82,7 +87,7 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
-  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used }) => ({ id, url, title, icon, home, name, mark, muted, volume, used });
+  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   send('store.set', {
     key: 'session',
@@ -125,6 +130,13 @@ export function find(each, id) {
   return null;
 }
 
+export function saveFolders() {
+  send('store.set', { key: 'live', value: { v: 1, folders: S.liveFolders } });
+}
+
+/** Whether a tab is shown in a live folder, and so not in the list of tabs. */
+export const inFolder = (tab) => !!tab?.live && S.liveFolders.some((folder) => folder.id === tab.live.folder);
+
 export const space = () => S.spaces.find((space) => space.id === S.space) ?? S.spaces[0];
 export const current = () => S.tabs.get(space()?.active) ?? null;
 export const isEssential = (id) => S.essentials.includes(id);
@@ -139,13 +151,18 @@ export function spaceOf(id) {
 /** Tabs in the order they're listed, top to bottom, for stepping through with the keyboard. */
 export function ordered() {
   const here = space();
-  return [...S.essentials, ...(here?.pinned ?? []), ...(here?.tabs ?? [])];
+  const tabs = here?.tabs ?? [];
+  const foldered = (id) => inFolder(S.tabs.get(id));
+  return [...S.essentials, ...(here?.pinned ?? []), ...tabs.filter(foldered), ...tabs.filter((id) => !foldered(id))];
 }
 
 /** The same, without the tabs that are out of sight in a folder that's shut. */
 export function inSight() {
   const here = space();
-  return [...S.essentials, ...[here?.tree, here?.tabTree].flatMap((tree) => rowsOf(tree ?? [], showing())).filter((row) => !row.folder).map((row) => row.id)];
+  const rows = (tree) => rowsOf(tree ?? [], showing()).filter((row) => !row.folder).map((row) => row.id);
+  const foldered = (id) => inFolder(S.tabs.get(id));
+  // A live folder's tabs are listed in it, between the pinned tabs and the rest.
+  return [...S.essentials, ...rows(here?.tree), ...(here?.tabs ?? []).filter(foldered), ...rows(here?.tabTree).filter((id) => !foldered(id))];
 }
 
 /** The pages showing: the active tab, and the tab it's split with. */
@@ -410,7 +427,9 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
     S.essentials.splice(Math.min(Math.max(index, 0), S.essentials.length), 0, ...moved);
   } else {
     const tree = list === 'pinned' ? home.tree : home.tabTree;
-    const next = before ?? (folder || index >= home[list].length ? null : index <= 0 ? idOf(tree[0] ?? null) : home[list][index]);
+    // The place is counted among the tabs that are listed, which leaves out a live folder's.
+    const among = home[list].filter((id) => !inFolder(S.tabs.get(id)));
+    const next = before ?? (folder || index >= among.length ? null : index <= 0 ? idOf(tree[0] ?? null) : among[index]);
     const at = next && locate(tree, next);
     if (at) at.items.splice(at.index, 0, ...entries);
     else ((folder && locate(tree, folder)?.entry.items) || tree).push(...entries);
@@ -418,7 +437,10 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
   }
   for (const id of moved) {
     const tab = S.tabs.get(id);
-    if (tab) tab.home = list === 'tabs' ? undefined : tab.home || tab.url;
+    if (!tab) continue;
+    // Put somewhere by hand, a tab is out of its live folder.
+    delete tab.live;
+    tab.home = list === 'tabs' ? undefined : tab.home || tab.url;
   }
   // A workspace can't go on showing a tab that has moved to another.
   const here = space();
@@ -485,7 +507,7 @@ export function describe(id, more) {
 export function closeOthers(id, { below = false } = {}) {
   const here = spaceOf(id);
   const at = here.tabs.indexOf(id);
-  const going = here.tabs.filter((other, index) => other !== id && (!below || (at >= 0 && index > at)));
+  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
   if (S.tabs.has(id) && going.length) activate(id);
   // A folder left with nothing in it by this goes too.
   const held = (tree) => new Set(foldersIn(tree).filter(({ folder }) => flat(folder.items).length).map(({ folder }) => folder.id));

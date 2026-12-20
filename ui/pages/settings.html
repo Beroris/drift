@@ -12,6 +12,7 @@
     <h1>Settings</h1>
     <a href="#general">General</a>
     <a href="#tabs">Tabs</a>
+    <a href="#live">Live</a>
     <a href="#search">Search</a>
     <a href="#privacy">Privacy</a>
     <a href="#media">Media and downloads</a>
@@ -87,6 +88,64 @@
         <div class="row">
           <div class="text"><div class="name">Rest when Drift can’t be seen</div><div class="hint">Minimised, or wholly behind other windows, Drift stops drawing its pages. Sound keeps playing.</div></div>
           <button class="switch" data-key="restCovered" role="switch" aria-label="Rest when Drift can’t be seen"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="live" hidden>
+      <h2>Live</h2>
+      <p class="lede">What pinned tabs and live folders can show without being opened. To add a live folder, right-click the sidebar.</p>
+      <h3>Sources</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Gmail</div><div class="hint">Unread mail. Uses the sign-in Drift already has, and asks only Gmail.</div></div>
+          <button class="switch" data-live="gmail" role="switch" aria-label="Gmail"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">GitHub</div><div class="hint">Pull requests, review requests and issues. Uses the sign-in Drift already has, and asks only GitHub.</div></div>
+          <button class="switch" data-live="github" role="switch" aria-label="GitHub"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Calendar</div><div class="hint">The day ahead, from the addresses below.</div></div>
+          <button class="switch" data-live="calendar" role="switch" aria-label="Calendar"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Feeds</div><div class="hint">The latest posts from sites you follow in a live folder.</div></div>
+          <button class="switch" data-live="feeds" role="switch" aria-label="Feeds"></button>
+        </div>
+      </div>
+      <p class="note">A source that’s off is never asked for anything. Mail, events and posts are never saved to disk.</p>
+      <h3>Calendars</h3>
+      <div class="group">
+        <div id="calendars"></div>
+        <div class="row stack">
+          <div class="text"><div class="name">Add a calendar</div><div class="hint">Paste its private iCal address. In Google Calendar it’s in Settings, under the calendar’s name, as “Secret address in iCal format”. Anyone with the address can read the calendar, so Drift keeps it on this PC.</div></div>
+          <input class="field" id="calendar-add" type="text" spellcheck="false" autocomplete="off" placeholder="https://">
+          <div class="hint" id="calendar-note" hidden></div>
+        </div>
+      </div>
+      <h3>Cards and folders</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Cards beside pinned tabs</div><div class="hint">Rest the mouse on a pinned tab or an essential to see what’s new there.</div></div>
+          <button class="switch" data-live="cards" data-usual="on" role="switch" aria-label="Cards beside pinned tabs"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Clicking something on a card</div></div>
+          <select data-live="opens">
+            <option value="glance">Opens it over the page</option>
+            <option value="tab">Opens it in its tab</option>
+            <option value="new">Opens a new tab</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Live folders look for news</div><div class="hint">Only in the workspace you’re in, and not while Drift is out of sight.</div></div>
+          <select data-live="every">
+            <option value="5">Every 5 minutes</option>
+            <option value="15">Every 15 minutes</option>
+            <option value="30">Every 30 minutes</option>
+            <option value="60">Every hour</option>
+          </select>
         </div>
       </div>
     </section>
@@ -400,6 +459,63 @@ $('folder-reset').addEventListener('click', () => {
 });
 showFolder();
 
+// ---------- Live ----------
+
+/** Cards and folders keep what's chosen here together, under one setting. */
+const USUAL = { opens: 'glance', every: '15' };
+const setLive = (change) => set('live', { ...kept.live, ...change });
+
+function showLive() {
+  const live = kept.live ?? {};
+  for (const control of document.querySelectorAll('[data-live]')) {
+    const key = control.dataset.live;
+    if (control.matches('select')) control.value = String(live[key] ?? USUAL[key]);
+    else control.setAttribute('aria-checked', String(control.dataset.usual ? live[key] !== false : live[key] === true));
+  }
+  $('calendars').replaceChildren(
+    ...(live.calendars ?? []).map((address) => {
+      const remove = el('button.button.quiet', {}, 'Remove');
+      remove.addEventListener('click', () => {
+        const calendars = kept.live.calendars.filter((each) => each !== address);
+        // With none left there's nothing to ask.
+        setLive({ calendars, ...(calendars.length ? {} : { calendar: false }) });
+        showLive();
+      });
+      // The address is as good as a password: only whose it is, or where, is shown.
+      const { host, pathname } = new URL(address);
+      const owner = /\/ical\/([^/]+)\//.exec(pathname)?.[1];
+      return el('div.row', {}, el('div.text', {}, el('div.name', {}, owner ? decodeURIComponent(owner) : host), el('div.hint', {}, owner ? host : 'Private address')), remove);
+    }),
+  );
+}
+for (const control of document.querySelectorAll('[data-live]')) {
+  const key = control.dataset.live;
+  if (control.matches('select')) control.addEventListener('change', () => setLive({ [key]: key === 'every' ? Number(control.value) : control.value }));
+  else {
+    control.addEventListener('click', () => {
+      const on = control.getAttribute('aria-checked') !== 'true';
+      setLive({ [key]: on });
+      showLive();
+      if (key === 'calendar' && on && !kept.live.calendars?.length) $('calendar-add').focus();
+    });
+  }
+}
+$('calendar-add').addEventListener('change', () => {
+  const text = $('calendar-add').value.trim().replace(/^webcals?:/i, 'https:');
+  const say = (words) => {
+    $('calendar-note').textContent = words;
+    $('calendar-note').hidden = !words;
+  };
+  if (!text) return say('');
+  if (!/^https:\/\/\S+$/i.test(text) || !URL.canParse(text)) return say('That isn\u2019t a calendar\u2019s address. It starts with https:// and usually ends in .ics.');
+  const { href } = new URL(text);
+  $('calendar-add').value = '';
+  say('');
+  setLive({ calendars: [...new Set([...(kept.live.calendars ?? []), href])], calendar: true });
+  showLive();
+});
+showLive();
+
 // ---------- Clearing ----------
 
 $('clear-go').addEventListener('click', async () => {
@@ -451,7 +567,10 @@ if (about.version) {
   $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
-on('settings', (message) => Object.assign(kept, message.settings ?? {}));
+on('settings', (message) => {
+  Object.assign(kept, message.settings ?? {});
+  showLive();
+});
 checkRestart();
 show();
 </script>

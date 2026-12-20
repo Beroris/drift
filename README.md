@@ -45,6 +45,13 @@ the start.
 - **Split view.** Two tabs side by side, with a divider you can drag.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
   as a tab or beside the page.
+- **See what's new without opening it.** Rest the mouse on a pinned Gmail, GitHub or calendar tab
+  and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
+  button to join the next call. Click one to open it over the page you're on. It's off until you
+  say yes, for each of them, and Drift asks only the service itself.
+- **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
+  issues from GitHub, unread mail from Gmail, or the latest posts from any site with a feed. What
+  has come since you last looked stands out.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
   offers to add it. One button in the address box lists them. Password managers and ad blockers
   work, pop-ups and all.

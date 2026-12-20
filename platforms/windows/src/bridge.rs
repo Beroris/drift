@@ -544,6 +544,7 @@ pub fn command(from: &Target, message: Value) {
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
         "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
+        "live.ask" => crate::live::ask(&message, answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "view.downloads" => {
             if let Some(webview) = view::webview(&id).and_then(|webview| webview.cast::<ICoreWebView2_9>().ok()) {

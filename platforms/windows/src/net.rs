@@ -78,3 +78,95 @@ pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
         Ok(body)
     }
 }
+
+/// What a server answered, whatever it answered.
+pub struct Reply {
+    pub status: u32,
+    /// The kind of thing it says the body is.
+    pub kind: String,
+    /// Where it sends the asker instead, for a redirect.
+    pub location: String,
+    pub etag: String,
+    pub modified: String,
+    pub body: Vec<u8>,
+}
+
+/// GETs `url` once, with `headers` of the caller's own. Redirects are handed back rather than
+/// followed, and no cookies are kept: what's sent is what's in `headers`.
+pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limit: usize) -> Result<Reply, String> {
+    let (secure, rest) = match url.strip_prefix("https://") {
+        Some(rest) => (true, rest),
+        None => (false, url.strip_prefix("http://").ok_or("Not a web address.")?),
+    };
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let cut = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (host, path) = (&rest[..cut], &rest[cut..]);
+    let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+    let usual = if secure { 443 } else { 80 };
+    let (host, port) = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => (name, port.parse().unwrap_or(usual)),
+        _ => (host, usual),
+    };
+    let offline = || "Couldn't reach the server.".to_string();
+    unsafe {
+        let agent = wide(agent.unwrap_or("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Drift"));
+        let session = Net(WinHttpOpen(PCWSTR(agent.as_ptr()), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
+        if session.0.is_null() {
+            return Err(offline());
+        }
+        let _ = WinHttpSetTimeouts(session.0, 8_000, 8_000, 10_000, 20_000);
+        let host = wide(host);
+        let connection = Net(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), port, 0));
+        if connection.0.is_null() {
+            return Err(offline());
+        }
+        let (verb, path) = (wide("GET"), wide(&path));
+        let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let request = Net(WinHttpOpenRequest(connection.0, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
+        if request.0.is_null() {
+            return Err(offline());
+        }
+        let unpack = (WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE).to_ne_bytes();
+        let _ = WinHttpSetOption(Some(request.0), WINHTTP_OPTION_DECOMPRESSION, Some(&unpack));
+        // A redirect followed here would take the headers along, whoever it led to.
+        let without = (WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES).to_ne_bytes();
+        WinHttpSetOption(Some(request.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&without)).map_err(|_| offline())?;
+        for (name, value) in headers {
+            let line: Vec<u16> = format!("{name}: {value}").encode_utf16().collect();
+            WinHttpAddRequestHeaders(request.0, &line, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE).map_err(|_| offline())?;
+        }
+        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|_| offline())?;
+        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|_| offline())?;
+        let (mut status, mut size) = (0u32, 4u32);
+        WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut c_void), &mut size, std::ptr::null_mut()).map_err(|_| offline())?;
+        let header = |which: u32| {
+            let mut text = vec![0u16; 4096];
+            let mut size = (text.len() * 2) as u32;
+            match WinHttpQueryHeaders(request.0, which, PCWSTR::null(), Some(text.as_mut_ptr() as *mut c_void), &mut size, std::ptr::null_mut()) {
+                Ok(()) => String::from_utf16_lossy(&text[..(size as usize / 2).min(text.len())]).trim_end_matches('\0').to_string(),
+                Err(_) => String::new(),
+            }
+        };
+        let mut reply = Reply {
+            status,
+            kind: header(WINHTTP_QUERY_CONTENT_TYPE),
+            location: header(WINHTTP_QUERY_LOCATION),
+            etag: header(WINHTTP_QUERY_ETAG),
+            modified: header(WINHTTP_QUERY_LAST_MODIFIED),
+            body: Vec::new(),
+        };
+        let mut chunk = vec![0u8; 64 * 1024];
+        loop {
+            let mut read = 0u32;
+            WinHttpReadData(request.0, chunk.as_mut_ptr() as *mut c_void, chunk.len() as u32, &mut read).map_err(|_| offline())?;
+            if read == 0 {
+                break;
+            }
+            reply.body.extend_from_slice(&chunk[..read as usize]);
+            if reply.body.len() > limit {
+                return Err("The answer is larger than expected.".into());
+            }
+        }
+        Ok(reply)
+    }
+}
