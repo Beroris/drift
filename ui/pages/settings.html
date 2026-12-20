@@ -12,6 +12,7 @@
     <h1>Settings</h1>
     <a href="#general">General</a>
     <a href="#tabs">Tabs</a>
+    <a href="#links">Split view and Glance</a>
     <a href="#live">Live</a>
     <a href="#search">Search</a>
     <a href="#privacy">Privacy</a>
@@ -88,6 +89,47 @@
         <div class="row">
           <div class="text"><div class="name">Rest when Drift can’t be seen</div><div class="hint">Minimised, or wholly behind other windows, Drift stops drawing its pages. Sound keeps playing.</div></div>
           <button class="switch" data-key="restCovered" role="switch" aria-label="Rest when Drift can’t be seen"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="links" hidden>
+      <h2>Split view and Glance</h2>
+      <p class="lede">Links that open beside the page or over it.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Glance at a link</div><div class="hint">Opens it over the page, to look at without leaving.</div></div>
+          <select data-key="glanceKey" data-click>
+            <option value="alt">Alt and click</option>
+            <option value="ctrl">Ctrl and click</option>
+            <option value="shift">Shift and click</option>
+            <option value="ctrl+alt">Ctrl, Alt and click</option>
+            <option value="off">No click</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Open a link in split view</div><div class="hint">Beside the page, up to four at once.</div></div>
+          <select data-key="splitKey" data-click>
+            <option value="alt">Alt and click</option>
+            <option value="ctrl">Ctrl and click</option>
+            <option value="shift">Shift and click</option>
+            <option value="ctrl+alt">Ctrl, Alt and click</option>
+            <option value="off">No click</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">When a site uses the same click</div><div class="hint">Some sites have their own use for a click with a key held. Drift can always take it, or step aside when the site does something with it.</div></div>
+          <select data-key="clickFirst">
+            <option value="drift">Drift goes first</option>
+            <option value="site">The site goes first</option>
+          </select>
+        </div>
+      </div>
+      <h3>Pinned tabs and essentials</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Glance at links that leave the site</div><div class="hint">A link to another site opens over the tab, so the tab stays where it is. Signing in still happens in the tab.</div></div>
+          <button class="switch" data-key="glanceLeaving" role="switch" aria-label="Glance at links that leave the site"></button>
         </div>
       </div>
     </section>
@@ -314,6 +356,8 @@ const ENGINES = [
   ['Startpage', 'https://www.startpage.com/sp/search?query=%s'],
   ['Kagi', 'https://kagi.com/search?q=%s'],
 ];
+const kept = await settings();
+const CLICKS = { alt: 'Alt+Click', ctrl: 'Ctrl+Click', shift: 'Shift+Click', 'ctrl+alt': 'Ctrl+Alt+Click', off: 'Off' };
 const SHORTCUTS = [
   ['Tabs', [
     ['New tab', 'Ctrl+T'],
@@ -343,11 +387,17 @@ const SHORTCUTS = [
     ['Print', 'Ctrl+P'],
     ['Full screen', 'F11'],
     ['Open a link in a new tab', 'Ctrl+Click'],
-    ['Glance at a link', 'Alt+Click'],
+    ['Glance at a link', CLICKS[kept.glanceKey]],
+    ['Glance at the link under the pointer', 'Ctrl+Alt+L'],
+    ['Glance from the address bar', 'Shift+Enter'],
+    ['Keep the glance as a tab', 'Ctrl+Alt+O'],
+    ['Open a link in split view', CLICKS[kept.splitKey]],
   ]],
   ['Workspaces and layout', [
     ['Next or previous workspace', 'Ctrl+Alt+Right', 'Ctrl+Alt+Left'],
-    ['Split with the next tab', 'Ctrl+Alt+V'],
+    ['Split with the next tab, side by side', 'Ctrl+Alt+V'],
+    ['The same, stacked or in a grid', 'Ctrl+Alt+H', 'Ctrl+Alt+G'],
+    ['Split with a tab in the sidebar', 'Alt+Click'],
     ['Leave split view', 'Ctrl+Alt+U'],
     ['Hide or show the sidebar', 'Ctrl+B'],
   ]],
@@ -386,7 +436,6 @@ const SHORTCUTS = [
 const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns'];
 
 const $ = (id) => document.getElementById(id);
-const kept = await settings();
 const about = (await ask('about')) ?? {};
 
 // ---------- Sections ----------
@@ -435,6 +484,17 @@ for (const control of document.querySelectorAll('[data-key]')) {
     control.addEventListener('change', () => set(key, control.value.trim()));
   }
 }
+
+// One click can't do both: what either has chosen, the other can't.
+function clicks() {
+  const both = [...document.querySelectorAll('[data-click]')];
+  for (const control of both) {
+    const other = both.find((each) => each !== control).value;
+    for (const option of control.options) option.disabled = option.value !== 'off' && option.value === other;
+  }
+}
+for (const control of document.querySelectorAll('[data-click]')) control.addEventListener('change', clicks);
+clicks();
 
 $('default').addEventListener('click', () => send('default.open'));
 for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => tell('open', { url: button.dataset.open }));

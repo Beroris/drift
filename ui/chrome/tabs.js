@@ -9,6 +9,7 @@ import { icons } from './icons.js';
 import { menu, closeMenu } from './menu.js';
 import { MARKS, markup, emojiIn } from './marks.js';
 import { flat, foldersIn } from './tree.js';
+import { MOST } from './layout.js';
 import { addFolder, describeFolder, findFolder, openFolder, removeFolder, unpack } from './folders.js';
 import { addresses, clearPicked, closeAll, unloadAll } from './select.js';
 
@@ -233,9 +234,9 @@ export function manyMenu(ids, x, y) {
     { label: 'Copy as Markdown', icon: 'markdown', keys: 'Ctrl+Alt+Shift+C', run: () => copyMany(ids, true) },
     null,
     !essential && { label: pinned ? 'Unpin' : 'Pin', icon: 'pin', keys: 'Ctrl+D', run: () => pinMany(ids) },
-    { label: 'Split side by side', icon: 'split', disabled: ids.length !== 2, run: () => {
+    { label: 'Split side by side', icon: 'split', disabled: ids.length > MOST, run: () => {
       clearPicked();
-      model.split(...ids);
+      model.splitTabs(ids);
     } },
     !essential && { label: 'Move to', icon: 'move', items: moveItems(ids) },
     null,

@@ -2,7 +2,7 @@
 
 use crate::app::{self, Context, Target, View, app, emit, later};
 use crate::util::{self, key_held, wide};
-use crate::{bridge, ext, log};
+use crate::{bridge, ext, links, log};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -206,20 +206,18 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             Target::Ui => None,
         };
         let webview = controller.CoreWebView2()?;
-        let (device, root, pages, top) = app(|app| (app.device.clone(), app.root.clone(), app.pages.clone(), app.order.last().and_then(|id| app.views.get(id)).filter(|view| !view.floating).map(|view| view.visual.clone())));
+        let (device, root, pages) = app(|app| (app.device.clone(), app.root.clone(), app.pages.clone()));
         let (Some(device), Some(root), Some(pages)) = (device, root, pages) else { return Ok(()) };
         let visual = device.CreateVisual()?;
         comp.SetRootVisualTarget(&visual)?;
         controller.SetIsVisible(false)?;
         match target {
             Target::Ui => root.AddVisual(&visual, true, &pages)?,
-            Target::Page(_) => match &top {
-                Some(top) => pages.AddVisual(&visual, true, top)?,
-                None => pages.AddVisual(&visual, false, None::<&IDCompositionVisual>)?,
-            },
+            // Below no other, which puts it in front of them all.
+            Target::Page(_) => pages.AddVisual(&visual, false, None::<&IDCompositionVisual>)?,
         }
         device.Commit()?;
-        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new() };
+        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), placed: RECT::default(), cut: false, shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new() };
 
         let mut token = 0i64;
         let cursor_of = target.clone();
@@ -245,10 +243,9 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
         controller.add_GotFocus(
             &FocusChangedEventHandler::create(Box::new(move |_, _| {
                 app(|app| app.focus = focus_of.clone());
-                if focus_of == Target::Ui {
-                    emit(json!({ "e": "focus", "ui": true }));
-                } else {
-                    emit(json!({ "e": "focus", "ui": false }));
+                match &focus_of {
+                    Target::Ui => emit(json!({ "e": "focus", "ui": true })),
+                    Target::Page(id) => emit(json!({ "e": "focus", "ui": false, "id": id })),
                 }
                 Ok(())
             })),
@@ -441,7 +438,6 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         apply(webview);
         page_menus(id, webview);
         serve(webview, true)?;
-        webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(PAGE_SCRIPT).as_ptr()), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
         if vim_wanted() {
             app(|app| app.vim = true);
             give_keys(id, webview, false);
@@ -471,6 +467,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             &NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
                 let address = text(|value| arguments.Uri(value));
+                if links::starting(&name, &arguments, &address) {
+                    return arguments.SetCancel(true);
+                }
                 // Only Drift's own pages can talk to Drift. Set here, it holds for the page
                 // that's about to load.
                 if let Some(settings) = webview.as_ref().and_then(|webview| webview.Settings().ok()) {
@@ -493,9 +492,12 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         let files = ours.clone();
         webview.add_SourceChanged(
-            &SourceChangedEventHandler::create(Box::new(move |webview, _| {
+            &SourceChangedEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(webview) = webview else { return Ok(()) };
                 files.settle(&webview);
+                if arguments.is_some_and(|arguments| !flag(|value| arguments.IsNewDocument(value))) {
+                    links::swapped(&name, &webview);
+                }
                 emit(json!({ "e": "view", "id": name, "url": text(|value| webview.Source(value)) }));
                 Ok(())
             })),
@@ -825,22 +827,6 @@ pub fn menu_done(serial: u32, command: Option<i32>) {
     }
 }
 
-/// The name a page's script gives the window it asks for when a link is clicked with Alt held.
-const GLANCE: &str = "drift-glance";
-
-/// Run in every page before its own scripts.
-const PAGE_SCRIPT: &str = r#"(() => {
-  if (window.top !== window) return;
-  addEventListener('click', (event) => {
-    if (!event.altKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    if (!link || !/^https?:/.test(link.href)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    window.open(link.href, 'drift-glance');
-  }, true);
-})();"#;
-
 /// The name the Vim keys script gives the window it asks for when it wants something of Drift.
 const KEYS: &str = "drift-keys";
 
@@ -1077,7 +1063,6 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 let Some(arguments) = arguments else { return Ok(()) };
                 let address = text(|value| arguments.Uri(value));
                 let by_user = flag(|value| arguments.IsUserInitiated(value));
-                // A link clicked with Alt held is opened over the page, to glance at.
                 let named = arguments.cast::<ICoreWebView2NewWindowRequestedEventArgs2>().map(|named| text(|value| named.Name(value))).unwrap_or_default();
                 // The Vim keys script asking for something: no window is made for it.
                 if named == KEYS {
@@ -1088,17 +1073,13 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     }
                     return Ok(());
                 }
-                if named == GLANCE {
-                    arguments.SetHandled(true)?;
-                    if by_user && !opener.starts_with('~') {
-                        emit(json!({ "e": "glance", "url": address, "id": opener }));
-                    }
-                    return Ok(());
-                }
                 if opener.starts_with('~') {
                     arguments.SetHandled(true)?;
                     emit(json!({ "e": "open", "urls": [address], "popup": true }));
                     return Ok(());
+                }
+                if links::window(&opener, &arguments, &address, by_user, !key_held(VK_CONTROL) && !key_held(VK_SHIFT)) {
+                    return arguments.SetHandled(true);
                 }
                 let deferral = arguments.GetDeferral()?;
                 let id = app(|app| {

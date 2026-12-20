@@ -42,9 +42,15 @@ the start.
   unload, move, split or copy the addresses of together.
 - **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
   move between them.
-- **Split view.** Two tabs side by side, with a divider you can drag.
+- **Split view.** Up to four pages at once: side by side, stacked or in a grid. Drag a tab onto the
+  page and the others slide aside to show where it will land. Drag the dividers to share the room
+  out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
+  opens a link beside the page.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
-  as a tab or beside the page.
+  as a tab or beside the page. It works on links in frames, links a site handles itself and
+  buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
+  itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
+  first when both want the same click.
 - **See what's new without opening it.** Rest the mouse on a pinned Gmail, GitHub or calendar tab
   and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
   button to join the next call. Click one to open it over the page you're on. It's off until you
@@ -99,10 +105,14 @@ the start.
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |
-| `Ctrl+Alt+V` | Split with the next tab |
+| `Ctrl+Alt+V`, `Ctrl+Alt+H`, `Ctrl+Alt+G` | Split side by side, stacked or in a grid |
 | `Ctrl+Alt+U` | Leave split view |
 | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
-| `Alt` + click | Glance at a link |
+| `Alt` + click | Glance at a link. On a tab in the sidebar, open it beside the page |
+| `Ctrl+Alt` + click | Open a link beside the page |
+| `Ctrl+Alt+L` | Glance at the link under the mouse, or the one the keyboard is on |
+| `Ctrl+Alt+O` | Keep the glance as a tab |
+| `Shift+Enter` in the address bar | Open it as a glance |
 | `Ctrl+H` | History |
 | `Ctrl+J` | Downloads |
 | `Ctrl+Shift+A` | Extensions |

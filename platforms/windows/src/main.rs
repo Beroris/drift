@@ -10,6 +10,7 @@ mod app;
 mod away;
 mod bridge;
 mod ext;
+mod links;
 mod live;
 mod net;
 mod rest;

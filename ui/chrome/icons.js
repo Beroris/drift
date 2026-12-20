@@ -26,6 +26,8 @@ export const icons = {
   download: line('<path d="M8 2.5v8M4.75 7.5 8 10.75l3.25-3.25M3 13.5h10"/>'),
   settings: line('<path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.75"/><circle cx="6.5" cy="11" r="1.75"/>'),
   split: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6"/>'),
+  stacked: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M2.2 8h11.6"/>'),
+  quarters: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6M2.2 8h11.6"/>'),
   expand: line('<path d="M9.5 2.75h3.75V6.5M13 3 9.25 6.75M6.5 13.25H2.75V9.5M3 13l3.75-3.75"/>'),
   history: line('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.25l2 1.5"/>'),
   tab: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25"/>'),

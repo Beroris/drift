@@ -62,6 +62,10 @@ pub struct View {
     pub visual: IDCompositionVisual2,
     /// Where it is in the window, in pixels.
     pub bounds: RECT,
+    /// Where the engine was last told it is. While a pane is sliding only its picture is moved.
+    pub placed: RECT,
+    /// Its picture is cut to the pane it's seen through.
+    pub cut: bool,
     pub shown: bool,
     /// The pointer it wants shown while the mouse is over it.
     pub cursor: HCURSOR,
@@ -85,6 +89,9 @@ pub struct Pane {
     pub rect: RECT,
     /// How far its corners are rounded off, for a page that floats over the rest.
     pub round: i32,
+    /// How large the page itself is, when that isn't the size of the pane: while the pane slides
+    /// to a new size, the page keeps one size and is laid out once.
+    pub size: Option<(i32, i32)>,
 }
 
 pub struct App {
@@ -428,14 +435,18 @@ pub fn arrange() {
         controller: ICoreWebView2Controller,
         visual: IDCompositionVisual2,
         bounds: Option<RECT>,
+        /// Where the engine is to be told it is, when that has changed.
+        place: Option<RECT>,
         show: Option<bool>,
         round: i32,
+        /// Whether a larger page is cut to its pane, and whether that has changed.
+        cut: (bool, bool),
         /// Whether to lift it over the interface, or put it back under.
         float: Option<bool>,
         /// Where it is now, moved or not.
         rect: RECT,
     }
-    let (moves, raise, device, pages, root, ui, top) = app(|app| {
+    let (moves, raise, device, pages, root, ui) = app(|app| {
         let window = client(app.hwnd);
         let mut moves = Vec::new();
         if let Some(ui) = app.ui.as_mut() {
@@ -444,7 +455,7 @@ pub fn arrange() {
             ui.bounds = window;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, show, round: 0, float: None, rect: window });
+                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), float: None, rect: window });
             }
         }
         let panes = app.panes.clone();
@@ -461,14 +472,28 @@ pub fn arrange() {
             if let Some(bounds) = bounds {
                 view.bounds = bounds;
             }
+            // The page's own place: the pane's, or a larger one that the pane shows part of.
+            let sized = |rect: &RECT| (rect.right - rect.left, rect.bottom - rect.top);
+            let size = pane.and_then(|pane| pane.size);
+            let place = pane.map(|pane| match size {
+                Some((w, h)) => RECT { left: pane.rect.left, top: pane.rect.top, right: pane.rect.left + w, bottom: pane.rect.top + h },
+                None => pane.rect,
+            });
+            let place = place.filter(|place| if size.is_some() { sized(place) != sized(&view.placed) } else { *place != view.placed });
+            if let Some(place) = place {
+                view.placed = place;
+            }
+            let cut = size.is_some_and(|size| sized(&view.bounds) != size);
+            let recut = (cut && bounds.is_some()) || cut != view.cut;
+            view.cut = cut;
             view.shown = shown;
             let round = pane.map_or(0, |pane| pane.round);
             let float = (shown && (round > 0) != view.floating).then_some(round > 0);
             if let Some(float) = float {
                 view.floating = float;
             }
-            if bounds.is_some() || show.is_some() || float.is_some() {
-                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, show, round, float, rect: view.bounds });
+            if bounds.is_some() || place.is_some() || show.is_some() || float.is_some() || recut {
+                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), float, rect: view.bounds });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
@@ -480,15 +505,13 @@ pub fn arrange() {
                 app.order.retain(|other| other != id);
             }
             for id in wanted {
-                let below = app.order.last().and_then(|top| app.views.get(top)).map(|view| view.visual.clone());
                 if let Some(view) = app.views.get(&id) {
-                    raise.push((view.visual.clone(), below));
+                    raise.push(view.visual.clone());
                 }
                 app.order.push(id);
             }
         }
-        let top = app.order.last().and_then(|id| app.views.get(id)).filter(|view| !view.floating).map(|view| view.visual.clone());
-        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()), top)
+        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()))
     });
     let away = app(|app| app.away);
     unsafe {
@@ -503,20 +526,34 @@ pub fn arrange() {
                     Some(false) => {
                         let _ = root.RemoveVisual(&change.visual);
                         let _ = change.visual.SetClip(None::<&IDCompositionClip>);
-                        let _ = match top.as_ref().filter(|top| **top != change.visual) {
-                            Some(top) => pages.AddVisual(&change.visual, true, top),
-                            None => pages.AddVisual(&change.visual, false, None::<&IDCompositionVisual>),
-                        };
+                        // Below no other, which puts it in front of them all.
+                        let _ = pages.AddVisual(&change.visual, false, None::<&IDCompositionVisual>);
                     }
                     None => {}
                 }
             }
         }
         for change in &moves {
+            if let Some(place) = change.place {
+                let _ = change.controller.SetBounds(place);
+            }
             if let Some(bounds) = change.bounds {
-                let _ = change.controller.SetBounds(bounds);
                 let _ = change.visual.SetOffsetX2(bounds.left as f32);
                 let _ = change.visual.SetOffsetY2(bounds.top as f32);
+            }
+            if change.cut.1 {
+                match device.as_ref().filter(|_| change.cut.0).and_then(|device| device.CreateRectangleClip().ok()) {
+                    Some(clip) => {
+                        let _ = clip.SetLeft2(0.0);
+                        let _ = clip.SetTop2(0.0);
+                        let _ = clip.SetRight2((change.rect.right - change.rect.left) as f32);
+                        let _ = clip.SetBottom2((change.rect.bottom - change.rect.top) as f32);
+                        let _ = change.visual.SetClip(&clip);
+                    }
+                    None => {
+                        let _ = change.visual.SetClip(None::<&IDCompositionClip>);
+                    }
+                }
             }
             // A floating page has its corners cut round, since nothing is drawn over them.
             if change.bounds.is_some() || change.float.is_some() {
@@ -549,12 +586,12 @@ pub fn arrange() {
             }
         }
         if let Some(pages) = &pages {
-            for (visual, below) in &raise {
+            // Each goes in front of all the others in turn. None is placed against another by
+            // name: a page lifted over the interface isn't among these, and asking for a place
+            // beside it fails, which used to lose the visual and every page made after it.
+            for visual in &raise {
                 let _ = pages.RemoveVisual(visual);
-                let _ = match below {
-                    Some(below) => pages.AddVisual(visual, true, below),
-                    None => pages.AddVisual(visual, false, None::<&IDCompositionVisual>),
-                };
+                let _ = pages.AddVisual(visual, false, None::<&IDCompositionVisual>);
             }
         }
         if let Some(device) = device {
@@ -667,7 +704,10 @@ fn point(lparam: LPARAM) -> POINT {
 ///
 /// That's the one under the mouse, or while a button is held, the one it went down on. A
 /// WebView2 the mouse has left is told so, or it would keep showing what was under the mouse.
-fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+    if crate::links::mouse(hwnd, message, wparam, lparam) {
+        return;
+    }
     if message == WM_MOUSELEAVE {
         let left = app(|app| {
             app.tracking = false;
@@ -723,6 +763,9 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         }
         if refocus {
             focus(target.clone());
+            if let Target::Page(id) = &target {
+                emit(json!({ "e": "focus", "ui": false, "id": id }));
+            }
         }
         let Some(comp) = comp else { return };
         let data = match message {

@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, titleOf, shown, host } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -113,12 +113,14 @@ async function refresh() {
   show();
 }
 
-function choose(result, elsewhere) {
+function choose(result, elsewhere, over = false) {
   if (!result) return;
   const how = mode;
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
   const tab = current();
+  // With Shift held, over the page in front.
+  if (over && tab) return openGlance(result.url, S.glance?.id ?? tab.id);
   if (how === 'edit' && tab && !elsewhere) navigate(tab.id, result.url);
   else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});
 }
@@ -144,7 +146,7 @@ input.addEventListener('keydown', (event) => {
   } else if (event.key === 'Enter') {
     event.preventDefault();
     const typed = input.value.trim();
-    choose(results[picked] ?? (typed ? { kind: 'go', url: toAddress(typed) } : null), event.altKey);
+    choose(results[picked] ?? (typed ? { kind: 'go', url: toAddress(typed) } : null), event.altKey, event.shiftKey);
   } else if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
@@ -160,7 +162,7 @@ list.addEventListener('pointermove', (event) => {
 });
 list.addEventListener('click', (event) => {
   const row = event.target.closest('.result');
-  if (row) choose(results[Number(row.dataset.index)], event.altKey);
+  if (row) choose(results[Number(row.dataset.index)], event.altKey, event.shiftKey);
 });
 bar.addEventListener('pointerdown', (event) => {
   if (event.target === bar) closeBar();

@@ -13,6 +13,7 @@ import { GLIDE, slide as glide, settle, arrive, depart, curtain } from './motion
 import { flat, locate } from './tree.js';
 import { findFolder } from './folders.js';
 import { picked } from './select.js';
+import { carryOver, carryAway, land as landOnPage, putDown } from './panes.js';
 
 const sidebar = $('sidebar');
 const lists = { essentials: $('essentials'), pinned: $('pinned'), tabs: $('tabs') };
@@ -297,7 +298,10 @@ sidebar.addEventListener('pointerdown', (event) => {
       });
       to = aim();
     }
-    lifted.classList.toggle('away', !to);
+    // Over the page, the panes open a place for it there instead.
+    const paned = !to && tab && carryOver(pointer, id);
+    if (to) carryAway();
+    lifted.classList.toggle('away', !to && !paned);
     open(to ?? home);
     // The open place leaving the top moves the tabs once more, so the aim is taken once more.
     if (closing && to) open(aim() ?? home);
@@ -406,6 +410,9 @@ sidebar.addEventListener('pointerdown', (event) => {
     // The click that ends a drag isn't a click on the tab.
     if (swallow) window.addEventListener('click', (click) => click.stopPropagation(), { capture: true, once: true });
     if (!keep) open(home);
+    // Let go over the page, it becomes a pane there, and its place in the list stays its own.
+    const spot = keep ? landOnPage() : null;
+    if (!spot) carryAway();
     lifted.classList.remove('away');
     lifted.classList.add('down');
     // The headings have done their work: they go, the place the tab is headed for opens if it
@@ -420,8 +427,9 @@ sidebar.addEventListener('pointerdown', (event) => {
     // Dropped on a folder it goes into it: it shrinks away over the folder's own picture.
     const to = (onFolder || slot).getBoundingClientRect();
     if (onFolder) lifted.classList.add('in');
-    const landing = flight.animate([{ transform: flight.style.transform }, { transform: onFolder ? `translate(${to.left + 18}px, ${to.top + to.height / 2}px)` : `translate(${to.left + grip.x * to.width}px, ${to.top + grip.y * to.height}px)` }], SETTLE);
-    await landing.finished.catch(() => {});
+    if (spot) await putDown(flight, lifted, spot, grip);
+    const landing = spot ? null : flight.animate([{ transform: flight.style.transform }, { transform: onFolder ? `translate(${to.left + 18}px, ${to.top + to.height / 2}px)` : `translate(${to.left + grip.x * to.width}px, ${to.top + grip.y * to.height}px)` }], SETTLE);
+    await landing?.finished.catch(() => {});
     const changed = keep && !same(landed, home);
     hold.on = false;
     document.body.classList.remove('dragging', 'pinning');

@@ -3,12 +3,13 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
-import { $, draw, report, reportWhileMoving, overlay, toast } from './view.js';
+import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen } from './bar.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
+import { splitItems } from './panes.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
 import { findFolder, openFolder } from './folders.js';
@@ -190,6 +191,8 @@ function step(by) {
 
 function toggleCompact() {
   S.side.compact = !S.side.compact;
+  // Drawn at once, while it can still be told whether the sidebar was out.
+  draw();
   app.classList.remove('peek');
   changed();
   reportWhileMoving();
@@ -324,8 +327,12 @@ function shortcut(combo) {
       return true;
     case 'ctrl+alt+right': case 'ctrl+alt+e': model.stepSpace(1); return true;
     case 'ctrl+alt+left': case 'ctrl+alt+q': model.stepSpace(-1); return true;
-    case 'ctrl+alt+v': case 'ctrl+alt+h': splitWithNext(); return true;
+    case 'ctrl+alt+v': splitKey('row', 'right'); return true;
+    case 'ctrl+alt+h': splitKey('col', 'bottom'); return true;
+    case 'ctrl+alt+g': splitKey('grid', 'right'); return true;
     case 'ctrl+alt+u': model.unsplit(); return true;
+    case 'ctrl+alt+l': glanceAtLink(); return true;
+    case 'ctrl+alt+o': model.keepGlance(); return true;
     case 'ctrl+h': openPage('history'); return true;
     case 'ctrl+j': if (tab) send('view.downloads', { id: tab.id }); return true;
     case 'ctrl+shift+a': openPage('extensions'); return true;
@@ -341,13 +348,19 @@ function shortcut(combo) {
   return extensionShortcut(combo);
 }
 
-/** Splits the current tab with the one listed after it. */
-function splitWithNext() {
-  const here = space();
-  if (here.split) return model.unsplit();
-  const at = here.tabs.indexOf(here.active);
-  const other = here.tabs[at + 1] ?? here.tabs[at - 1];
-  if (other && at >= 0) model.split(here.active, other);
+const FULL = ['Four panes is the most a split holds', 3000, 'split'];
+
+/** A split key: for the page being glanced at, or else for the tab in front. */
+function splitKey(layout, side) {
+  if (!S.glance) return model.toggleSplit(layout);
+  if (!model.keepGlance(true, side)) toast(...FULL);
+}
+
+/** Glances at the link under the pointer, or the one the keyboard is on. */
+async function glanceAtLink() {
+  const found = await ask('link.under', { id: S.glance?.id ?? current()?.id ?? '' });
+  if (found?.url) model.openGlance(found.url, found.id);
+  else toast('No link under the pointer', 2200, 'link');
 }
 
 window.addEventListener('keydown', (event) => {
@@ -380,6 +393,11 @@ sidebar.addEventListener('click', (event) => {
       return model.goHome(item.dataset.id);
     }
     if (findFolder(item.dataset.id)) return openFolder(item.dataset.id);
+    // With Alt held, it opens beside the tab in front.
+    if (event.altKey && space().active && space().active !== item.dataset.id) {
+      if (!model.split(space().active, item.dataset.id)) toast(...FULL);
+      return;
+    }
     if (event.ctrlKey || event.shiftKey) return pick(item.dataset.id, { run: event.shiftKey, add: event.ctrlKey });
     clearPicked();
     return model.activate(item.dataset.id);
@@ -421,9 +439,9 @@ function tabMenu(id, x, y) {
     essential ? { label: 'Remove from essentials', icon: 'grid', run: () => model.unpin(id) } : { label: 'Add to essentials', icon: 'grid', keys: 'Ctrl+Shift+D', run: () => model.makeEssential(id) },
     pinned ? { label: 'Unpin', icon: 'pin', keys: 'Ctrl+D', run: () => model.unpin(id) } : !essential && { label: 'Pin', icon: 'pin', keys: 'Ctrl+D', run: () => model.pin(id) },
     model.keeps(id) && { label: 'Pinned address', icon: 'home', items: homeItems(id, x, y) },
-    here.split?.ids.includes(id)
-      ? { label: 'Leave split view', icon: 'split', keys: 'Ctrl+Alt+U', run: model.unsplit }
-      : here.active && here.active !== id && { label: 'Split with current tab', icon: 'split', run: () => model.split(here.active, id) },
+    model.splitOf(id)
+      ? { label: 'Split view', icon: 'split', items: splitItems(id) }
+      : here.active && here.active !== id && { label: 'Split with current tab', icon: 'split', keys: 'Alt+Click', run: () => model.split(here.active, id) || toast(...FULL) },
     !essential && { label: 'Move to', icon: 'move', items: moveItems([id]) },
     null,
     { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => unloadAll([id]) },
@@ -515,8 +533,7 @@ $('resizer').addEventListener('pointerdown', (event) => {
   overlay('resize', true);
   const move = (moved) => {
     S.side.width = Math.round(Math.max(180, Math.min(420, moved.clientX - (S.side.compact ? 6 : 0))));
-    app.style.setProperty('--side', `${S.side.width}px`);
-    report();
+    draw();
   };
   const done = () => {
     handle.removeEventListener('pointermove', move);
@@ -556,33 +573,10 @@ $('win-min').addEventListener('click', () => send('win.min'));
 $('win-max').addEventListener('click', () => send('win.max'));
 $('win-close').addEventListener('click', () => send('win.close'));
 
-// The line between two pages side by side, dragged to share the room differently.
-$('panes').addEventListener('pointerdown', (event) => {
-  const divider = event.target.closest('.divider');
-  const here = space();
-  if (!divider || !here.split) return;
-  event.preventDefault();
-  divider.setPointerCapture(event.pointerId);
-  overlay('divide', true);
-  const box = $('panes').getBoundingClientRect();
-  const move = (moved) => {
-    here.split.ratio = Math.max(0.2, Math.min(0.8, (moved.clientX - box.left) / box.width));
-    draw();
-  };
-  const done = () => {
-    divider.removeEventListener('pointermove', move);
-    overlay('divide', false);
-    changed();
-  };
-  divider.addEventListener('pointermove', move);
-  divider.addEventListener('pointerup', done, { once: true });
-  divider.addEventListener('pointercancel', done, { once: true });
-});
-
 $('glance').addEventListener('click', (event) => {
   const action = event.target.closest('[data-glance]')?.dataset.glance;
   if (action === 'keep') model.keepGlance(false);
-  else if (action === 'split') model.keepGlance(true);
+  else if (action === 'split') model.keepGlance(true) || toast(...FULL);
   else model.closeGlance();
 });
 

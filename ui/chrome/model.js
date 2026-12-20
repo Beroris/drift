@@ -19,6 +19,7 @@
 
 import { send } from './host.js';
 import { flat, foldersIn, idOf, locate, rowsOf, take, tidy } from './tree.js';
+import { MOST, leaves, without, renamed, beside, arranged, evened, layoutOf, restored } from './layout.js';
 
 export const INTERNAL = 'drift://app/pages/';
 
@@ -29,7 +30,8 @@ export const S = {
    *  `mark` are a name and an icon of the user's own, in place of the page's. */
   tabs: new Map(),
   /** Workspaces: { id, name, pinned: [ids], tree: [entries], tabs: [ids],
-   *  tabTree: [entries], active, split: { ids, ratio } | null }. */
+   *  tabTree: [entries], active, splits }. A split is `{ tree, turn }`: how its panes are
+   *  arranged (see layout.js), and a count that goes up when they're shared out afresh. */
   spaces: [],
   /** Tabs shown as tiles in every workspace. */
   essentials: [],
@@ -52,6 +54,9 @@ export const S = {
     gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
     // What may show news, and how: see live.js. A source is off until it's turned on here.
     live: {},
+    // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
+    // 'off'. `clickFirst` is who has it when a site uses the same one: 'drift' or 'site'.
+    glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
@@ -94,7 +99,7 @@ export function save() {
     value: {
       v: 1,
       tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
-      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, split }) => ({ id, name, pinned, tree, tabs, tabTree, active, split })),
+      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })) })),
       essentials: S.essentials,
       space: S.space,
       side: S.side,
@@ -165,12 +170,15 @@ export function inSight() {
   return [...S.essentials, ...rows(here?.tree), ...(here?.tabs ?? []).filter(foldered), ...rows(here?.tabTree).filter((id) => !foldered(id))];
 }
 
-/** The pages showing: the active tab, and the tab it's split with. */
+/** The split a tab is in, in a workspace, or null. */
+export const splitOf = (id, here = space()) => here?.splits.find((each) => leaves(each.tree).includes(id)) ?? null;
+
+/** The pages showing: the active tab, and the tabs it's split with. */
 export function showing() {
   const here = space();
   if (!here?.active || !S.tabs.has(here.active)) return [];
-  if (here.split?.ids.includes(here.active)) return here.split.ids.filter((id) => S.tabs.has(id));
-  return [here.active];
+  const split = splitOf(here.active, here);
+  return split ? leaves(split.tree).filter((id) => S.tabs.has(id)) : [here.active];
 }
 
 // ---------- Addresses ----------
@@ -281,7 +289,7 @@ export function activate(id) {
   tab.seen = Date.now();
   // When it was last the one in front, which is the order Ctrl+Tab walks in.
   tab.used = Date.now();
-  load(tab);
+  for (const other of showing()) load(S.tabs.get(other));
   send('view.focus', { id });
   changed();
 }
@@ -323,10 +331,13 @@ export function closeTab(id, { forget = false } = {}) {
   S.picked.delete(id);
   const here = spaceOf(id);
   for (const each of S.spaces) {
-    if (each.split?.ids.includes(id)) each.split = null;
+    // The other panes stay, and one of them is in front next.
+    const panes = leaves(splitOf(id, each)?.tree);
+    const pane = panes[panes.indexOf(id) + 1] ?? panes[panes.indexOf(id) - 1] ?? null;
+    pull(each, id);
     if (each.active === id) {
       const back = tab.from && tab.from !== id && S.tabs.has(tab.from) && [...each.pinned, ...each.tabs, ...S.essentials].includes(tab.from) ? tab.from : null;
-      const next = back ?? (each === here && !keeps(id) ? neighbour(each, id) : each.tabs[0] ?? null);
+      const next = pane ?? back ?? (each === here && !keeps(id) ? neighbour(each, id) : each.tabs[0] ?? null);
       each.active = next === id ? null : next;
     }
   }
@@ -442,11 +453,12 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
     delete tab.live;
     tab.home = list === 'tabs' ? undefined : tab.home || tab.url;
   }
+  // A split is one workspace's: a tab that has left for another leaves the split too.
+  if (list !== 'essentials') for (const each of S.spaces) if (each !== home) for (const id of moved) pull(each, id);
   // A workspace can't go on showing a tab that has moved to another.
   const here = space();
   for (const each of S.spaces) {
     const has = (id) => isEssential(id) || each.pinned.includes(id) || each.tabs.includes(id);
-    if (each.split && !each.split.ids.every(has)) each.split = null;
     if (!each.active || has(each.active)) continue;
     each.active = each.tabs[0] ?? null;
     if (each === here && each.active) activate(each.active);
@@ -527,7 +539,7 @@ export const makeEssential = (id) => place(id, 'essentials', Infinity);
 // ---------- Workspaces ----------
 
 export function addSpace(name) {
-  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], tabTree: [], active: null, split: null };
+  const made = { id: fresh(), name: name || `Space ${S.spaces.length + 1}`, pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] };
   S.spaces.push(made);
   switchSpace(made.id);
   return made;
@@ -564,23 +576,148 @@ export function removeSpace(id) {
 
 // ---------- Split view and Glance ----------
 
-/** Shows two tabs side by side. */
-export function split(a, b) {
-  if (a === b || !S.tabs.has(a) || !S.tabs.has(b)) return;
-  const here = space();
-  here.split = { ids: [a, b], ratio: 0.5 };
-  load(S.tabs.get(a));
-  load(S.tabs.get(b));
-  activate(b);
+/** Gives a split another arrangement. With fewer than two tabs left, it's over. */
+function rearrange(here, split, tree) {
+  if (leaves(tree).length < 2) here.splits = here.splits.filter((each) => each !== split);
+  else split.tree = tree;
 }
 
-export function unsplit() {
-  space().split = null;
+/** Takes a tab out of the split it's in. */
+function pull(here, id) {
+  const split = splitOf(id, here);
+  if (split) rearrange(here, split, without(split.tree, id));
+}
+
+/**
+ * Shows a tab beside another: on its `side`, which is 'left', 'right', 'top' or 'bottom'. With
+ * no `target`, along that whole side of what's showing. A tab that's in the split already moves
+ * there. False if it can't be done, as when the split is full.
+ */
+export function splitAt(id, target = null, side = 'right') {
+  const anchor = target ?? space()?.active;
+  if (!S.tabs.has(id) || !S.tabs.has(anchor)) return false;
+  const here = spaceOf(anchor);
+  const split = splitOf(anchor, here);
+  const inside = leaves(split?.tree).includes(id);
+  if (id === target || (id === anchor && !inside) || (split && !inside && leaves(split.tree).length >= MOST)) return false;
+  if (!isEssential(id) && spaceOf(id) !== here) place(id, 'tabs', 0, here);
+  if (!inside) pull(here, id);
+  if (split) rearrange(here, split, beside(without(split.tree, id), target, side, id));
+  else here.splits.push({ tree: beside(anchor, anchor, side, id), turn: 0 });
+  activate(id);
+  return true;
+}
+
+/** Shows a tab beside another, on its right. */
+export const split = (a, b) => splitAt(b, a);
+
+/** Splits the screen between up to four tabs: 'row' side by side, 'col' stacked, 'grid' two by
+ *  two. The first of them decides the workspace. The tab in front stays in front if it's one of
+ *  them. */
+export function splitTabs(ids, layout = 'row') {
+  const list = [...new Set(ids)].filter((id) => S.tabs.has(id)).slice(0, MOST);
+  if (list.length < 2) return false;
+  const here = spaceOf(list.find((id) => !isEssential(id)) ?? list[0]);
+  for (const id of list) {
+    if (!isEssential(id) && spaceOf(id) !== here) place(id, 'tabs', 0, here);
+    pull(here, id);
+  }
+  here.splits.push({ tree: arranged(list, layout), turn: 0 });
+  activate(list.includes(space().active) ? space().active : list[0]);
+  return true;
+}
+
+/** Two panes change places. */
+export function swapPanes(a, b) {
+  const split = splitOf(a);
+  if (!split || !leaves(split.tree).includes(b)) return;
+  split.tree = renamed(split.tree, { [a]: b, [b]: a });
   changed();
 }
 
+/** A tab takes another's place in its split. The other stays open, out of it. */
+export function replacePane(target, id) {
+  const here = space();
+  const split = splitOf(target, here);
+  if (!split || !S.tabs.has(id)) return;
+  pull(here, id);
+  split.tree = renamed(split.tree, { [target]: id });
+  activate(id);
+}
+
+/** Lays the panes of the split `id` is in out afresh. */
+export function layOut(id, layout) {
+  const split = splitOf(id);
+  if (!split) return;
+  split.tree = arranged(leaves(split.tree), layout);
+  split.turn++;
+  changed();
+}
+
+/** Gives every pane of the split `id` is in the same room. */
+export function evenSplit(id) {
+  const split = splitOf(id);
+  if (!split) return;
+  split.tree = evened(split.tree);
+  split.turn++;
+  changed();
+}
+
+/** Takes one tab out of its split and shows it on its own, or with `stay`, leaves the rest of
+ *  the split showing. */
+export function leaveSplit(id, { stay = false } = {}) {
+  const here = space();
+  const rest = leaves(splitOf(id, here)?.tree).filter((other) => other !== id);
+  if (!rest.length) return;
+  pull(here, id);
+  activate(stay ? (rest.includes(here.active) ? here.active : rest[0]) : id);
+}
+
+/** Ends the split the tab in front is in, or the one `id` is in. The tabs stay. */
+export function unsplit(id = space()?.active) {
+  const here = space();
+  const gone = splitOf(id, here);
+  if (!gone) return;
+  here.splits = here.splits.filter((each) => each !== gone);
+  changed();
+}
+
+/** What the split keys do: split with the next tab, lay a split out this way, or end one that
+ *  already is. */
+export function toggleSplit(layout) {
+  const here = space();
+  const split = splitOf(here?.active, here);
+  if (split) return layoutOf(split.tree) === layout ? unsplit() : layOut(here.active, layout);
+  const list = here?.tabs.includes(here.active) ? here.tabs : here?.pinned.includes(here.active) ? here.pinned : [...S.essentials];
+  const at = list.indexOf(here?.active);
+  const other = list[at + 1] ?? list[at - 1] ?? here?.tabs.find((id) => id !== here.active);
+  if (other) splitTabs([here.active, other], layout);
+}
+
+/** The page in front is the one that was just clicked in. */
+export function front(id) {
+  const here = space();
+  if (S.glance || !here || here.active === id || !showing().includes(id)) return;
+  const tab = S.tabs.get(id);
+  here.active = id;
+  tab.seen = tab.used = Date.now();
+  changed();
+}
+
+/** Opens a link in a tab beside the page it's on. False if it had to be a tab on its own. */
+export function openBeside(url, from, side = 'right') {
+  const parent = S.glance?.id === from ? S.glance.parent : from;
+  if (S.glance) closeGlance();
+  const tab = newTab(url, { opener: S.tabs.has(parent) ? parent : null, behind: true });
+  if (splitAt(tab.id, S.tabs.has(parent) ? parent : null, side)) return true;
+  activate(tab.id);
+  return false;
+}
+
 /** Opens a link over the current page, to look at without leaving it. */
-export function openGlance(url, parent) {
+export function openGlance(url, from) {
+  // One opened from another takes its place, over the same page.
+  const parent = S.glance?.id === from ? S.glance.parent : from;
   if (S.glance) closeGlance();
   const id = fresh();
   S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false });
@@ -601,16 +738,18 @@ export function closeGlance() {
   changed();
 }
 
-/** Makes the glanced page a tab of its own. `beside` puts it next to the page it came from. */
-export function keepGlance(beside = false) {
-  if (!S.glance) return;
+/** Makes the glanced page a tab of its own. `beside` puts it next to the page it came from, on
+ *  its `side`. False if it was to go there and the split was full. */
+export function keepGlance(beside = false, side = 'right') {
+  if (!S.glance) return true;
   const { id, parent } = S.glance;
   S.glance = null;
   const home = spaceOf(parent);
   if (!listUnder(home, parent, id)) home.tabs.unshift(id);
-  if (beside) split(parent, id);
-  else activate(id);
+  const done = !beside || splitAt(id, parent, side);
+  if (!beside || !done) activate(id);
   changed();
+  return done;
 }
 
 // ---------- Starting up ----------
@@ -630,13 +769,13 @@ export function restore(session) {
       tabs: known(each.tabs),
       tabTree: each.tabTree ?? [],
       active: S.tabs.has(each.active) ? each.active : null,
-      split: each.split && known(each.split.ids).length === 2 ? each.split : null,
+      splits: (each.splits ?? (each.split ? [each.split] : [])).map((saved) => restored(saved, (id) => S.tabs.has(id))).filter(Boolean).map((tree) => ({ tree, turn: 0 })),
     }));
     for (const each of S.spaces) inStep(each);
     S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
     Object.assign(S.side, session.side ?? {});
   } else {
-    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, split: null }];
+    S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] }];
     S.space = S.spaces[0].id;
   }
   S.ready = true;
