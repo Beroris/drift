@@ -25,7 +25,7 @@
 #library .kinds::before { content: ""; position: absolute; left: 0; top: 0; height: 28px; width: var(--w, 0); translate: var(--x, 0) 0; border-radius: 7px; background: var(--selected); transition: translate 0.19s var(--glide), width 0.19s var(--glide); }
 #library .kinds button { position: relative; height: 28px; padding: 0 10px; border-radius: 7px; color: var(--muted); white-space: nowrap; transition: color 0.12s, background 0.12s; }
 #library .kinds button:hover, #library .kinds button.on { color: var(--text); }
-#library .kinds [data-clear]:hover { background: var(--hover); }
+#library .kinds .clear:hover { background: var(--hover); }
 #library .kinds button:disabled { opacity: 0.45; pointer-events: none; }
 
 #library .scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
@@ -67,3 +67,36 @@
 #open-library svg { transition: scale 0.2s var(--ease); }
 #open-library.busy::after { opacity: 1; }
 #open-library.busy svg { scale: 0.8; }
+
+/* ---------- In the sidebar, in place of the tabs ---------- */
+
+#app.library #address, #app.library #essentials-head, #app.library #essentials, #app.library #lists, #app.library #sidebar #playing { display: none; }
+#library.aside { position: static; flex: 1; min-height: 0; padding: 0; background: none; animation: none; }
+#library.aside[hidden] { display: none; }
+#library.aside .box { width: 100%; height: 100%; min-height: 0; background: none; border: 0; border-radius: 0; box-shadow: none; animation: none; }
+#library.aside .entry { height: 36px; gap: 8px; padding: 0 5px 0 10px; border-radius: var(--round); background: var(--field); }
+#library.aside .entry input { font-size: inherit; text-overflow: ellipsis; }
+#library.aside .clear { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--faint); transition: background 0.12s, color 0.12s; }
+#library.aside .clear:hover { background: var(--hover); color: var(--text); }
+#library.aside .clear:disabled { opacity: 0.45; pointer-events: none; }
+#library.aside .kinds { gap: 0; margin-top: 6px; padding: 0 0 6px; overflow: auto hidden; scrollbar-width: none; justify-content: space-between; }
+#library.aside .kinds .grow { display: none; }
+#library.aside .kinds button { height: 26px; padding: 0 7px; font-size: 12.5px; }
+#library.aside .kinds::before { height: 26px; }
+#library.aside .scroll { scrollbar-width: none; mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent); transition: --fade-above 0.16s, --fade-below 0.16s; }
+#library.aside .scroll.above { --fade-above: 22px; }
+#library.aside .scroll.below { --fade-below: 22px; }
+#library.aside .rows { padding: 0 0 4px; }
+#library.aside .rows::after { left: 0; right: 0; border-radius: var(--round); }
+#library.aside .day { padding: 10px 10px 5px; }
+/* A name has the width to itself, with where it's from under it. */
+#library.aside .entry-row { height: 46px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: 17px 15px; align-content: center; gap: 0 10px; border-radius: var(--round); }
+#library.aside .entry-row .glyph { grid-area: 1 / 1 / 3 / 2; align-self: center; }
+#library.aside .entry-row .title { grid-area: 1 / 2; max-width: none; }
+#library.aside .entry-row .sub { grid-area: 2 / 2; font-size: 11.5px; }
+#library.aside .entry-row .mark { display: none; }
+#library.aside .entry-row .time, #library.aside .entry-row .tools { grid-area: 1 / 3 / 3 / 4; align-self: center; }
+#library.aside .entry-row .time { font-size: 11.5px; }
+#library.aside .entry-row.on .time { display: none; }
+#library.aside .entry-row .bar { left: 36px; }
+#open-library.on { color: var(--text); background: var(--selected); }

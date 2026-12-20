@@ -10,7 +10,7 @@ import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
-import { openLibrary, closeLibrary, libraryOpen } from './library.js';
+import { openLibrary, closeLibrary, libraryOpen, libraryListens } from './library.js';
 import { pop, playing } from './media.js';
 import './drag.js';
 import './context.js';
@@ -288,7 +288,7 @@ function shortcut(combo) {
       if (switching()) cancel();
       else if (menuOpen()) closeMenu();
       else if (barOpen()) closeBar();
-      else if (libraryOpen()) closeLibrary();
+      else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
       else if (S.glance) model.closeGlance();
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -521,7 +521,7 @@ sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
 sidebar.addEventListener('mouseleave', () => {
   clearTimeout(hiding);
   hiding = setTimeout(() => {
-    if (!menuOpen() && !barOpen() && !S.popup && !document.body.classList.contains('dragging')) peek(false);
+    if (!menuOpen() && !barOpen() && !libraryOpen() && !S.popup && !document.body.classList.contains('dragging')) peek(false);
   }, 220);
 });
 

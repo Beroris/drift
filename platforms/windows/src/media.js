@@ -84,7 +84,6 @@
       case 'pause': if (!hand('pause')) best?.pause(); break;
       case 'next': hand('nexttrack'); break;
       case 'prev': hand('previoustrack'); break;
-      case 'seek': if (best && !hand('seekto', { seekTime: value })) best.currentTime = value; break;
       case 'unpop':
         for (const each of all) if (each.ownerDocument.pictureInPictureElement === each) gently(each.ownerDocument.exitPictureInPicture());
         return tell({ done: true, popped: false });

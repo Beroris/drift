@@ -1,27 +1,24 @@
-/* ---------- A tab that plays on: its row, opened out to hold its player (media.js) ---------- */
+/* ---------- A tab that's playing: its picture is its pause button while the mouse is over the
+   sidebar (media.js) ---------- */
 
-.tab.playing { height: 64px; padding-bottom: 28px; overflow: hidden; }
-.tab.playing .label { color: var(--text); }
-/* Picked up, every row is a plain one again. */
-body.dragging #lists .tab.playing { height: 36px; padding-bottom: 0; }
-body.dragging #lists .tab.playing .deck { display: none; }
+.tab .turn { position: absolute; z-index: 1; left: 5px; top: 5px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; color: var(--text); opacity: 0; pointer-events: none; transition: opacity 0.14s var(--ease), background 0.12s, scale 0.12s var(--ease); }
+.tab.playing .face { transition: opacity 0.14s var(--ease); }
+#sidebar:hover .tab.playing .turn { opacity: 1; pointer-events: auto; }
+#sidebar:hover .tab.playing .face { opacity: 0; }
+.tab .turn:hover { background: var(--press); }
+.tab .turn:active { scale: 0.92; }
 
-.deck { position: absolute; left: 35px; right: 6px; top: 34px; height: 24px; display: flex; align-items: center; }
-.deck.going { pointer-events: none; }
-.deck .who { flex: 1; min-width: 0; padding-right: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
-.tab .deck .mini { flex: none; width: 24px; height: 24px; }
-.tab .deck .mini[data-play="toggle"] { color: var(--text); }
-.tab .deck .mini:active { scale: 0.92; }
-.tab .deck .mini.on { color: var(--accent-text); }
+/* The rest of its buttons come with the mouse, as the one that closes it does. */
+.tab .mini[data-play] { display: none; opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s, display 0.12s allow-discrete; }
+.tab:hover .mini[data-play] { display: grid; opacity: 1; }
+@starting-style { .tab:hover .mini[data-play] { opacity: 0; } }
+.tab .mini[data-play].on { color: var(--accent-text); }
 
-/* How far it has got: a hair along the foot of the row, there under the mouse, that can be taken
-   hold of to wind it on. */
-.deck .run { position: absolute; left: 0; right: 6px; bottom: -8px; height: 10px; display: none; opacity: 0; transition: opacity 0.14s, display 0.14s allow-discrete; }
-.deck .run::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px; background: var(--line-strong); }
-.deck .run i { position: absolute; left: 0; right: 0; top: 4px; height: 2px; border-radius: 1px; background: var(--muted); transform-origin: left; transform: scaleX(var(--at, 0)); }
-.tab:hover > .deck.timed .run { display: block; opacity: 1; }
-@starting-style { .tab:hover > .deck.timed .run { opacity: 0; } }
-.deck .run:hover i, .deck .run:active i { background: var(--text); }
+/* Being dragged, a row has only its picture. */
+body.dragging #sidebar .tab.playing .turn { opacity: 0; }
+body.dragging #sidebar .tab.playing .face { opacity: 1; }
 
-#playing { flex: none; display: flex; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 200px; overflow: hidden auto; scrollbar-width: none; }
-.tab.stray.going { pointer-events: none; padding-bottom: 0; }
+/* Tabs that play out of sight. */
+#playing { flex: none; display: none; flex-direction: column; gap: 2px; margin-top: 6px; max-height: 150px; overflow: hidden auto; scrollbar-width: none; opacity: 0; transition: opacity 0.14s var(--ease), display 0.14s allow-discrete; }
+#sidebar:hover #playing:not([hidden]) { display: flex; opacity: 1; }
+@starting-style { #sidebar:hover #playing:not([hidden]) { opacity: 0; } }

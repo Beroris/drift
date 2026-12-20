@@ -1,26 +1,28 @@
 // The library: the pages you've been to, the files you've fetched, what you've played and the
-// tabs you've closed, in one list by time. It opens over the page where the address bar does,
-// ready to type in, and shuts once something has been picked.
+// tabs you've closed, in one list by time. The sidebar turns over to show it, ready to type in,
+// and turns back once something has been picked. A setting opens it over the page instead, where
+// the address bar does.
 
 import { send, on } from './host.js';
 import * as model from './model.js';
 import { S, current, changed, watch, host, shown } from './model.js';
-import { $, overlay, copy, toast } from './view.js';
+import { $, overlay, copy, toast, reportWhileMoving } from './view.js';
 import { icons } from './icons.js';
 import { menu, menuOpen } from './menu.js';
-import { leave, stay, highlight } from './motion.js';
+import { GLIDE, still, leave, stay, highlight } from './motion.js';
 import * as history from './history.js';
 import * as files from './downloads.js';
 import { forgetSites } from './media.js';
 
-const KINDS = [['all', 'Everything'], ['page', 'Pages'], ['file', 'Downloads'], ['played', 'Played'], ['closed', 'Closed tabs']];
+/** What it can be narrowed to, and the shorter name for that in the sidebar. */
+const KINDS = [['all', 'Everything', 'All'], ['page', 'Pages', 'Pages'], ['file', 'Downloads', 'Files'], ['played', 'Played', 'Played'], ['closed', 'Closed tabs', 'Closed']];
 /** How many rows are drawn at first, and added each time the end comes near. */
 const PAGE = 80;
 
 const panel = Object.assign(document.createElement('div'), { id: 'library', hidden: true });
 panel.innerHTML = `<div class="box" role="dialog" aria-label="Library">
   <div class="entry"><span class="lead">${icons.search}</span><input type="text" spellcheck="false" autocomplete="off" aria-label="Search the library"></div>
-  <div class="kinds" role="tablist">${KINDS.map(([kind, name]) => `<button role="tab" tabindex="-1" data-kind="${kind}">${name}</button>`).join('')}<span class="grow"></span><button tabindex="-1" data-clear>Clear</button></div>
+  <div class="kinds" role="tablist">${KINDS.map(([kind, name]) => `<button role="tab" tabindex="-1" data-kind="${kind}">${name}</button>`).join('')}<span class="grow"></span></div>
   <div class="scroll"><div class="rows" role="listbox"></div></div>
 </div>`;
 $('menus').before(panel);
@@ -28,6 +30,7 @@ const input = panel.querySelector('input');
 const kinds = panel.querySelector('.kinds');
 const scroll = panel.querySelector('.scroll');
 const list = panel.querySelector('.rows');
+const clearing = Object.assign(document.createElement('button'), { tabIndex: -1, className: 'clear' });
 
 let kind = null;
 /** What's listed, in order, and how much of it has been drawn. */
@@ -36,13 +39,68 @@ let drawn = 0;
 let picked = 0;
 let lastDay = '';
 
+/** Whether it's in the sidebar, rather than over the page. */
+let aside = false;
+/** The tab that was in front when it opened in the sidebar. */
+let front = null;
+
 export const libraryOpen = () => kind !== null;
+/** Whether Esc is its to answer: with the sidebar turned over, the page can still be used. */
+export const libraryListens = () => libraryOpen() && !handing && (!aside || document.hasFocus());
+
+/** A menu of its own has just shut, and the keyboard is on its way back: the Esc that shut the
+ *  menu isn't meant for the library too. */
+let handing = false;
+function handBack() {
+  handing = true;
+  setTimeout(() => {
+    handing = false;
+    if (libraryOpen()) input.focus();
+  }, 0);
+}
+
+/** Puts it where the settings say it goes. */
+function settle() {
+  // With the whole screen a page's, there's no sidebar to turn over.
+  aside = S.settings.libraryPanel !== true && !S.window.fullscreen;
+  panel.classList.toggle('aside', aside);
+  if (aside) $('sidebar').querySelector('.row.bottom').before(panel);
+  else $('menus').before(panel);
+  KINDS.forEach(([each, long, short]) => (kinds.querySelector(`[data-kind="${each}"]`).textContent = aside ? short : long));
+  clearing.innerHTML = aside ? icons.trash : 'Clear';
+  clearing.title = aside ? 'Clear' : '';
+  (aside ? panel.querySelector('.entry') : kinds).append(clearing);
+}
+
+/** The sidebar's two sides: one comes in from the edge the other left by. */
+function turn(elements, from) {
+  if (still()) return;
+  for (const each of elements) each.animate([{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: GLIDE });
+}
+
+/** Shows the sidebar if it's tucked away, or lets it go back. */
+function peek(show) {
+  if (!S.side.compact) return;
+  $('app').classList.toggle('peek', show);
+  reportWhileMoving();
+}
 
 export function openLibrary(which = 'all') {
+  // Asked for again, it's done with.
+  if (libraryOpen() && which === kind) return closeLibrary();
   if (S.glance) model.closeGlance();
   stay(panel);
-  panel.hidden = false;
-  overlay('library', true);
+  if (!libraryOpen()) {
+    settle();
+    front = current()?.id ?? null;
+    panel.hidden = false;
+    if (aside) {
+      $('app').classList.add('library');
+      peek(true);
+      turn([panel], 14);
+    } else overlay('library', true);
+    button.classList.toggle('on', aside);
+  }
   send('ui.focus');
   input.value = '';
   choose(which);
@@ -53,29 +111,37 @@ export function openLibrary(which = 'all') {
 export function closeLibrary(refocus = true) {
   if (!libraryOpen()) return;
   kind = null;
-  leave(panel, {
-    inner: panel.querySelector('.box'),
-    done: () => {
-      panel.hidden = true;
-      list.replaceChildren();
-      found = [];
-    },
-  });
-  overlay('library', false);
+  const done = () => {
+    panel.hidden = true;
+    list.replaceChildren();
+    found = [];
+  };
+  button.classList.remove('on');
+  if (aside) {
+    done();
+    $('app').classList.remove('library');
+    turn([$('address'), $('essentials'), $('lists')], -14);
+    if (!$('sidebar').matches(':hover')) peek(false);
+  } else {
+    leave(panel, { inner: panel.querySelector('.box'), done });
+    overlay('library', false);
+  }
   const tab = current();
   if (refocus && tab) send('view.focus', { id: tab.id });
 }
 
 function choose(which) {
   kind = which;
-  input.placeholder = { all: 'Search, or type a day: yesterday, monday', page: 'Search pages', file: 'Search downloads', played: 'Search what you\u2019ve played', closed: 'Search closed tabs' }[which];
+  input.placeholder = { all: aside ? 'Search, or type a day' : 'Search, or type a day: yesterday, monday', page: 'Search pages', file: 'Search downloads', played: 'Search what you\u2019ve played', closed: 'Search closed tabs' }[which];
   const on = kinds.querySelector(`[data-kind="${which}"]`);
+  panel.dataset.kind = which;
   for (const each of kinds.querySelectorAll('[data-kind]')) {
     each.classList.toggle('on', each === on);
     each.setAttribute('aria-selected', String(each === on));
   }
   kinds.style.setProperty('--x', `${on.offsetLeft}px`);
   kinds.style.setProperty('--w', `${on.offsetWidth}px`);
+  on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   refresh();
 }
 
@@ -104,7 +170,7 @@ function span(word) {
 function entries() {
   const pages = () => history.all().map((visit) => ({ kind: 'page', at: visit.at, url: visit.u, icon: visit.i, title: visit.t || shown(visit.u), sub: host(visit.u), it: visit }));
   const played = () => history.all().filter((visit) => visit.p).map((visit) => ({ kind: 'page', played: true, at: visit.p.at, url: visit.u, icon: visit.i, title: visit.p.t || visit.t || shown(visit.u), sub: visit.p.a ? `${visit.p.a} on ${host(visit.u)}` : host(visit.u), it: visit }));
-  const fetched = () => files.all().map((file) => ({ kind: 'file', at: file.at, url: file.url, title: files.fileName(file), sub: files.about(file), it: file }));
+  const fetched = () => files.all().map((file) => ({ kind: 'file', at: file.at, url: file.url, title: files.fileName(file), sub: files.about(file, aside), it: file }));
   const closed = () => S.closed.map((tab) => ({ kind: 'closed', at: tab.when ?? 0, url: tab.url, icon: tab.icon, title: tab.title || shown(tab.url), sub: host(tab.url), it: tab }));
   switch (kind) {
     case 'page': return pages();
@@ -148,7 +214,14 @@ function refresh(hold = false) {
     list.append(Object.assign(document.createElement('div'), { className: 'none', textContent: words.length ? 'Nothing matches.' : none }));
   }
   light();
-  kinds.querySelector('[data-clear]').disabled = !entries().length;
+  clearing.disabled = !entries().length;
+  edges();
+}
+
+/** Which edges the list runs off, which fade out in the sidebar as the tabs' do. */
+function edges() {
+  scroll.classList.toggle('above', scroll.scrollTop > 1);
+  scroll.classList.toggle('below', scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1);
 }
 
 const dayOf = (entry) => {
@@ -299,7 +372,6 @@ function tool(entry, what) {
 }
 
 function about(entry, x, y) {
-  const back = () => libraryOpen() && input.focus();
   const file = entry.kind === 'file';
   // The menu takes the arrow keys only while no text box has the keyboard.
   input.blur();
@@ -318,7 +390,7 @@ function about(entry, x, y) {
         ]),
     null,
     { label: under(entry) ? 'Cancel download' : 'Take off the list', icon: 'close', run: () => tool(entry, 'forget') },
-  ], { onClose: () => setTimeout(back, 0) });
+  ], { onClose: handBack });
 }
 
 const NAMES = { all: 'everything', page: 'pages', file: 'the download list', played: 'what you\u2019ve played', closed: 'closed tabs' };
@@ -350,7 +422,7 @@ function clearMenu(button) {
   const which = kind;
   const box = button.getBoundingClientRect();
   input.blur();
-  menu(box.right - 208, box.bottom + 6, [
+  menu(Math.max(8, box.right - 208), box.bottom + 6, [
     { heading: `Clear ${NAMES[which]} from` },
     { label: 'The last hour', run: () => clear(which, 3600) },
     { label: 'Today', run: () => clear(which, Math.max(1, (Date.now() - midnight()) / 1000)) },
@@ -358,7 +430,7 @@ function clearMenu(button) {
     { label: 'All time', items: [{ label: `Clear ${NAMES[which]}`, icon: 'trash', danger: true, run: () => clear(which, 0) }] },
     null,
     { label: 'Cookies and other data', run: () => { closeLibrary(false); model.newTab(`${model.INTERNAL}settings.html#privacy`); } },
-  ], { onClose: () => setTimeout(() => libraryOpen() && input.focus(), 0) });
+  ], { onClose: handBack });
 }
 
 // ---------- The keyboard and the mouse ----------
@@ -387,7 +459,7 @@ panel.addEventListener('keydown', (event) => {
     pick(found[picked], event.ctrlKey);
   } else if (event.key === 'Delete' && event.shiftKey) {
     if (found[picked]) tool(found[picked], 'forget');
-  } else if (event.key === 'Escape') {
+  } else if (event.key === 'Escape' || (event.ctrlKey && !event.shiftKey && !event.altKey && event.code === 'KeyH')) {
     closeLibrary();
   } else {
     // Any other shortcut of Drift's shuts the library and does what it does. The ones for
@@ -401,6 +473,7 @@ panel.addEventListener('keydown', (event) => {
 
 input.addEventListener('input', () => refresh());
 scroll.addEventListener('scroll', () => {
+  edges();
   if (drawn < found.length && scroll.scrollTop + scroll.clientHeight > scroll.scrollHeight - 400) more();
 }, { passive: true });
 
@@ -425,7 +498,6 @@ list.addEventListener('auxclick', (event) => {
 });
 list.addEventListener('contextmenu', (event) => {
   const row = event.target.closest('.entry-row');
-  event.preventDefault();
   if (row) about(found[Number(row.dataset.index)], event.clientX, event.clientY);
 });
 kinds.addEventListener('click', (event) => {
@@ -433,10 +505,16 @@ kinds.addEventListener('click', (event) => {
   if (button?.dataset.kind) {
     choose(button.dataset.kind);
     input.focus();
-  } else if (button) clearMenu(button);
+  }
+});
+clearing.addEventListener('click', () => clearMenu(clearing));
+// In the sidebar, a right click on it isn't one on the sidebar.
+panel.addEventListener('contextmenu', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
 });
 panel.addEventListener('pointerdown', (event) => {
-  if (event.target === panel) closeLibrary();
+  if (event.target === panel && !aside) closeLibrary();
   // The box keeps the keyboard, whatever is pressed around it.
   else if (event.target !== input) event.preventDefault();
 });
@@ -447,7 +525,7 @@ panel.addEventListener('pointerdown', (event) => {
 // says how far they've got.
 const button = Object.assign(document.createElement('button'), { id: 'open-library', className: 'icon', innerHTML: icons.library });
 $('menu').after(button);
-button.addEventListener('click', () => openLibrary(files.active().length ? 'file' : 'all'));
+button.addEventListener('click', () => (libraryOpen() ? closeLibrary() : openLibrary(files.active().length ? 'file' : 'all')));
 
 function ring() {
   const going = files.active();
@@ -474,7 +552,7 @@ files.watchFiles(() => {
     if (!under(entry)) break;
     const row = rowAt(index);
     row?.style.setProperty('--far', String(entry.it.total ? entry.it.got / entry.it.total : 0));
-    if (row) row.querySelector('.sub').textContent = files.about(entry.it);
+    if (row) row.querySelector('.sub').textContent = files.about(entry.it, aside);
   }
 });
 
@@ -484,6 +562,8 @@ on('init', () => setTimeout(() => {
 }, 0));
 watch(() => {
   const tab = current();
+  // In the sidebar it's gone once there's another tab to see, or once the sidebar is.
+  if (libraryOpen() && aside && ((tab?.id ?? null) !== front || S.window.fullscreen || (S.side.compact && !$('app').classList.contains('peek')))) closeLibrary(false);
   // Typed as an address, it's the library that was meant.
   if (!tab || !/^drift:\/\/app\/pages\/(history|library|downloads)\.html/.test(tab.url)) return;
   const which = tab.url.includes('downloads') ? 'file' : 'all';

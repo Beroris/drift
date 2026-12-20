@@ -1,7 +1,7 @@
-// What's playing. A tab that plays on after you've left it keeps its player with it: its row
-// opens out to hold one, and folds away when you go back. A tab whose row isn't in sight (an
-// essential, one in another workspace, one scrolled away) gets a row at the foot of the list
-// for as long as it plays.
+// What's playing. While the mouse is over the sidebar, the picture of each tab that plays turns
+// into its pause button; the row is otherwise any other row. A tab whose row isn't in sight (an
+// essential, one in another workspace, one scrolled away) has a row of the same kind at the foot
+// of the list, there for as long as the mouse is.
 //
 // The engine says when a tab can be heard. What it is, and whether it can be skipped, is read
 // from the page at that moment and at no other: nothing here watches or waits in a page.
@@ -11,10 +11,9 @@ import * as model from './model.js';
 import { S, space, changed, watch, titleOf, host, showing } from './model.js';
 import { $, face, hold, toast } from './view.js';
 import { icons } from './icons.js';
-import { GLIDE, still } from './motion.js';
 import * as history from './history.js';
 
-/** How long a paused player stays before its row folds up. */
+/** How long one that's paused keeps its button. */
 const LINGER = 10 * 60_000;
 /** How long after the end of one thing the next has to start, as it does in a playlist. */
 const BETWEEN = 4_000;
@@ -56,7 +55,7 @@ function take(tab, found) {
   // One that isn't playing is only of interest if it was a moment ago.
   if (!was && found.state !== 'playing') return;
   clearTimeout(was?.folding);
-  const play = { ...found, read: Date.now(), still: found.state === 'playing' ? false : was?.still, popped: found.popped };
+  const play = { ...found };
   if (play.state === 'ended') play.folding = setTimeout(() => look(tab.id, 0), BETWEEN);
   // Asked a second time, it has ended and nothing has followed.
   if (play.state === 'ended' && was?.state === 'ended') return drop(tab);
@@ -129,7 +128,7 @@ async function act(id, what, value) {
   if (!tab?.loaded) return null;
   const answer = await ask('media.act', { id, do: what, value });
   if (tab.play && answer?.found) {
-    Object.assign(tab.play, { popped: answer.popped, at: answer.at, read: Date.now() });
+    tab.play.popped = answer.popped;
     changed();
   }
   // The page answers at once, and settles a moment after.
@@ -141,7 +140,7 @@ export function toggle(id) {
   const tab = S.tabs.get(id);
   if (!tab?.play) return;
   const going = tab.play.state === 'playing';
-  Object.assign(tab.play, { at: now(tab.play), read: Date.now(), state: going ? 'paused' : 'playing' });
+  tab.play.state = going ? 'paused' : 'playing';
   changed();
   act(id, going ? 'pause' : 'play');
 }
@@ -156,155 +155,85 @@ export async function pop(id) {
   toast(answer?.why === 'none' || !answer ? 'No video on this page' : 'This page won\u2019t let its video out', 2600, 'pip');
 }
 
-/** Where it has got to, in seconds, from where it was when the page was last asked. */
-function now(play) {
-  const at = play.at + (play.state === 'playing' ? ((Date.now() - play.read) / 1000) * play.rate : 0);
-  return play.length ? Math.min(at, play.length) : at;
-}
-
-const clock = (seconds) => {
-  const whole = Math.max(0, Math.floor(seconds));
-  const [h, m, s] = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
-  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s).padStart(2, '0')}`;
-};
-
 /** What a tab's menu says about what it's playing. */
 export function playing(id) {
   const play = S.tabs.get(id)?.play;
   if (!play) return [];
   return [
     { label: play.state === 'playing' ? 'Pause' : 'Play', icon: play.state === 'playing' ? 'pause' : 'play', run: () => toggle(id) },
+    play.next && { label: 'Next', icon: 'next', run: () => act(id, 'next') },
+    play.prev && { label: 'Previous', icon: 'prev', run: () => act(id, 'prev') },
     play.video && { label: play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
     null,
   ];
 }
 
-// ---------- The player ----------
+// ---------- The buttons ----------
 
+const sidebar = $('sidebar');
 const scroller = $('lists');
 const foot = Object.assign(document.createElement('div'), { id: 'playing', hidden: true });
-$('sidebar').querySelector('.row.bottom').before(foot);
+sidebar.querySelector('.row.bottom').before(foot);
 
-/** The line under the title: who it's by, or whatever else says more than the title does. */
-function who(tab, stray) {
-  const { title, artist } = tab.play;
-  const words = [];
-  if (stray && !model.isEssential(tab.id) && model.spaceOf(tab.id) !== space()) words.push(model.spaceOf(tab.id).name);
-  if (title && !titleOf(tab).toLowerCase().includes(title.toLowerCase())) words.push(title);
-  if (artist && !words.join().includes(artist)) words.push(artist);
-  return words.length ? words.join(', ') : host(tab.url);
-}
-
-const BUTTONS = [['pop', 'pip'], ['prev', 'prev'], ['toggle', 'pause'], ['next', 'next']];
-
-function makeDeck() {
-  const deck = document.createElement('span');
-  deck.className = 'deck';
-  deck.innerHTML = `<span class="who"></span>${BUTTONS.map(([what, icon]) => `<button class="mini" data-do="play" data-play="${what}">${icons[icon]}</button>`).join('')}<span class="run" data-do="play" data-play="seek"><i></i></span>`;
-  return deck;
-}
-
-function updateDeck(deck, tab, stray) {
-  const { play } = tab;
-  const button = (what) => deck.querySelector(`[data-play="${what}"]`);
-  const set = (element, key, value) => {
-    if (element.dataset[key] === String(value)) return false;
-    element.dataset[key] = String(value);
-    return true;
-  };
-  button('pop').hidden = !play.video;
-  button('prev').hidden = !play.prev;
-  button('next').hidden = !play.next;
-  button('pop').title = play.popped ? 'Put video back (Alt+P)' : 'Pop video out (Alt+P)';
-  button('pop').classList.toggle('on', !!play.popped);
-  button('prev').title = 'Previous';
-  button('next').title = 'Next';
-  const going = play.state === 'playing';
-  if (set(button('toggle'), 'going', going)) {
-    button('toggle').innerHTML = icons[going ? 'pause' : 'play'];
-    button('toggle').title = going ? 'Pause' : 'Play';
+/** A button, or one that's there already, as the tab's player stands. */
+function button(row, what, into, shown) {
+  let found = row.querySelector(`[data-play="${what}"]`);
+  if (!shown) return void found?.remove();
+  if (!found) {
+    found = Object.assign(document.createElement('button'), { className: what === 'toggle' ? 'turn' : 'mini' });
+    found.dataset.do = 'play';
+    found.dataset.play = what;
+    into.prepend(found);
   }
-  deck.classList.toggle('timed', play.length > 0);
-  tick(deck, tab, stray);
+  return found;
 }
 
-/** Writes the line: who it's by at rest, and how far it has got under the mouse. */
-function tick(deck, tab, stray) {
+function set(found, icon, title) {
+  if (found.dataset.icon !== icon) {
+    found.dataset.icon = icon;
+    found.innerHTML = icons[icon];
+  }
+  if (found.title !== title) found.title = title;
+}
+
+/** Gives a row the buttons of what its tab is playing. */
+function dress(row, tab) {
   const { play } = tab;
-  if (!play) return;
-  const near = deck.parentElement?.matches(':hover');
-  const at = winding?.id === tab.id ? winding.at : now(play);
-  const text = near && play.length ? `${clock(at)} of ${clock(play.length)}` : who(tab, stray);
-  const line = deck.querySelector('.who');
-  if (line.textContent !== text) line.textContent = text;
-  if (play.length) deck.style.setProperty('--at', String(at / play.length));
-}
-
-/** The decks that are out, by the row they're in. */
-const decks = new Map();
-
-function open(row, tab, stray, calm) {
-  const deck = makeDeck();
-  const ending = new AbortController();
-  row.append(deck);
+  const going = play.state === 'playing';
+  const what = [play.title, play.artist].filter(Boolean).join(', ');
   row.classList.add('playing');
-  decks.set(row, { deck, id: tab.id, ending });
-  // The clock only runs while someone is looking at it.
-  let running = 0;
-  const leave = () => {
-    clearInterval(running);
-    running = 0;
-    const tab = S.tabs.get(row.dataset.id);
-    if (tab?.play) tick(deck, tab, stray);
-  };
-  const enter = () => {
-    const tab = S.tabs.get(row.dataset.id);
-    if (!tab?.play || running) return;
-    tick(deck, tab, stray);
-    look(tab.id, 0);
-    running = setInterval(() => {
-      const tab = S.tabs.get(row.dataset.id);
-      if (!tab?.play || !row.isConnected) return clearInterval(running);
-      tick(deck, tab, stray);
-    }, 1000);
-  };
-  row.addEventListener('pointerenter', enter, { signal: ending.signal });
-  row.addEventListener('pointerleave', leave, { signal: ending.signal });
-  ending.signal.addEventListener('abort', () => clearInterval(running));
-  if (!stray) sight.observe(row);
-  // Some players only say what can be skipped once they're well under way.
-  look(tab.id, 0);
-  if (calm || still()) return;
-  row.animate([{ height: '36px' }, { height: '64px' }], { duration: 200, easing: GLIDE });
-  deck.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
-}
-
-function fold(row) {
-  const out = decks.get(row);
+  set(button(row, 'toggle', row, true), going ? 'pause' : 'play', `${going ? 'Pause' : 'Play'}${what ? `\n${what}` : ''}`);
+  const side = row.querySelector('.side');
+  const next = button(row, 'next', side, play.next);
+  if (next) set(next, 'next', 'Next');
+  const out = button(row, 'pop', side, play.video);
   if (!out) return;
-  decks.delete(row);
-  out.ending.abort();
-  sight.unobserve(row);
-  hiddenRows.delete(out.id);
-  row.classList.remove('playing');
-  if (still() || !row.isConnected) return out.deck.remove();
-  out.deck.classList.add('going');
-  row.animate([{ height: '64px' }, { height: '36px' }], { duration: 200, easing: GLIDE });
-  out.deck.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-out', fill: 'forwards' }).finished.then(() => out.deck.remove(), () => out.deck.remove());
+  set(out, 'pip', play.popped ? 'Put video back (Alt+P)' : 'Pop video out (Alt+P)');
+  out.classList.toggle('on', !!play.popped);
 }
 
-/** Tabs whose rows are open but out of sight: scrolled away, or inside something that's shut. */
-const hiddenRows = new Set();
+/** The rows in the list that have buttons, by the tab they're for. */
+const dressed = new Map();
+
+function strip(row, id) {
+  dressed.delete(id);
+  away.delete(id);
+  sight.unobserve(row);
+  row.classList.remove('playing');
+  for (const each of row.querySelectorAll('[data-play]')) each.remove();
+}
+
+/** Tabs that play in a row that's scrolled out of sight. */
+const away = new Set();
 const sight = new IntersectionObserver((entries) => {
   let moved = false;
   for (const { target, intersectionRatio } of entries) {
-    const id = decks.get(target)?.id;
-    if (!id) continue;
+    const { id } = target.dataset;
     const out = intersectionRatio < 0.5;
-    if (out === hiddenRows.has(id)) continue;
+    if (dressed.get(id) !== target || out === away.has(id)) continue;
     moved = true;
-    if (out) hiddenRows.add(id);
-    else hiddenRows.delete(id);
+    if (out) away.add(id);
+    else away.delete(id);
   }
   if (moved) arrange();
 }, { root: scroller, threshold: [0, 0.5, 1] });
@@ -323,7 +252,8 @@ function updateStray(row, tab) {
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
-  row.title = `Go to ${titleOf(tab)}`;
+  const home = !model.isEssential(tab.id) && model.spaceOf(tab.id);
+  row.title = `Go to ${titleOf(tab)}${home && home !== space() ? `\nIn ${home.name}` : ''}`;
   const sound = row.querySelector('.sound');
   const how = tab.muted ? 'muted' : 'sound';
   if (sound.dataset.state !== how) {
@@ -333,58 +263,39 @@ function updateStray(row, tab) {
   }
 }
 
-/** Opens and folds the rows so each tab that's playing out of sight has one player. */
+/** Sees that each tab that's playing has its buttons, in its row or at the foot. */
 function arrange() {
   if (hold.on || !S.ready) return;
-  const front = new Set(showing());
-  if (S.glance) front.add(S.glance.id);
-  const out = new Map();
-  for (const tab of S.tabs.values()) {
-    if (!tab.play) continue;
-    // Paused by the time you leave it, or while you were there, it has nothing to carry on.
-    if (front.has(tab.id) && tab.play.state !== 'playing') tab.play.still = true;
-    if (!front.has(tab.id) && !tab.play.still && tab.id !== S.glance?.id) out.set(tab.id, tab);
+  const out = new Map([...S.tabs].filter(([id, tab]) => tab.play && id !== S.glance?.id));
+  if (!out.size && !dressed.size && foot.hidden) return;
+
+  const rows = new Map([...scroller.querySelectorAll('.tab[data-id]')].map((row) => [row.dataset.id, row]));
+  for (const [id, row] of [...dressed]) if (!out.has(id) || rows.get(id) !== row) strip(row, id);
+  for (const [id, tab] of out) {
+    const row = rows.get(id);
+    if (!row) continue;
+    dress(row, tab);
+    if (dressed.has(id)) continue;
+    dressed.set(id, row);
+    sight.observe(row);
   }
 
-  if (out.size || decks.size) {
-    const rows = new Map([...scroller.querySelectorAll('.tab[data-id]')].map((row) => [row.dataset.id, row]));
-    for (const [row, { id }] of [...decks]) {
-      if (row.parentElement !== foot && (!out.has(id) || rows.get(id) !== row)) fold(row);
-    }
-    for (const [id, tab] of out) {
-      const row = rows.get(id);
-      if (!row) continue;
-      if (!decks.has(row)) open(row, tab, false, arrange.space !== S.space);
-      updateDeck(decks.get(row).deck, tab, false);
-    }
-    const strays = [...out.values()].filter((tab) => !rows.has(tab.id) || hiddenRows.has(tab.id));
-    const wanted = new Set(strays.map((tab) => tab.id));
-    for (const row of [...foot.children]) {
-      if (wanted.has(row.dataset.id) || row.classList.contains('going')) continue;
-      fold(row);
-      row.classList.add('going');
-      const gone = () => {
-        row.remove();
-        foot.hidden = !foot.childElementCount;
-      };
-      if (still()) gone();
-      else row.animate([{ height: `${row.offsetHeight}px`, opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 190, easing: GLIDE }).finished.then(gone, gone);
-    }
-    for (const tab of strays) {
-      let row = [...foot.children].find((each) => each.dataset.id === tab.id && !each.classList.contains('going'));
-      if (!row) {
-        row = makeStray(tab);
-        foot.append(row);
-        foot.hidden = false;
-        open(row, tab, true, true);
-        if (!still()) row.animate([{ height: '0px', opacity: 0 }, { height: '64px', opacity: 1 }], { duration: 200, easing: GLIDE });
-      }
-      updateStray(row, tab);
-      updateDeck(decks.get(row).deck, tab, true);
-    }
+  const strays = new Map([...out].filter(([id]) => !rows.has(id) || away.has(id)));
+  for (const row of [...foot.children]) if (!strays.has(row.dataset.id)) row.remove();
+  for (const [id, tab] of strays) {
+    let row = [...foot.children].find((each) => each.dataset.id === id);
+    if (!row) foot.append((row = makeStray(tab)));
+    updateStray(row, tab);
+    dress(row, tab);
   }
-  arrange.space = S.space;
+  foot.hidden = !strays.size;
 }
+
+// Some players only say what can be skipped once they're well under way, and one that's paused
+// may have moved on: it's asked as the mouse arrives, which is when it's about to matter.
+sidebar.addEventListener('pointerenter', () => {
+  for (const tab of S.tabs.values()) if (tab.play) look(tab.id, 0);
+});
 
 /** The tabs on the screen when last looked, for a video that's to leave with you. */
 let before = [];
@@ -414,46 +325,13 @@ watch(() => {
   queueMicrotask(arrange);
 });
 
-// ---------- Its buttons ----------
-
-/** The line being wound along: { id, at }. */
-let winding = null;
-
-$('sidebar').addEventListener('click', (event) => {
-  const button = event.target.closest('[data-play]');
-  if (!button) return;
+sidebar.addEventListener('click', (event) => {
+  const pressed = event.target.closest('[data-play]');
+  if (!pressed) return;
   event.stopPropagation();
-  const id = button.closest('[data-id]').dataset.id;
-  const what = button.dataset.play;
+  const { id } = pressed.closest('[data-id]').dataset;
+  const what = pressed.dataset.play;
   if (what === 'toggle') toggle(id);
   else if (what === 'pop') pop(id);
-  else if (what !== 'seek') act(id, what);
-}, true);
-
-$('sidebar').addEventListener('pointerdown', (event) => {
-  const line = event.target.closest('.run');
-  if (!line || event.button !== 0) return;
-  event.stopPropagation();
-  const deck = line.parentElement;
-  const tab = S.tabs.get(line.closest('[data-id]').dataset.id);
-  if (!tab?.play?.length) return;
-  line.setPointerCapture(event.pointerId);
-  const { length } = tab.play;
-  const box = line.getBoundingClientRect();
-  const move = (moved) => {
-    winding = { id: tab.id, at: Math.max(0, Math.min(1, (moved.clientX - box.left) / box.width)) * length };
-    tick(deck, tab, false);
-  };
-  const done = (ended) => {
-    line.removeEventListener('pointermove', move);
-    const { at } = winding;
-    winding = null;
-    if (ended.type !== 'pointerup' || !tab.play) return;
-    Object.assign(tab.play, { at, read: Date.now() });
-    act(tab.id, 'seek', at);
-  };
-  move(event);
-  line.addEventListener('pointermove', move);
-  line.addEventListener('pointerup', done, { once: true });
-  line.addEventListener('pointercancel', done, { once: true });
+  else act(id, what);
 }, true);

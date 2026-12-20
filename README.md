@@ -42,13 +42,14 @@ the start.
   work, pop-ups and all.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
-- **What's playing stays with its tab.** Leave a tab that's playing and its row opens out to hold a
-  player: pause, skip where the site offers it, wind it on, or pop its video out into a small
-  window. Go back and the row folds up. A tab that's out of sight gets its player at the foot of
-  the list. `Alt+P` pops out the video on the page in front.
-- **One library.** `Ctrl+H` opens it over the page: the pages you've been to, your downloads, what
-  you've played and the tabs you've closed, in one list by day. Type to search it, or type a day.
-  `Enter` opens what you picked, or goes to its tab if it's open already.
+- **Pause from the sidebar.** Move the mouse to the sidebar and the picture of each tab that's
+  playing turns into a pause button. Over the row there's a skip, where the site offers one, and a
+  button that pops its video out into a small window. Tabs that play out of sight wait at the foot
+  of the list. `Alt+P` pops out the video on the page in front.
+- **One library.** `Ctrl+H` turns the sidebar over to show it: the pages you've been to, your
+  downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
+  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
+  setting to have it open over the page instead.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.

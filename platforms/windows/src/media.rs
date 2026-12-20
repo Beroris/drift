@@ -268,7 +268,7 @@ pub fn read(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
 pub fn act(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(Value::Null) };
     let what = message.get("do").and_then(Value::as_str).unwrap_or("").to_string();
-    if !["play", "pause", "next", "prev", "seek", "pop", "unpop"].contains(&what.as_str()) {
+    if !["play", "pause", "next", "prev", "pop", "unpop"].contains(&what.as_str()) {
         return answer(Value::Null);
     }
     let value = json!(message.get("value").and_then(Value::as_f64).unwrap_or(0.0));

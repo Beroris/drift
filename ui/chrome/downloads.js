@@ -106,14 +106,16 @@ export function bytes(count) {
   return `${value >= 100 || unit === 'KB' ? Math.round(value) : value.toFixed(1)} ${unit}`;
 }
 
-/** How a file is getting on, or what became of it, in a few words. */
-export function about(file) {
+/** How a file is getting on, or what became of it, in a few words. `short` is for the sidebar:
+ *  how long is left comes first, and how fast is left out. */
+export function about(file, short = false) {
   const far = file.total ? `${bytes(file.got)} of ${bytes(file.total)}` : bytes(file.got);
   const from = host(file.url);
   switch (file.state) {
     case 'going': {
       const left = file.total && file.speed ? (file.total - file.got) / file.speed : 0;
       const wait = !left ? '' : left < 60 ? `, ${Math.max(1, Math.round(left))} s left` : left < 3600 ? `, ${Math.round(left / 60)} min left` : `, ${Math.round(left / 360) / 10} h left`;
+      if (short) return wait ? `${wait.slice(2)}, ${far}` : far;
       return `${far}${file.speed ? `, ${bytes(Math.round(file.speed))}/s` : ''}${wait}`;
     }
     case 'paused': return `Paused at ${far}`;
