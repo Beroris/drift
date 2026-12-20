@@ -415,6 +415,8 @@ pub fn set_away(away: bool) {
             let _ = controller.SetIsVisible(!away);
         }
     }
+    // Out of sight, the page in front can rest like the others; back in sight, it's let off.
+    crate::rest::sync();
 }
 
 /// Puts every WebView2 where it belongs: the interface over the whole window, each page on the
@@ -671,6 +673,7 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         }
         return;
     }
+    crate::rest::used();
     let mut at = point(lparam);
     let wheel = message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL;
     if wheel {
@@ -859,6 +862,9 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                     later(step_back);
                 }
                 crate::away::activated((wparam.0 & 0xffff) != 0);
+                if (wparam.0 & 0xffff) != 0 {
+                    crate::rest::used();
+                }
                 later(report_window);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
