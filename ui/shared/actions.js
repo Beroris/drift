@@ -6,7 +6,7 @@
 // 1. Put a row in ACTIONS. `id` never changes once shipped: what the owner has changed is kept
 //    under it. `keys` are its keys to begin with, written as the host names them ('ctrl+shift+x',
 //    'alt+left', 'f6'; `#` stands for any digit from 1 to 9). `command` is what's typed after `/`.
-//    Either may be left out, and the owner can still give it one.
+//    Either may be left out, and the owner can still give it one, or several.
 // 2. Say what it does, in one of two places:
 //    - A `case` for its first key in `shortcut` in chrome/app.js, and that key in OURS in
 //      bridge.rs so a page gives it up. That is all a plain key needs: a changed key, and a typed
@@ -19,6 +19,8 @@
 //    c3               how many times
 //    w2               which workspace
 //    words            anything else, described by `words`
+// The owner can change the three letters (`lettersOf`), so wording shown to them never has one
+// written in. In this file and in code they are always t, c and w.
 // `lone` says which of those a bare number is: with lone 't', "/go 3" is "/go t3". `needs` is the
 // one it can't run without. `many` lets `t` name more than one tab.
 //
@@ -89,8 +91,12 @@ export const ACTIONS = [
 
 /** The keys an action has now: the owner's, or the ones it began with. */
 export const keysOf = (action, settings) => settings.shortcuts?.[action.id] ?? action.keys ?? [];
-/** What's typed after `/` for it now, or ''. */
-export const commandOf = (action, settings) => settings.commands?.[action.id] ?? action.command ?? '';
+/** The names it has after `/` now. Any of them will do, and the first is the one shown. */
+export const commandsOf = (action, settings) => settings.commands?.[action.id] ?? (action.command ? [action.command] : []);
+
+/** The letters that say what a number after a command is for, until they're changed. */
+export const LETTERS = { t: 't', c: 'c', w: 'w' };
+export const lettersOf = (settings) => ({ ...LETTERS, ...settings.letters });
 
 /** The actions a key asks for now. More than one is a clash, and the first of them wins. One that
  *  has the key itself comes before one that has it as any digit. */

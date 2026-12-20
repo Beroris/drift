@@ -7,7 +7,7 @@ import { send, ask } from './host.js';
 import { toast, copy } from './view.js';
 import * as history from './history.js';
 import { press, lend } from './keys.js';
-import { ACTIONS, commandOf, keysOf, sayKey } from '../shared/actions.js';
+import { ACTIONS, commandsOf, keysOf, lettersOf, sayKey } from '../shared/actions.js';
 import { ENGINES, engineOf } from '../shared/engines.js';
 
 const MOST = 20;
@@ -308,7 +308,7 @@ lend({
     const action = ACTION.get(id);
     const entry = DO[id];
     if (!entry) return false;
-    if (action.takes?.needs) lent.openBar('new', null, `/${commandOf(action, S.settings) || action.command} `);
+    if (action.takes?.needs) lent.openBar('new', null, `/${commandsOf(action, S.settings)[0] ?? action.command} `);
     else {
       const what = entry.say?.(asked()) ?? '';
       if (what.no) toast(what.no, 2600, action.icon);
@@ -346,16 +346,18 @@ function read(action, text) {
   const found = asked();
   const left = [];
   let open = '';
+  const letters = lettersOf(S.settings);
   for (const word of text.split(/\s+/).filter(Boolean)) {
-    const [, letter, value] = /^([tcw])(\d[\d,-]*)?$/i.exec(word) ?? [];
+    const [, letter, value] = /^(\p{L})(\d[\d,-]*)?$/u.exec(word) ?? [];
     const bare = /^\d[\d,-]*$/.test(word) && takes.lone;
-    const kind = bare || (letter && takes[letter.toLowerCase()] ? letter.toLowerCase() : '');
+    const meant = letter && Object.keys(letters).find((each) => letters[each] === letter.toLowerCase());
+    const kind = bare || (takes[meant] ? meant : '');
     const number = bare ? word : value;
     if (!kind) left.push(word);
     else if (!number) open = kind;
     else if (kind === 't') {
       const ids = tabsNamed(number);
-      if (!ids) return no(`Write tabs as t2, t2-4 or t2,5`);
+      if (!ids) return no(`Write tabs as ${letters.t}2, ${letters.t}2-4 or ${letters.t}2,5`);
       if (ids.no) return ids;
       if (ids.length > 1 && !takes.many) return no('One tab at a time');
       found.ids = ids;
@@ -382,35 +384,41 @@ function read(action, text) {
 /** The form of what a command takes, as it's shown beside it. */
 function form(action) {
   const { t, c, w, words } = action.takes ?? {};
-  return [words, t && 't2', c && 'c3', w && 'w2'].filter(Boolean).join(', ');
+  const letters = lettersOf(S.settings);
+  return [words, t && `${letters.t}2`, c && `${letters.c}3`, w && `${letters.w}2`].filter(Boolean).join(', ');
 }
 
-const word = (action) => `/${commandOf(action, S.settings)}`;
-const row = (action, more) => ({ kind: 'command', glyph: action.icon, word: word(action), keys: keysOf(action, S.settings).slice(0, 1).map(sayKey)[0] ?? '', ...more });
+/** The name to show for a command: the one being typed, if it's one of its names. */
+const word = (action, called) => {
+  const names = commandsOf(action, S.settings);
+  return `/${names.find((name) => name === called) ?? names.find((name) => name.startsWith(called)) ?? names[0]}`;
+};
+const row = (action, called, more) => ({ kind: 'command', glyph: action.icon, word: word(action, called), keys: keysOf(action, S.settings).slice(0, 1).map(sayKey)[0] ?? '', ...more });
 
-/** The rows for one command with what's been typed after it. */
-function rowsFor(action, text) {
+/** The rows for one command, `called` by one of its names, with what's been typed after it. */
+function rowsFor(action, called, text) {
+  const letters = lettersOf(S.settings);
   const entry = DO[action.id];
   const takes = action.takes;
   const got = read(action, text);
   const said = (args) => entry?.say?.(args) || action.name;
-  if (got.no) return [row(action, { title: action.name, sub: got.no, stuck: true })];
-  const typed = `${word(action)} ${text}`;
+  if (got.no) return [row(action, called, { title: action.name, sub: got.no, stuck: true })];
+  const typed = `${word(action, called)} ${text}`;
 
   if (got.open === 't') {
     const needle = takes.words ? '' : got.rest.toLowerCase();
     const rows = model.ordered().map((id, at) => [S.tabs.get(id), at + 1])
       .filter(([tab]) => tab && (!needle || titleOf(tab).toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
-      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(tab.url), word: `t${at}`, args: { ...got, ids: [tab.id], named: true } }));
-    return rows.length ? rows.map(({ args, ...each }) => done(action, each, args)) : [row(action, { title: action.name, sub: `No tab matches ${quoted(got.rest)}`, stuck: true })];
+      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(tab.url), word: `${letters.t}${at}`, args: { ...got, ids: [tab.id], named: true } }));
+    return rows.length ? rows.map(({ args, ...each }) => done(action, each, args)) : [row(action, called, { title: action.name, sub: `No tab matches ${quoted(got.rest)}`, stuck: true })];
   }
   if (got.open === 'w') {
-    return S.spaces.map((each, at) => done(action, { kind: 'command', glyph: 'grid', title: each.name, sub: '', word: `w${at + 1}` }, { ...got, space: each }));
+    return S.spaces.map((each, at) => done(action, { kind: 'command', glyph: 'grid', title: each.name, sub: '', word: `${letters.w}${at + 1}` }, { ...got, space: each }));
   }
-  if (takes?.t && !got.ids.length) return [row(action, { title: action.name, sub: 'No tab is open', stuck: true })];
-  if (takes?.needs === 'words' && !got.words) return [row(action, { title: action.name, sub: takes.words, stuck: true })];
+  if (takes?.t && !got.ids.length) return [row(action, called, { title: action.name, sub: 'No tab is open', stuck: true })];
+  if (takes?.needs === 'words' && !got.words) return [row(action, called, { title: action.name, sub: takes.words, stuck: true })];
   const what = said(got);
-  const first = row(action, what.no ? { title: action.name, sub: what.no, stuck: true } : { title: what, sub: text ? '' : form(action), run: () => start(action, got) });
+  const first = row(action, called, what.no ? { title: action.name, sub: what.no, stuck: true } : { title: what, sub: text ? '' : form(action), run: () => start(action, got) });
   return [{ ...first, typed }];
 }
 
@@ -432,21 +440,20 @@ export function commandRows(typed) {
   if (!match) return null;
   const [, name, gap, text] = match;
   const called = name.toLowerCase();
-  const having = ACTIONS.filter((action) => commandOf(action, S.settings));
-  const exact = having.find((action) => commandOf(action, S.settings) === called);
-  if (gap) return exact ? rowsFor(exact, text) : null;
+  const having = ACTIONS.filter((action) => commandsOf(action, S.settings).length);
+  const exact = having.find((action) => commandsOf(action, S.settings).includes(called));
+  if (gap) return exact ? rowsFor(exact, called, text) : null;
 
   const rank = (action) => {
-    const command = commandOf(action, S.settings);
     const names = `${action.name} ${action.also ?? ''}`.toLowerCase().split(/[\s,]+/);
-    if (command === called) return 0;
-    if (command.startsWith(called)) return 1;
+    if (action === exact) return 0;
+    if (commandsOf(action, S.settings).some((name) => name.startsWith(called))) return 1;
     return names[0].startsWith(called) ? 2 : names.some((each) => each.startsWith(called)) ? 3 : 9;
   };
   const rows = having.map((action) => [rank(action), action]).filter(([at]) => at < 9).sort(([a], [b]) => a - b).map(([, action]) => {
     const needs = action.takes?.needs;
-    if (action === exact && !needs) return rowsFor(action, '')[0];
-    return row(action, { title: action.name, sub: form(action), ...(needs ? { put: `${word(action)} ` } : { run: () => start(action, asked()), ...stuckNow(action) }) });
+    if (action === exact && !needs) return rowsFor(action, called, '')[0];
+    return row(action, called, { title: action.name, sub: form(action), ...(needs ? { put: `${word(action, called)} ` } : { run: () => start(action, asked()), ...stuckNow(action) }) });
   });
   return rows.length ? rows : null;
 }

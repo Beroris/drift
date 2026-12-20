@@ -2,7 +2,7 @@
 // which can be changed. The list is shared/actions.js.
 
 import { tell, on, ask, el } from './page.js';
-import { ACTIONS, keysOf, commandOf, owners, sayKey, comboOf, refused, badCommand } from '../shared/actions.js';
+import { ACTIONS, LETTERS, keysOf, commandsOf, lettersOf, owners, sayKey, comboOf, refused, badCommand } from '../shared/actions.js';
 
 /** Rows of the fixed list in settings.html that are in this one now, and can be changed. A row
  *  that isn't here is shown as it was, so a key that has yet to join the list is still listed. */
@@ -37,14 +37,18 @@ export function shortcuts({ box, kept, set, fixed }) {
   // ---------- Changing things ----------
 
   /** Writes down what differs from how Drift begins, and nothing else. */
-  function keep(name, id, value, began) {
+  function keep(name, id, value, first) {
     const all = { ...kept[name] };
-    if (Array.isArray(value) ? same(value, began) : value === began) delete all[id];
+    if (Array.isArray(value) ? same(value, first) : value === first) delete all[id];
     else all[id] = value;
     set(name, all);
   }
   const setKeys = (action, keys) => keep('shortcuts', action.id, keys, action.keys ?? []);
-  const setCommand = (action, word) => keep('commands', action.id, word, action.command ?? '');
+  const began = (action) => (action.command ? [action.command] : []);
+  const setCommands = (action, words) => {
+    keep('commands', action.id, words, began(action));
+    drawLetters();
+  };
   const changed = (action) => kept.shortcuts?.[action.id] !== undefined || kept.commands?.[action.id] !== undefined;
 
   function wait(action, at) {
@@ -129,19 +133,39 @@ export function shortcuts({ box, kept, set, fixed }) {
     return made;
   };
 
-  /** The box a command is typed in, quiet until it's used. */
+  /** A command's names, one under another, and the way to add one more. */
   function commandBox(action) {
-    const now = commandOf(action, kept);
+    const names = commandsOf(action, kept);
+    const list = el('div.names', {}, ...(names.length ? names : ['']).map((name, at) => nameBox(action, name, at)));
+    const more = tool('Add another name for this command', PLUS, () => {
+      const box = nameBox(action, '', names.length);
+      list.append(box);
+      more.disabled = true;
+      box.querySelector('input').focus();
+    });
+    more.classList.add('another');
+    more.disabled = !names.length;
+    return [list, more];
+  }
+
+  /** The box one name is typed in, quiet until it's used. Emptied, the name is gone. */
+  function nameBox(action, now, at) {
     const input = el('input', { value: now, spellcheck: false, autocomplete: 'off', maxLength: 13 });
     input.setAttribute('aria-label', `Command for ${action.name}`);
-    const label = el('label.command', { title: now ? 'Change this command' : 'Give it a command' }, el('span', {}, '/'), input);
+    const label = el('label.command', { title: now ? 'Change this name' : 'Give it a name' }, el('span', {}, '/'), input);
     label.classList.toggle('none', !now);
     input.addEventListener('input', () => hint(action, ''));
+    // One more that was never typed goes again.
+    input.addEventListener('blur', () => at && !now && !input.value.trim() && drawRow(action));
     input.addEventListener('change', () => {
       const word = input.value.trim().toLowerCase().replace(/^\/+/, '');
-      const other = word && ACTIONS.find((each) => each !== action && commandOf(each, kept) === word);
+      const other = word && ACTIONS.find((each) => each !== action && commandsOf(each, kept).includes(word));
       const why = !word ? '' : badCommand(word) || (other ? `/${word} is ${quoted(other.name)}.` : '');
-      if (!why) setCommand(action, word);
+      if (!why) {
+        const names = [...commandsOf(action, kept)];
+        names.splice(at, 1, ...(word ? [word] : []));
+        setCommands(action, [...new Set(names)]);
+      }
       drawRow(action);
       hint(action, why);
     });
@@ -189,10 +213,9 @@ export function shortcuts({ box, kept, set, fixed }) {
     const used = (key) => owners(key, kept).some((other) => other !== action && keysOf(other, kept).includes(key));
     const gone = (action.keys ?? []).filter(used).map(sayKey);
     setKeys(action, (action.keys ?? []).filter((key) => !used(key)));
-    const word = action.command ?? '';
-    const taken = word && ACTIONS.some((each) => each !== action && commandOf(each, kept) === word);
-    setCommand(action, taken ? '' : word);
-    if (taken) gone.push(`/${word}`);
+    const taken = (word) => ACTIONS.some((each) => each !== action && commandsOf(each, kept).includes(word));
+    gone.push(...began(action).filter(taken).map((word) => `/${word}`));
+    setCommands(action, began(action).filter((word) => !taken(word)));
     drawRow(action);
     if (gone.length) hint(action, `${listed(gone)} ${gone.length > 1 ? 'are' : 'is'} in use elsewhere now.`);
   }
@@ -204,7 +227,7 @@ export function shortcuts({ box, kept, set, fixed }) {
     const tools = el('div.tools', {});
     if (changed(action)) tools.append(tool('Put this one back', BACK, () => putBack(action)));
     if (!busy) tools.append(tool(keys.length ? 'Add another key' : 'Add a key', PLUS, () => wait(action, keys.length)));
-    row.replaceChildren(el('div.text', {}, el('div.name', {}, action.name)), tools, keyBox(action), commandBox(action));
+    row.replaceChildren(el('div.text', {}, el('div.name', {}, action.name)), tools, keyBox(action), ...commandBox(action));
     if (busy && asking.problem) {
       const { text, combo } = asking.problem;
       hint(action, text, ...(combo ? [button('.small', 'Use it here', () => give(combo)), button('.quiet.small', 'Cancel', stop)] : []));
@@ -214,15 +237,52 @@ export function shortcuts({ box, kept, set, fixed }) {
   const draw = () => ACTIONS.forEach(drawRow);
   /** The way to put everything back shows once something has changed, and not among what's been searched for. */
   function offerReset() {
-    putAll.hidden = !!filter.value.trim() || (!Object.keys(kept.shortcuts ?? {}).length && !Object.keys(kept.commands ?? {}).length);
+    putAll.hidden = !!filter.value.trim() || (!Object.keys(kept.shortcuts ?? {}).length && !Object.keys(kept.commands ?? {}).length && !Object.keys(kept.letters ?? {}).length);
   }
 
-  const putAll = el('div.group.put-back', {}, el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Put every key and command back'), el('div.hint', {}, 'As they were when Drift was installed.')), button('', 'Reset all', () => {
+  const putAll = el('div.group.put-back', {}, el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Put every key, command and letter back'), el('div.hint', {}, 'As they were when Drift was installed.')), button('', 'Reset all', () => {
     stop();
     set('shortcuts', {});
     set('commands', {});
+    set('letters', {});
     draw();
+    drawLetters();
   })));
+
+  // ---------- The letters after a command ----------
+
+  const AFTER = [
+    { id: 't', name: 'Which tab', of: 'tab.duplicate', say: (name, letter) => [`${name} ${letter}2`, 'duplicates tab 2, counting down the sidebar'] },
+    { id: 'c', name: 'How many times', of: 'tab.duplicate', say: (name, letter) => [`${name} ${letter}3`, 'duplicates a tab 3 times'] },
+    { id: 'w', name: 'Which workspace', of: 'tab.move', say: (name, letter) => [`${name} ${letter}2`, 'moves a tab to workspace 2'] },
+  ];
+  const letterRows = new Map(AFTER.map(({ id }) => [id, el('div.row', {})]));
+
+  function drawLetters() {
+    const letters = lettersOf(kept);
+    for (const { id, name, of, say } of AFTER) {
+      const action = ACTIONS.find((each) => each.id === of);
+      const [example, does] = say(`/${commandsOf(action, kept)[0] ?? action.command}`, letters[id]);
+      const input = el('input.letter', { value: letters[id], maxLength: 1, spellcheck: false, autocomplete: 'off' });
+      input.setAttribute('aria-label', `Letter for ${name.toLowerCase()}`);
+      input.addEventListener('focus', () => input.select());
+      input.addEventListener('input', () => {
+        const typed = input.value.toLowerCase();
+        if (!typed) return;
+        if (/^\p{L}$/u.test(typed) && typed !== letters[id]) {
+          // One that another has is swapped with it, so each always has its own.
+          const other = Object.keys(letters).find((each) => letters[each] === typed);
+          const now = { ...letters, [id]: typed, ...(other ? { [other]: letters[id] } : {}) };
+          set('letters', Object.fromEntries(Object.entries(now).filter(([each, letter]) => letter !== LETTERS[each])));
+        }
+        drawLetters();
+        offerReset();
+        letterRows.get(id).querySelector('input').focus();
+      });
+      input.addEventListener('blur', () => (input.value = lettersOf(kept)[id]));
+      letterRows.get(id).replaceChildren(el('div.text', {}, el('div.name', {}, name), el('div.hint', {}, el('kbd', {}, example), ` ${does}.`)), input);
+    }
+  }
 
   /** Every part of the list: its heading, its box, and for each row the words it's found by. */
   const parts = [...new Set(ACTIONS.map((action) => action.group))].map((group) => {
@@ -231,7 +291,7 @@ export function shortcuts({ box, kept, set, fixed }) {
     return {
       heading: el('h3', {}, group),
       box: el('div.group.actions', {}, ...inside.map((action) => rows.get(action.id))),
-      words: () => inside.map((action) => `${action.name} ${action.also ?? ''} /${commandOf(action, kept)} ${keysOf(action, kept).map(sayKey).join(' ')}`),
+      words: () => inside.map((action) => `${action.name} ${action.also ?? ''} ${commandsOf(action, kept).map((name) => `/${name}`).join(' ')} ${keysOf(action, kept).map(sayKey).join(' ')}`),
     };
   });
 
@@ -261,11 +321,14 @@ export function shortcuts({ box, kept, set, fixed }) {
   });
 
   box.replaceChildren(
-    el('p.note.how', {}, 'Click a key or a command to change it. In ', el('kbd', {}, '/dp t2 c3'), ', which duplicates tab 2 three times, ', el('kbd', {}, 't'), ' is for tab and ', el('kbd', {}, 'c'), ' for count. ', el('kbd', {}, 'w'), ' is for workspace.'),
+    el('h3', {}, 'Letters after a command'),
+    el('div.group.letters', {}, ...letterRows.values()),
+    el('p.note.how', {}, 'Click a key or a command below to change it. Either can have more than one.'),
     filter, nothing,
     ...parts.flatMap((part) => [part.heading, part.box]),
     putAll,
     ...still.flatMap((part) => [part.heading, part.box]),
   );
   draw();
+  drawLetters();
 }

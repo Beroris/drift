@@ -138,7 +138,7 @@ on('page', (message) => {
       model.saveSettings();
       send('settings.apply', { settings: S.settings });
       applyTheme();
-      send('tell', { message: { e: 'settings', settings: S.settings } });
+      send('tell', { message: { e: 'settings', settings: S.settings, key: message.key } });
       changed();
       break;
     case 'history.forget': history.forget(message.url); break;

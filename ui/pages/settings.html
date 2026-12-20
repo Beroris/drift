@@ -356,8 +356,13 @@ window.addEventListener('hashchange', show);
 
 // ---------- Controls ----------
 
+/** How many changes to each setting have yet to be told back to this page. Until the last of them
+ *  is, what comes back is older than what's here. */
+const onTheWay = {};
+
 function set(key, value) {
   kept[key] = value;
+  onTheWay[key] = (onTheWay[key] ?? 0) + 1;
   tell('settings.set', { key, value });
   checkRestart();
 }
@@ -456,7 +461,10 @@ if (about.version) {
   $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
-on('settings', (message) => Object.assign(kept, message.settings ?? {}));
+on('settings', (message) => {
+  if (onTheWay[message.key]) onTheWay[message.key]--;
+  for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
+});
 checkRestart();
 show();
 </script>

@@ -30,8 +30,9 @@ the start.
   the arrow keys do.
 - **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
   narrow it down. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
-  the second tab in the sidebar. The list says what will happen before you press `Enter`, and
-  every command's short name can be changed in Settings, Shortcuts.
+  the second tab in the sidebar. The list says what will happen before you press `Enter`. In
+  Settings, Shortcuts you can give a command as many names as you like, and pick the letters that
+  stand for tab, count and workspace.
 - **Search any site from the address bar.** `!yt lo-fi` searches YouTube, and so on for more than
   ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site. Or
   type the start of a site's name, press `Tab`, and type what to look for. Add your own in
