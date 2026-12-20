@@ -419,8 +419,6 @@ pub fn set_away(away: bool) {
             let _ = controller.SetIsVisible(!away);
         }
     }
-    // Out of sight, the page in front can rest like the others; back in sight, it's let off.
-    crate::rest::sync();
 }
 
 /// Puts every WebView2 where it belongs: the interface over the whole window, each page on the

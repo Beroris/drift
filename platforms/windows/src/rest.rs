@@ -20,8 +20,10 @@
 //! page in front and the engine's own processes are in use, and only extensions and whatever
 //! else no page needs are rested. Once it has been left alone for a while, in sight or not
 //! (another window is in front, or nobody has touched the mouse or the keyboard), everything
-//! is fair game: the page in front is asked to use less too when the window can't
-//! be seen at all (see `away.rs`), and the processes behind it are rested with the others.
+//! is fair game: the interface, the page in front and the processes behind them are rested
+//! with the others. The page in front is never asked the way a hidden one is, since it may be
+//! in the middle of something that makes no sound, a call in a quiet moment say; it is only
+//! rested like any other process, when it has been idle.
 
 use crate::app::{app, emit};
 use crate::log;
@@ -29,16 +31,17 @@ use crate::view::flag;
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
 use windows::Win32::System::Memory::{SETPROCESSWORKINGSETSIZEEX_FLAGS, SetProcessWorkingSetSizeEx};
 use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA};
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA};
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetTimer};
 use windows::core::Interface;
 
 /// How long a page is out of sight before it's asked to use less. Long enough that flicking
@@ -91,8 +94,6 @@ struct Process {
 struct State {
     pages: HashMap<String, Rest>,
     ticking: bool,
-    /// The engine's processes, by number.
-    processes: HashMap<u32, Process>,
     /// When they were last looked over.
     looked: Option<Instant>,
     /// When the window was last worked in: in front with the mouse or keyboard being touched,
@@ -103,6 +104,10 @@ struct State {
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
+
+/// The engine's processes, by number. They're rested on a thread of their own: handing back a
+/// large process's memory takes Windows a moment, and the window shouldn't wait for it.
+static PROCESSES: Mutex<Option<HashMap<u32, Process>>> = Mutex::new(None);
 
 fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| act(&mut state.borrow_mut()))
@@ -137,8 +142,7 @@ pub fn sync() {
                 if page.view != identity(&view.webview) {
                     *page = Rest { view: identity(&view.webview), ..Rest::default() };
                 }
-                // With the window itself out of sight, so is the page in front.
-                if !view.shown || app.away {
+                if !view.shown {
                     page.hidden.get_or_insert_with(Instant::now);
                 } else {
                     page.hidden = None;
@@ -171,7 +175,7 @@ extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         state(|state| {
             let ready = |page: &Rest| page.hidden.is_some_and(|since| since.elapsed() >= LOW_AFTER);
             let known = |id: &String, view: &crate::app::View| state.pages.get(id).filter(|page| page.view == identity(&view.webview) && ready(page)).map(|page| page.asked);
-            app.views.iter().filter(|(_, view)| !view.shown || app.away).filter_map(|(id, view)| known(id, view).map(|asked| (id.clone(), view.webview.clone(), asked))).collect()
+            app.views.iter().filter(|(_, view)| !view.shown).filter_map(|(id, view)| known(id, view).map(|asked| (id.clone(), view.webview.clone(), asked))).collect()
         })
     });
     // The ones never asked come first, then the ones asked longest ago, so that with more tabs
@@ -257,9 +261,27 @@ fn worked_in() -> Option<Instant> {
     if quiet && std::env::var_os("DRIFT_AWAY").is_none() {
         return Some(now);
     }
-    let (hwnd, away) = app(|app| (app.hwnd, app.away));
-    let front = unsafe { GetForegroundWindow() == hwnd } || (quiet && std::env::var_os("DRIFT_FRONT").is_some());
+    let (hwnd, away, interface) = app(|app| (app.hwnd, app.away, app.ui.as_ref().map(|ui| ui.webview.clone())));
+    let front = in_front(hwnd, interface.as_ref()) || (quiet && std::env::var_os("DRIFT_FRONT").is_some());
     (!away && front).then(|| now.checked_sub(untouched()).unwrap_or(now))
+}
+
+/// Whether the window in front is Drift's: its own, or one that belongs to it or to its engine,
+/// such as a box for choosing a file, the print dialog or the developer tools.
+fn in_front(hwnd: HWND, interface: Option<&ICoreWebView2>) -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        if front == hwnd {
+            return true;
+        }
+        let mut owner = 0u32;
+        GetWindowThreadProcessId(front, Some(&mut owner));
+        let mut engine = 0u32;
+        if let Some(interface) = interface {
+            let _ = interface.BrowserProcessId(&mut engine);
+        }
+        owner != 0 && (owner == GetCurrentProcessId() || owner == engine)
+    }
 }
 
 /// Whether the window has been left alone for long enough that nothing in it is in use.
@@ -296,7 +318,8 @@ fn ticks(time: FILETIME) -> u64 {
 enum Wanted {
     /// It draws a page that's in use.
     Yes,
-    /// It draws a page out of sight, which is asked to use less in its own time: see [`tick`].
+    /// It draws a tab's page that isn't on the screen, which is asked to use less in its own
+    /// time: see [`tick`].
     Asked,
     /// Nothing that's in use needs it.
     No,
@@ -313,23 +336,27 @@ enum Wanted {
 /// The small processes that play sound and fetch files are never touched: there's little in
 /// them, and they are the ones that must not miss a beat.
 fn look_over() {
-    let (environment, views) = app(|app| {
-        let away = app.away;
-        let views: Vec<(ICoreWebView2, bool, bool)> = app.ui.iter().map(|ui| (ui, false)).chain(app.views.iter().map(|(id, view)| (view, !id.starts_with('~')))).map(|(view, tab)| (view.webview.clone(), view.shown && !away, tab)).collect();
-        (app.environment.clone(), views)
+    let (environment, views, away) = app(|app| {
+        let views: Vec<(ICoreWebView2, bool, bool)> = app.ui.iter().map(|ui| (ui, false)).chain(app.views.iter().map(|(id, view)| (view, !id.starts_with('~')))).map(|(view, tab)| (view.webview.clone(), view.shown, tab)).collect();
+        (app.environment.clone(), views, app.away)
     });
     let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment13>().ok()) else { return };
     let alone = left_alone();
     let mut playing = false;
     // Each page's own frame, and how much the page is wanted.
     let mut pages: HashMap<u32, Wanted> = HashMap::new();
-    for (webview, seen, tab) in &views {
+    for (webview, shown, tab) in &views {
         let sounding = audible(webview);
         playing |= sounding;
-        let wanted = match (sounding || (*seen && !alone), *seen, *tab) {
-            (true, _, _) => Wanted::Yes,
-            (false, false, true) => Wanted::Asked,
-            _ => Wanted::No,
+        // On the screen, it's in use while the window is in sight and being worked in. With the
+        // window out of sight or left alone it's nobody's, and a tab off the screen is asked
+        // to use less by other means.
+        let wanted = if sounding || (*shown && !away && !alone) {
+            Wanted::Yes
+        } else if *tab && !*shown {
+            Wanted::Asked
+        } else {
+            Wanted::No
         };
         if let Some(frame) = frame_id(webview) {
             pages.insert(frame, wanted);
@@ -379,7 +406,7 @@ fn look_over() {
                 }
             }
         }
-        rest_processes(&free);
+        std::thread::spawn(move || rest_processes(&free));
         Ok(())
     }));
     unsafe {
@@ -388,11 +415,13 @@ fn look_over() {
 }
 
 /// Hands back the memory of each of the processes in `free` that has been idle since it was
-/// last looked at and wasn't asked a moment ago.
+/// last looked at and wasn't asked a moment ago. Runs on a thread of its own.
 fn rest_processes(free: &[u32]) {
     let mut rested = Vec::new();
+    let Ok(mut known) = PROCESSES.lock() else { return };
+    let known = known.get_or_insert_with(HashMap::new);
     // One that's wanted again is forgotten, so its next rest starts from a fresh look at it.
-    state(|state| state.processes.retain(|id, _| free.contains(id)));
+    known.retain(|id, _| free.contains(id));
     for &id in free {
         unsafe {
             // The engine's processes are this user's own, so they can be asked; one that can't
@@ -405,27 +434,21 @@ fn rest_processes(free: &[u32]) {
                 // Whether it has been idle since the last look, if it's the process that was
                 // looked at then, and when it was last rested. One seen for the first time
                 // waits for the next look.
-                let known = state(|state| {
-                    let known = state.processes.get(&id).filter(|known| known.born == born).map(|known| {
-                        let spent = used.saturating_sub(known.used);
-                        let passed = ((now - known.looked).as_nanos() / 100).max(1) as u64;
-                        (spent.saturating_mul(100) / passed < BUSY, known.rested)
-                    });
-                    state.processes.insert(id, Process { born, used, looked: now, rested: known.and_then(|(_, rested)| rested) });
-                    known
+                let before = known.get(&id).filter(|before| before.born == born).map(|before| {
+                    let spent = used.saturating_sub(before.used);
+                    let passed = ((now - before.looked).as_nanos() / 100).max(1) as u64;
+                    (spent.saturating_mul(100) / passed < BUSY, before.rested)
                 });
-                if let Some((true, last)) = known {
+                let mut process = Process { born, used, looked: now, rested: before.and_then(|(_, rested)| rested) };
+                if let Some((true, last)) = before {
                     let mut memory = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
                     let holds = if K32GetProcessMemoryInfo(handle, &mut memory, memory.cb).as_bool() { memory.WorkingSetSize } else { 0 };
                     if holds >= WORTH && last.is_none_or(|last| last.elapsed() >= AGAIN) && SetProcessWorkingSetSizeEx(handle, usize::MAX, usize::MAX, SETPROCESSWORKINGSETSIZEEX_FLAGS(0)).is_ok() {
-                        state(|state| {
-                            if let Some(known) = state.processes.get_mut(&id) {
-                                known.rested = Some(now);
-                            }
-                        });
-                        rested.push(format!("{id} ({} MB)", holds / 1024 / 1024));
+                        process.rested = Some(now);
+                        rested.push(format!("{id} ({} MB, {} ms)", holds / 1024 / 1024, now.elapsed().as_millis()));
                     }
                 }
+                known.insert(id, process);
             }
             let _ = CloseHandle(handle);
         }
