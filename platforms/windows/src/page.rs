@@ -1,0 +1,608 @@
+//! Things done to the page in front when they're asked for: hiding parts of a site and darkening
+//! it, pictures of the page, and the files the translator needs.
+//!
+//! None of it touches a page until it's used. What runs in a page runs in a script world of its
+//! own, which the page's scripts can't see into, and is put there through the engine's developer
+//! tools protocol.
+
+use crate::app::{Parcel, Target, app, emit, from_worker};
+use crate::util::{self, wide};
+use crate::view::{self, text};
+use crate::{bridge, ext, log, net};
+use serde_json::{Map, Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Security::Cryptography::*;
+use windows::Win32::System::Com::*;
+use windows::core::{Interface, PCWSTR};
+
+/// The world Drift's own scripts run in.
+const WORLD: &str = "drift";
+
+/// Whoever is waiting for an answer.
+type Answer = Box<dyn FnOnce(Value)>;
+
+#[derive(Default)]
+struct State {
+    /// What's been changed about each site, by its name, once it has been read from disk.
+    boosts: Option<Map<String, Value>>,
+    /// The tabs that have something of a site's put in them.
+    marked: HashMap<String, Mark>,
+    /// The picture last taken: a PNG, and its size. `shots` is the number in its address.
+    shot: Option<(Arc<Vec<u8>>, u32, u32)>,
+    shots: u32,
+    /// Questions about a text's language, waiting on the helper extension.
+    asked: HashMap<u64, Answer>,
+    questions: u64,
+}
+
+#[derive(Default)]
+struct Mark {
+    /// Which view this is about: a tab that's unloaded and opened again gets a new one.
+    view: usize,
+    /// What hides parts of the documents it loads, and the engine's name for the script that
+    /// puts it there.
+    css: String,
+    script: String,
+    dark: bool,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
+    STATE.with(|state| act(&mut state.borrow_mut()))
+}
+
+/// Calls the engine's developer tools protocol.
+fn call(webview: &ICoreWebView2, method: &str, parameters: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+        then(match result {
+            Ok(()) => serde_json::from_str(&answer).map_err(|error| error.to_string()),
+            Err(error) => Err(error.message()),
+        });
+        Ok(())
+    }));
+    unsafe {
+        if let Err(error) = webview.CallDevToolsProtocolMethod(PCWSTR(wide(method).as_ptr()), PCWSTR(wide(&parameters.to_string()).as_ptr()), &done) {
+            log!("{method} failed: {error:?}");
+        }
+    }
+}
+
+/// Runs `code` in Drift's own world in a page's main frame, and answers with what it comes to,
+/// once that's known: `{ value }` or `{ error }`. A page that's left meanwhile is an error.
+pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {
+    let Some(webview) = view::webview(id) else { return answer(json!({ "error": "gone" })) };
+    let page = webview.clone();
+    call(&webview, "Page.getFrameTree", &json!({}), move |tree| {
+        let Ok(tree) = tree else { return answer(json!({ "error": "no frame" })) };
+        let frame = tree["frameTree"]["frame"]["id"].clone();
+        let inside = page.clone();
+        // The world keeps its name and what's in it, so asking again gives the same one.
+        call(&page, "Page.createIsolatedWorld", &json!({ "frameId": frame, "worldName": WORLD }), move |made| {
+            let context = match made {
+                Ok(made) => made["executionContextId"].clone(),
+                Err(error) => return answer(json!({ "error": error })),
+            };
+            call(&inside, "Runtime.evaluate", &json!({ "contextId": context, "expression": code, "awaitPromise": true, "returnByValue": true }), move |result| {
+                answer(match result {
+                    Err(error) => json!({ "error": error }),
+                    Ok(result) if result.get("exceptionDetails").is_some() => {
+                        let thrown = &result["exceptionDetails"];
+                        json!({ "error": thrown["exception"]["description"].as_str().or(thrown["text"].as_str()).unwrap_or("failed") })
+                    }
+                    Ok(result) => json!({ "value": result["result"]["value"] }),
+                });
+            });
+        });
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// What's been changed about a site
+// ---------------------------------------------------------------------------------------------
+
+/// The site an address belongs to, as the interface names it: its host and port, without "www.".
+fn site(address: &str) -> &str {
+    let Some((scheme, rest)) = address.split_once("://") else { return "" };
+    if scheme != "http" && scheme != "https" {
+        return "";
+    }
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.rsplit('@').next().unwrap_or(host);
+    host.strip_prefix("www.").unwrap_or(host)
+}
+
+/// What a page at `address` is to have: the style that hides parts of it, and whether it's
+/// darkened.
+fn wanted(address: &str) -> (String, bool) {
+    state(|state| {
+        let boosts = state.boosts.get_or_insert_with(|| bridge::stored("boosts").as_object().cloned().unwrap_or_default());
+        let Some(boost) = boosts.get(site(address)) else { return (String::new(), false) };
+        let zaps = boost.get("zaps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        // Each part has a rule of its own, so one the engine can't read doesn't undo the others.
+        let css = zaps.map(|zap| format!("{zap} {{ display: none !important }}\n")).collect();
+        (css, boost.get("dark").and_then(Value::as_bool).unwrap_or(false))
+    })
+}
+
+fn hide_script(css: &str) -> String {
+    include_str!("zap.js").replace("__CSS__", &json!(css).to_string())
+}
+
+/// Looks at `id`'s mark, starting a new one if the tab has another view than it had.
+fn mark<T>(id: &str, webview: &ICoreWebView2, act: impl FnOnce(&mut Mark) -> T) -> T {
+    let view = webview.as_raw() as usize;
+    state(|state| {
+        let mark = state.marked.entry(id.to_string()).or_default();
+        if mark.view != view {
+            *mark = Mark { view, ..Mark::default() };
+        }
+        act(mark)
+    })
+}
+
+/// Whether there's anything to do for a tab at all: something is kept for the site it's on or
+/// going to, or something was put in the tab before.
+fn concerns(id: &str, address: &str) -> bool {
+    let (css, dark) = wanted(address);
+    dark || !css.is_empty() || state(|state| state.marked.contains_key(id))
+}
+
+/// A tab is about to go to `address`: the parts hidden there are hidden before it first draws.
+pub fn going(id: &str, webview: &ICoreWebView2, address: &str) {
+    if concerns(id, address) {
+        keep_hidden(id, webview, wanted(address).0);
+    }
+}
+
+/// A tab has arrived at `address`. The engine darkens whatever is showing, so this waits until
+/// the page that was there before has gone.
+pub fn arrived(id: &str, webview: &ICoreWebView2, address: &str) {
+    if concerns(id, address) {
+        let (css, dark) = wanted(address);
+        darken(id, webview, dark);
+        if css.is_empty() && !dark {
+            state(|state| state.marked.remove(id));
+        }
+    }
+}
+
+/// A tab's page has closed.
+pub fn closed(id: &str) {
+    state(|state| state.marked.remove(id));
+}
+
+/// Has the documents a tab loads from now on hide what `css` hides, in place of what they did.
+fn keep_hidden(id: &str, webview: &ICoreWebView2, css: String) {
+    let old = mark(id, webview, |mark| {
+        if mark.css == css {
+            return None;
+        }
+        mark.css = css.clone();
+        Some(std::mem::take(&mut mark.script))
+    });
+    let Some(old) = old else { return };
+    if !old.is_empty() {
+        call(webview, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }), |_| {});
+    }
+    if css.is_empty() {
+        return;
+    }
+    let (name, page) = (id.to_string(), webview.clone());
+    call(webview, "Page.enable", &json!({}), |_| {});
+    call(webview, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": hide_script(&css), "worldName": WORLD }), move |added| {
+        let Some(script) = added.ok().and_then(|added| added["identifier"].as_str().map(str::to_string)) else { return };
+        let view = page.as_raw() as usize;
+        // Changed again before the engine answered: this one comes straight back out.
+        let kept = state(|state| match state.marked.get_mut(&name) {
+            Some(mark) if mark.view == view && mark.css == css && mark.script.is_empty() => {
+                mark.script = script.clone();
+                true
+            }
+            _ => false,
+        });
+        if !kept {
+            call(&page, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": script }), |_| {});
+        }
+    });
+}
+
+/// Turns the engine's own darkening of light pages on or off for a tab. A site with a dark side
+/// of its own shows that instead.
+fn darken(id: &str, webview: &ICoreWebView2, dark: bool) {
+    if mark(id, webview, |mark| std::mem::replace(&mut mark.dark, dark)) == dark {
+        return;
+    }
+    let (force, features) = if dark { (json!({ "enabled": true }), json!([{ "name": "prefers-color-scheme", "value": "dark" }])) } else { (json!({}), json!([])) };
+    call(webview, "Emulation.setAutoDarkModeOverride", &force, |_| {});
+    call(webview, "Emulation.setEmulatedMedia", &json!({ "features": features }), |_| {});
+}
+
+/// Takes what's changed about every site, writes it down, and brings the open pages into line.
+pub fn set_boosts(boosts: &Value) {
+    bridge::save("boosts", boosts);
+    state(|state| state.boosts = Some(boosts.as_object().cloned().unwrap_or_default()));
+    let pages: Vec<(String, ICoreWebView2)> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(id, view)| (id.clone(), view.webview.clone())).collect());
+    for (id, webview) in pages {
+        let address = unsafe { text(|value| webview.Source(value)) };
+        if !concerns(&id, &address) {
+            continue;
+        }
+        let (css, dark) = wanted(&address);
+        if mark(&id, &webview, |mark| mark.css != css) {
+            run(&id, hide_script(&css), |_| {});
+            keep_hidden(&id, &webview, css);
+        }
+        darken(&id, &webview, dark);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pictures of a page
+// ---------------------------------------------------------------------------------------------
+
+/// The tallest piece asked of the engine at once, in the picture's own pixels. It draws a piece
+/// into one texture, and graphics cards stop at 16384.
+const PIECE: f64 = 8000.0;
+/// The most pixels a picture may hold and still be put on the clipboard plain as well as a PNG.
+const PLAIN: u64 = 60_000_000;
+
+/// Takes a picture of a page. Without a `clip` it's of what's showing; with one, of that part of
+/// the page, seen or not, in the page's own units. Answers `{ n, w, h }`, or null.
+pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, answer: impl FnOnce(Value) + 'static) {
+    let Some(webview) = view::webview(id) else { return answer(Value::Null) };
+    let pieces: Vec<Value> = match clip {
+        None => vec![json!({ "format": "png" })],
+        Some([x, y, width, height]) => {
+            let step = (PIECE / scale.max(0.25)).floor();
+            let count = (height / step).ceil().clamp(1.0, 100.0) as u32;
+            let piece = |nth: u32| {
+                let top = f64::from(nth) * step;
+                json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": x, "y": y + top, "width": width, "height": (height - top).min(step), "scale": 1 } })
+            };
+            (0..count).map(piece).collect()
+        }
+    };
+    gather(webview, pieces.into_iter(), Vec::new(), Box::new(answer));
+}
+
+/// Asks for the pieces of a picture one after another, then joins them away from the window's
+/// thread.
+fn gather(webview: ICoreWebView2, mut left: std::vec::IntoIter<Value>, mut have: Vec<String>, answer: Answer) {
+    if let Some(piece) = left.next() {
+        let page = webview.clone();
+        return call(&page, "Page.captureScreenshot", &piece, move |taken| match taken {
+            Ok(mut taken) => {
+                if let Value::String(data) = taken["data"].take() {
+                    have.push(data);
+                }
+                gather(webview, left, have, answer);
+            }
+            Err(error) => {
+                log!("capture failed: {error}");
+                answer(Value::Null);
+            }
+        });
+    }
+    let answer = Parcel::new(answer);
+    std::thread::spawn(move || {
+        let made = join(have);
+        from_worker(move || {
+            let answer = answer.open();
+            match made {
+                Ok((picture, w, h)) => {
+                    let n = state(|state| {
+                        state.shots += 1;
+                        state.shot = Some((Arc::new(picture), w, h));
+                        state.shots
+                    });
+                    answer(json!({ "n": n, "w": w, "h": h }));
+                }
+                Err(error) => {
+                    log!("picture failed: {error:?}");
+                    answer(Value::Null);
+                }
+            }
+        });
+    });
+}
+
+fn from_base64(data: &str) -> windows::core::Result<Vec<u8>> {
+    let mut bytes = vec![0u8; data.len() / 4 * 3 + 3];
+    let mut size = bytes.len() as u32;
+    unsafe { CryptStringToBinaryA(data.as_bytes(), CRYPT_STRING_BASE64, Some(bytes.as_mut_ptr()), &mut size, None, None)? };
+    bytes.truncate(size as usize);
+    Ok(bytes)
+}
+
+/// Runs `act` with Windows' picture codecs, on a worker thread.
+fn with_codecs<T>(act: impl FnOnce(&IWICImagingFactory) -> windows::core::Result<T>) -> windows::core::Result<T> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).and_then(|codecs: IWICImagingFactory| act(&codecs));
+        CoUninitialize();
+        result
+    }
+}
+
+fn memory(bytes: Option<&[u8]>) -> windows::core::Result<IStream> {
+    unsafe { windows::Win32::UI::Shell::SHCreateMemStream(bytes) }.ok_or_else(|| E_OUTOFMEMORY.into())
+}
+
+/// Reads a PNG as rows of blue, green, red and alpha.
+fn opened(codecs: &IWICImagingFactory, picture: &[u8]) -> windows::core::Result<(IWICFormatConverter, u32, u32)> {
+    unsafe {
+        let frame = codecs.CreateDecoderFromStream(&memory(Some(picture))?, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let converter = codecs.CreateFormatConverter()?;
+        converter.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        let (mut w, mut h) = (0, 0);
+        converter.GetSize(&mut w, &mut h)?;
+        Ok((converter, w, h))
+    }
+}
+
+/// Puts the pieces of a picture together, top to bottom, as one PNG.
+fn join(pieces: Vec<String>) -> windows::core::Result<(Vec<u8>, u32, u32)> {
+    let mut pieces = pieces.iter().map(|piece| from_base64(piece)).collect::<windows::core::Result<Vec<_>>>()?;
+    with_codecs(|codecs| unsafe {
+        let mut sizes = Vec::new();
+        for piece in &pieces {
+            let (_, w, h) = opened(codecs, piece)?;
+            sizes.push((w, h));
+        }
+        let width = sizes.iter().map(|size| size.0).min().unwrap_or(0);
+        let height = sizes.iter().map(|size| size.1).sum();
+        if width == 0 {
+            return Err(E_FAIL.into());
+        }
+        if pieces.len() == 1 {
+            return Ok((pieces.remove(0), width, height));
+        }
+        let stream = memory(None)?;
+        let encoder = codecs.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        let mut frame = None;
+        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+        let frame = frame.ok_or(E_FAIL)?;
+        frame.Initialize(None)?;
+        frame.SetSize(width, height)?;
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut format)?;
+        for (piece, (_, h)) in pieces.iter().zip(&sizes) {
+            let (source, ..) = opened(codecs, piece)?;
+            frame.WriteSource(&source, &WICRect { X: 0, Y: 0, Width: width as i32, Height: *h as i32 })?;
+        }
+        frame.Commit()?;
+        encoder.Commit()?;
+        let mut size = 0u64;
+        stream.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
+        stream.Seek(0, STREAM_SEEK_SET, None)?;
+        let mut picture = vec![0u8; size as usize];
+        let mut read = 0u32;
+        stream.Read(picture.as_mut_ptr().cast(), size as u32, Some(&mut read)).ok()?;
+        picture.truncate(read as usize);
+        Ok((picture, width, height))
+    })
+}
+
+/// The picture last taken, for the interface to show.
+pub fn shot(name: &str) -> Option<Vec<u8>> {
+    state(|state| state.shot.as_ref().filter(|_| name == format!("{}.png", state.shots)).map(|(picture, ..)| picture.to_vec()))
+}
+
+pub fn forget_shot() {
+    state(|state| state.shot = None);
+}
+
+/// Puts the picture on the clipboard: as a PNG, and as the plain pixels older programs ask for.
+pub fn copy_shot(hwnd: HWND, answer: impl FnOnce(Value) + 'static) {
+    let Some((picture, w, h)) = state(|state| state.shot.clone()) else { return answer(json!(false)) };
+    let (answer, window) = (Parcel::new(answer), hwnd.0 as isize);
+    std::thread::spawn(move || {
+        let plain = (u64::from(w) * u64::from(h) <= PLAIN).then(|| with_codecs(|codecs| pixels(codecs, &picture)).ok()).flatten();
+        from_worker(move || {
+            const CF_DIB: u32 = 8;
+            let png = unsafe { windows::Win32::System::DataExchange::RegisterClipboardFormatW(windows::core::w!("PNG")) };
+            let mut formats: Vec<(u32, &[u8])> = vec![(png, &picture)];
+            if let Some(plain) = &plain {
+                formats.push((CF_DIB, plain));
+            }
+            answer.open()(json!(bridge::put_on_clipboard(HWND(window as _), &formats)));
+        });
+    });
+}
+
+/// A picture as Windows' own kind of bitmap: a header, then the rows from the bottom up.
+fn pixels(codecs: &IWICImagingFactory, picture: &[u8]) -> windows::core::Result<Vec<u8>> {
+    use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER};
+    let (source, w, h) = opened(codecs, picture)?;
+    let (head, row, high) = (size_of::<BITMAPINFOHEADER>(), w as usize * 4, h as usize);
+    let header = BITMAPINFOHEADER { biSize: head as u32, biWidth: w as i32, biHeight: h as i32, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, biSizeImage: (row * high) as u32, ..Default::default() };
+    let mut bitmap = vec![0u8; head + row * high];
+    unsafe {
+        std::ptr::copy_nonoverlapping((&raw const header).cast(), bitmap.as_mut_ptr(), head);
+        source.CopyPixels(std::ptr::null(), row as u32, &mut bitmap[head..])?;
+    }
+    let rows = &mut bitmap[head..];
+    for line in 0..high / 2 {
+        let (above, below) = rows.split_at_mut((high - 1 - line) * row);
+        above[line * row..(line + 1) * row].swap_with_slice(&mut below[..row]);
+    }
+    Ok(bitmap)
+}
+
+/// Writes the picture into the folder downloads go to, under a name nothing there has. Answers
+/// with that name, or null.
+pub fn save_shot(title: &str, answer: impl FnOnce(Value) + 'static) {
+    let Some((picture, ..)) = state(|state| state.shot.clone()) else { return answer(Value::Null) };
+    let chosen = app(|app| app.settings.get("downloads").and_then(Value::as_str).filter(|folder| !folder.is_empty()).map(PathBuf::from));
+    let Some(folder) = chosen.filter(|folder| folder.is_dir()).or_else(util::downloads_dir) else { return answer(Value::Null) };
+    let plain: String = title.chars().map(|each| if each.is_control() || "\\/:*?\"<>|".contains(each) { ' ' } else { each }).collect();
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['.', ' ']).to_string();
+    let answer = Parcel::new(answer);
+    std::thread::spawn(move || {
+        let name = (1..1000).map(|nth| if nth == 1 { format!("{plain}.png") } else { format!("{plain} ({nth}).png") }).find(|name| !folder.join(name).exists());
+        let saved = name.filter(|name| std::fs::write(folder.join(name), picture.as_slice()).is_ok());
+        from_worker(move || answer.open()(json!(saved)));
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Translation
+// ---------------------------------------------------------------------------------------------
+
+/// Where Mozilla lists the translator and its languages, and where the files themselves are.
+const LISTS: &str = "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/";
+const FILES: &str = "https://firefox-settings-attachments.cdn.mozilla.net/";
+/// How old the list may be before it's asked for again.
+const LIST_AGE: u64 = 7 * 24 * 60 * 60;
+
+/// Where the languages are kept. They're large and can be had again, so they stay on this PC,
+/// out of the roaming profile.
+fn languages() -> PathBuf {
+    let folder = util::profile_dir().parent().map(|parent| parent.join("languages")).unwrap_or_default();
+    let _ = std::fs::create_dir_all(&folder);
+    folder
+}
+
+/// A file's name here is the fingerprint of what's in it.
+fn plain_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    let mut hash = [0u8; 32];
+    unsafe {
+        let _ = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut hash);
+    }
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// What can be translated: Mozilla's list of the translator and its languages, cut down to what
+/// the interface needs. Kept for a week, and for longer when there's no connection. Null when
+/// it has never been had.
+pub fn catalogue(answer: impl FnOnce(Value) + 'static) {
+    let path = languages().join("list.json");
+    let answer = Parcel::new(answer);
+    std::thread::spawn(move || {
+        let kept = || std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()).unwrap_or(Value::Null);
+        let fresh = std::fs::metadata(&path).and_then(|about| about.modified()).ok().and_then(|when| when.elapsed().ok()).is_some_and(|age| age.as_secs() < LIST_AGE);
+        let mut list = if fresh { kept() } else { Value::Null };
+        if list.is_null() {
+            list = match (records("translations-models-v2"), records("translations-wasm-v2")) {
+                (Some(models), Some(engine)) => {
+                    let list = json!({ "models": models, "engine": engine });
+                    let _ = std::fs::write(&path, list.to_string());
+                    list
+                }
+                _ => kept(),
+            };
+        }
+        from_worker(move || answer.open()(list));
+    });
+}
+
+fn records(list: &str) -> Option<Vec<Value>> {
+    let body = net::get(&format!("{LISTS}{list}/records"), 8 * 1024 * 1024).ok()?;
+    let body: Value = serde_json::from_slice(&body).ok()?;
+    let brief = |record: &Value| {
+        json!({
+            "name": record["name"], "version": record["version"], "type": record["fileType"], "from": record["sourceLanguage"], "to": record["targetLanguage"],
+            "kind": record["architecture"], "only": record["filter_expression"], "hash": record["decompressedHash"], "packed": record["attachment"]["size"],
+            "packedHash": record["attachment"]["hash"], "place": record["attachment"]["location"], "size": record["decompressedSize"],
+        })
+    };
+    Some(body["data"].as_array()?.iter().map(brief).collect())
+}
+
+/// Fetches one of the translator's files, unless it's here already: `place`, `packedHash`, `hash`
+/// and `size` are as the list gives them. Says how it's getting on as it goes. Answers whether
+/// the file is here.
+pub fn fetch(message: &Value, answer: impl FnOnce(Value) + 'static) {
+    let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+    let (place, packed_hash, hash) = (word("place"), word("packedHash"), word("hash"));
+    let size = message.get("size").and_then(Value::as_u64).unwrap_or(0);
+    if !plain_hash(&hash) || place.contains("..") || size > 400 * 1024 * 1024 {
+        return answer(json!(false));
+    }
+    let path = languages().join(&hash);
+    let answer = Parcel::new(answer);
+    std::thread::spawn(move || {
+        let get = || -> Option<()> {
+            let mut said = 0;
+            let told = |got: usize| {
+                if got - said >= 256 * 1024 {
+                    said = got;
+                    let hash = hash.clone();
+                    from_worker(move || emit(json!({ "e": "language", "hash": hash, "got": got })));
+                }
+            };
+            let packed = net::get_telling(&format!("{FILES}{place}"), 200 * 1024 * 1024, told).ok()?;
+            if fingerprint(&packed) != packed_hash {
+                log!("language file {place}: not what was listed");
+                return None;
+            }
+            let mut plain = Vec::with_capacity(size as usize);
+            let reader = ruzstd::decoding::StreamingDecoder::new(packed.as_slice()).ok()?;
+            std::io::Read::read_to_end(&mut std::io::Read::take(reader, size + 1), &mut plain).ok()?;
+            if fingerprint(&plain) != hash {
+                return None;
+            }
+            let beside = path.with_extension("new");
+            std::fs::write(&beside, &plain).ok()?;
+            std::fs::rename(&beside, &path).ok()
+        };
+        let done = path.is_file() || get().is_some();
+        from_worker(move || answer.open()(json!(done)));
+    });
+}
+
+/// One of the translator's files, for the interface.
+pub fn language_file(hash: &str) -> Option<Vec<u8>> {
+    plain_hash(hash).then(|| std::fs::read(languages().join(hash)).ok()).flatten()
+}
+
+/// The names of the files that are here.
+pub fn language_files() -> Value {
+    let names = std::fs::read_dir(languages()).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| plain_hash(name));
+    json!(names.collect::<Vec<_>>())
+}
+
+pub fn forget_languages(hashes: &Value) {
+    for hash in hashes.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|hash| plain_hash(hash)) {
+        let _ = std::fs::remove_file(languages().join(hash));
+    }
+}
+
+/// Asks the engine's own language detector, through Drift's helper extension, what language a
+/// text is in. Answers with its name, such as "fr", or null.
+pub fn language_of(text: &str, answer: impl FnOnce(Value) + 'static) {
+    let helper = app(|app| if app.bridge_ready { app.view(&Target::Page(ext::BRIDGE.to_string())).map(|view| view.webview.clone()) } else { None });
+    let Some(helper) = helper else { return answer(Value::Null) };
+    let number = state(|state| {
+        state.questions += 1;
+        state.asked.insert(state.questions, Box::new(answer));
+        state.questions
+    });
+    let message = json!({ "drift": "language", "n": number, "text": text }).to_string();
+    unsafe {
+        let _ = helper.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+    }
+}
+
+/// The helper's answer to [`language_of`].
+pub fn language_heard(message: &Value) {
+    let number = message.get("n").and_then(Value::as_u64).unwrap_or(0);
+    if let Some(answer) = state(|state| state.asked.remove(&number)) {
+        answer(message.get("language").cloned().unwrap_or(Value::Null));
+    }
+}

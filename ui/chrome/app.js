@@ -9,6 +9,8 @@ import { openBar, closeBar, barOpen } from './bar.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
+import { hideCard } from './card.js';
+import { openShot } from './shot.js';
 import * as history from './history.js';
 import './drag.js';
 import './context.js';
@@ -287,6 +289,7 @@ function shortcut(combo) {
       else if (menuOpen()) closeMenu();
       else if (barOpen()) closeBar();
       else if (S.popup) closePopup();
+      else if (hideCard()) return true;
       else if (S.glance) model.closeGlance();
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
       else return false;
@@ -305,6 +308,7 @@ function shortcut(combo) {
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
+    case 'ctrl+shift+s': openShot(); return true;
     case 'ctrl+d': if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
     case 'ctrl+m': case 'ctrl+shift+m':

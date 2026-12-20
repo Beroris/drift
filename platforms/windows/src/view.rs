@@ -482,6 +482,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let _ = arguments.NavigationId(&mut number);
                 crate::rest::going(&name, number);
                 files.coming.set(address.starts_with(bridge::SITE).then_some(number));
+                if let Some(webview) = webview.as_ref() {
+                    crate::page::going(&name, webview, &address);
+                }
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
                 }
@@ -496,7 +499,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             &SourceChangedEventHandler::create(Box::new(move |webview, _| {
                 let Some(webview) = webview else { return Ok(()) };
                 files.settle(&webview);
-                emit(json!({ "e": "view", "id": name, "url": text(|value| webview.Source(value)) }));
+                let address = text(|value| webview.Source(value));
+                crate::page::arrived(&name, &webview, &address);
+                emit(json!({ "e": "view", "id": name, "url": address }));
                 Ok(())
             })),
             &mut token,
@@ -1240,6 +1245,7 @@ pub fn webview(id: &str) -> Option<ICoreWebView2> {
 /// Closes a page and frees its part of the browser.
 pub fn close(id: &str) {
     crate::rest::forget(id);
+    crate::page::closed(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.volumes.remove(id);

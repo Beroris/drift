@@ -36,6 +36,12 @@ let settled = Promise.resolve();
 
 port.addEventListener('message', (event) => {
   const message = event.data;
+  // The engine's own language detector, which only extensions can reach. It works on this PC.
+  if (message?.drift === 'language') {
+    const tell = (language) => port.postMessage({ drift: 'language', n: message.n, language });
+    chrome.i18n.detectLanguage(message.text).then((found) => tell(found.languages[0]?.language ?? null), () => tell(null));
+    return;
+  }
   if (message?.drift !== 'front') return;
   front = message.front ?? null;
   hidden = message.hidden ?? [];

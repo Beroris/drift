@@ -7,6 +7,9 @@ import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 import { menu } from './menu.js';
+import { translateRow } from './translate.js';
+import { boostRow } from './boost.js';
+import { shotRow } from './shot.js';
 
 /** What a pop-up may be, as in other browsers. */
 const LARGEST = { w: 800, h: 600 };
@@ -104,6 +107,8 @@ function openPanel() {
         return sound(tab);
       },
     },
+    ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),
+    null,
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
     all.length > 0 && null,

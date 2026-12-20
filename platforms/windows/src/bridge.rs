@@ -36,6 +36,13 @@ pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'stat
     if path.contains("..") || (pages_only && path.starts_with("chrome/")) {
         return None;
     }
+    // A picture of a page, and the translator's files, are the interface's alone.
+    if !pages_only && let Some(name) = path.strip_prefix("shot/") {
+        return crate::page::shot(name).map(|content| ("image/png", Cow::Owned(content)));
+    }
+    if !pages_only && let Some(name) = path.strip_prefix("language/") {
+        return crate::page::language_file(name).map(|content| ("application/octet-stream", Cow::Owned(content)));
+    }
     let kind = match path.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -78,7 +85,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
             const OURS: &[&str] = &[
                 "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
-                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e",
+                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+shift+s",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -102,7 +109,7 @@ fn load(key: &str) -> Value {
 }
 
 /// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
-fn save(key: &str, value: &Value) {
+pub fn save(key: &str, value: &Value) {
     let Some(path) = store_path(key) else { return };
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
@@ -153,7 +160,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "language.list", "language.files", "language.forget"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["history", "settings"];
 
@@ -176,10 +183,16 @@ fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
 /// Puts text on the clipboard. The interface can't do it itself while a page has the keyboard:
 /// the engine lets only the focused document write there.
 fn copy_text(hwnd: HWND, text: &str) -> bool {
+    const CF_UNICODETEXT: u32 = 13;
+    let bytes: Vec<u8> = wide(text).iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    put_on_clipboard(hwnd, &[(CF_UNICODETEXT, &bytes)])
+}
+
+/// Replaces what's on the clipboard with one thing, in each of the formats given. True if any of
+/// them made it there.
+pub fn put_on_clipboard(hwnd: HWND, formats: &[(u32, &[u8])]) -> bool {
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    const CF_UNICODETEXT: u32 = 13;
-    let text = wide(text);
     unsafe {
         // Another program may hold the clipboard for a moment.
         let mut open = false;
@@ -193,23 +206,26 @@ fn copy_text(hwnd: HWND, text: &str) -> bool {
         if !open {
             return false;
         }
-        let mut done = false;
-        if EmptyClipboard().is_ok()
-            && let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)
-        {
-            let to = GlobalLock(block) as *mut u16;
-            if !to.is_null() {
-                std::ptr::copy_nonoverlapping(text.as_ptr(), to, text.len());
-                let _ = GlobalUnlock(block);
-                // Once it's handed over, the clipboard owns the block.
-                done = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(block.0))).is_ok();
-            }
-            if !done {
-                let _ = GlobalFree(Some(block));
+        let mut any = false;
+        if EmptyClipboard().is_ok() {
+            for (format, bytes) in formats {
+                let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+                let mut done = false;
+                let to = GlobalLock(block) as *mut u8;
+                if !to.is_null() {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+                    let _ = GlobalUnlock(block);
+                    // Once it's handed over, the clipboard owns the block.
+                    done = SetClipboardData(*format, Some(HANDLE(block.0))).is_ok();
+                }
+                if !done {
+                    let _ = GlobalFree(Some(block));
+                }
+                any |= done;
             }
         }
         let _ = CloseClipboard();
-        done
+        any
     }
 }
 
@@ -548,6 +564,24 @@ pub fn command(from: &Target, message: Value) {
                     let _ = webview.OpenDefaultDownloadDialog();
                 }
             }
+        }
+        "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
+        "shot.take" => {
+            let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
+            let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
+            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), answer);
+        }
+        "shot.copy" => crate::page::copy_shot(hwnd, answer),
+        "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
+        "shot.drop" => crate::page::forget_shot(),
+        "language.list" => crate::page::catalogue(answer),
+        "language.of" => crate::page::language_of(word(&message, "text"), answer),
+        "language.fetch" => crate::page::fetch(&message, answer),
+        "language.files" => answer(crate::page::language_files()),
+        "language.forget" => {
+            crate::page::forget_languages(message.get("hashes").unwrap_or(&Value::Null));
+            answer(Value::Null);
         }
         "quit" => unsafe {
             save_window(hwnd);

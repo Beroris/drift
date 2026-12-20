@@ -11,6 +11,7 @@ mod away;
 mod bridge;
 mod ext;
 mod net;
+mod page;
 mod rest;
 mod util;
 mod view;
