@@ -260,7 +260,6 @@ svg { display: block; }
 body.dragging * { cursor: grabbing !important; }
 body.dragging .tab:not(.active):not(.lifted):hover { background: none; color: var(--muted); }
 body.dragging .tile:not(.active):hover { background: var(--field); }
-.split-mark { width: 12px; height: 12px; color: var(--faint); flex: none; }
 
 .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }
 /* A tab's picture fades in when it changes: the site's own icon arriving, say. */
@@ -312,21 +311,21 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 #stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-#panes { flex: 1; min-height: 0; display: flex; }
-.cell { position: relative; min-width: 0; overflow: hidden; flex: 1 1 0; }
-/* The hole a page shows through. Its shadow paints the rest of the cell, which rounds the page's
-   corners without the page knowing. */
+/* Every place in here is worked out in panes.js, in the window's own coordinates. */
+#panes { position: absolute; inset: 0; }
+/* The window's colour over the whole stage, with a hole for each page. */
+#ground { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ground .cover { fill: var(--bg); }
 .pane {
   position: absolute;
-  inset: var(--gap) calc(var(--gap) / 2) var(--gap) calc(var(--gap) / 2);
   border-radius: var(--round);
-  box-shadow: 0 0 0 200vmax var(--bg);
   outline: 1px solid var(--line);
   transition: outline-color 0.16s;
 }
-.cell:first-child .pane { left: 0; }
-.cell:last-child .pane { right: var(--gap); }
-.cell.focused:not(:only-child) .pane { outline-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+/* Drawn just inside, or the sidebar would cover one side of it. */
+.pane.focused { outline-color: color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1px; }
+/* The place a tab carried over the page would land in. */
+.landing { position: absolute; border-radius: var(--round); background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); animation: slot 0.2s var(--ease); }
 .pane.empty {
   background: var(--bg);
   outline-color: transparent;
@@ -336,8 +335,42 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 }
 .pane.empty .blank { text-align: center; line-height: 1.9; }
 .pane.empty kbd { font: inherit; color: var(--muted); background: var(--field); padding: 2px 6px; border-radius: 5px; }
-.divider { width: 0; position: relative; z-index: 1; flex: none; }
-.divider::after { content: ""; position: absolute; top: 0; bottom: var(--gap); left: -5px; width: 10px; cursor: ew-resize; }
+/* The line between two panes: nothing but the gap until the pointer is on it. */
+.divider { position: absolute; display: grid; place-items: center; cursor: ew-resize; }
+.divider.col { cursor: ns-resize; }
+.divider::after { content: ""; width: 3px; height: 36px; border-radius: 2px; background: var(--faint); opacity: 0; transition: opacity 0.14s var(--ease), background 0.14s var(--ease); }
+.divider.col::after { width: 36px; height: 3px; }
+.divider:hover::after { opacity: 0.7; }
+.divider.held::after { opacity: 1; background: var(--muted); }
+
+/* The bar at the top of a pane in a split: a short line, until the pointer is on it. */
+.grip { position: absolute; top: 0; left: 50%; width: 72px; height: 16px; translate: -50% 0; max-width: 100%; display: flex; justify-content: center; transition: width 0.2s var(--ease), height 0.2s var(--ease); }
+.grip:hover, .grip.open { width: 268px; height: 46px; }
+.grip .strip {
+  position: absolute;
+  top: 6px;
+  width: 30px;
+  height: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(140, 140, 140, 0.75);
+  box-shadow: 0 0 0 1px transparent;
+  transition: width 0.2s var(--ease), height 0.2s var(--ease), border-radius 0.2s var(--ease), background 0.2s var(--ease), box-shadow 0.2s var(--ease), padding 0.2s var(--ease);
+}
+.grip:hover .strip, .grip.open .strip { width: calc(100% - 12px); height: 34px; padding: 0 4px 0 10px; border-radius: 9px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 20px rgba(0, 0, 0, 0.22); }
+.grip .strip > * { flex: none; opacity: 0; transition: opacity 0.14s var(--ease), background 0.12s, color 0.12s, scale 0.12s var(--ease); }
+.grip:hover .strip > *, .grip.open .strip > * { opacity: 1; }
+.grip .label { flex: 1; min-width: 0; margin: 0 4px 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grip .icon { width: 26px; height: 26px; border-radius: 6px; }
+.grip:not(:hover):not(.open) .icon { pointer-events: none; }
+#drag .lifted.carried { width: 210px; height: 36px; translate: -50% -50%; }
+
+/* A tab that's in a split, in the list. */
+.tab.paired .side::before { content: ""; width: 12px; height: 10px; margin-right: 4px; border-radius: 3px; border: 1.3px solid var(--faint); background: linear-gradient(var(--faint), var(--faint)) center / 1.3px 100% no-repeat; opacity: 0.8; }
+.tab.paired:hover .side::before { display: none; }
 
 /* The sidebar tucked away: it slides in over the page when the mouse reaches the edge. */
 #app.compact #sidebar {
@@ -349,17 +382,18 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: var(--shadow), 0 0 0 1px var(--line);
-  transform: translateX(calc(-100% - 12px));
+  transform: translateX(calc(-100% - 64px));
   transition: transform 0.2s var(--ease);
   z-index: 6;
 }
 #app.compact.peek #sidebar { transform: none; }
-#app.compact .cell:first-child .pane { left: var(--gap); }
+/* On its way out it's still the one it was, against the window's edge. */
+#app.compact.stowing #sidebar { top: 0; bottom: 0; left: 0; border-radius: 0; background: var(--bg); box-shadow: none; transition: none; }
 #edge { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 5; }
 
 /* A page that has taken the whole screen. */
 #app.fullscreen #sidebar { display: none; }
-#app.fullscreen .pane { inset: 0 !important; border-radius: 0; outline: 0; }
+#app.fullscreen .pane { border-radius: 0; outline: 0; }
 
 /* ---------- The floating address bar ---------- */
 

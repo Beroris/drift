@@ -78,7 +78,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
             const OURS: &[&str] = &[
                 "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
-                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e",
+                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -367,7 +367,7 @@ pub fn command(from: &Target, message: Value) {
                         .iter()
                         .map(|pane| {
                             let (x, y) = (number(pane, "x"), number(pane, "y"));
-                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r") }
+                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))) }
                         })
                         .collect()
                 })
@@ -488,6 +488,8 @@ pub fn command(from: &Target, message: Value) {
             view::apply_keys();
             crate::away::check();
         }
+        "link.under" => crate::links::under(&id, answer),
+        "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
         "view.key" => view::keys_press(&id, word(&message, "key")),
         "view.volume" => view::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), message.get("settled").and_then(Value::as_bool).unwrap_or(true)),
         "restart" => {

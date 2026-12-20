@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, splitOf, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, still } from './motion.js';
@@ -75,6 +75,7 @@ function updateRow(row, tab) {
   row.classList.toggle('active', tab.id === here.active);
   row.classList.toggle('shown', on.includes(tab.id) && tab.id !== here.active);
   row.classList.toggle('asleep', !tab.loaded);
+  row.classList.toggle('paired', !!splitOf(tab.id));
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   const title = titleOf(tab);
@@ -235,42 +236,11 @@ function drawSidebar(fixed = false) {
   }
 }
 
-let staged = null;
+/** The stage is drawn by panes.js, which puts its own functions here. */
+export const stage = { draw() {}, size: () => ({}), dock() {} };
 
 function drawStage() {
-  const here = space();
-  const ids = showing();
-  const ratio = here?.split?.ratio ?? 0.5;
-  const key = ids.join(',');
-  const panes = $('panes');
-  if (key !== staged) {
-    staged = key;
-    panes.replaceChildren();
-    if (!ids.length) {
-      const cell = document.createElement('div');
-      cell.className = 'cell';
-      cell.innerHTML = '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
-      panes.append(cell);
-    }
-    ids.forEach((id, index) => {
-      if (index) {
-        const divider = document.createElement('div');
-        divider.className = 'divider';
-        panes.append(divider);
-      }
-      const cell = document.createElement('div');
-      cell.className = 'cell';
-      cell.dataset.cell = id;
-      cell.innerHTML = `<div class="pane" data-view="${id}"></div>`;
-      panes.append(cell);
-    });
-  }
-  const cells = [...panes.querySelectorAll('.cell[data-cell]')];
-  cells.forEach((cell, index) => {
-    cell.classList.toggle('focused', cell.dataset.cell === here.active);
-    cell.style.flex = cells.length === 2 ? `${index ? 1 - ratio : ratio} 1 0` : '';
-  });
-
+  stage.draw();
   const glance = $('glance');
   if (S.glance) {
     if (glance.dataset.id !== S.glance.id) {
@@ -312,7 +282,7 @@ export function report() {
     return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
   };
   const message = {
-    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale) })),
+    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
@@ -339,6 +309,8 @@ export const hold = { on: false };
 /** Redraws everything. `fixed` is for when what moved has already been seen to its place. */
 export function draw(fixed = false) {
   app.style.setProperty('--side', `${S.side.width}px`);
+  const tucked = app.classList.contains('compact');
+  const peeking = app.classList.contains('peek');
   app.classList.toggle('compact', S.side.compact);
   app.classList.toggle('fullscreen', S.window.fullscreen);
   app.classList.toggle('maximised', S.window.maximised);
@@ -348,13 +320,12 @@ export function draw(fixed = false) {
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
   $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
+  if (tucked !== S.side.compact) stage.dock(S.side.compact, peeking);
   if (!hold.on) drawSidebar(fixed === true);
   drawStage();
   report();
 }
 
-new ResizeObserver(() => report()).observe($('panes'));
-window.addEventListener('resize', report);
 
 /** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
 export function toast(text, time = 2200, icon = 'check') {
