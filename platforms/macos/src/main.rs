@@ -57,11 +57,10 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn address_for(word: &str) -> String {
     let path = std::path::Path::new(word);
-    if path.exists() {
-        if let Ok(full) = std::fs::canonicalize(path) {
+    if path.exists()
+        && let Ok(full) = std::fs::canonicalize(path) {
             return util::url_text(Some(&objc2_foundation::NSURL::fileURLWithPath(&util::ns(&full.to_string_lossy()))));
         }
-    }
     word.to_string()
 }
 
@@ -80,13 +79,12 @@ fn handed_over() -> bool {
     let others = NSRunningApplication::runningApplicationsWithBundleIdentifier(&identifier);
     let Some(other) = others.iter().find(|other| other.processIdentifier() != me) else { return false };
     let urls: Vec<_> = std::env::args().skip(1).filter(|word| !word.starts_with('-')).filter_map(|word| util::url(&address_for(&word))).collect();
-    if !urls.is_empty() {
-        if let Some(at) = other.bundleURL() {
+    if !urls.is_empty()
+        && let Some(at) = other.bundleURL() {
             let list = objc2_foundation::NSArray::from_retained_slice(&urls);
             let config = objc2_app_kit::NSWorkspaceOpenConfiguration::configuration();
             NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(&list, &at, &config, None);
         }
-    }
     #[allow(deprecated)]
     other.activateWithOptions(objc2_app_kit::NSApplicationActivationOptions::ActivateAllWindows);
     true

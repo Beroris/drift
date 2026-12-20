@@ -61,11 +61,10 @@ fn hit(content: &ContentView, inside: NSPoint) -> Option<Retained<NSView>> {
     // asked first.
     for view in content.subviews().to_vec().into_iter().rev() {
         let ours = app(|app| is_ours(app, &view));
-        if !ours && !view.isHidden() {
-            if let Some(found) = view.hitTest(inside) {
+        if !ours && !view.isHidden()
+            && let Some(found) = view.hitTest(inside) {
                 return Some(found);
             }
-        }
     }
     let chosen = web.or(ui)?;
     let view: &NSView = &chosen;
@@ -198,17 +197,6 @@ pub fn place_lights() {
         place.origin.x = x + gap * index as f64;
         place.origin.y = ((height - size.height) / 2.0).round();
         button.setFrameOrigin(place.origin);
-    }
-}
-
-/// The width the three buttons take, with the gap after them, in points.
-pub fn lights_width() -> f64 {
-    let Some(window) = app(|app| app.window.clone()) else { return 0.0 };
-    let close = window.standardWindowButton(NSWindowButton::CloseButton);
-    let zoom = window.standardWindowButton(NSWindowButton::ZoomButton);
-    match (close, zoom) {
-        (Some(close), Some(zoom)) => zoom.frame().origin.x + zoom.frame().size.width - close.frame().origin.x,
-        _ => 52.0,
     }
 }
 

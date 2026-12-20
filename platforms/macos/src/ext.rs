@@ -204,8 +204,7 @@ fn describe(id: &str) -> Option<Value> {
         .and_then(|command| command.get("suggested_key"))
         .and_then(|key| key.get("mac").or_else(|| key.get("default")))
         .and_then(Value::as_str)
-        // The manifest's Command is Drift's Ctrl, as everywhere else on a Mac.
-        .map(|keys| keys.replace("Command", "Ctrl").replace("MacCtrl", "Ctrl"));
+        .and_then(crate::keys::extension_keys);
     let loaded = context(id);
     let mut about = worded(&place, &manifest, manifest.get("description").and_then(Value::as_str).unwrap_or(""));
     // An extension WebKit can't run says so, rather than sitting there doing nothing.
@@ -307,7 +306,7 @@ fn read_extension(id: String, then: impl FnOnce(Result<(), String>) + 'static) {
     let read = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
         let Some(then) = then.take() else { return };
         let Some(extension) = (unsafe { extension.as_ref() }) else {
-            let why = unsafe { error.as_ref() }.map(|error| util::error_text(error)).unwrap_or_default();
+            let why = unsafe { error.as_ref() }.map(util::error_text).unwrap_or_default();
             log!("extensions: {id} couldn't be read: {why}");
             return then(Err("WebKit couldn't read the extension.".into()));
         };

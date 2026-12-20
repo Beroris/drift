@@ -117,6 +117,7 @@ pub fn rsa_key(info: &[u8]) -> Option<&[u8]> {
 }
 
 /// Wraps a PKCS #1 RSA key in a SubjectPublicKeyInfo: the reverse of [`rsa_key`].
+#[cfg(test)]
 pub fn key_info(rsa: &[u8]) -> Vec<u8> {
     fn wrap(tag: u8, inside: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];

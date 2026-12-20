@@ -106,10 +106,6 @@ impl WebView {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
     }
-
-    pub fn as_wk(&self) -> &WKWebView {
-        self
-    }
 }
 
 thread_local! {
@@ -125,7 +121,7 @@ pub fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
     }
     let store = if util::own_profile() {
         let uuid = profile_uuid();
-        let id = objc2_foundation::NSUUID::initWithUUIDString(objc2_foundation::NSUUID::alloc(), &ns(&uuid)).unwrap_or_else(objc2_foundation::NSUUID::new);
+        let id = objc2_foundation::NSUUID::initWithUUIDString(objc2_foundation::NSUUID::alloc(), &ns(&uuid)).unwrap_or_default();
         log!("own website data store {uuid}");
         unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&id, mtm) }
     } else {

@@ -16,7 +16,7 @@ use crate::layout::{Layout, Rect, Target};
 use crate::web::WebView;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSWindow};
-use objc2_web_kit::{WKFrameInfo, WKWebExtensionContext};
+use objc2_web_kit::WKFrameInfo;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -46,13 +46,11 @@ pub struct View {
     pub trust: Option<String>,
     /// The page's zoom, as the interface set it.
     pub zoom: f64,
-    /// It belongs to an extension: its pop-up, or one of its pages in a tab.
-    pub extension: Option<Retained<WKWebExtensionContext>>,
 }
 
 impl View {
     pub fn new(web: Retained<WebView>) -> View {
-        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0, extension: None }
+        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0 }
     }
 }
 
@@ -116,8 +114,6 @@ pub struct App {
     pub restart: bool,
     /// Addresses asked for before the interface was ready.
     pub waiting: Vec<String>,
-    /// The page being looked for in, and what for.
-    pub found: Option<(String, String)>,
     tasks: Vec<Box<dyn FnOnce()>>,
 }
 
@@ -156,7 +152,6 @@ thread_local! {
         closing: None,
         restart: false,
         waiting: Vec::new(),
-        found: None,
         tasks: Vec::new(),
     });
 }
@@ -171,13 +166,6 @@ impl App {
         match target {
             Target::Ui => self.ui.as_ref(),
             Target::Page(id) => self.views.get(id),
-        }
-    }
-
-    pub fn view_mut(&mut self, target: &Target) -> Option<&mut View> {
-        match target {
-            Target::Ui => self.ui.as_mut(),
-            Target::Page(id) => self.views.get_mut(id),
         }
     }
 

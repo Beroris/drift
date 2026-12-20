@@ -285,8 +285,8 @@ fn should_terminate() -> NSApplicationTerminateReply {
         return NSApplicationTerminateReply::TerminateCancel;
     }
     let (ready, running) = app(|app| (app.ui_ready, app.downloads.iter().filter(|each| each.task.is_some()).count()));
-    if running > 0 && !util::quiet() {
-        if let Some(mtm) = MainThreadMarker::new() {
+    if running > 0 && !util::quiet()
+        && let Some(mtm) = MainThreadMarker::new() {
             let alert = NSAlert::new(mtm);
             alert.setMessageText(&ns(if running == 1 { "A download is in progress. Quit anyway?" } else { "Downloads are in progress. Quit anyway?" }));
             alert.setInformativeText(&ns("Quitting stops them, and they won't finish."));
@@ -297,7 +297,6 @@ fn should_terminate() -> NSApplicationTerminateReply {
                 return NSApplicationTerminateReply::TerminateCancel;
             }
         }
-    }
     if !ready {
         web::close_all();
         return NSApplicationTerminateReply::TerminateNow;

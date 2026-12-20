@@ -132,6 +132,14 @@ pub fn free_path(folder: &std::path::Path, name: &str) -> PathBuf {
     (2..10_000).map(|number| folder.join(format!("{stem} {number}{extension}"))).find(|path| !path.exists()).unwrap_or(first)
 }
 
+/// What an error says, asked without objc2's debug checks: some of WebKit's errors are proxies
+/// (WKNSError) that answer `localizedDescription` without the class saying it has it.
+pub fn error_text(error: &objc2_foundation::NSError) -> String {
+    let send: unsafe extern "C-unwind" fn(*const objc2_foundation::NSError, objc2::runtime::Sel) -> *mut NSString = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
+    let text = unsafe { send(error, objc2::sel!(localizedDescription)) };
+    unsafe { text.as_ref() }.map(|text| text.to_string()).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,12 +172,4 @@ mod tests {
         assert_eq!(escape_html("<a href=\"x\">'&'</a>"), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
         assert_eq!(encoded("a b/ü"), "a%20b%2F%C3%BC");
     }
-}
-
-/// What an error says, asked without objc2's debug checks: some of WebKit's errors are proxies
-/// (WKNSError) that answer `localizedDescription` without the class saying it has it.
-pub fn error_text(error: &objc2_foundation::NSError) -> String {
-    let send: unsafe extern "C-unwind" fn(*const objc2_foundation::NSError, objc2::runtime::Sel) -> *mut NSString = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
-    let text = unsafe { send(error, objc2::sel!(localizedDescription)) };
-    unsafe { text.as_ref() }.map(|text| text.to_string()).unwrap_or_default()
 }

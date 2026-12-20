@@ -365,11 +365,10 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
     let scheme = address.split(':').next().unwrap_or("").to_ascii_lowercase();
     if !["http", "https", "about", "data", "blob", "file", "javascript", "chrome-extension", "webkit-extension", ""].contains(&scheme.as_str()) {
         // mailto:, facetime: and the like belong to other apps, and only a click can send there.
-        if main && kind == WKNavigationType::LinkActivated {
-            if let Some(url) = util::url(&address) {
+        if main && kind == WKNavigationType::LinkActivated
+            && let Some(url) = util::url(&address) {
                 objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
             }
-        }
         return WKNavigationActionPolicy::Cancel;
     }
     // Command-click: a tab behind; with Shift, a tab in front. Middle click too.
@@ -456,7 +455,7 @@ fn failed(web: &WKWebView, error: &NSError) {
             view.trust = token.clone();
         }
     });
-    let description = util::error_text(&error);
+    let description = util::error_text(error);
     let page = error_page(&address, &description, token.as_deref());
     if let Some(url) = util::url(&address) {
         unsafe { web.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&url), &ns(&page)) };
@@ -685,11 +684,10 @@ fn heard(message: &WKScriptMessage) {
                     }
                 }
                 "media" => app(|app| {
-                    if let Some(view) = app.views.get_mut(&id) {
-                        if view.frames.len() < 64 {
+                    if let Some(view) = app.views.get_mut(&id)
+                        && view.frames.len() < 64 {
                             view.frames.push(frame.retain());
                         }
-                    }
                 }),
                 "ctx" => {
                     if let Some(view) = app(|app| app.views.get(&id).map(|view| view.web.clone())) {
@@ -916,7 +914,7 @@ fn start_download(web: &WKWebView, download: &WKDownload) {
 
 fn download_path(download: &WKDownload, suggested: &str) -> Option<std::path::PathBuf> {
     let chosen = app(|app| app.settings.get("downloads").and_then(Value::as_str).unwrap_or("").to_string());
-    let folder = Some(std::path::PathBuf::from(&chosen)).filter(|folder| !chosen.is_empty() && folder.is_dir()).or_else(util::downloads_dir)?;
+    let folder = Some(std::path::PathBuf::from(&chosen)).filter(|folder| folder.is_absolute() && folder.is_dir()).or_else(util::downloads_dir)?;
     let name = util::safe_file_name(suggested);
     let path = util::free_path(&folder, &name);
     // Held, so a second download of the same name in the meantime gets the next one.

@@ -109,7 +109,7 @@ fn run(asked: &Value, reply: Reply) {
             let done = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
                 if let Some(error) = unsafe { error.as_ref() } {
                     let info = error.userInfo();
-                    let message = info.objectForKey(&ns("WKJavaScriptExceptionMessage")).and_then(|value| value.downcast::<objc2_foundation::NSString>().ok()).map(|value| value.to_string()).unwrap_or_else(|| util::error_text(&error));
+                    let message = info.objectForKey(&ns("WKJavaScriptExceptionMessage")).and_then(|value| value.downcast::<objc2_foundation::NSString>().ok()).map(|value| value.to_string()).unwrap_or_else(|| util::error_text(error));
                     return reply.send(json!({ "error": message }));
                 }
                 let text = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<objc2_foundation::NSString>()).map(|text| text.to_string()).unwrap_or_else(|| "null".to_string());
@@ -187,6 +187,40 @@ fn run(asked: &Value, reply: Reply) {
                 }
             }
             reply.send(json!({ "view": which }));
+        }
+        // A press at one place, a drag in steps, and a release at another, all given to the
+        // view under the press, as a real drag is.
+        "drag" => {
+            let (x, y, to_x, to_y) = (number("x"), number("y"), number("toX"), number("toY"));
+            let Some(view) = window::hit_view(x, y) else { return reply.send(json!({ "error": "nothing there" })) };
+            let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
+            let Some(content) = window::content_view() else { return reply.send(json!({ "error": "no window" })) };
+            let number = window.windowNumber();
+            let event = move |kind, x: f64, y: f64| {
+                let at = content.convertPoint_toView(NSPoint::new(x, y), None);
+                objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, objc2_app_kit::NSEventModifierFlags::empty(), 0.0, number, None, 0, 1, 1.0)
+            };
+            if let Some(press) = event(objc2_app_kit::NSEventType::LeftMouseDown, x, y) {
+                let _: () = unsafe { msg_send![&*view, mouseDown: &*press] };
+            }
+            // The steps go a frame apart, so the page sees a drag rather than a jump.
+            let steps = 12;
+            for step in 1..=steps {
+                let (view, event) = (view.clone(), event.clone());
+                let share = step as f64 / steps as f64;
+                after(16 * step, move || {
+                    if let Some(moved) = event(objc2_app_kit::NSEventType::LeftMouseDragged, x + (to_x - x) * share, y + (to_y - y) * share) {
+                        let _: () = unsafe { msg_send![&*view, mouseDragged: &*moved] };
+                    }
+                });
+            }
+            let which = window::which(&view);
+            after(16 * (steps + 2), move || {
+                if let Some(release) = event(objc2_app_kit::NSEventType::LeftMouseUp, to_x, to_y) {
+                    let _: () = unsafe { msg_send![&*view, mouseUp: &*release] };
+                }
+                reply.send(json!({ "view": which }));
+            });
         }
         // A shortcut, by the name the interface knows it by, as if pressed.
         "key" => {
@@ -270,15 +304,14 @@ fn run(asked: &Value, reply: Reply) {
             }
             crate::pages::fill_menu(&web, &menu);
             let titles: Vec<String> = menu.itemArray().iter().map(|item| item.title().to_string()).collect();
-            if let Some(pick) = asked.get("pick").and_then(Value::as_str) {
-                if let Some(item) = menu.itemArray().iter().find(|item| item.title().to_string() == pick) {
+            if let Some(pick) = asked.get("pick").and_then(Value::as_str)
+                && let Some(item) = menu.itemArray().iter().find(|item| item.title().to_string() == pick) {
                     unsafe {
                         if let (Some(target), Some(action)) = (item.target(), item.action()) {
                             let _: () = msg_send![&*target, performSelector: action, withObject: &*item];
                         }
                     }
                 }
-            }
             reply.send(json!({ "items": titles }));
         }
         other => reply.send(json!({ "error": format!("unknown command {other}") })),
@@ -351,7 +384,7 @@ fn menu_titles() -> Value {
             .map(|top| {
                 let items: Vec<Value> = top
                     .submenu()
-                    .map(|menu| menu.itemArray().iter().filter(|item| !item.isSeparatorItem()).map(|item| json!(format!("{}{}", item.title(), shortcut_label(&item)))).collect())
+                    .map(|menu| menu.itemArray().iter().filter(|item| !item.isSeparatorItem() && !item.isHidden() && !item.isAlternate()).map(|item| json!(format!("{}{}", item.title(), shortcut_label(&item)))).collect())
                     .unwrap_or_default();
                 json!({ "title": top.title().to_string(), "items": items })
             })
