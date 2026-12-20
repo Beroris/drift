@@ -71,7 +71,7 @@ pub fn folder() -> PathBuf {
     util::profile_dir().with_file_name("extensions")
 }
 
-fn valid(id: &str) -> bool {
+pub fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
 }
 
@@ -122,7 +122,7 @@ fn field<'a>(fields: &[(u64, &'a [u8])], number: u64) -> Option<&'a [u8]> {
     fields.iter().find(|(found, _)| *found == number).map(|(_, data)| *data)
 }
 
-fn sha256(parts: &[&[u8]]) -> Option<[u8; 32]> {
+pub fn sha256(parts: &[&[u8]]) -> Option<[u8; 32]> {
     let mut hash = [0u8; 32];
     let all = parts.concat();
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &all, &mut hash).is_ok().then_some(hash) }
@@ -212,7 +212,7 @@ fn unpack(archive: &[u8], into: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
+pub fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(folder.join("manifest.json")).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     match serde_json::from_str(text) {
@@ -346,7 +346,7 @@ fn write_record(id: &str, store: Store) {
 
 /// Text from a manifest, which may be a pointer (`__MSG_name__`) into the extension's
 /// translations.
-fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
+pub fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
     let Some(key) = text.strip_prefix("__MSG_").and_then(|rest| rest.strip_suffix("__")) else { return text.to_string() };
     let locale = manifest.get("default_locale").and_then(Value::as_str).unwrap_or("en");
     let Some(Value::Object(messages)) = std::fs::read_to_string(folder.join("_locales").join(locale).join("messages.json")).ok().and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
@@ -628,7 +628,7 @@ pub fn start() {
 }
 
 /// Compares two versions, each numbers with dots between.
-fn newer(offered: &str, have: &str) -> bool {
+pub fn newer(offered: &str, have: &str) -> bool {
     let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(offered) > parts(have)
 }

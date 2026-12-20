@@ -13,14 +13,21 @@
   #define SourceExe "..\target\release\drift.exe"
 #endif
 
-#define AppName "Drift"
+; A test of the installer gives both of these (/DAppName=... /DAppId=...), so that nothing it does
+; touches the Drift that's really installed: every place the installer writes has the name in it.
+#ifndef AppName
+  #define AppName "Drift"
+#endif
+#ifndef AppId
+  #define AppId "{8B7E2C54-3F0A-4D19-9C6E-2A51D7F4B3E8}"
+#endif
 #define AppExe "Drift.exe"
-#define Client "Software\Clients\StartMenuInternet\Drift"
-#define Document "DriftHTML"
+#define Client "Software\Clients\StartMenuInternet\" + AppName
+#define Document AppName + "HTML"
 
 [Setup]
 ; Never change this: Windows knows the installed app by it, for upgrades and uninstalling.
-AppId={{8B7E2C54-3F0A-4D19-9C6E-2A51D7F4B3E8}
+AppId={{#AppId}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
@@ -62,6 +69,8 @@ Name: "desktopicon"; Description: "Put a shortcut on the desktop"; GroupDescript
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion
+; The same file, used once before installing: the new version closes the old one.
+Source: "{#SourceExe}"; DestName: "closer.exe"; Flags: dontcopy
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; Comment: "Web browser"
@@ -90,33 +99,52 @@ Root: HKCU; Subkey: "Software\Classes\{#Document}\shell\open\command"; ValueType
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
+Type: files; Name: "{app}\{#AppExe}.old"
 Type: dirifempty; Name: "{app}"
 
 [Code]
-{ Asks the running app to close, so its exe can be replaced or removed. }
-procedure QuitDrift();
+var
+  Installed: String;
+
+{ Closes the copies running from the installed exe, and waits for them. Copies kept elsewhere are
+  left alone. Closer is the Drift that does the asking. }
+procedure QuitDrift(Closer: String);
 var
   Code: Integer;
-  I: Integer;
-  Exe: String;
 begin
-  Exe := ExpandConstant('{app}\{#AppExe}');
-  if FileExists(Exe) then
-    Exec(Exe, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  for I := 1 to 80 do
-  begin
-    if not CheckForMutexes('Local\DriftBrowserRunning') then
-      Break;
-    Sleep(100);
-  end;
+  if not FileExists(Closer) or not FileExists(Installed) then
+    Exit;
+  Exec(Closer, '--quit="' + Installed + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
   { The browser engine's own processes let go of the profile a moment after. }
   Sleep(400);
 end;
 
+{ The old exe is moved aside rather than written over: when Drift updates itself, the process that
+  started this is still running from it. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  QuitDrift();
   Result := '';
+  Installed := ExpandConstant('{app}\{#AppExe}');
+  if not FileExists(Installed) then
+    Exit;
+  ExtractTemporaryFile('closer.exe');
+  QuitDrift(ExpandConstant('{tmp}\closer.exe'));
+  DeleteFile(Installed + '.old');
+  RenameFile(Installed, Installed + '.old');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  { If it's still in use, Drift clears it away the next time it starts. }
+  if CurStep = ssPostInstall then
+    DeleteFile(Installed + '.old');
+end;
+
+{ Stopped half way: the old version goes back. }
+procedure DeinitializeSetup();
+begin
+  if (Installed <> '') and not FileExists(Installed) then
+    RenameFile(Installed + '.old', Installed);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -124,7 +152,10 @@ var
   Kept: Boolean;
 begin
   if CurUninstallStep = usUninstall then
-    QuitDrift();
+  begin
+    Installed := ExpandConstant('{app}\{#AppExe}');
+    QuitDrift(Installed);
+  end;
   Kept := DirExists(ExpandConstant('{userappdata}\{#AppName}')) or DirExists(ExpandConstant('{localappdata}\{#AppName}'));
   if (CurUninstallStep = usPostUninstall) and Kept and not UninstallSilent() then
   begin

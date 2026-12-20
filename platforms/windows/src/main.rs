@@ -10,18 +10,21 @@ mod app;
 mod away;
 mod bridge;
 mod ext;
+mod import;
 mod net;
 mod rest;
+mod update;
 mod util;
 mod view;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM};
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, PWSTR, w};
 
 /// What was asked for on the command line: addresses and files to open.
 pub fn startup_addresses() -> Vec<String> {
@@ -36,26 +39,49 @@ pub fn system_dark() -> bool {
     read.is_ok() && light == 0
 }
 
-/// Hands addresses to the copy that's running, or asks it to quit. Returns true if there was one.
-fn pass_to_running(addresses: &[String], quit: bool) -> bool {
+/// The file a process was started from.
+unsafe fn exe_of(process: HANDLE) -> Option<PathBuf> {
+    let mut path = [0u16; 1024];
+    let mut size = path.len() as u32;
+    unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut size).ok()? };
+    Some(PathBuf::from(String::from_utf16_lossy(&path[..size as usize])))
+}
+
+/// Asks every copy running from the file `exe` to close, and waits until they have: the installer
+/// replaces that file straight after. Copies of Drift kept anywhere else are left alone.
+fn quit_running(exe: &Path) {
+    let name = |path: &Path| path.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
+    let wanted = name(exe);
+    unsafe {
+        let mut closing = Vec::new();
+        let mut last = None;
+        while let Ok(window) = FindWindowExW(None, last, app::CLASS, None) {
+            last = Some(window);
+            let mut process = 0u32;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, process) else { continue };
+            if exe_of(handle).is_some_and(|path| name(&path) == wanted) {
+                let _ = PostMessageW(Some(window), app::WM_APP_QUIT, WPARAM(0), LPARAM(0));
+                closing.push(handle);
+            } else {
+                let _ = CloseHandle(handle);
+            }
+        }
+        for handle in closing {
+            WaitForSingleObject(handle, 15_000);
+            let _ = CloseHandle(handle);
+        }
+    }
+}
+
+/// Hands addresses to the copy that's running. Returns true if there was one.
+fn pass_to_running(addresses: &[String]) -> bool {
     let Ok(running) = (unsafe { FindWindowW(app::CLASS, None) }) else { return false };
     if running.is_invalid() {
         return false;
     }
     unsafe {
         let mut result = 0usize;
-        if quit {
-            // Wait until it has really gone: the installer replaces the exe straight after.
-            let mut process = 0u32;
-            GetWindowThreadProcessId(running, Some(&mut process));
-            let handle = OpenProcess(PROCESS_SYNCHRONIZE, false, process);
-            let _ = SendMessageTimeoutW(running, app::WM_APP_QUIT, WPARAM(0), LPARAM(0), SMTO_NORMAL, 15_000, Some(&mut result));
-            if let Ok(handle) = handle {
-                WaitForSingleObject(handle, 15_000);
-                let _ = CloseHandle(handle);
-            }
-            return true;
-        }
         let text: Vec<u16> = addresses.join("\n").encode_utf16().collect();
         let data = COPYDATASTRUCT { dwData: app::COPY_OPEN, cbData: (text.len() * 2) as u32, lpData: text.as_ptr() as *mut _ };
         // The running copy brings itself forward, which Windows allows the one that was clicked.
@@ -66,14 +92,14 @@ fn pass_to_running(addresses: &[String], quit: bool) -> bool {
 }
 
 fn main() {
-    if std::env::args().any(|argument| argument == "--quit") {
-        // Every copy closes, whichever data folder it uses, so the exe is free to replace.
-        for _ in 0..4 {
-            if !pass_to_running(&[], true) {
-                break;
-            }
+    // `--quit` closes the copies running from this file, and `--quit=<file>` those from another.
+    for argument in std::env::args_os().skip(1) {
+        let argument = argument.to_string_lossy();
+        if let Some(rest) = argument.strip_prefix("--quit") {
+            let own = std::env::current_exe().unwrap_or_default();
+            quit_running(&rest.strip_prefix('=').map_or(own, PathBuf::from));
+            return;
         }
-        return;
     }
     // Started by a copy that's restarting: wait until it has gone, so its place is free.
     if let Some(process) = std::env::args().find_map(|argument| argument.strip_prefix("--after=").and_then(|id| id.parse::<u32>().ok())) {
@@ -84,12 +110,16 @@ fn main() {
             }
         }
     }
+    // Started while an update is going in: the new version starts when it's done.
+    if update::wait_for_update() {
+        return;
+    }
     // A copy with its own data folder is its own browser: tests run beside the real one.
     let own = std::env::var_os("DRIFT_DATA_DIR").is_some();
     if !own {
         unsafe {
             let _mutex = CreateMutexW(None, true, w!("Local\\DriftBrowserRunning"));
-            if GetLastError() == ERROR_ALREADY_EXISTS && pass_to_running(&startup_addresses(), false) {
+            if GetLastError() == ERROR_ALREADY_EXISTS && pass_to_running(&startup_addresses()) {
                 return;
             }
         }
@@ -110,6 +140,7 @@ fn main() {
         };
         bridge::show_window(hwnd);
         ext::tidy();
+        update::tidy();
         view::start();
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -119,6 +150,12 @@ fn main() {
         let _ = PCWSTR::null();
         let _ = HWND::default();
         OleUninitialize();
+    }
+    // A new version goes in now that the window has closed, unless it was the installer that
+    // closed it.
+    let (asked, replacing, settings) = app::app(|app| (app.update, app.replacing, app.settings.clone()));
+    if !replacing && update::wanted(asked, &settings) {
+        update::put_in();
     }
     // Some settings only take hold when the engine starts, so Drift starts again for them.
     if app::app(|app| app.restart) {
