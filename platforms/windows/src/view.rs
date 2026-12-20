@@ -752,6 +752,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                         arguments.SetHandled(true)?;
                     }
                     emit(json!({ "e": "key", "key": shortcut, "id": name }));
+                } else if bridge::freed(key as u16, ctrl, shift, alt)
+                    && let Ok(arguments) = arguments.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>()
+                {
+                    arguments.SetIsBrowserAcceleratorKeyEnabled(false)?;
                 }
                 Ok(())
             })),
@@ -930,6 +934,23 @@ pub fn menu_done(serial: u32, command: Option<i32>) {
             let _ = context.arguments.SetSelectedCommandId(command);
         }
         let _ = context.deferral.Complete();
+    }
+}
+
+/// Opens the engine's find bar on a page, looking for `words` if there are any.
+pub fn find(id: &str, words: &str) {
+    let (webview, environment) = (webview(id), app(|app| app.environment.clone()));
+    let Some((webview, environment)) = webview.and_then(|webview| webview.cast::<ICoreWebView2_28>().ok()).zip(environment.and_then(|environment| environment.cast::<ICoreWebView2Environment15>().ok())) else { return };
+    unsafe {
+        let Ok((options, find)) = environment.CreateFindOptions().and_then(|options| Ok((options, webview.Find()?))) else { return };
+        let _ = options.SetFindTerm(PCWSTR(wide(words).as_ptr()));
+        let _ = options.SetShouldHighlightAllMatches(true);
+        let _ = find.Start(&options, &FindStartCompletedHandler::create(Box::new(|result| {
+            if let Err(error) = result {
+                log!("find: {error:?}");
+            }
+            Ok(())
+        })));
     }
 }
 

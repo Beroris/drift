@@ -34,6 +34,17 @@ the start.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
   the arrow keys do.
+- **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
+  narrow it down. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
+  the second tab in the sidebar. The list says what will happen before you press `Enter`. In
+  Settings, Shortcuts you can give a command as many names as you like, and pick the letters that
+  stand for tab, count and workspace.
+- **Search any site from the address bar.** `!yt lo-fi` searches YouTube, and so on for more than
+  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site. Or
+  type the start of a site's name, press `Tab`, and type what to look for. Add your own in
+  Settings, Search, where you also pick the search engine.
+- **Your own shortcuts.** Click a key in Settings, Shortcuts and press another. If something else
+  has it, Drift says what, and any key can be put back.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing
@@ -169,7 +180,8 @@ the start.
 | `Ctrl+Shift+Del` | Clear browsing data |
 | `F11` | Full screen |
 
-`Ctrl+Tab` can go down the list instead: Settings, Tabs. The full list is in Settings, Shortcuts.
+`Ctrl+Tab` can go down the list instead: Settings, Tabs. The full list is in
+Settings, Shortcuts, where you can change them.
 
 ## What it doesn't do yet
 
@@ -214,10 +226,14 @@ set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a rel
 updates at, and `DRIFT_IMPORT_FROM` a folder with `Roaming` and `Local` in it to look for other
 browsers in.
 
+Everything with a key or a command is listed in `ui/shared/actions.js`; its first lines say how to
+add one. `node scripts/sync-bangs.mjs` fetches the latest list of bangs.
+
 ## Licence
 
 GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
 License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot translator
 (`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
 under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The site marks in the welcome are from
-[Simple Icons](https://simpleicons.org), under CC0.
+[Simple Icons](https://simpleicons.org), under CC0. The list of bangs is made from Kagi's and Unduck's, both under the
+MIT License (`ui/shared/bangs-LICENSE.txt`).

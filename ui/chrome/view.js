@@ -5,6 +5,7 @@ import { rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
+import { titled, shownKey } from './keys.js';
 import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
 import { dress, tone } from '../shared/looks.js';
 
@@ -100,7 +101,7 @@ function updateRow(row, tab) {
     sound.innerHTML = noisy ? icons[noisy] : '';
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
-  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : 'Close tab (Ctrl+W)';
+  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
   wayBack(row, tab);
 }
 
@@ -326,7 +327,7 @@ function drawSidebar(fixed = false) {
   if (reload.dataset.busy !== String(busy)) {
     reload.dataset.busy = String(busy);
     reload.innerHTML = busy ? icons.close : icons.reload;
-    reload.title = busy ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
+    reload.title = busy ? 'Stop (Esc)' : titled('Reload (Ctrl+R)');
   }
   reload.disabled = !tab;
 
@@ -431,7 +432,7 @@ export function draw(fixed = false) {
   app.classList.toggle('maximised', S.window.maximised);
   app.classList.toggle('inactive', !S.window.active);
   $('sidebar').toggleAttribute('data-cover', S.side.compact);
-  $('toggle').title = S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
+  $('toggle').title = titled(S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)');
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
   $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';

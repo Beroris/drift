@@ -62,6 +62,17 @@ pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'stat
 /// A keyboard shortcut of Drift's, pressed while a page had the keyboard: its name, and whether
 /// the page should be kept from seeing the key.
 pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String, bool)> {
+    // Keys the owner has changed come before the ones below, which are what Drift begins with.
+    if app(|app| app.recording || !app.taken.is_empty() || !app.freed.is_empty())
+        && let Some(combo) = key_name(key, ctrl, shift, alt)
+    {
+        if app(|app| app.recording || app.taken.contains(&combo)) {
+            return Some((combo, true));
+        }
+        if app(|app| app.freed.contains(&combo) && !app.keys.contains(&combo)) {
+            return None;
+        }
+    }
     let key = VIRTUAL_KEY(key);
     let name = match key {
         VK_ESCAPE if !ctrl && !alt => return Some(("escape".to_string(), false)),
@@ -95,6 +106,48 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
     let combo = format!("{}{}{}{name}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" });
     Some((combo, true))
 }
+
+/// Whether a key is one the owner has let go of. The engine has uses of its own for some, and
+/// mustn't fall back on them: the key is the page's.
+pub fn freed(key: u16, ctrl: bool, shift: bool, alt: bool) -> bool {
+    app(|app| !app.freed.is_empty()) && key_name(key, ctrl, shift, alt).is_some_and(|combo| app(|app| app.freed.contains(&combo)))
+}
+
+/// What a key is called, with what's held: "ctrl+shift+x". The interface has the same names, in
+/// `comboOf`. Only keys something could be given to have one: with Ctrl or Alt, or F1 and on, and
+/// Esc, which stops the Shortcuts page waiting.
+fn key_name(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    let code = VIRTUAL_KEY(key);
+    let name = match code {
+        VK_ESCAPE => "escape".to_string(),
+        VK_TAB => "tab".to_string(),
+        VK_RETURN => "enter".to_string(),
+        VK_SPACE => "space".to_string(),
+        VK_BACK => "backspace".to_string(),
+        VK_INSERT => "insert".to_string(),
+        VK_DELETE => "delete".to_string(),
+        VK_HOME => "home".to_string(),
+        VK_END => "end".to_string(),
+        VK_PRIOR => "pageup".to_string(),
+        VK_NEXT => "pagedown".to_string(),
+        VK_LEFT => "left".to_string(),
+        VK_RIGHT => "right".to_string(),
+        VK_UP => "up".to_string(),
+        VK_DOWN => "down".to_string(),
+        VK_ADD => "=".to_string(),
+        VK_SUBTRACT => "-".to_string(),
+        _ if (VK_F1.0..=VK_F24.0).contains(&key) => format!("f{}", key - VK_F1.0 + 1),
+        _ if (0x30..=0x39).contains(&key) || (0x41..=0x5a).contains(&key) => (key as u8 as char).to_ascii_lowercase().to_string(),
+        // Marks are where the keyboard's layout puts them. Those run from VK_OEM_1 to VK_OEM_102.
+        _ if (VK_OEM_1.0..=VK_OEM_102.0).contains(&key) => char::from_u32(unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_CHAR) } & 0xffff).filter(|mark| !mark.is_control())?.to_lowercase().to_string(),
+        _ => return None,
+    };
+    let alone = code == VK_ESCAPE || (VK_F1.0..=VK_F24.0).contains(&key);
+    (ctrl || alt || alone).then(|| format!("{}{}{}{name}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }))
+}
+
+/// The sizes a page can be zoomed to, a step at a time, as the engine's own keys have them.
+const ZOOMS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 fn store_path(key: &str) -> Option<PathBuf> {
     let plain = !key.is_empty() && key.len() <= 40 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
@@ -189,12 +242,11 @@ pub fn encoded(text: &str) -> String {
     text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
-/// What people often search for that starts with `typed`, from the search engine. Answers with a
-/// list of phrases, empty if it can't be had.
-fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
+/// What people often search for, from the search engine's `address` for it. Answers with a list of
+/// phrases, empty if it can't be had.
+fn suggest(address: String, answer: impl FnOnce(Value) + 'static) {
     let answer = app::Parcel::new(answer);
     std::thread::spawn(move || {
-        let address = format!("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={}", encoded(&typed));
         let ideas = crate::net::get(&address, 64 * 1024).ok().and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
         app::from_worker(move || answer.open()(ideas));
     });
@@ -544,6 +596,20 @@ pub fn command(from: &Target, message: Value) {
                 }
             }
         }
+        "view.zoom.step" => {
+            let controller = app(|app| app.views.get(&id).map(|view| view.controller.clone()));
+            if let Some(controller) = controller {
+                unsafe {
+                    let mut now = 1.0;
+                    let _ = controller.ZoomFactor(&mut now);
+                    let next = if number(&message, "by") > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
+                    if let Some(next) = next {
+                        let _ = controller.SetZoomFactor(*next);
+                    }
+                }
+            }
+        }
+        "view.find" => view::find(&id, word(&message, "words")),
         "view.focus" => {
             // A page still being made gets the keyboard when it's ready.
             if app(|app| app.views.contains_key(&id)) {
@@ -670,7 +736,7 @@ pub fn command(from: &Target, message: Value) {
             "started": app(|app| app.started.clone()),
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
-        "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
+        "suggest" => suggest(word(&message, "url").chars().take(2000).collect(), answer),
         "live.ask" => crate::live::ask(&message, answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "view.downloads" => {
@@ -713,6 +779,13 @@ pub fn command(from: &Target, message: Value) {
             let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             app(|app| app.keys = keys);
         }
+        // The keys the owner has changed: ones to take from a page, and ones to leave it.
+        "keys.bound" => {
+            let list = |name: &str| message.get(name).and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            let (taken, freed) = (list("take"), list("leave"));
+            app(|app| (app.taken, app.freed) = (taken, freed));
+        }
+        "keys.record" => app(|app| app.recording = message.get("on").and_then(Value::as_bool).unwrap_or(false)),
         "front" => ext::set_front(message.get("id").and_then(Value::as_str).map(str::to_string)),
         "ext.list" => ext::list(answer),
         "ext.install" => ext::install(id, ext::Store::named(word(&message, "store")), answer),
@@ -824,5 +897,31 @@ pub fn fatal(text: &str) {
     unsafe {
         MessageBoxW(Some(hwnd), PCWSTR(wide(text).as_ptr()), w!("Drift"), MB_OK | MB_ICONERROR);
         let _ = DestroyWindow(hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names have to match the interface's (`comboOf` in ui/shared/actions.js), or a key
+    /// given to something would never be taken from a page.
+    #[test]
+    fn keys_are_named_as_the_interface_names_them() {
+        let name = |key: VIRTUAL_KEY, ctrl, shift, alt| key_name(key.0, ctrl, shift, alt);
+        assert_eq!(name(VK_X, true, true, false).as_deref(), Some("ctrl+shift+x"));
+        assert_eq!(name(VK_3, true, false, true).as_deref(), Some("ctrl+alt+3"));
+        assert_eq!(name(VK_F8, false, false, false).as_deref(), Some("f8"));
+        assert_eq!(name(VK_F12, false, true, false).as_deref(), Some("shift+f12"));
+        assert_eq!(name(VK_NEXT, true, true, false).as_deref(), Some("ctrl+shift+pagedown"));
+        assert_eq!(name(VK_LEFT, false, false, true).as_deref(), Some("alt+left"));
+        assert_eq!(name(VK_OEM_COMMA, true, false, false).as_deref(), Some("ctrl+,"));
+        assert_eq!(name(VK_OEM_PLUS, true, false, false).as_deref(), Some("ctrl+="));
+        assert_eq!(name(VK_ESCAPE, false, false, false).as_deref(), Some("escape"));
+        // Ordinary typing, and a Ctrl by itself, are nobody's shortcut.
+        assert_eq!(name(VK_X, false, false, false), None);
+        assert_eq!(name(VK_X, false, true, false), None);
+        assert_eq!(name(VK_TAB, false, false, false), None);
+        assert_eq!(name(VK_CONTROL, true, false, false), None);
     }
 }

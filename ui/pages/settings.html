@@ -243,13 +243,31 @@
       <div class="group">
         <div class="row">
           <div class="text"><div class="name">Search engine</div></div>
-          <select data-key="search" id="search-engine"></select>
+          <select id="search-engine" aria-label="Search engine"></select>
         </div>
         <div class="row">
-          <div class="text"><div class="name">Suggestions as you type</div><div class="hint">What you type in the address bar is sent to Google to get them.</div></div>
+          <div class="text"><div class="name">Suggestions as you type</div><div class="hint" id="suggest-hint"></div></div>
           <button class="switch" data-key="suggest" role="switch" aria-label="Suggestions as you type"></button>
         </div>
       </div>
+      <h3>Search one site</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">With Tab</div><div class="hint">Type the start of a site’s name or address, press Tab, then what to look for.</div></div>
+          <div class="combo"><kbd>git</kbd><kbd>Tab</kbd></div>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">With a bang</div><div class="hint">Put one anywhere in what you type and the search goes straight to that site. On its own, it opens the site.</div></div>
+          <div class="combo"><kbd>!yt lo-fi</kbd></div>
+        </div>
+        <div class="row stack">
+          <input class="search" id="bang-find" type="text" spellcheck="false" autocomplete="off" placeholder="Find a site’s bang" aria-label="Find a site’s bang">
+        </div>
+        <div id="bang-found"></div>
+      </div>
+      <h3 class="with-button">Your own <button class="button quiet small" id="own-add">Add</button></h3>
+      <div class="group" id="own"></div>
+      <p class="note">Yours work as <kbd>!word</kbd>, and as the first word of what you type.</p>
     </section>
 
     <section id="privacy" hidden>
@@ -427,7 +445,7 @@
 
     <section id="shortcuts" hidden>
       <h2>Shortcuts</h2>
-      <p class="lede">What the keyboard does. The usual ones for copying, finding on the page and zooming work as they do in any browser.</p>
+      <p class="lede">What the keyboard does, and what can be typed in the address bar after a <kbd>/</kbd>.</p>
       <div class="group">
         <div class="row">
           <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys, listed at the foot of this page. A website's own single-key shortcuts give way to them.</div></div>
@@ -447,15 +465,11 @@
 import { ask, tell, on, settings, send, el } from './page.js';
 import { showSpaces } from './spaces.js';
 import { translation } from './translation.js';
+import { shortcuts } from './shortcuts.js';
+import { searching } from './engines.js';
 
-const ENGINES = [
-  ['Google', 'https://www.google.com/search?q=%s'],
-  ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
-  ['Bing', 'https://www.bing.com/search?q=%s'],
-  ['Brave Search', 'https://search.brave.com/search?q=%s'],
-  ['Startpage', 'https://www.startpage.com/sp/search?query=%s'],
-  ['Kagi', 'https://kagi.com/search?q=%s'],
-];
+// Keys that can be changed are in shared/actions.js, and the rows here of the same names are left
+// out of the page: see LISTED in shortcuts.js.
 const kept = await settings();
 const CLICKS = { alt: 'Alt+Click', ctrl: 'Ctrl+Click', shift: 'Shift+Click', 'ctrl+alt': 'Ctrl+Alt+Click', off: 'Off' };
 const SHORTCUTS = [
@@ -566,8 +580,13 @@ window.addEventListener('hashchange', show);
 
 // ---------- Controls ----------
 
+/** How many changes to each setting have yet to be told back to this page. Until the last of them
+ *  is, what comes back is older than what's here. */
+const onTheWay = {};
+
 function set(key, value) {
   kept[key] = value;
+  onTheWay[key] = (onTheWay[key] ?? 0) + 1;
   tell('settings.set', { key, value });
   checkRestart();
 }
@@ -577,8 +596,7 @@ function checkRestart() {
   $('restart').hidden = !AT_START.some((key) => key in started && String(started[key]) !== String(kept[key] ?? ''));
 }
 
-$('search-engine').append(...ENGINES.map(([name, url]) => new Option(name, url)));
-if (!ENGINES.some(([, url]) => url === kept.search)) $('search-engine').append(new Option('Custom', kept.search));
+searching({ kept, set });
 
 for (const control of document.querySelectorAll('[data-key]')) {
   const key = control.dataset.key;
@@ -823,12 +841,7 @@ async function listPermissions() {
 
 // ---------- Shortcuts ----------
 
-$('keys').replaceChildren(
-  ...SHORTCUTS.flatMap(([heading, rows]) => [
-    el('h3', {}, heading),
-    el('div.group.keys-list', {}, ...rows.map(([name, ...combos]) => el('div.row', {}, el('div.text', {}, el('div.name', {}, name)), el('div.combo', {}, ...combos.map((combo) => el('kbd', {}, combo)))))),
-  ]),
-);
+shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
 
 // ---------- About ----------
 
@@ -838,7 +851,8 @@ if (about.version) {
 }
 
 on('settings', (message) => {
-  Object.assign(kept, message.settings ?? {});
+  if (onTheWay[message.key]) onTheWay[message.key]--;
+  for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
   showLive();
 });
 const loadTranslation = translation(kept, set);

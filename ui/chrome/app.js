@@ -5,7 +5,9 @@ import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
 import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
 import { icons } from './icons.js';
-import { openBar, closeBar, barOpen } from './bar.js';
+import { openBar, closeBar, barOpen, goTo } from './bar.js';
+import { pressed, given, lend } from './keys.js';
+import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
@@ -20,6 +22,7 @@ import { openLibrary, closeLibrary, libraryOpen, libraryListens } from './librar
 import { pop, playing } from './media.js';
 import * as updates from './update.js';
 import { openWelcome, firstRun } from './welcome.js';
+import { comboOf } from '../shared/actions.js';
 import './drag.js';
 import './swipe.js';
 import './context.js';
@@ -171,7 +174,7 @@ function setSetting(key, value) {
   model.saveSettings();
   send('settings.apply', { settings: S.settings });
   applyTheme();
-  send('tell', { message: { e: 'settings', settings: S.settings } });
+  send('tell', { message: { e: 'settings', settings: S.settings, key } });
   changed();
 }
 
@@ -220,7 +223,7 @@ on('quit', () => {
   send('quit');
 });
 
-on('key', (message) => shortcut(message.key));
+on('key', (message) => given(message.key) || shortcut(message.key));
 on('vim', (message) => vim(String(message.do ?? ''), message.id));
 
 // ---------- Keyboard ----------
@@ -325,8 +328,17 @@ function vimKey(event) {
   return true;
 }
 
-/** Does what a shortcut stands for. True if it was one of ours. */
-function shortcut(combo) {
+lend({ fixed: (combo) => shortcut(combo, true) });
+lendMore({ openBar, openPage, goTo, applyTheme });
+
+/** Does what a shortcut stands for. True if it was one of ours. A key may have been changed, so
+ *  keys.js says first what it stands for now; `asItBegan` skips that. The list of everything a
+ *  key can be given to is shared/actions.js. */
+function shortcut(combo, asItBegan = false) {
+  if (!asItBegan) {
+    const done = pressed(combo);
+    if (done !== undefined) return done ?? extensionShortcut(combo);
+  }
   const tab = current();
   const many = picked();
   // With Ctrl still held from Ctrl+Tab, J and K step through the tabs as Tab does.
@@ -426,10 +438,9 @@ async function glanceAtLink() {
 }
 
 window.addEventListener('keydown', (event) => {
-  const names = { ArrowLeft: 'left', ArrowRight: 'right', Escape: 'escape', Tab: 'tab' };
-  const key = names[event.key] ?? event.key.toLowerCase();
-  if (['control', 'shift', 'alt', 'meta'].includes(key)) return;
-  const combo = `${event.ctrlKey ? 'ctrl+' : ''}${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${key}`;
+  const combo = comboOf(event);
+  if (!combo) return;
+  const key = combo.split('+').at(-1);
   const plain = !event.ctrlKey && !event.altKey && !/^f\d+$/.test(key) && key !== 'escape';
   if (plain) {
     if (vimKey(event)) event.preventDefault();
