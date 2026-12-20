@@ -28,11 +28,16 @@ export const S = {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
     gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
+    // What may show news, and how: see live.js. A source is off until it's turned on here.
+    live: {},
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
   window: { maximised: false, active: true, fullscreen: false },
   closed: [],
+  /** Folders that fill themselves: { id, space, source, scope, name, open, limit, seen, gone }. See
+   *  livefolders.js. A tab opened from one has `live: { folder, entry }`. */
+  liveFolders: [],
   ready: false,
 };
 
@@ -59,7 +64,7 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
-  const keep = ({ id, url, title, icon, home, muted, volume, used }) => ({ id, url, title, icon, home, muted, volume, used });
+  const keep = ({ id, url, title, icon, home, muted, volume, used, live }) => ({ id, url, title, icon, home, muted, volume, used, live });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   send('store.set', {
     key: 'session',
@@ -78,6 +83,13 @@ export function saveSettings() {
   send('store.set', { key: 'settings', value: S.settings });
 }
 
+export function saveFolders() {
+  send('store.set', { key: 'live', value: { v: 1, folders: S.liveFolders } });
+}
+
+/** Whether a tab is shown in a live folder, and so not in the list of tabs. */
+export const inFolder = (tab) => !!tab?.live && S.liveFolders.some((folder) => folder.id === tab.live.folder);
+
 const fresh = () => Math.random().toString(36).slice(2, 10);
 
 export const space = () => S.spaces.find((space) => space.id === S.space) ?? S.spaces[0];
@@ -94,7 +106,9 @@ export function spaceOf(id) {
 /** Tabs in the order they're listed, top to bottom, for stepping through with the keyboard. */
 export function ordered() {
   const here = space();
-  return [...S.essentials, ...(here?.pinned ?? []), ...(here?.tabs ?? [])];
+  const tabs = here?.tabs ?? [];
+  const foldered = (id) => inFolder(S.tabs.get(id));
+  return [...S.essentials, ...(here?.pinned ?? []), ...tabs.filter(foldered), ...tabs.filter((id) => !foldered(id))];
 }
 
 /** The pages showing: the active tab, and the tab it's split with. */
@@ -320,6 +334,12 @@ export function place(id, list, index, into = null) {
   const home = into ?? spaceOf(id);
   unlist(id);
   const target = list === 'essentials' ? S.essentials : home[list];
+  if (list === 'tabs') {
+    // The place is counted among the tabs that are listed, which leaves out a live folder's.
+    delete tab.live;
+    const listed = target.filter((other) => !inFolder(S.tabs.get(other)));
+    index = index < listed.length ? target.indexOf(listed[Math.max(index, 0)]) : index;
+  }
   target.splice(Math.min(Math.max(index, 0), target.length), 0, id);
   tab.home = list === 'tabs' ? undefined : tab.home ?? tab.url;
   if (list === 'tabs' && home.id !== S.space && space().active === id) space().active = space().tabs[0] ?? null;
@@ -342,7 +362,7 @@ export function shift(id, by) {
 export function closeOthers(id, { below = false } = {}) {
   const here = spaceOf(id);
   const at = here.tabs.indexOf(id);
-  const going = here.tabs.filter((other, index) => other !== id && (!below || (at >= 0 && index > at)));
+  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
   if (S.tabs.has(id) && going.length) activate(id);
   for (const other of going) closeTab(other);
 }

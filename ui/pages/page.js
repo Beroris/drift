@@ -37,7 +37,7 @@ export const tell = (what, more = {}) => send('ui', { what, ...more });
 export const DEFAULTS = {
   search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
   siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-  gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
+  gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, live: {},
 };
 
 // Dark or light is the interface's to say: it knows the setting, and what Windows is set to.

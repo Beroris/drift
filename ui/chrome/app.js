@@ -12,6 +12,8 @@ import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
 import './drag.js';
 import './context.js';
+import { cardOpen } from './card.js';
+import { newFolderItems } from './livefolders.js';
 
 const app = $('app');
 
@@ -433,6 +435,7 @@ sidebar.addEventListener('contextmenu', (event) => {
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
+    { label: 'New live folder', icon: 'live', items: newFolderItems(event.clientX, event.clientY) },
     { label: 'New workspace', icon: 'plus', run: newSpace },
     { label: S.side.compact ? 'Keep sidebar open' : 'Hide sidebar', icon: 'sidebar', keys: 'Ctrl+B', run: toggleCompact },
     null,
@@ -516,7 +519,7 @@ sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
 sidebar.addEventListener('mouseleave', () => {
   clearTimeout(hiding);
   hiding = setTimeout(() => {
-    if (!menuOpen() && !barOpen() && !S.popup && !document.body.classList.contains('dragging')) peek(false);
+    if (!menuOpen() && !barOpen() && !S.popup && !cardOpen() && !document.body.classList.contains('dragging')) peek(false);
   }, 220);
 });
 

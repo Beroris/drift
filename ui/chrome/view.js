@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, inFolder, INTERNAL } from './model.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
 import { GLIDE, slide, arrive, depart, still } from './motion.js';
@@ -61,6 +61,9 @@ export function face(slot, tab) {
   }
 }
 
+/** Whether a tab's own tooltip is kept away, because it has a card instead: see card.js. */
+export const hush = { title: () => false };
+
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
@@ -79,7 +82,7 @@ function updateRow(row, tab) {
   const label = row.querySelector('.label');
   const title = titleOf(tab);
   if (label.textContent !== title) label.textContent = title;
-  row.title = `${title}\n${shown(tab.url)}`;
+  row.title = hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`;
   const sound = row.querySelector('.sound');
   const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
   if (sound.dataset.state !== noisy) {
@@ -103,7 +106,7 @@ function updateTile(tile, tab) {
   tile.classList.toggle('active', tab.id === space().active);
   tile.classList.toggle('asleep', !tab.loaded);
   face(tile.querySelector('.face'), tab);
-  tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
+  tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
@@ -127,7 +130,7 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs) };
+  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs).filter((tab) => !inFolder(tab)) };
   const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => tab.id).join(','))].join('|');
   const was = arranged;
   arranged = shape;
