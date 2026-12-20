@@ -1,0 +1,283 @@
+//! Knowing when nobody can see the window, so nothing is drawn for nobody.
+//!
+//! The engine stops drawing a page it's told is out of sight, and tells the page so. In a browser
+//! of its own it works that out for itself; hosted in Drift's window it has to be told. So Drift
+//! works it out: the window is away when it's minimised, on another virtual desktop, wholly
+//! behind other windows, or when the screen is locked or off. A window that has lost the keyboard
+//! but can still be seen is not away: a video in it has to keep playing.
+//!
+//! Windows doesn't say when a window is covered or uncovered. It does say when another window
+//! comes to the front, is minimised, or starts and stops being dragged, which is nearly always
+//! how a window comes to be covered or seen again, so those are listened for. A slow timer
+//! catches the rest, and stops altogether while Drift is the window in front.
+
+use crate::app::app;
+use crate::log;
+use serde_json::Value;
+use std::cell::RefCell;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
+use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::GUID;
+
+/// The timer that looks again in a moment, after something happened, and the slow one that
+/// looks now and then in case nothing said so.
+const SOON: usize = 0x4157;
+const WATCH: usize = 0x4158;
+/// How often the slow one looks while the window is away, and while it's in sight but not in
+/// front. Away it's quicker: that's the wait before a window that was uncovered draws again.
+const AWAY_EVERY: u32 = 400;
+const SEEN_EVERY: u32 = 2_000;
+
+/// Whether the screen is on, off or dimmed: Windows says when this changes.
+const DISPLAY_STATE: GUID = GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+const SESSION_LOCK: usize = 7;
+const SESSION_UNLOCK: usize = 8;
+const POWER_SETTING_CHANGE: usize = 0x8013;
+
+const EVENT_FOREGROUND: u32 = 0x0003;
+const EVENT_MOVE_START: u32 = 0x000A;
+const EVENT_MOVE_END: u32 = 0x000B;
+const EVENT_MINIMISE_START: u32 = 0x0016;
+const EVENT_MINIMISE_END: u32 = 0x0017;
+const EVENT_CLOAKED: u32 = 0x8017;
+const EVENT_UNCLOAKED: u32 = 0x8018;
+
+#[derive(Default)]
+struct State {
+    /// The window, once it's being watched.
+    hwnd: Option<isize>,
+    away: bool,
+    locked: bool,
+    dark: bool,
+    /// Another window is being dragged or resized. It may be uncovering this one, so this one
+    /// draws until it stops.
+    moving: bool,
+    /// How often the slow timer is set to look, so it's only set again when that changes.
+    every: u32,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
+    STATE.with(|state| act(&mut state.borrow_mut()))
+}
+
+fn window() -> Option<HWND> {
+    state(|state| state.hwnd).map(|hwnd| HWND(hwnd as *mut _))
+}
+
+/// Starts watching, once the window is on the screen. A test run's window sits behind every
+/// other on purpose and still has to draw, so it isn't watched unless the test asks for it.
+pub fn start(hwnd: HWND) {
+    if crate::util::quiet() && std::env::var_os("DRIFT_AWAY").is_none() {
+        return;
+    }
+    state(|state| state.hwnd = Some(hwnd.0 as isize));
+    unsafe {
+        for (first, last) in [(EVENT_FOREGROUND, EVENT_FOREGROUND), (EVENT_MOVE_START, EVENT_MOVE_END), (EVENT_MINIMISE_START, EVENT_MINIMISE_END), (EVENT_CLOAKED, EVENT_UNCLOAKED)] {
+            // Out of context: the events arrive on this thread, between messages.
+            let _ = SetWinEventHook(first, last, None, Some(heard), 0, 0, 0);
+        }
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
+        let _ = RegisterPowerSettingNotification(HANDLE(hwnd.0), &DISPLAY_STATE, REGISTER_NOTIFICATION_FLAGS(0));
+    }
+    check();
+}
+
+/// Something happened to a window somewhere. This can arrive in the middle of anything, so it
+/// only notes what it heard and looks in a moment.
+unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, from: HWND, object: i32, child: i32, _: u32, _: u32) {
+    // Only whole windows: carets, cursors and the parts of a window say these things too.
+    if object != 0 || child != 0 {
+        return;
+    }
+    let Some(hwnd) = window() else { return };
+    if from == hwnd {
+        return;
+    }
+    match event {
+        EVENT_MOVE_START => state(|state| state.moving = true),
+        EVENT_MOVE_END => state(|state| state.moving = false),
+        _ => {}
+    }
+    // A window that starts to move may be showing this one: look at once.
+    soon(if event == EVENT_MOVE_START { 1 } else { 120 });
+}
+
+fn soon(after: u32) {
+    if let Some(hwnd) = window() {
+        unsafe {
+            SetTimer(Some(hwnd), SOON, after, Some(tick));
+        }
+    }
+}
+
+unsafe extern "system" fn tick(hwnd: HWND, _: u32, id: usize, _: u32) {
+    if id == SOON {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), SOON);
+        }
+    }
+    check();
+}
+
+/// The window has been made the one in front, or stopped being it.
+pub fn activated(active: bool) {
+    if window().is_none() {
+        return;
+    }
+    if active {
+        // It may not be counted as the window in front for a moment yet, and it is about to be
+        // looked at: it draws now.
+        apply(false);
+    }
+    soon(60);
+}
+
+/// The screen was locked or unlocked.
+pub fn session(change: WPARAM) {
+    match change.0 {
+        SESSION_LOCK => state(|state| state.locked = true),
+        SESSION_UNLOCK => state(|state| state.locked = false),
+        _ => return,
+    }
+    soon(1);
+}
+
+/// The screen went off or came back on.
+pub fn power(what: WPARAM, about: LPARAM) {
+    if what.0 != POWER_SETTING_CHANGE || about.0 == 0 {
+        return;
+    }
+    unsafe {
+        let setting = &*(about.0 as *const POWERBROADCAST_SETTING);
+        if setting.PowerSetting != DISPLAY_STATE || setting.DataLength < 1 {
+            return;
+        }
+        // 0 is off; dimmed still shows.
+        let dark = setting.Data[0] == 0;
+        state(|state| state.dark = dark);
+    }
+    soon(1);
+}
+
+/// Looks at whether the window can be seen, and tells the pages if that has changed.
+pub fn check() {
+    let Some(hwnd) = window() else { return };
+    let wanted = app(|app| app.settings.get("restCovered").and_then(Value::as_bool).unwrap_or(true));
+    let (locked, dark, moving) = state(|state| (state.locked, state.dark, state.moving));
+    let front = unsafe { GetForegroundWindow() == hwnd };
+    let away = wanted && unsafe { IsIconic(hwnd).as_bool() || locked || dark || cloaked(hwnd) || (!front && !moving && covered(hwnd)) };
+    apply(away);
+    // In front, nothing can cover it without coming to the front first, and that is heard.
+    let every = if away { AWAY_EVERY } else if front || !wanted { 0 } else { SEEN_EVERY };
+    if state(|state| std::mem::replace(&mut state.every, every)) != every {
+        unsafe {
+            if every == 0 {
+                let _ = KillTimer(Some(hwnd), WATCH);
+            } else {
+                SetTimer(Some(hwnd), WATCH, every, Some(tick));
+            }
+        }
+    }
+}
+
+fn apply(away: bool) {
+    if state(|state| std::mem::replace(&mut state.away, away)) == away {
+        return;
+    }
+    log!("window: {}", if away { "away" } else { "in sight" });
+    crate::app::set_away(away);
+}
+
+/// On another virtual desktop, or otherwise kept off the screen by Windows.
+unsafe fn cloaked(hwnd: HWND) -> bool {
+    let mut value = 0u32;
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut value as *mut u32 as *mut _, size_of::<u32>() as u32).is_ok() && value != 0 }
+}
+
+/// Whether a window hides what's behind it, all over.
+unsafe fn solid(hwnd: HWND, scratch: HRGN) -> bool {
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || cloaked(hwnd) {
+            return false;
+        }
+        let style = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
+        if style.contains(WS_EX_TRANSPARENT) {
+            return false;
+        }
+        if style.contains(WS_EX_LAYERED) {
+            // One drawn with its own see-through pixels can't be asked how see-through it is.
+            let mut alpha = 0u8;
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+            if GetLayeredWindowAttributes(hwnd, None, Some(&mut alpha), Some(&mut flags)).is_err() {
+                return false;
+            }
+            if flags.contains(LWA_COLORKEY) || (flags.contains(LWA_ALPHA) && alpha < 255) {
+                return false;
+            }
+        }
+        // One cut to a shape of its own may have holes.
+        GetWindowRgn(hwnd, scratch) == RGN_ERROR
+    }
+}
+
+/// Whether other windows hide every part of this one that is on a screen.
+unsafe fn covered(hwnd: HWND) -> bool {
+    unsafe {
+        let mut ours = RECT::default();
+        if GetClientRect(hwnd, &mut ours).is_err() {
+            return false;
+        }
+        let mut corners = [POINT { x: ours.left, y: ours.top }, POINT { x: ours.right, y: ours.bottom }];
+        MapWindowPoints(Some(hwnd), None, &mut corners);
+        let screens = RECT {
+            left: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            top: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            right: GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            bottom: GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        };
+        let ours = RECT { left: corners[0].x.max(screens.left), top: corners[0].y.max(screens.top), right: corners[1].x.min(screens.right), bottom: corners[1].y.min(screens.bottom) };
+        // Wholly off every screen.
+        if ours.right <= ours.left || ours.bottom <= ours.top {
+            return true;
+        }
+        let left = CreateRectRgnIndirect(&ours);
+        let scratch = CreateRectRgn(0, 0, 0, 0);
+        let mut hidden = false;
+        // Up through the windows above this one, taking away what each hides.
+        let mut above = GetWindow(hwnd, GW_HWNDPREV);
+        let mut walked = 0;
+        while let Ok(window) = above {
+            walked += 1;
+            if window.is_invalid() || walked > 2_000 {
+                break;
+            }
+            if solid(window, scratch) {
+                let mut frame = RECT::default();
+                let known = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &mut frame as *mut RECT as *mut _, size_of::<RECT>() as u32).is_ok() || GetWindowRect(window, &mut frame).is_ok();
+                if known && frame.right > frame.left && frame.bottom > frame.top {
+                    let piece = CreateRectRgnIndirect(&frame);
+                    let kind = CombineRgn(Some(left), Some(left), Some(piece), RGN_DIFF);
+                    let _ = DeleteObject(piece.into());
+                    if kind == NULLREGION {
+                        hidden = true;
+                        break;
+                    }
+                }
+            }
+            above = GetWindow(window, GW_HWNDPREV);
+        }
+        let _ = DeleteObject(left.into());
+        let _ = DeleteObject(scratch.into());
+        hidden
+    }
+}

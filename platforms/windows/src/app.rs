@@ -137,6 +137,8 @@ pub struct App {
     pub started: Value,
     /// Whether pages have been given the Vim keys, as the settings last said.
     pub vim: bool,
+    /// Nobody can see the window, so nothing in it is drawn: see `away.rs`.
+    pub away: bool,
     /// How loud each tab that has been turned down plays, from 0 to 1.
     pub volumes: HashMap<String, f64>,
     /// A right click on a page that the interface is showing a menu for.
@@ -207,6 +209,7 @@ thread_local! {
         settings: Value::Null,
         started: Value::Null,
         vim: false,
+        away: false,
         volumes: HashMap::new(),
         context: None,
         menus: 0,
@@ -400,6 +403,20 @@ pub fn client(hwnd: HWND) -> RECT {
     rect
 }
 
+/// Tells everything on the screen that it can or can't be seen, when the window is covered or
+/// uncovered. Which pages are in the window's panes stays as it was.
+pub fn set_away(away: bool) {
+    let controllers: Vec<_> = app(|app| {
+        app.away = away;
+        app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect()
+    });
+    for controller in controllers {
+        unsafe {
+            let _ = controller.SetIsVisible(!away);
+        }
+    }
+}
+
 /// Puts every WebView2 where it belongs: the interface over the whole window, each page on the
 /// screen in its pane, and the rest out of sight.
 pub fn arrange() {
@@ -464,6 +481,7 @@ pub fn arrange() {
         let top = app.order.last().and_then(|id| app.views.get(id)).filter(|view| !view.floating).map(|view| view.visual.clone());
         (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()), top)
     });
+    let away = app(|app| app.away);
     unsafe {
         // A page lifted over the interface hangs from the root, above the interface's visual.
         if let (Some(pages), Some(root), Some(ui)) = (&pages, &root, &ui) {
@@ -517,7 +535,8 @@ pub fn arrange() {
         // Shown after it has moved, hidden whenever: a page never flashes up in its old place.
         for change in &moves {
             if let Some(show) = change.show {
-                let _ = change.controller.SetIsVisible(show);
+                // With the window out of sight, a page that takes its place in it isn't seen yet.
+                let _ = change.controller.SetIsVisible(show && !away);
             }
         }
         if let Some(pages) = &pages {
@@ -545,10 +564,53 @@ pub fn focus(target: Target) {
         }
         controller
     });
+    // Handing a page the keyboard can bring the whole window to the front, when Windows lets
+    // this process do that. A test run never does it, unless the test is about the keyboard.
+    if crate::util::quiet() && std::env::var_os("DRIFT_TEST_FOCUS").is_none() {
+        return;
+    }
     if let Some(controller) = controller {
         unsafe {
             let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
+    }
+}
+
+/// A test run's window that finds itself in front steps back at once: the window that was in
+/// front gets the keyboard again, and this one goes behind every other.
+fn step_back() {
+    let hwnd = app(|app| app.hwnd);
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            return;
+        }
+        // The one that was in front is now the first ordinary window under this one.
+        let mut under = GetWindow(hwnd, GW_HWNDNEXT);
+        let mut walked = 0;
+        while let Ok(window) = under {
+            walked += 1;
+            if window.is_invalid() || walked > 500 {
+                break;
+            }
+            let style = WINDOW_EX_STYLE(GetWindowLongW(window, GWL_EXSTYLE) as u32);
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, size_of::<u32>() as u32);
+            let mut size = RECT::default();
+            let _ = GetWindowRect(window, &mut size);
+            let ordinary = IsWindowVisible(window).as_bool()
+                && !IsIconic(window).as_bool()
+                && cloaked == 0
+                && (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED)).0 == 0
+                && size.right > size.left
+                && GetWindow(window, GW_OWNER).map_or(true, |owner| owner != hwnd);
+            if ordinary {
+                let _ = SetForegroundWindow(window);
+                break;
+            }
+            under = GetWindow(window, GW_HWNDNEXT);
+        }
+        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        log!("window: was in front, stepped back");
     }
 }
 
@@ -732,7 +794,17 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             WM_SIZE => {
                 arrange();
                 report_window();
+                // Minimised or brought back.
+                crate::away::check();
                 LRESULT(0)
+            }
+            WM_WTSSESSION_CHANGE => {
+                crate::away::session(wparam);
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
+            WM_POWERBROADCAST => {
+                crate::away::power(wparam, lparam);
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_MOVE | WM_MOVING => {
                 // So a page's own pop-ups (a list, a tooltip) follow the window.
@@ -773,6 +845,10 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                 LRESULT(0)
             }
             WM_ACTIVATE => {
+                if crate::util::quiet() && (wparam.0 & 0xffff) != 0 {
+                    later(step_back);
+                }
+                crate::away::activated((wparam.0 & 0xffff) != 0);
                 later(report_window);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }

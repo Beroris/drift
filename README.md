@@ -50,6 +50,9 @@ the start.
   starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
   loads again when you open it; the settings let you change how long, or say never. A tab that is
   playing sound, downloading or in the middle of loading a page is never unloaded on its own.
+- **Idle when you can't see it.** Minimised, on another desktop, wholly behind other windows, or
+  with the screen locked or off, Drift stops drawing its pages, as Chrome does. Sound keeps
+  playing. A window you can still see keeps drawing, focused or not.
 - **Menus that know what you clicked.** Right-click a link to open it in a new tab, in the
   background, beside the page or as a glance. Extensions add their own items.
 - **Settings for the engine underneath.** Tracking prevention, site permissions, clearing browsing

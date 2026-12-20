@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod away;
 mod bridge;
 mod ext;
 mod net;

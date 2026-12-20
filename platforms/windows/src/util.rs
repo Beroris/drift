@@ -30,6 +30,13 @@ pub fn is_portable() -> bool {
     })
 }
 
+/// A test run, started with `DRIFT_TEST`: its window stays behind every other and must never take
+/// the keyboard from whoever is at the PC.
+pub fn quiet() -> bool {
+    static QUIET: OnceLock<bool> = OnceLock::new();
+    *QUIET.get_or_init(|| std::env::var_os("DRIFT_TEST").is_some())
+}
+
 /// Where settings, the session, history, filter lists and extensions are kept.
 ///
 /// `DRIFT_DATA_DIR` moves everything, the browser's own profile included, which is how tests run

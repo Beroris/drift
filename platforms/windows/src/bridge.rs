@@ -486,6 +486,7 @@ pub fn command(from: &Target, message: Value) {
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             view::apply_everywhere();
             view::apply_keys();
+            crate::away::check();
         }
         "view.key" => view::keys_press(&id, word(&message, "key")),
         "view.volume" => view::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), message.get("settled").and_then(Value::as_bool).unwrap_or(true)),
@@ -626,14 +627,16 @@ pub fn show_window(hwnd: HWND) {
             let _ = SetWindowPos(hwnd, None, (width - w) / 2, (height - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         // A test run stays behind every other window and never takes the keyboard.
-        if std::env::var_os("DRIFT_TEST").is_some() {
+        if crate::util::quiet() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            crate::away::start(hwnd);
             return;
         }
         let maximised = saved.get("maximised").and_then(Value::as_bool).unwrap_or(false);
         let _ = ShowWindow(hwnd, if maximised { SW_SHOWMAXIMIZED } else { SW_SHOWNORMAL });
         let _ = SetForegroundWindow(hwnd);
+        crate::away::start(hwnd);
     }
 }
 
