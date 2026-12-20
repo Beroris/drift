@@ -10,6 +10,11 @@
 //! comes to the front, is minimised, or starts and stops being dragged, which is nearly always
 //! how a window comes to be covered or seen again, so those are listened for. A slow timer
 //! catches the rest, and stops altogether while Drift is the window in front.
+//!
+//! A page that stops drawing takes its picture with it, and Windows still shows a covered
+//! window in Alt+Tab and over the taskbar. So before the pages stop, what they last showed is
+//! painted onto the window itself, underneath them. A minimised window needs none of that:
+//! Windows keeps its own picture of one from the moment it went.
 
 use crate::app::app;
 use crate::log;
@@ -18,6 +23,7 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
@@ -28,6 +34,11 @@ use windows::core::GUID;
 /// looks now and then in case nothing said so.
 const SOON: usize = 0x4157;
 const WATCH: usize = 0x4158;
+/// The one that clears the last picture off the window, a moment after the pages draw again.
+const WIPE: usize = 0x4159;
+const WIPE_AFTER: u32 = 1_500;
+/// A minimised window slides to the taskbar first, with its pages still drawn.
+const SLIDE: u32 = 450;
 /// How often the slow one looks while the window is away, and while it's in sight but not in
 /// front. Away it's quicker: that's the wait before a window that was uncovered draws again.
 const AWAY_EVERY: u32 = 400;
@@ -60,6 +71,8 @@ struct State {
     moving: bool,
     /// How often the slow timer is set to look, so it's only set again when that changes.
     every: u32,
+    /// The window itself holds the picture the pages last showed.
+    kept: bool,
 }
 
 thread_local! {
@@ -121,12 +134,73 @@ fn soon(after: u32) {
 }
 
 unsafe extern "system" fn tick(hwnd: HWND, _: u32, id: usize, _: u32) {
+    if id == WIPE {
+        wipe(hwnd);
+        return;
+    }
     if id == SOON {
         unsafe {
             let _ = KillTimer(Some(hwnd), SOON);
         }
     }
     check();
+}
+
+/// The window's size changed: minimised, brought back, or resized.
+pub fn sized(minimised: bool) {
+    let Some(hwnd) = window() else { return };
+    if minimised {
+        soon(SLIDE);
+    } else {
+        // A picture of another size is no use, and the new size has to be painted plain.
+        wipe(hwnd);
+        check();
+    }
+}
+
+/// The window is about to come back from the taskbar: its pages draw before it gets there.
+pub fn returning() {
+    if window().is_some() {
+        apply(false);
+    }
+}
+
+/// Whether the window holds the last picture, which painting its plain colour would rub out.
+pub fn kept() -> bool {
+    state(|state| state.kept)
+}
+
+/// Paints the window itself with what it shows now. The pages are drawn over the window, so
+/// this is only seen once they stop.
+fn keep(hwnd: HWND) {
+    unsafe {
+        let mut size = RECT::default();
+        if IsIconic(hwnd).as_bool() || GetClientRect(hwnd, &mut size).is_err() || size.right <= 0 || size.bottom <= 0 {
+            return;
+        }
+        let _ = KillTimer(Some(hwnd), WIPE);
+        let onto = GetDC(Some(hwnd));
+        let memory = CreateCompatibleDC(Some(onto));
+        let picture = CreateCompatibleBitmap(onto, size.right, size.bottom);
+        let before = SelectObject(memory, picture.into());
+        // The client area, with everything drawn over it by the engine.
+        let taken = PrintWindow(hwnd, memory, PRINT_WINDOW_FLAGS(1 | 2)).as_bool() && BitBlt(onto, 0, 0, size.right, size.bottom, Some(memory), 0, 0, SRCCOPY).is_ok();
+        SelectObject(memory, before);
+        let _ = DeleteObject(picture.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(Some(hwnd), onto);
+        state(|state| state.kept = taken);
+    }
+}
+
+/// Back to the window's plain colour, which is what shows at its edge while it's resized.
+fn wipe(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), WIPE);
+        if state(|state| std::mem::replace(&mut state.kept, false)) {
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
 }
 
 /// The window has been made the one in front, or stopped being it.
@@ -175,7 +249,9 @@ pub fn check() {
     let wanted = app(|app| app.settings.get("restCovered").and_then(Value::as_bool).unwrap_or(true));
     let (locked, dark, moving) = state(|state| (state.locked, state.dark, state.moving));
     let front = unsafe { GetForegroundWindow() == hwnd };
-    let away = wanted && unsafe { IsIconic(hwnd).as_bool() || locked || dark || cloaked(hwnd) || (!front && !moving && covered(hwnd)) };
+    // A test's window is behind every other and may need to count as seen all the same.
+    let open = std::env::var_os("DRIFT_AWAY").is_some_and(|value| value == "open");
+    let away = wanted && unsafe { IsIconic(hwnd).as_bool() || locked || dark || cloaked(hwnd) || (!front && !moving && !open && covered(hwnd)) };
     apply(away);
     // In front, nothing can cover it without coming to the front first, and that is heard.
     let every = if away { AWAY_EVERY } else if front || !wanted { 0 } else { SEEN_EVERY };
@@ -194,8 +270,17 @@ fn apply(away: bool) {
     if state(|state| std::mem::replace(&mut state.away, away)) == away {
         return;
     }
+    let Some(hwnd) = window() else { return };
+    if away {
+        keep(hwnd);
+    }
     log!("window: {}", if away { "away" } else { "in sight" });
     crate::app::set_away(away);
+    if !away && kept() {
+        unsafe {
+            SetTimer(Some(hwnd), WIPE, WIPE_AFTER, Some(tick));
+        }
+    }
 }
 
 /// On another virtual desktop, or otherwise kept off the screen by Windows.

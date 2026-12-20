@@ -794,9 +794,15 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             WM_SIZE => {
                 arrange();
                 report_window();
-                // Minimised or brought back.
-                crate::away::check();
+                crate::away::sized(wparam.0 == SIZE_MINIMIZED as usize);
                 LRESULT(0)
+            }
+            // While the pages rest, the window holds their last picture.
+            WM_ERASEBKGND if crate::away::kept() => LRESULT(1),
+            // About to come back from the taskbar.
+            WM_QUERYOPEN => {
+                crate::away::returning();
+                DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_WTSSESSION_CHANGE => {
                 crate::away::session(wparam);
