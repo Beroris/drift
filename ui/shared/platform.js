@@ -41,6 +41,10 @@ const MOVED = {
   'f11': '⌃⌘F',
   'f12': '⌥⌘I',
   'esc': 'Esc',
+  'ctrl++': '⌘+',
+  'ctrl+\u2212': '⌘−',
+  'ctrl+click': '⌘-click',
+  'alt+click': '⌥-click',
 };
 
 const SIGNS = { ctrl: '⌘', alt: '⌥', shift: '⇧' };
@@ -53,7 +57,8 @@ export function shortcut(text) {
   if (MOVED[name]) return MOVED[name];
   const parts = name.split('+');
   const key = parts.pop();
-  if (!key || parts.some((part) => !SIGNS[part])) return text;
+  // A key on its own (Vim's j and k) or something that isn't a shortcut stays as it is.
+  if (!key || !parts.length || parts.some((part) => !SIGNS[part])) return text;
   // The Mac's order: Control, Option, Shift, Command.
   const order = ['alt', 'shift', 'ctrl'];
   const signs = order.filter((part) => parts.includes(part)).map((part) => SIGNS[part]).join('');

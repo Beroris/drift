@@ -5,8 +5,7 @@ use crate::app::{App, app, emit, report_window};
 use crate::layout::{Rect, Target};
 use crate::util;
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAppearanceCustomization, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility};
 use objc2_foundation::{NSComparisonResult, NSPoint, NSRect, NSSize};
 use serde_json::{Value, json};
@@ -398,8 +397,12 @@ pub fn content_view() -> Option<Retained<NSView>> {
 pub fn hit_view(x: f64, y: f64) -> Option<Retained<NSView>> {
     let content = content_view()?;
     let superview = unsafe { content.superview() }?;
+    // From the window's frame, as a real click: the window's own buttons are there, over the
+    // content.
     let point = content.convertPoint_toView(NSPoint::new(x, y), Some(&superview));
-    content.hitTest(point)
+    let frame_view = unsafe { superview.superview() }.unwrap_or(superview.clone());
+    let point = superview.convertPoint_toView(point, Some(&frame_view));
+    frame_view.hitTest(point)
 }
 
 /// Says which of Drift's views a view is, or is inside.
@@ -418,11 +421,5 @@ pub fn which(view: &NSView) -> Value {
         }
         current = unsafe { each.superview() };
     }
-    Value::Null
-}
-
-#[allow(dead_code)]
-fn _unused(_: &AnyObject) {
-    let _ = NSRect::default();
-    let _ = <ContentView as DefinedClass>::Ivars::default;
+    json!(format!("other:{}", view.class().name().to_string_lossy()))
 }
