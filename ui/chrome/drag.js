@@ -50,7 +50,8 @@ function target(pointer, x, y) {
   let best = null;
   for (const [name, container] of Object.entries(lists)) {
     const area = container.getBoundingClientRect();
-    if (!area.height) continue;
+    // A list with nothing in it has no height, and only the tabs' own is always there to drop on.
+    if (!area.height && name !== 'tabs') continue;
     const far = pointer.y < area.top ? area.top - pointer.y : pointer.y > area.bottom ? pointer.y - area.bottom : 0;
     if (!best || far < best.far) best = { name, container, area, far };
   }
@@ -118,21 +119,33 @@ sidebar.addEventListener('pointerdown', (event) => {
   };
 
   /** Carried up towards the top, the empty places a tab can be pinned to open: the lists slide
-   *  down to make room, away from the pointer. They stay open until the tab is let go. */
+   *  down to make room, away from the pointer. */
   const reveal = () => {
     if (document.body.classList.contains('pinning')) return;
-    const first = Object.values(lists).map((container) => container.getBoundingClientRect()).find((area) => area.height);
+    const rows = [lists.pinned, lists.tabs].map((container) => container.getBoundingClientRect());
+    const first = rows.find((area) => area.height) ?? rows[1];
     // Half a row above the first place there is: it can only be headed for somewhere new.
-    if (!first || pointer.y - grip.y * slot.offsetHeight > first.top - 18) return;
+    if (pointer.y - grip.y * slot.offsetHeight > first.top - 18) return;
     slide(() => document.body.classList.add('pinning'));
   };
+
+  const aim = () => target(pointer, pointer.x - grip.x * slot.offsetWidth, pointer.y - grip.y * slot.offsetHeight);
 
   const follow = () => {
     flight.style.transform = `translate(${pointer.x}px, ${pointer.y}px)`;
     reveal();
-    const to = target(pointer, pointer.x - grip.x * slot.offsetWidth, pointer.y - grip.y * slot.offsetHeight);
+    let to = aim();
+    // Carried back down among the tabs, or off the sidebar, those places close again and the
+    // tabs slide back up. Where it's headed is worked out afresh, since everything has moved.
+    const closing = document.body.classList.contains('pinning') && (!to || to.list === 'tabs');
+    if (closing) {
+      slide(() => document.body.classList.remove('pinning'));
+      to = aim();
+    }
     lifted.classList.toggle('away', !to);
     open(to ?? home);
+    // The open place leaving the top moves the tabs once more, so the aim is taken once more.
+    if (closing && to) open(aim() ?? home);
   };
 
   /** Near the top or bottom of a long list, the list moves under the tab. */
