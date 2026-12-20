@@ -46,3 +46,7 @@
   pointer-events: none;
 }
 #link-status[hidden] { display: none; }
+
+/* An offer to add an extension stays above the open address bar, which Drift shows when it
+   starts with no tab. Under the bar, the first click on Add only put the bar away. */
+:root[data-platform="mac"] #offer { z-index: 21; }

@@ -208,8 +208,9 @@ fn describe(id: &str) -> Option<Value> {
     let loaded = context(id);
     let mut about = worded(&place, &manifest, manifest.get("description").and_then(Value::as_str).unwrap_or(""));
     // An extension WebKit can't run says so, rather than sitting there doing nothing.
-    if let Some(problem) = loaded.as_ref().and_then(|context| trouble(context)) {
-        about = problem;
+    let problem = loaded.as_ref().and_then(|context| trouble(context));
+    if let Some(problem) = &problem {
+        about = problem.clone();
     }
     Some(json!({
         "id": id,
@@ -223,6 +224,7 @@ fn describe(id: &str) -> Option<Value> {
         "icon": icon(&place, &manifest),
         "keys": keys,
         "store": record(id).and_then(|record| record.get("store").and_then(Value::as_str).map(str::to_string)),
+        "problem": problem,
     }))
 }
 
@@ -383,6 +385,9 @@ pub fn tell_list() {
     list(|extensions| bridge::tell_all(json!({ "e": "extensions", "list": extensions })));
 }
 
+/// How long a new extension's background is given to start before its install is reported.
+const STARTING_MS: u64 = 1500;
+
 /// Installs the extension `id` from its store. `answer` hears how it went: the extension as the
 /// interface lists it, or `{ error }`.
 pub fn install(id: String, store: String, answer: impl FnOnce(Value) + 'static) {
@@ -419,10 +424,18 @@ pub fn install(id: String, store: String, answer: impl FnOnce(Value) + 'static) 
                 let named = id.clone();
                 read_extension(id, move |result| {
                     match result {
-                        Ok(()) => answer(describe(&named).unwrap_or(Value::Null)),
-                        Err(error) => answer(json!({ "error": error })),
+                        // Its background starts once it's loaded, and one WebKit can't run
+                        // stops in the first moments: the answer waits that long, so it can
+                        // say so.
+                        Ok(()) => crate::app::after(STARTING_MS, move || {
+                            answer(describe(&named).unwrap_or(Value::Null));
+                            tell_list();
+                        }),
+                        Err(error) => {
+                            answer(json!({ "error": error }));
+                            tell_list();
+                        }
                     }
-                    tell_list();
                 });
             });
         });

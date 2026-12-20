@@ -75,6 +75,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- Edge Add-ons hands out its packages from plain http. Drift checks each package's
+             signature against the extension's id before using it, as Edge does. -->
+        <key>NSExceptionDomains</key>
+        <dict>
+            <key>delivery.mp.microsoft.com</key>
+            <dict>
+                <key>NSIncludesSubdomains</key><true/>
+                <key>NSExceptionAllowsInsecureHTTPLoads</key><true/>
+            </dict>
+        </dict>
+    </dict>
     <key>NSHumanReadableCopyright</key><string>Drift is free software under the GNU GPL, version 3.</string>
     <key>NSCameraUsageDescription</key><string>A website you allow can use the camera.</string>
     <key>NSMicrophoneUsageDescription</key><string>A website you allow can use the microphone.</string>

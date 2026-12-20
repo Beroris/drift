@@ -28,6 +28,7 @@ const UI_PORT: &str = include_str!("js/ui-port.js");
 const PAGE_PORT: &str = include_str!("js/drift-page-port.js");
 const PAGE_SCRIPT: &str = include_str!("js/page.js");
 const POPUP_SCRIPT: &str = include_str!("js/popup.js");
+const CONSENT_SCRIPT: &str = include_str!("js/consent.js");
 const VOLUME: &str = include_str!("../../windows/src/volume.js");
 const VIM: &str = include_str!("../../windows/src/vim.js");
 
@@ -227,6 +228,9 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
         content.removeAllUserScripts();
         content.addUserScript(&script(PAGE_PORT, true, true, mtm));
         content.addUserScript(&script(PAGE_SCRIPT, false, false, mtm));
+        if !id.starts_with('~') {
+            content.addUserScript(&script(CONSENT_SCRIPT, true, false, mtm));
+        }
         if let Some(level) = level.filter(|level| *level < 1.0) {
             content.addUserScript(&script(&sound_script(level), true, false, mtm));
         }

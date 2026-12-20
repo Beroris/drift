@@ -269,7 +269,9 @@ $('offer').addEventListener('click', async (event) => {
   changed();
   const added = await ask('ext.install', { id: offer.id, store: offer.store });
   adding = null;
-  toast(added?.error ?? `Added ${added?.name ?? offer.name}`, added?.error ? 5000 : 2200);
+  // Added, but it can't run here: the host says why (macOS, for one WebKit can't start).
+  const said = added?.error ?? (added?.problem ? `Added ${added.name}. ${added.problem}` : `Added ${added?.name ?? offer.name}`);
+  toast(said, added?.error || added?.problem ? 6000 : 2200);
   changed();
 });
 
