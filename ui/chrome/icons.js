@@ -50,6 +50,16 @@ export const icons = {
   move: line('<path d="M8.5 3h-4A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13h7a1.5 1.5 0 0 0 1.5-1.5V8"/><path d="M9.75 2.75h3.5v3.5M13 3 8 8"/>'),
   trash: line('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 7.75a1.25 1.25 0 0 0 1.25 1.25h3.5a1.25 1.25 0 0 0 1.25-1.25l.5-7.75"/>'),
   keys: line('<rect x="2" y="4" width="12" height="8" rx="2"/><path d="M4.75 6.75h.01M7 6.75h.01M9.25 6.75h.01M11.5 6.75h.01M5.5 9.5h5"/>'),
+  pause: line('<path d="M6 4.75v6.5M10 4.75v6.5" stroke-width="2.2"/>'),
+  play: line('<path d="M5.75 4.25v7.5L11.75 8Z" fill="currentColor"/>'),
+  next: line('<path d="M4.25 4.75v6.5L9.5 8Z" fill="currentColor"/><path d="M11.75 4.75v6.5"/>'),
+  prev: line('<path d="M11.75 4.75v6.5L6.5 8Z" fill="currentColor"/><path d="M4.25 4.75v6.5"/>'),
+  // A video let out into a small window of its own.
+  pip: line('<path d="M13.5 6.25V5.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2H6"/><rect x="8.5" y="8.75" width="5.25" height="3.75" rx="1.1" fill="currentColor"/>'),
+  file: line('<path d="M9 2.5H5.75A1.75 1.75 0 0 0 4 4.25v7.5a1.75 1.75 0 0 0 1.75 1.75h4.5A1.75 1.75 0 0 0 12 11.75V5.5l-3-3Z"/><path d="M9 2.75V5.5h2.75"/>'),
+  folder: line('<path d="M2.5 11.25v-6.5A1.5 1.5 0 0 1 4 3.25h2.2l1.5 1.75H12a1.5 1.5 0 0 1 1.5 1.5v4.75a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5Z"/>'),
+  // What has drifted by, settling one on another.
+  library: line('<path d="M6 3.5h4M4.5 6.5h7"/><path d="M2.75 9.5v1a2.5 2.5 0 0 0 2.5 2.5h5.5a2.5 2.5 0 0 0 2.5-2.5v-1"/>'),
   min: hair('<path d="M0 5.5h10"/>'),
   max: hair('<rect x=".5" y=".5" width="9" height="9" rx="1.5"/>'),
   restore: hair('<rect x=".5" y="2.5" width="7" height="7" rx="1.5"/><path d="M2.5 2.5V2A1.5 1.5 0 0 1 4 .5h4A1.5 1.5 0 0 1 9.5 2v4A1.5 1.5 0 0 1 8 7.5h-.5"/>'),

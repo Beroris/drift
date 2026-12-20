@@ -27,7 +27,7 @@ export const S = {
   settings: {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
+    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false,
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
@@ -70,6 +70,7 @@ export function save() {
       essentials: S.essentials,
       space: S.space,
       side: S.side,
+      closed: S.closed,
     },
   });
 }
@@ -242,7 +243,7 @@ export function closeTab(id, { forget = false } = {}) {
   if (keeps(id)) {
     unload(id);
   } else {
-    if (!forget) S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id) });
+    if (!forget) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id) });
     if (S.closed.length > 25) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
@@ -253,9 +254,10 @@ export function closeTab(id, { forget = false } = {}) {
   changed();
 }
 
-export function reopen() {
-  const last = S.closed.pop();
+/** Opens a closed tab again where it was: the last one, or the one given. */
+export function reopen(last = S.closed.at(-1)) {
   if (!last) return;
+  S.closed = S.closed.filter((each) => each !== last);
   const home = S.spaces.find((each) => each.id === last.space) ?? space();
   const tab = newTab(last.url, { into: home });
   tab.title = last.title;
@@ -459,6 +461,7 @@ export function restore(session) {
     }));
     S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
     Object.assign(S.side, session.side ?? {});
+    S.closed = Array.isArray(session.closed) ? session.closed.filter((each) => typeof each?.url === 'string') : [];
   } else {
     S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tabs: [], active: null, split: null }];
     S.space = S.spaces[0].id;

@@ -19,7 +19,6 @@
     <a href="#shortcuts">Shortcuts</a>
     <div class="rule"></div>
     <a href="extensions.html">Extensions</a>
-    <a href="history.html">History</a>
   </nav>
 
   <main>
@@ -179,6 +178,10 @@
           <div class="text"><div class="name">Videos start on their own</div><div class="hint">Off, a video with sound waits for you to press play when its page opens. Silent videos still play, and so does anything on a page you've clicked in.</div></div>
           <button class="switch" data-key="autoplay" role="switch" aria-label="Videos start on their own"></button>
         </div>
+        <div class="row">
+          <div class="text"><div class="name">Videos come with you</div><div class="hint">Leave a tab while its video plays and the video moves to a small window over everything, until you go back.</div></div>
+          <button class="switch" data-key="popOut" role="switch" aria-label="Videos come with you"></button>
+        </div>
       </div>
       <h3>Downloads</h3>
       <div class="group">
@@ -268,6 +271,7 @@ const SHORTCUTS = [
     ['Pin or unpin', 'Ctrl+D'],
     ['Add to or remove from essentials', 'Ctrl+Shift+D'],
     ['Mute or unmute', 'Ctrl+M'],
+    ['Pop the page\u2019s video out, or put it back', 'Alt+P'],
   ]],
   ['Pages', [
     ['Address bar', 'Ctrl+L'],
@@ -290,7 +294,7 @@ const SHORTCUTS = [
     ['Hide or show the sidebar', 'Ctrl+B'],
   ]],
   ['Drift', [
-    ['History', 'Ctrl+H'],
+    ['Library: pages, downloads, closed tabs', 'Ctrl+H', 'Alt+Shift+L'],
     ['Downloads', 'Ctrl+J'],
     ['Extensions', 'Ctrl+Shift+A'],
     ['Settings', 'Ctrl+,'],
@@ -406,6 +410,7 @@ $('clear-go').addEventListener('click', async () => {
   $('clear-go').disabled = true;
   $('clear-note').textContent = 'Clearing\u2026';
   if (kinds.includes('history')) tell('history.clear', { since });
+  if (kinds.includes('downloads')) tell('downloads.clear', { since });
   const done = await ask('data.clear', { kinds, since });
   $('clear-go').disabled = false;
   $('clear-note').textContent = done ? 'Cleared.' : 'That couldn\u2019t be cleared.';

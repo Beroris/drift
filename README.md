@@ -42,6 +42,13 @@ the start.
   work, pop-ups and all.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
+- **What's playing stays with its tab.** Leave a tab that's playing and its row opens out to hold a
+  player: pause, skip where the site offers it, wind it on, or pop its video out into a small
+  window. Go back and the row folds up. A tab that's out of sight gets its player at the foot of
+  the list. `Alt+P` pops out the video on the page in front.
+- **One library.** `Ctrl+H` opens it over the page: the pages you've been to, your downloads, what
+  you've played and the tabs you've closed, in one list by day. Type to search it, or type a day.
+  `Enter` opens what you picked, or goes to its tab if it's open already.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
@@ -83,8 +90,9 @@ the start.
 | `Ctrl+Alt+U` | Leave split view |
 | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
 | `Alt` + click | Glance at a link |
-| `Ctrl+H` | History |
-| `Ctrl+J` | Downloads |
+| `Ctrl+H`, `Alt+Shift+L` | Library |
+| `Ctrl+J` | Library, at your downloads |
+| `Alt+P` | Pop the page's video out, or put it back |
 | `Ctrl+Shift+A` | Extensions |
 | `Ctrl+,` | Settings |
 | `Ctrl+Shift+Del` | Clear browsing data |
@@ -98,6 +106,9 @@ the start.
 - An extension shows its icon but not the badge or icon changes it makes while running.
 - A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
   games do, only mutes.
+- A site's skip buttons can be missing the first time it plays, until it moves to its next track.
+  Drift remembers the site after that.
+- A download that was cut off when Drift closed starts again from the beginning.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 

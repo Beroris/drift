@@ -10,6 +10,8 @@ import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import * as history from './history.js';
+import { openLibrary, closeLibrary, libraryOpen } from './library.js';
+import { pop, playing } from './media.js';
 import './drag.js';
 import './context.js';
 
@@ -50,7 +52,7 @@ on('init', (message) => {
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
   // For poking at from the developer tools.
-  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast };
+  if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast };
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
@@ -286,6 +288,7 @@ function shortcut(combo) {
       if (switching()) cancel();
       else if (menuOpen()) closeMenu();
       else if (barOpen()) closeBar();
+      else if (libraryOpen()) closeLibrary();
       else if (S.popup) closePopup();
       else if (S.glance) model.closeGlance();
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -317,8 +320,9 @@ function shortcut(combo) {
     case 'ctrl+alt+left': case 'ctrl+alt+q': model.stepSpace(-1); return true;
     case 'ctrl+alt+v': case 'ctrl+alt+h': splitWithNext(); return true;
     case 'ctrl+alt+u': model.unsplit(); return true;
-    case 'ctrl+h': openPage('history'); return true;
-    case 'ctrl+j': if (tab) send('view.downloads', { id: tab.id }); return true;
+    case 'ctrl+h': case 'alt+shift+l': openLibrary(); return true;
+    case 'ctrl+j': openLibrary('file'); return true;
+    case 'alt+p': if (tab) pop(tab.id); return true;
     case 'ctrl+shift+a': openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;
@@ -390,6 +394,7 @@ function tabMenu(id, x, y) {
   const others = S.spaces.filter((each) => each !== here);
   const listed = here.tabs.indexOf(id);
   menu(x, y, [
+    ...playing(id),
     { label: 'New tab below', icon: 'newtab', run: () => openBar('new', id) },
     null,
     { label: 'Reload', icon: 'reload', keys: 'Ctrl+R', disabled: !tab.loaded, run: () => send('view.reload', { id }) },
@@ -464,8 +469,8 @@ $('menu').addEventListener('click', () => {
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
-    { label: 'History', icon: 'history', keys: 'Ctrl+H', run: () => openPage('history') },
-    { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', disabled: !tab, run: () => send('view.downloads', { id: tab.id }) },
+    { label: 'Library', icon: 'library', keys: 'Ctrl+H', run: () => openLibrary() },
+    { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', run: () => openLibrary('file') },
     { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
     null,
     { label: 'Print', icon: 'print', keys: 'Ctrl+P', disabled: !tab, run: () => send('view.print', { id: tab.id }) },

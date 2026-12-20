@@ -9,7 +9,9 @@
 mod app;
 mod away;
 mod bridge;
+mod downloads;
 mod ext;
+mod media;
 mod net;
 mod rest;
 mod util;
