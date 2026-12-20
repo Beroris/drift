@@ -4,6 +4,7 @@
 
 A light web browser for Windows with its tabs down the side. It runs on the browser engine
 Windows already has, so the download is a few megabytes and your Chrome extensions still work.
+There's a Mac version too, on the engine in Safari: see [On a Mac](#on-a-mac).
 
 ## Install
 
@@ -15,6 +16,11 @@ wherever you put it and keeps its settings in a `Drift settings` folder beside i
 
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
+
+On a Mac, open `Drift-<version>-Mac.dmg` and drag Drift to Applications. The app runs on Apple
+silicon and Intel Macs with macOS 14 or later, and extensions need macOS 15.4. It isn't notarised
+by Apple, so the first time, open it from Finder with Control-click, Open, or allow it in System
+Settings, Privacy & Security.
 
 ## What it does
 
@@ -104,6 +110,29 @@ the start.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 
+## On a Mac
+
+The Mac version is the same browser: the same sidebar, address bar, workspaces, split view,
+Glance, essentials and settings, drawn by the same interface. It runs pages with WebKit, the
+engine in Safari, and the window has the Mac's own buttons at the top of the sidebar.
+
+- Shortcuts use `Command` where Windows uses `Ctrl`: `⌘T`, `⌘L`, `⌘W`, `⇧⌘T`, `⌘1` to `⌘9`,
+  `⌘D`, `⌥⌘V`. A few follow Safari instead: `⌘Y` is history, `⌘[` and `⌘]` go back and forward,
+  `⇧⌘[` and `⇧⌘]` change tabs, `⇧⌘M` mutes, `⌃⌘F` is full screen and `⌥⌘I` opens the Web
+  Inspector. `Ctrl+Tab` stays `⌃Tab`. Hold `Option` and click a link for a glance. The menu bar
+  lists them all.
+- Extensions come from the Chrome Web Store as on Windows, and run through WebKit's support for
+  Safari's web extensions. uBlock Origin Lite works, with its pop-up and its options page.
+  Extensions that need parts of Chrome WebKit doesn't have say so on the Extensions page and
+  don't run: among them 1Password and Bitwarden, whose own Mac apps fill passwords in Safari's
+  place. Drift doesn't offer those two on a Mac.
+- Settings only WebView2 has are left out: tracking prevention levels, secure DNS, saving
+  passwords and autofill, media keys, GPU and engine flags. Safari's fraudulent website warning
+  takes SmartScreen's place.
+- Tabs you've left are unloaded after the time set in Settings, as on Windows, but WebKit has no
+  way to ask a page to use less memory before then. Pages you can't see, because the window is
+  minimised, covered or on another desktop, are slowed down by WebKit itself.
+
 ## Build it yourself
 
 You need [Rust](https://rustup.rs) with the MSVC toolchain.
@@ -119,7 +148,24 @@ To build the installer and the portable exe into `dist/`, install Inno Setup 6
 pwsh scripts/package-windows.ps1
 ```
 
-The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe. While working on it,
+On a Mac you need Rust and Xcode's command line tools (`xcode-select --install`). `cargo build`
+builds only the Windows version, so name the Mac one:
+
+```
+cargo run --release -p drift-macos
+```
+
+To build `dist/Drift.app` and `dist/Drift-<version>-Mac.dmg`, run:
+
+```
+scripts/package-macos.sh
+```
+
+It builds for Apple silicon, and for Intel too when that Rust target is installed
+(`rustup target add x86_64-apple-darwin`), and joins the two. The app is signed with a Developer
+ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
+
+The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe or the app. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
 `DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one.
 
