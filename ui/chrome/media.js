@@ -89,7 +89,8 @@ on('view', (message) => {
 
 /** Sites that have played something, newest last. Their pages are given the script that notes
  *  which skips they offer as they load; every other page is left alone. */
-let sites = ['open.spotify.com', 'soundcloud.com', 'music.youtube.com', 'youtube.com'];
+const USUAL = ['open.spotify.com', 'soundcloud.com', 'music.youtube.com', 'youtube.com'];
+let sites = USUAL;
 
 on('init', async () => {
   const kept = await ask('store.get', { key: 'media' });
@@ -99,7 +100,7 @@ on('init', async () => {
 
 /** Forgets which sites have played, along with the history it would give away. */
 export function forgetSites() {
-  sites = [];
+  sites = USUAL;
   send('media.known', { hosts: sites });
   send('store.set', { key: 'media', value: { v: 1, hosts: sites } });
 }
@@ -271,6 +272,8 @@ function open(row, tab, stray, calm) {
   row.addEventListener('pointerleave', leave, { signal: ending.signal });
   ending.signal.addEventListener('abort', () => clearInterval(running));
   if (!stray) sight.observe(row);
+  // Some players only say what can be skipped once they're well under way.
+  look(tab.id, 0);
   if (calm || still()) return;
   row.animate([{ height: '36px' }, { height: '64px' }], { duration: 200, easing: GLIDE });
   deck.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
