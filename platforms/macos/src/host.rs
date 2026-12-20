@@ -367,7 +367,7 @@ fn watch_keys() {
 }
 
 /// Answers whether the key was Drift's and is to be kept from whatever has the keyboard.
-fn handle_key(event: &NSEvent) -> bool {
+pub fn handle_key(event: &NSEvent) -> bool {
     let window = app(|app| app.window.clone());
     let Some(window) = window else { return false };
     // Only keys for Drift's window, and not while a sheet (a dialog, a panel) is over it.

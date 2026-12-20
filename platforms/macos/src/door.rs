@@ -134,6 +134,20 @@ fn run(asked: &Value, reply: Reply) {
             }
         }
         "state" => reply.send(state()),
+        // The processes Drift's pages run in, for measuring: WebKit's own, which launchd starts,
+        // so they can't be told apart from other apps' by their parent.
+        "pids" => reply.send(pids()),
+        // Takes the window off the screen and puts it back behind the others, to see pages rest
+        // without covering anything of the person's.
+        "order" => {
+            let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
+            if word("to") == "out" {
+                window.orderOut(None);
+            } else {
+                window.orderBack(None);
+            }
+            reply.send(json!({ "ok": true, "visible": window.isVisible() }));
+        }
         // Which view a click at a place in the window (points from the top left) would go to,
         // asked of AppKit as a click would ask it.
         "hit" => {
@@ -184,7 +198,7 @@ fn run(asked: &Value, reply: Reply) {
         "press" => {
             let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
             let mut flags = objc2_app_kit::NSEventModifierFlags::empty();
-            for (name, flag) in [("cmd", objc2_app_kit::NSEventModifierFlags::Command), ("shift", objc2_app_kit::NSEventModifierFlags::Shift), ("alt", objc2_app_kit::NSEventModifierFlags::Option), ("ctrl", objc2_app_kit::NSEventModifierFlags::Control)] {
+            for (name, flag) in [("command", objc2_app_kit::NSEventModifierFlags::Command), ("shift", objc2_app_kit::NSEventModifierFlags::Shift), ("alt", objc2_app_kit::NSEventModifierFlags::Option), ("ctrl", objc2_app_kit::NSEventModifierFlags::Control)] {
                 if asked.get(name).and_then(Value::as_bool).unwrap_or(false) {
                     flags |= flag;
                 }
@@ -197,7 +211,13 @@ fn run(asked: &Value, reply: Reply) {
                 )
             };
             let Some(event) = event else { return reply.send(json!({ "error": "no event" })) };
-            objc2_app_kit::NSApplication::sharedApplication(mtm).sendEvent(&event);
+            // As AppKit would deliver it: Drift's shortcuts first, then whatever has the keyboard
+            // in Drift's window. Straight to the window, since in test mode it's never the key
+            // window, and AppKit gives keys only to that.
+            if !crate::host::handle_key(&event) {
+                window.sendEvent(&event);
+            }
+            let _ = mtm;
             reply.send(json!({ "ok": true }));
         }
         "resize" => {
@@ -229,6 +249,14 @@ fn run(asked: &Value, reply: Reply) {
             reply.send(json!({ "ok": true }));
         }
         "menu" => reply.send(menu_titles()),
+        // One of the Edit menu's actions (copy:, paste:, selectAll:, undo:), sent where the menu
+        // sends it when Drift's window has the keyboard: to what has the keyboard in it.
+        "edit" => {
+            let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
+            let action = objc2::runtime::Sel::register(&std::ffi::CString::new(word("action")).unwrap_or_default());
+            let done = window.firstResponder().is_some_and(|responder| unsafe { responder.tryToPerform_with(action, None) });
+            reply.send(json!({ "done": done }));
+        }
         "context" => {
             // What Drift does to a page's right-click menu, on a made-up menu with WebKit's
             // items for a link.
@@ -452,4 +480,27 @@ fn draw(views: &[(Retained<web::WebView>, NSRect, f64)], images: &[Option<Retain
     }
     NSGraphicsContext::restoreGraphicsState_class();
     write_rep(&rep, path)
+}
+
+/// A process number WebKit gives for testing, if this WebKit has the selector.
+fn pid_of(object: &objc2::runtime::AnyObject, selector: objc2::runtime::Sel) -> Option<i32> {
+    if !web::responds(object, selector) {
+        return None;
+    }
+    let send: unsafe extern "C-unwind" fn(*const objc2::runtime::AnyObject, objc2::runtime::Sel) -> i32 = unsafe { std::mem::transmute(objc2::ffi::objc_msgSend as unsafe extern "C-unwind" fn()) };
+    Some(unsafe { send(object, selector) }).filter(|pid| *pid > 0)
+}
+
+fn pids() -> Value {
+    let webs: Vec<(String, Retained<web::WebView>)> = app(|app| app.ui.iter().map(|ui| ("ui".to_string(), ui.web.clone())).chain(app.views.iter().map(|(id, view)| (id.clone(), view.web.clone()))).collect());
+    let mut views = serde_json::Map::new();
+    let mut gpu = None;
+    let mut network = None;
+    for (id, web) in &webs {
+        let object: &objc2::runtime::AnyObject = web;
+        views.insert(id.clone(), json!(pid_of(object, objc2::sel!(_webProcessIdentifier))));
+        gpu = gpu.or_else(|| pid_of(object, objc2::sel!(_gpuProcessIdentifier)));
+        network = network.or_else(|| pid_of(object, objc2::sel!(_networkProcessIdentifier)));
+    }
+    json!({ "main": std::process::id(), "views": views, "gpu": gpu, "network": network })
 }
