@@ -286,6 +286,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 app::arrange();
                 then.give(&webview);
                 if let Some(address) = address {
+                    crate::media::starting(id, &webview, &address);
                     // In a jar that has only now been opened, once its extensions are there.
                     let page = webview.clone();
                     jars::enter(&jars::of(id), &webview, move || {
@@ -627,6 +628,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         )?;
         new_windows_become_tabs(id, webview)?;
         crate::rest::watch(id, webview);
+        crate::downloads::watch(id, webview);
+        crate::media::watch(id, webview);
         let name = id.to_string();
         webview.add_WebMessageReceived(
             &WebMessageReceivedEventHandler::create(Box::new(move |_, arguments| {
@@ -1242,6 +1245,7 @@ pub fn webview(id: &str) -> Option<ICoreWebView2> {
 /// Closes a page and frees its part of the browser.
 pub fn close(id: &str) {
     crate::rest::forget(id);
+    crate::media::forget(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.volumes.remove(id);

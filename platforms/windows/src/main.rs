@@ -9,11 +9,13 @@
 mod app;
 mod away;
 mod bridge;
+mod downloads;
 mod ext;
 mod jars;
 mod links;
 mod live;
 mod lock;
+mod media;
 mod net;
 mod rest;
 mod util;

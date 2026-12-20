@@ -14,6 +14,8 @@ import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
 import { findFolder, openFolder } from './folders.js';
 import { copyMany, folderMenu, homeItems, manyMenu, moveItems, newFolder, pinMany, renameTab, tabIcon } from './tabs.js';
+import { openLibrary, closeLibrary, libraryOpen, libraryListens } from './library.js';
+import { pop, playing } from './media.js';
 import './drag.js';
 import './swipe.js';
 import './context.js';
@@ -62,7 +64,7 @@ on('init', (message) => {
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
   // For poking at from the developer tools.
-  if (S.dev) window.drift = { model, S, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
+  if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
   applyTheme();
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
@@ -326,6 +328,7 @@ function shortcut(combo) {
       if (switching()) cancel();
       else if (menuOpen()) closeMenu();
       else if (barOpen()) closeBar();
+      else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
@@ -364,8 +367,9 @@ function shortcut(combo) {
     case 'ctrl+alt+u': model.unsplit(); return true;
     case 'ctrl+alt+k': glanceAtLink(); return true;
     case 'ctrl+alt+o': model.keepGlance(); return true;
-    case 'ctrl+h': openPage('history'); return true;
-    case 'ctrl+j': if (tab) send('view.downloads', { id: tab.id }); return true;
+    case 'ctrl+h': case 'alt+shift+l': openLibrary(); return true;
+    case 'ctrl+j': openLibrary('file'); return true;
+    case 'alt+p': if (tab) pop(tab.id); return true;
     case 'ctrl+shift+a': openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;
@@ -456,6 +460,7 @@ function tabMenu(id, x, y) {
   const essential = model.isEssential(id);
   const listed = here.tabs.indexOf(id);
   menu(x, y, [
+    ...playing(id),
     { label: 'New tab below', icon: 'newtab', run: () => openBar('new', id) },
     null,
     { label: 'Reload', icon: 'reload', keys: 'Ctrl+R', disabled: !tab.loaded, run: () => send('view.reload', { id }) },
@@ -543,8 +548,8 @@ $('menu').addEventListener('click', () => {
     { label: 'New tab', icon: 'newtab', keys: 'Ctrl+T', run: () => openBar('new') },
     { label: 'Reopen closed tab', icon: 'undo', keys: 'Ctrl+Shift+T', disabled: !S.closed.length, run: model.reopen },
     null,
-    { label: 'History', icon: 'history', keys: 'Ctrl+H', run: () => openPage('history') },
-    { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', disabled: !tab, run: () => send('view.downloads', { id: tab.id }) },
+    { label: 'Library', icon: 'library', keys: 'Ctrl+H', run: () => openLibrary() },
+    { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', run: () => openLibrary('file') },
     { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
     null,
     { label: 'Print', icon: 'print', keys: 'Ctrl+P', disabled: !tab, run: () => send('view.print', { id: tab.id }) },
@@ -594,7 +599,7 @@ sidebar.addEventListener('mouseenter', () => clearTimeout(hiding));
 sidebar.addEventListener('mouseleave', () => {
   clearTimeout(hiding);
   hiding = setTimeout(() => {
-    if (!menuOpen() && !barOpen() && !S.popup && !cardOpen() && !sidebar.querySelector('input.naming') && !document.body.classList.contains('dragging')) peek(false);
+    if (!menuOpen() && !barOpen() && !libraryOpen() && !S.popup && !cardOpen() && !sidebar.querySelector('input.naming') && !document.body.classList.contains('dragging')) peek(false);
   }, 220);
 });
 

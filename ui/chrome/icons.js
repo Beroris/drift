@@ -71,6 +71,15 @@ export const icons = {
   live: line('<path d="M2.5 5.5v-1a1.5 1.5 0 0 1 1.5-1.5h2.1c.4 0 .8.16 1.06.44L8.25 4.5H12A1.5 1.5 0 0 1 13.5 6v5.5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5v-1"/><path d="M2.5 8h2l1.25-1.5L7.5 9.75 8.75 8h1.75"/>'),
   up: line('<path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/>'),
   down: line('<path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/>'),
+  pause: line('<path d="M6 4.75v6.5M10 4.75v6.5" stroke-width="2.2"/>'),
+  play: line('<path d="M5.75 4.25v7.5L11.75 8Z" fill="currentColor"/>'),
+  next: line('<path d="M4.25 4.75v6.5L9.5 8Z" fill="currentColor"/><path d="M11.75 4.75v6.5"/>'),
+  prev: line('<path d="M11.75 4.75v6.5L6.5 8Z" fill="currentColor"/><path d="M4.25 4.75v6.5"/>'),
+  // A video let out into a small window of its own.
+  pip: line('<path d="M13.5 6.25V5.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2H6"/><rect x="8.5" y="8.75" width="5.25" height="3.75" rx="1.1" fill="currentColor"/>'),
+  file: line('<path d="M9 2.5H5.75A1.75 1.75 0 0 0 4 4.25v7.5a1.75 1.75 0 0 0 1.75 1.75h4.5A1.75 1.75 0 0 0 12 11.75V5.5l-3-3Z"/><path d="M9 2.75V5.5h2.75"/>'),
+  // What has drifted by, settling one on another.
+  library: line('<path d="M6 3.5h4M4.5 6.5h7"/><path d="M2.75 9.5v1a2.5 2.5 0 0 0 2.5 2.5h5.5a2.5 2.5 0 0 0 2.5-2.5v-1"/>'),
   min: hair('<path d="M0 5.5h10"/>'),
   max: hair('<rect x=".5" y=".5" width="9" height="9" rx="1.5"/>'),
   restore: hair('<rect x=".5" y="2.5" width="7" height="7" rx="1.5"/><path d="M2.5 2.5V2A1.5 1.5 0 0 1 4 .5h4A1.5 1.5 0 0 1 9.5 2v4A1.5 1.5 0 0 1 8 7.5h-.5"/>'),

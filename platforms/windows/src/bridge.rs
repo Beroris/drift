@@ -80,6 +80,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
                 "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
                 "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
+                "alt+p", "alt+shift+l",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -156,7 +157,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
 const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state"];
 /// The files a page of Drift's own may read.
-const PAGE_STORES: &[&str] = &["history", "settings"];
+const PAGE_STORES: &[&str] = &["settings"];
 
 /// Text made safe to put in an address's query.
 fn encoded(text: &str) -> String {
@@ -508,6 +509,10 @@ pub fn command(from: &Target, message: Value) {
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
         "view.key" => view::keys_press(&id, word(&message, "key")),
         "view.volume" => view::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), message.get("settled").and_then(Value::as_bool).unwrap_or(true)),
+        "media.read" => crate::media::read(&id, &message, answer),
+        "media.act" => crate::media::act(&id, &message, answer),
+        "media.known" => crate::media::known(&message),
+        "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
         "restart" => {
             app(|app| app.restart = true);
             quit();

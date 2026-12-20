@@ -5,7 +5,8 @@ import { send, ask, on } from './host.js';
 import { S, INTERNAL } from './model.js';
 
 /** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms, s: the workspace it was
- *  last in, when there's more than one }. Newest last. */
+ *  last in, when there's more than one }. Newest last. One that played something has `p`:
+ *  { t: what, a: who by, at: when last }. */
 let visits = [];
 let loaded = false;
 let saving = 0;
@@ -48,6 +49,22 @@ export function described(url, title, icon) {
   if (!visit) return;
   if (title) visit.t = title;
   if (icon) visit.i = icon;
+  save();
+}
+
+export const all = () => visits;
+
+/** A page that was visited is playing something. */
+export function played(url, title, artist) {
+  const visit = visits.findLast((each) => each.u === url);
+  if (!visit || (visit.p?.t === title && Date.now() - visit.p.at < 60_000)) return;
+  visit.p = { t: title, a: artist, at: Date.now() };
+  save();
+}
+
+/** Forgets that a visit played something, or that any did since `from`. The visits stay. */
+export function unplay(visit, from = 0) {
+  for (const each of visit ? [visit] : visits) if (each.p && each.p.at >= from) delete each.p;
   save();
 }
 

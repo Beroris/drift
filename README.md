@@ -70,6 +70,14 @@ the start.
   work, pop-ups and all.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
+- **Pause from the sidebar.** Move the mouse to the sidebar and the picture of each tab that's
+  playing turns into a pause button. Over the row there's a skip, where the site offers one, and a
+  button that pops its video out into a small window. Tabs that play out of sight wait at the foot
+  of the list. `Alt+P` pops out the video on the page in front.
+- **One library.** `Ctrl+H` turns the sidebar over to show it: the pages you've been to, your
+  downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
+  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
+  setting to have it open over the page instead.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
@@ -122,8 +130,9 @@ the start.
 | `Ctrl+Alt+K` | Glance at the link under the mouse, or the one the keyboard is on |
 | `Ctrl+Alt+O` | Keep the glance as a tab |
 | `Shift+Enter` in the address bar | Open it as a glance |
-| `Ctrl+H` | History |
-| `Ctrl+J` | Downloads |
+| `Ctrl+H`, `Alt+Shift+L` | Library |
+| `Ctrl+J` | Library, at your downloads |
+| `Alt+P` | Pop the page's video out, or put it back |
 | `Ctrl+Shift+A` | Extensions |
 | `Ctrl+,` | Settings |
 | `Ctrl+Shift+Del` | Clear browsing data |
@@ -139,6 +148,9 @@ the start.
   games do, only mutes.
 - An extension in a workspace with its own sign-ins is set up and signed in apart from the same
   one elsewhere.
+- A site's skip buttons can be missing the first time it plays, until it moves to its next track.
+  Drift remembers the site after that.
+- A download that was cut off when Drift closed starts again from the beginning.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 

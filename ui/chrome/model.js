@@ -56,7 +56,7 @@ export const S = {
   settings: {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true,
+    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false,
     // What may show news, and how: see live.js. A source is off until it's turned on here.
     live: {},
     // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
@@ -111,6 +111,7 @@ export function save() {
       essentials: S.essentials,
       space: S.space,
       side: S.side,
+      closed: S.closed,
     },
   });
 }
@@ -481,7 +482,7 @@ export function closeTab(id, { forget = false } = {}) {
   if (keeps(id)) {
     unload(id);
   } else {
-    if (!forget) S.closed.push({ url: tab.url, title: tab.title, space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
+    if (!forget) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
     if (S.closed.length > 25) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
@@ -492,10 +493,11 @@ export function closeTab(id, { forget = false } = {}) {
   changed();
 }
 
-export function reopen() {
-  const at = S.closed.findLastIndex((each) => !shut(S.spaces.find((other) => other.id === each.space)));
-  if (at < 0) return;
-  const [last] = S.closed.splice(at, 1);
+/** Opens a closed tab again where it was: the last one, leaving out a locked workspace's, or the
+ *  one given. */
+export function reopen(last = S.closed.findLast((each) => !shut(S.spaces.find((other) => other.id === each.space)))) {
+  if (!last) return;
+  S.closed = S.closed.filter((each) => each !== last);
   const home = S.spaces.find((each) => each.id === last.space) ?? space();
   const tab = newTab(last.url, { into: home });
   tab.title = last.title;
@@ -969,6 +971,7 @@ export function restore(session) {
     S.locked = lockable();
     S.space = S.spaces.some((each) => each.id === session.space) ? session.space : S.spaces[0].id;
     Object.assign(S.side, session.side ?? {});
+    S.closed = Array.isArray(session.closed) ? session.closed.filter((each) => typeof each?.url === 'string') : [];
   } else {
     S.spaces = [{ id: fresh(), name: 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] }];
     S.space = S.spaces[0].id;
