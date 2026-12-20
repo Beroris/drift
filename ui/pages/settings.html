@@ -94,7 +94,7 @@
 
     <section id="live" hidden>
       <h2>Live</h2>
-      <p class="lede">What pinned tabs and live folders can show without being opened.</p>
+      <p class="lede">What pinned tabs and live folders can show without being opened. To add a live folder, right-click the sidebar.</p>
       <h3>Sources</h3>
       <div class="group">
         <div class="row">
@@ -478,10 +478,10 @@ function showLive() {
         setLive({ calendars, ...(calendars.length ? {} : { calendar: false }) });
         showLive();
       });
-      // The address is as good as a password: only where it is and its end are shown.
+      // The address is as good as a password: only whose it is, or where, is shown.
       const { host, pathname } = new URL(address);
       const owner = /\/ical\/([^/]+)\//.exec(pathname)?.[1];
-      return el('div.row', {}, el('div.text', {}, el('div.name', {}, owner ? decodeURIComponent(owner) : host), el('div.hint', {}, owner ? host : `Ends in ${address.slice(-6)}`)), remove);
+      return el('div.row', {}, el('div.text', {}, el('div.name', {}, owner ? decodeURIComponent(owner) : host), el('div.hint', {}, owner ? host : 'Private address')), remove);
     }),
   );
 }
