@@ -26,18 +26,23 @@ the start.
   room. Menus, the address bar and the tab switcher fade in and out, and all of it is over in a
   fifth of a second.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
-  searches your open tabs and your history as you type.
+  searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
+  the arrow keys do.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
-  comes with the pointer, and the others slide aside to show where it will land.
+  comes with the pointer, and the others slide aside to show where it will land. With nothing
+  pinned yet, the two places show as a heading and a line each.
 - **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
   move between them.
 - **Split view.** Two tabs side by side, with a divider you can drag.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
   as a tab or beside the page.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
-  offers to add it. Their buttons sit in the address box. Password managers and ad blockers work,
-  pop-ups and all.
+  offers to add it. One button in the address box lists them, with what can be done to the page
+  beside them. Password managers and ad blockers work, pop-ups and all.
+- **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
+  puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
+  the page until `Esc`.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
 - **Easy on memory.** Tabs you haven't looked at for an hour give their memory back and load again
   when you open them.
@@ -83,7 +88,9 @@ the start.
 ## What it doesn't do yet
 
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
-- An extension's button shows its icon but not the badge or icon changes it makes while running.
+- An extension shows its icon but not the badge or icon changes it makes while running.
+- With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
+  site inside a page only gets the keys that scroll.
 
 ## Build it yourself
 

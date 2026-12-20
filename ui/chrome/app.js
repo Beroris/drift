@@ -15,7 +15,7 @@ import './context.js';
 
 const app = $('app');
 
-for (const [id, icon] of Object.entries({ toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
+for (const [id, icon] of Object.entries({ site: 'puzzle', toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
   $(id).innerHTML = icons[icon];
 }
 for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icons[slot.dataset.icon];
@@ -160,6 +160,7 @@ on('quit', () => {
 });
 
 on('key', (message) => shortcut(message.key));
+on('vim', (message) => vim(String(message.do ?? ''), message.id));
 
 // ---------- Keyboard ----------
 
@@ -193,9 +194,74 @@ function openPage(name, part = '') {
   if (part) model.navigate(open.id, to);
 }
 
+// ---------- Vim keys ----------
+
+/** Does what a Vim key in a page asked for. `from` is the page it was pressed in. */
+function vim(what, from) {
+  if (!S.settings.vimKeys) return;
+  const ids = model.ordered();
+  switch (what) {
+    case 'next': step(1); break;
+    case 'prev': step(-1); break;
+    case 'first': if (ids.length) model.activate(ids[0]); break;
+    case 'last': if (ids.length) model.activate(ids.at(-1)); break;
+    case 'close': if (S.glance?.id === from) model.closeGlance(); else if (S.tabs.has(from)) model.closeTab(from); break;
+    case 'reopen': model.reopen(); break;
+    case 'new': openBar('new'); break;
+    case 'edit': openBar('edit'); break;
+    case 'copy': copyAddress(); break;
+    case 'back': case 'forward': case 'reload': if (from) send(`view.${what}`, { id: from }); break;
+    case 'help': openPage('settings', 'shortcuts'); break;
+    default: {
+      // A link picked by its hint, to open behind this tab.
+      if (!what.startsWith('open.')) return;
+      let url = '';
+      try {
+        url = decodeURIComponent(what.slice(5));
+      } catch {}
+      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: S.glance?.id === from ? S.glance.parent : from, behind: true });
+    }
+  }
+}
+
+/** The keys that ask for something of Drift itself, as the script in each page has them too. */
+const VIM = { J: 'next', K: 'prev', gt: 'next', gT: 'prev', g0: 'first', g$: 'last', x: 'close', X: 'reopen', t: 'new', O: 'new', o: 'edit', yy: 'copy', H: 'back', L: 'forward', r: 'reload', '?': 'help' };
+let typed = '';
+let typedAt = 0;
+
+/** A Vim key pressed while the interface has the keyboard, with nothing open to type in. The ones
+ *  that scroll or pick out links are the page's, so the page is handed them, and the keyboard.
+ *  True if the key was one of them. */
+function vimKey(event) {
+  if (!S.settings.vimKeys || event.key.length !== 1 || event.metaKey || barOpen() || menuOpen() || switching() || S.popup) return false;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return false;
+  if (performance.now() - typedAt > 1000) typed = '';
+  const keys = typed + event.key;
+  typed = '';
+  const page = S.glance?.id ?? current()?.id;
+  if (Object.hasOwn(VIM, keys)) {
+    if (!event.repeat || VIM[keys] === 'next' || VIM[keys] === 'prev') vim(VIM[keys], page);
+    return true;
+  }
+  if (Object.keys(VIM).some((each) => each.length > keys.length && each.startsWith(keys))) {
+    typed = keys;
+    typedAt = performance.now();
+    return true;
+  }
+  if (!page || !/^[jkhldugGfFi]+$/.test(keys)) return keys.length > 1;
+  send('view.focus', { id: page });
+  for (const key of keys) send('view.key', { id: page, key });
+  return true;
+}
+
 /** Does what a shortcut stands for. True if it was one of ours. */
 function shortcut(combo) {
   const tab = current();
+  // With Ctrl still held from Ctrl+Tab, J and K step through the tabs as Tab does.
+  if (switching() && (combo === 'ctrl+j' || combo === 'ctrl+k')) {
+    cycle(combo === 'ctrl+j' ? 1 : -1);
+    return true;
+  }
   const digit = /^ctrl\+([1-9])$/.exec(combo);
   if (digit) {
     const ids = model.ordered();
@@ -269,7 +335,10 @@ window.addEventListener('keydown', (event) => {
   if (['control', 'shift', 'alt', 'meta'].includes(key)) return;
   const combo = `${event.ctrlKey ? 'ctrl+' : ''}${event.altKey ? 'alt+' : ''}${event.shiftKey ? 'shift+' : ''}${key}`;
   const plain = !event.ctrlKey && !event.altKey && !/^f\d+$/.test(key) && key !== 'escape';
-  if (plain) return;
+  if (plain) {
+    if (vimKey(event)) event.preventDefault();
+    return;
+  }
   if (shortcut(combo)) event.preventDefault();
 });
 
@@ -366,7 +435,7 @@ function newSpace(event) {
 
 $('new-tab').addEventListener('click', () => openBar('new'));
 $('address').addEventListener('click', (event) => {
-  if (!event.target.closest('.tools')) openBar('edit');
+  if (!event.target.closest('#site')) openBar('edit');
 });
 $('back').addEventListener('click', () => current() && send('view.back', { id: current().id }));
 $('forward').addEventListener('click', () => current() && send('view.forward', { id: current().id }));

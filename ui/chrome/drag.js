@@ -5,10 +5,12 @@
 
 import { S, space, place, titleOf } from './model.js';
 import { $, face, hold, draw } from './view.js';
-import { GLIDE, slide as glide, settle } from './motion.js';
+import { GLIDE, slide as glide, settle, depart } from './motion.js';
 
 const sidebar = $('sidebar');
 const lists = { essentials: $('essentials'), pinned: $('pinned'), tabs: $('tabs') };
+/** The headings that stand for the two places a tab can be pinned to, while they're empty. */
+const heads = { essentials: $('essentials-head'), pinned: $('pinned-head') };
 const SETTLE = { duration: 210, easing: GLIDE, fill: 'forwards' };
 /** How far the pointer travels before a press becomes a drag. */
 const START = 5;
@@ -33,9 +35,13 @@ function target(pointer, x, y) {
   let best = null;
   for (const [name, container] of Object.entries(lists)) {
     const area = container.getBoundingClientRect();
-    // A list with nothing in it has no height, and only the tabs' own is always there to drop on.
-    if (!area.height && name !== 'tabs') continue;
-    const far = pointer.y < area.top ? area.top - pointer.y : pointer.y > area.bottom ? pointer.y - area.bottom : 0;
+    // A list with nothing in it has no height. Its heading stands for it while that's showing,
+    // and the tabs' own list is always there to drop on.
+    const head = heads[name] && !heads[name].hidden ? heads[name].getBoundingClientRect() : null;
+    if (!area.height && !head && name !== 'tabs') continue;
+    const top = head ? head.top : area.top;
+    const bottom = area.height || !head ? area.bottom : head.bottom;
+    const far = pointer.y < top ? top - pointer.y : pointer.y > bottom ? pointer.y - bottom : 0;
     if (!best || far < best.far) best = { name, container, area, far };
   }
   if (!best) return null;
@@ -74,18 +80,39 @@ sidebar.addEventListener('pointerdown', (event) => {
   let pointer = from;
   let scrolling = 0;
 
+  /** How big the open place is. Under a heading it's kept shut until the tab is let go, and is
+   *  as tall as it will open to. */
+  const size = () => ({ width: slot.offsetWidth, height: slot.classList.contains('flat') ? (slot.classList.contains('tile') ? 46 : 36) : slot.offsetHeight });
+
   /** Sizes the tab in flight to the place it's over: a row in a list, a tile among essentials. */
   const shape = () => {
-    const tile = slot.classList.contains('tile');
-    lifted.classList.toggle('tile', tile);
-    lifted.style.width = `${slot.offsetWidth}px`;
-    lifted.style.height = `${slot.offsetHeight}px`;
-    lifted.style.translate = `${-grip.x * slot.offsetWidth}px ${-grip.y * slot.offsetHeight}px`;
+    const { width, height } = size();
+    lifted.classList.toggle('tile', slot.classList.contains('tile'));
+    lifted.style.width = `${width}px`;
+    lifted.style.height = `${height}px`;
+    lifted.style.translate = `${-grip.x * width}px ${-grip.y * height}px`;
   };
 
-  /** A list the drag has emptied, its one tab now in flight, still shows as somewhere to drop. */
-  const vacancies = () => {
-    for (const container of Object.values(lists)) container.classList.toggle('vacant', dragging && !ended && container.contains(item) && !others(container).length && !container.contains(slot));
+  /** An empty place a tab can be pinned to shows as its heading and a line: once the tab is
+   *  carried up towards them, or when the drag itself has emptied one and the tab has left it.
+   *  It stays a line while the tab is over it, with its heading standing out, and only opens
+   *  when the tab is let go there. */
+  const label = () => {
+    const pinning = document.body.classList.contains('pinning');
+    // Where each stands now, before any of them going moves the others.
+    const stood = new Map(Object.values(heads).map((head) => [head, head.getBoundingClientRect()]));
+    let flat = false;
+    for (const [name, head] of Object.entries(heads)) {
+      const container = lists[name];
+      const show = dragging && !ended && !others(container).length && (pinning || (container.contains(item) && !container.contains(slot)));
+      const aimed = show && container.contains(slot);
+      head.classList.toggle('aimed', aimed);
+      flat ||= aimed;
+      if (head.hidden === !show) continue;
+      if (!show) depart(head, stood.get(head), $('app'));
+      head.hidden = !show;
+    }
+    slot.classList.toggle('flat', flat);
   };
 
   /** Puts the open place at `to`, and slides the rest out of its way. */
@@ -96,23 +123,29 @@ sidebar.addEventListener('pointerdown', (event) => {
       slot.className = `slot ${to.list === 'essentials' ? 'tile' : 'row'}`;
       const container = lists[to.list];
       container.insertBefore(slot, others(container)[to.index] ?? null);
-      vacancies();
+      label();
     });
     shape();
   };
 
-  /** Carried up towards the top, the empty places a tab can be pinned to open: the lists slide
-   *  down to make room, away from the pointer. */
+  /** Carried up towards the top, the empty places a tab can be pinned to are named: the lists
+   *  slide down to make room for their headings, away from the pointer. */
   const reveal = () => {
     if (document.body.classList.contains('pinning')) return;
     const rows = [lists.pinned, lists.tabs].map((container) => container.getBoundingClientRect());
     const first = rows.find((area) => area.height) ?? rows[1];
     // Half a row above the first place there is: it can only be headed for somewhere new.
-    if (pointer.y - grip.y * slot.offsetHeight > first.top - 18) return;
-    slide(() => document.body.classList.add('pinning'));
+    if (pointer.y - grip.y * size().height > first.top - 18) return;
+    slide(() => {
+      document.body.classList.add('pinning');
+      label();
+    });
   };
 
-  const aim = () => target(pointer, pointer.x - grip.x * slot.offsetWidth, pointer.y - grip.y * slot.offsetHeight);
+  const aim = () => {
+    const { width, height } = size();
+    return target(pointer, pointer.x - grip.x * width, pointer.y - grip.y * height);
+  };
 
   const follow = () => {
     flight.style.transform = `translate(${pointer.x}px, ${pointer.y}px)`;
@@ -122,7 +155,10 @@ sidebar.addEventListener('pointerdown', (event) => {
     // tabs slide back up. Where it's headed is worked out afresh, since everything has moved.
     const closing = document.body.classList.contains('pinning') && (!to || to.list === 'tabs');
     if (closing) {
-      slide(() => document.body.classList.remove('pinning'));
+      slide(() => {
+        document.body.classList.remove('pinning');
+        label();
+      });
       to = aim();
     }
     lifted.classList.toggle('away', !to);
@@ -209,6 +245,12 @@ sidebar.addEventListener('pointerdown', (event) => {
     if (!keep) open(home);
     lifted.classList.remove('away');
     lifted.classList.add('down');
+    // The headings have done their work: they go, the place the tab is headed for opens if it
+    // was one of theirs, and everything slides to where it will stay while the tab comes down.
+    slide(() => {
+      document.body.classList.remove('pinning');
+      label();
+    });
     const to = slot.getBoundingClientRect();
     const landing = flight.animate([{ transform: flight.style.transform }, { transform: `translate(${to.left + grip.x * to.width}px, ${to.top + grip.y * to.height}px)` }], SETTLE);
     await landing.finished.catch(() => {});
@@ -216,7 +258,6 @@ sidebar.addEventListener('pointerdown', (event) => {
     const changed = keep && (landed.list !== home.list || landed.index !== home.index);
     settle();
     slot.remove();
-    vacancies();
     item.hidden = false;
     hold.on = false;
     document.body.classList.remove('dragging', 'pinning');

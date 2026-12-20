@@ -123,12 +123,23 @@ function choose(result, elsewhere) {
   else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});
 }
 
+/** Which way a key moves through the list: the arrows, or Vim's J and K with Ctrl or Alt held,
+ *  since on their own they're letters to type. */
+function way(event) {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') return event.key === 'ArrowDown' ? 1 : -1;
+  if ((!event.ctrlKey && !event.altKey) || event.shiftKey) return 0;
+  return event.code === 'KeyJ' ? 1 : event.code === 'KeyK' ? -1 : 0;
+}
+
 input.addEventListener('input', refresh);
 input.addEventListener('keydown', (event) => {
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  const by = way(event);
+  if (by) {
     event.preventDefault();
+    // Ctrl+J and Ctrl+K mean other things when the bar is shut.
+    event.stopPropagation();
     if (!results.length) return;
-    picked = (picked + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length;
+    picked = (picked + by + results.length) % results.length;
     show();
   } else if (event.key === 'Enter') {
     event.preventDefault();

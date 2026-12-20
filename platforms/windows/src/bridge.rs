@@ -476,7 +476,9 @@ pub fn command(from: &Target, message: Value) {
         "settings.apply" => {
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             view::apply_everywhere();
+            view::apply_keys();
         }
+        "view.key" => view::keys_press(&id, word(&message, "key")),
         "restart" => {
             app(|app| app.restart = true);
             quit();

@@ -70,6 +70,8 @@ pub struct View {
     pub engine_id: String,
     /// Drawn over the interface rather than under it: a pop-up, or a page opened to glance at.
     pub floating: bool,
+    /// The name the engine gave the Vim keys script it runs in this page, when it has one.
+    pub keys: String,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -129,6 +131,8 @@ pub struct App {
     pub settings: Value,
     /// The settings the browser engine was started with, which only a restart changes.
     pub started: Value,
+    /// Whether pages have been given the Vim keys, as the settings last said.
+    pub vim: bool,
     /// A right click on a page that the interface is showing a menu for.
     pub context: Option<Context>,
     /// How many menus pages have asked for, so an answer can say which one it's for.
@@ -196,6 +200,7 @@ thread_local! {
         keys: Vec::new(),
         settings: Value::Null,
         started: Value::Null,
+        vim: false,
         context: None,
         menus: 0,
         right_click: None,

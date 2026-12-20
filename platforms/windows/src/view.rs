@@ -219,7 +219,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             },
         }
         device.Commit()?;
-        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false };
+        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new() };
 
         let mut token = 0i64;
         let cursor_of = target.clone();
@@ -398,6 +398,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         page_menus(id, webview);
         serve(webview, true)?;
         webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(PAGE_SCRIPT).as_ptr()), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
+        if vim_wanted() {
+            app(|app| app.vim = true);
+            give_keys(id, webview, false);
+        }
         let mut token = 0i64;
 
         let name = id.to_string();
@@ -753,6 +757,115 @@ const PAGE_SCRIPT: &str = r#"(() => {
   }, true);
 })();"#;
 
+/// The name the Vim keys script gives the window it asks for when it wants something of Drift.
+const KEYS: &str = "drift-keys";
+
+/// Two words made afresh each run. The first proves a request came from the Vim keys script and
+/// not from the page it runs in. The second names the event that script is spoken to with.
+fn keys_words() -> &'static (String, String) {
+    use std::hash::{BuildHasher, Hasher};
+    static WORDS: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        let word = || (0..2).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect::<String>();
+        (word(), format!("drift-{}", word()))
+    })
+}
+
+fn keys_script() -> String {
+    let (key, switch) = keys_words();
+    include_str!("vim.js").replace("__KEY__", key).replace("__SWITCH__", switch)
+}
+
+/// Whether the settings ask for Vim keys in pages.
+fn vim_wanted() -> bool {
+    app(|app| app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false))
+}
+
+/// Says `detail` to the Vim keys script in a page's main frame.
+fn keys_say(webview: &ICoreWebView2, detail: &str) {
+    let script = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {} }}))", json!(keys_words().1), json!(detail));
+    unsafe {
+        let _ = webview.ExecuteScript(PCWSTR(wide(&script).as_ptr()), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
+    }
+}
+
+/// Gives a page the Vim keys: in every document it loads from now on and, with `now`, in the one
+/// it's showing, unless that one has them already and only needs waking.
+fn give_keys(id: &str, webview: &ICoreWebView2, now: bool) {
+    let script = keys_script();
+    let name = id.to_string();
+    let page = webview.clone();
+    let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
+        // Turned off again before the engine answered: it comes straight back out.
+        if !app(|app| app.vim) {
+            unsafe {
+                let _ = page.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&script).as_ptr()));
+            }
+        } else {
+            app(|app| {
+                if let Some(view) = app.views.get_mut(&name) {
+                    view.keys = script;
+                }
+            });
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(&script).as_ptr()), &added);
+        if now {
+            let live = format!("if (dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: '1' }}))) {{ {script} }}", json!(keys_words().1));
+            let _ = webview.ExecuteScript(PCWSTR(wide(&live).as_ptr()), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
+        }
+    }
+}
+
+/// Turns the Vim keys on or off in every page, when the settings have changed their mind.
+pub fn apply_keys() {
+    let wanted = vim_wanted();
+    if app(|app| std::mem::replace(&mut app.vim, wanted)) == wanted {
+        return;
+    }
+    let pages: Vec<(String, ICoreWebView2, String)> = app(|app| app.views.iter_mut().filter(|(id, _)| !id.starts_with('~')).map(|(id, view)| (id.clone(), view.webview.clone(), std::mem::take(&mut view.keys))).collect());
+    for (id, webview, script) in pages {
+        if wanted {
+            give_keys(&id, &webview, true);
+        } else {
+            if !script.is_empty() {
+                unsafe {
+                    let _ = webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&script).as_ptr()));
+                }
+            }
+            keys_say(&webview, "0");
+        }
+    }
+}
+
+/// Passes a key to the Vim keys script in a page's main frame: one pressed in a frame inside it
+/// that had no use for it, or in the interface. Only the keys that scroll and show link hints.
+pub fn keys_press(id: &str, key: &str) {
+    if !app(|app| app.vim) || key.len() != 1 || !key.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return;
+    }
+    if let Some(webview) = webview(id) {
+        keys_say(&webview, &format!("k{key}"));
+    }
+}
+
+/// What the Vim keys script asked for, by opening a window at `address`: the interface is told,
+/// if the request has the word only that script knows.
+fn keys_asked(id: &str, address: &str) {
+    if !app(|app| app.vim) {
+        return;
+    }
+    let asked = address.split_once('#').and_then(|(_, rest)| rest.strip_prefix(keys_words().0.as_str())).and_then(|rest| rest.strip_prefix('.'));
+    // Without the word, it's the page itself asking, and it gets nothing.
+    let Some(asked) = asked else { return };
+    match asked.strip_prefix("key.") {
+        Some(key) => keys_press(id, key),
+        None => emit(json!({ "e": "vim", "id": id, "do": asked })),
+    }
+}
+
 /// A link that wants a new window gets a new tab. The page it came from stays its opener, which
 /// sign-in pop-ups rely on.
 ///
@@ -772,6 +885,15 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 let by_user = flag(|value| arguments.IsUserInitiated(value));
                 // A link clicked with Alt held is opened over the page, to glance at.
                 let named = arguments.cast::<ICoreWebView2NewWindowRequestedEventArgs2>().map(|named| text(|value| named.Name(value))).unwrap_or_default();
+                // The Vim keys script asking for something: no window is made for it.
+                if named == KEYS {
+                    arguments.SetHandled(true)?;
+                    if !opener.starts_with('~') {
+                        let from = opener.clone();
+                        later(move || keys_asked(&from, &address));
+                    }
+                    return Ok(());
+                }
                 if named == GLANCE {
                     arguments.SetHandled(true)?;
                     if by_user && !opener.starts_with('~') {

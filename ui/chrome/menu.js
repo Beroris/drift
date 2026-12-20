@@ -4,6 +4,7 @@ import { $, overlay } from './view.js';
 import { send } from './host.js';
 import { icons } from './icons.js';
 import { leave } from './motion.js';
+import { S } from './model.js';
 
 const layer = $('menus');
 let closing = null;
@@ -69,7 +70,7 @@ function build(items) {
   const box = make('div', 'menu');
   const listed = items.filter((item) => item !== false && item !== undefined);
   // If any row has a picture or a tick, every row leaves room for one, so the words line up.
-  const pictured = listed.some((item) => item && (item.icon || item.checked !== undefined));
+  const pictured = listed.some((item) => item && (item.icon || item.image || item.checked !== undefined));
   let rule = false;
   for (const item of listed) {
     if (item === null) {
@@ -85,6 +86,7 @@ function build(items) {
         button.innerHTML = icons[tool.icon] ?? '';
         button.title = tool.label;
         button.disabled = !!tool.disabled;
+        button.classList.toggle('on', !!tool.on);
         button.addEventListener('click', () => {
           closeMenu(tool);
           tool.run?.();
@@ -94,6 +96,11 @@ function build(items) {
       box.append(tools);
     } else if (item.heading) {
       box.append(make('div', 'heading', item.heading));
+    } else if (item.title !== undefined) {
+      const about = make('div', 'about');
+      about.append(make('div', 'title', item.title));
+      if (item.note) about.append(make('div', 'note', item.note));
+      box.append(about);
     } else if (item.input !== undefined) {
       const field = Object.assign(make('input', 'rename'), { value: item.value ?? '', placeholder: item.input, spellcheck: false });
       field.addEventListener('keydown', (event) => {
@@ -112,6 +119,13 @@ function build(items) {
       if (pictured) {
         const glyph = make('span', 'glyph');
         glyph.innerHTML = item.checked ? icons.check : icons[item.icon] ?? '';
+        if (item.image) {
+          // A picture of its own, such as an extension's, with the glyph to fall back on.
+          const drawn = glyph.innerHTML;
+          const image = Object.assign(document.createElement('img'), { src: item.image, alt: '', draggable: false });
+          image.onerror = () => (glyph.innerHTML = drawn);
+          glyph.replaceChildren(image);
+        }
         row.append(glyph);
       }
       row.append(make('span', 'name', item.label));
@@ -131,6 +145,17 @@ function build(items) {
         closeMenu(item);
         item.run?.();
       });
+      // A right click on a row that has more to it opens that beside it.
+      if (item.more) {
+        row.addEventListener('contextmenu', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          light(box, row);
+          fold(box);
+          const from = row.getBoundingClientRect();
+          put(build(item.more()), from.right - 2, from.top - 6, from.left + 2);
+        });
+      }
       box.append(row);
     }
   }
@@ -144,18 +169,22 @@ function build(items) {
 /**
  * Opens a menu at a place in the window. An item is `{ label, icon, keys, run, danger, disabled,
  * checked }`, with `items` in place of `run` for one that opens a menu of its own. Or it's
- * `{ tools: [{ icon, label, run, disabled }] }` for a row of buttons, `{ heading }`,
- * `{ input, value, done }` for a line to type in, or null for a rule.
+ * `{ tools: [{ icon, label, run, disabled, on }] }` for a row of buttons, `{ heading }`,
+ * `{ title, note }` for what the menu is about, `{ input, value, done }` for a line to type in,
+ * or null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
+ * gives the items of a menu a right click on it opens.
  *
  * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.
- * `keyboard` takes the keyboard from the page, for a menu opened over one.
+ * `keyboard` takes the keyboard from the page, for a menu opened over one. `width` is the least
+ * it may be across, and `from` the point it's seen to open out of when that isn't `x`, `y`.
  */
-export function menu(x, y, items, { onClose, above = false, keyboard = false } = {}) {
+export function menu(x, y, items, { onClose, above = false, keyboard = false, width = 0, from = null } = {}) {
   closeMenu();
   // One still fading out makes way at once.
   layer.replaceChildren();
   closing = onClose ?? null;
   const box = build(items);
+  if (width) box.style.minWidth = `${width}px`;
   layer.classList.add('open');
   overlay('menu', true);
   put(box, x, y);
@@ -163,12 +192,22 @@ export function menu(x, y, items, { onClose, above = false, keyboard = false } =
     box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
     grow(box, x, y);
   }
+  if (from) grow(box, from.x, from.y);
   if (keyboard) send('ui.focus');
   const field = box.querySelector('input.rename');
   if (field) {
     field.focus();
     field.select();
   }
+}
+
+/** The arrow a key stands for in a menu: J and K with Ctrl or Alt held and, with Vim keys on,
+ *  H, J, K and L on their own. */
+function arrow(event) {
+  const letter = { KeyH: 'ArrowLeft', KeyJ: 'ArrowDown', KeyK: 'ArrowUp', KeyL: 'ArrowRight' }[event.code];
+  if (!letter || event.shiftKey) return event.key;
+  if (event.ctrlKey || event.altKey) return letter === 'ArrowDown' || letter === 'ArrowUp' ? letter : event.key;
+  return S.settings.vimKeys ? letter : event.key;
 }
 
 // The arrow keys walk the menu, Enter picks.
@@ -178,7 +217,7 @@ window.addEventListener('keydown', (event) => {
   const rows = [...box.querySelectorAll('.item:not(:disabled)')];
   const lit = box.querySelector('.item.on');
   const at = rows.indexOf(lit);
-  switch (event.key) {
+  switch (arrow(event)) {
     case 'ArrowDown': light(box, rows[(at + 1) % rows.length]); break;
     case 'ArrowUp': light(box, rows[(Math.max(at, 0) - 1 + rows.length) % rows.length]); break;
     case 'Home': light(box, rows[0]); break;

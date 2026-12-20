@@ -1,9 +1,9 @@
-// Extensions: their buttons in the sidebar, their pop-ups, and the offer to add one that shows on
-// a store's page.
+// Extensions: the panel in the address box that lists them, their pop-ups, and the offer to add
+// one that shows on a store's page.
 
 import { send, ask, on } from './host.js';
-import { S, current, changed, newTab, watch, saveSettings, INTERNAL } from './model.js';
-import { $, toast } from './view.js';
+import { S, current, changed, newTab, watch, saveSettings, host, isPinned, isEssential, pin, unpin, makeEssential, toggleMute, INTERNAL } from './model.js';
+import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 import { menu } from './menu.js';
@@ -44,75 +44,60 @@ export function extensionShortcut(combo) {
   return true;
 }
 
-// ---------- Buttons ----------
+// ---------- The panel ----------
 
-/** How many buttons the address box has room for beside the address. */
-const MOST = 3;
+/** What a right click on an extension offers. */
+const about = (extension) => [
+  { heading: extension.name },
+  { label: 'Options', icon: 'settings', disabled: !extension.options, run: () => newTab(extension.options) },
+  null,
+  { label: 'Turn off', icon: 'sleep', run: () => ask('ext.enable', { id: extension.id, on: false }) },
+  { label: 'Remove from Drift', icon: 'trash', danger: true, run: () => ask('ext.remove', { id: extension.id }).then((gone) => gone && toast(`Removed ${extension.name}`)) },
+];
 
-function drawButtons() {
-  const row = $('extensions');
-  const all = enabled();
-  // With more than fit, the last place goes to a button that lists the rest.
-  const list = all.length > MOST ? all.slice(0, MOST - 1) : all;
-  const rest = all.slice(list.length);
-  const key = all.map((extension) => `${extension.id}:${extension.version}`).join(',') + `|${S.popup?.ext ?? ''}`;
-  if (row.dataset.key === key) return;
-  row.dataset.key = key;
-  row.replaceChildren(
-    ...list.map((extension) => {
-      const button = document.createElement('button');
-      button.className = 'icon ext';
-      button.dataset.ext = extension.id;
-      button.title = extension.title || extension.name;
-      button.classList.toggle('on', S.popup?.ext === extension.id);
-      if (extension.icon) {
-        const image = document.createElement('img');
-        image.src = extension.icon;
-        image.alt = '';
-        image.draggable = false;
-        button.append(image);
-      } else {
-        button.innerHTML = icons.puzzle;
-      }
-      return button;
-    }),
-  );
-  if (rest.length) {
-    const more = document.createElement('button');
-    more.className = 'icon ext';
-    more.id = 'ext-more';
-    more.title = 'More extensions';
-    more.innerHTML = icons.puzzle;
-    more.classList.toggle('on', rest.some((extension) => extension.id === S.popup?.ext));
-    row.append(more);
-  }
+/** A word on how far the page in front can be trusted, from its address. */
+function standing(url) {
+  if (url.startsWith('https://')) return 'Connection is secure';
+  if (url.startsWith('http://')) return 'Connection is not secure';
+  if (url.startsWith(INTERNAL)) return 'Part of Drift';
+  if (url.startsWith('chrome-extension://')) return 'An extension\u2019s page';
+  if (url.startsWith('file:')) return 'A file on this computer';
+  return '';
 }
 
-$('extensions').addEventListener('click', (event) => {
-  const id = event.target.closest('[data-ext]')?.dataset.ext;
-  if (id) return togglePopup(id);
-  const more = event.target.closest('#ext-more')?.getBoundingClientRect();
-  if (!more) return;
-  menu(more.left, more.bottom + 6, [
-    ...enabled().slice(MOST - 1).map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', run: () => togglePopup(extension.id) })),
-    null,
-    { label: 'Manage extensions', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) },
-  ]);
-});
+/** Opens the panel under the address box: what can be done with the page in front, and the
+ *  extensions, each of which opens its pop-up. */
+function openPanel() {
+  const box = $('address').getBoundingClientRect();
+  const button = $('site').getBoundingClientRect();
+  const tab = current();
+  const id = tab?.id;
+  const pinned = !!id && isPinned(id);
+  const essential = !!id && isEssential(id);
+  const all = enabled();
+  const manage = { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  menu(box.left, box.bottom + 6, [
+    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url) },
+    tab && {
+      tools: [
+        { icon: 'link', label: 'Copy address', run: () => copy(tab.url, 'Address copied', 'link') },
+        { icon: 'pin', label: pinned ? 'Unpin' : 'Pin', on: pinned, disabled: essential, run: () => (pinned ? unpin(id) : pin(id)) },
+        { icon: 'grid', label: essential ? 'Remove from essentials' : 'Add to essentials', on: essential, run: () => (essential ? unpin(id) : makeEssential(id)) },
+        { icon: tab.muted ? 'muted' : 'sound', label: tab.muted ? 'Unmute' : 'Mute', on: tab.muted, run: () => toggleMute(id) },
+        { icon: 'print', label: 'Print', disabled: !tab.loaded, run: () => send('view.print', { id }) },
+      ],
+    },
+    all.length > 0 && { heading: 'Extensions' },
+    ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
+    all.length > 0 && null,
+    manage,
+    { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
+  ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom } });
+}
 
-$('extensions').addEventListener('contextmenu', (event) => {
-  const extension = S.extensions.find((each) => each.id === event.target.closest('[data-ext]')?.dataset.ext);
-  if (!extension) return;
-  event.preventDefault();
-  event.stopPropagation();
-  menu(event.clientX, event.clientY, [
-    { heading: extension.name },
-    { label: 'Options', disabled: !extension.options, run: () => newTab(extension.options) },
-    { label: 'Manage extensions', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) },
-    null,
-    { label: 'Turn off', run: () => ask('ext.enable', { id: extension.id, on: false }) },
-    { label: 'Remove from Drift', danger: true, run: () => ask('ext.remove', { id: extension.id }).then((gone) => gone && toast(`Removed ${extension.name}`)) },
-  ]);
+$('site').addEventListener('click', () => {
+  if (S.popup) closePopup();
+  else openPanel();
 });
 
 // ---------- Pop-ups ----------
@@ -136,9 +121,10 @@ async function togglePopup(id) {
     if (extension.options) newTab(extension.options);
     return;
   }
-  const from = (document.querySelector(`[data-ext="${id}"]`) ?? $('ext-more'))?.getBoundingClientRect();
-  // With the sidebar tucked away there's no button to hang it from.
-  const anchor = from && from.right > 0 ? { x: from.left, y: from.bottom + 6 } : { x: 12, y: 46 };
+  // It hangs under the address box, where the panel it was picked from was. With the sidebar
+  // tucked away there's nothing to hang it from.
+  const from = $('address').getBoundingClientRect();
+  const anchor = from.right > 0 ? { x: from.left, y: from.bottom + 6 } : { x: 12, y: 46 };
   const view = await ask('ext.popup', { id });
   if (!view) return;
   S.popup = { ext: id, view, anchor, w: 0, h: 0 };
@@ -274,7 +260,7 @@ $('offer').addEventListener('click', async (event) => {
 let front;
 
 watch(() => {
-  drawButtons();
+  $('site').classList.toggle('on', !!S.popup);
   drawPopup();
   drawOffer();
   // Extensions ask which page is in front; only the interface knows.

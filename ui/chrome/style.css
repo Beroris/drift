@@ -90,14 +90,13 @@ svg { display: block; }
 }
 .address:hover { background: var(--press); }
 .address .lead { color: var(--faint); flex: none; display: grid; }
-.address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* An address too long for the box fades out at its end instead of being cut short. */
+.address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 .address .where .rest { color: var(--faint); }
 .address .where.empty { color: var(--faint); }
-.address .tools { display: flex; gap: 1px; flex: none; }
-.address .tools:empty { display: none; }
-.address .tools .icon { width: 26px; height: 26px; border-radius: 6px; }
-.address .tools .icon:hover { background: var(--selected); }
-.address .count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); margin-left: -2px; padding-right: 3px; }
+/* The one button in it: the extensions, and what can be done with the page. */
+.address #site { width: 26px; height: 26px; border-radius: 6px; color: var(--faint); margin-left: -4px; }
+.address #site:hover, .address #site.on { background: var(--selected); color: var(--text); }
 
 #essentials {
   display: grid;
@@ -143,7 +142,9 @@ svg { display: block; }
 .list { display: flex; flex-direction: column; gap: 2px; flex: none; }
 #pinned:empty { display: none; }
 
-.space-head {
+/* A small heading with a line running on from it: the workspace's name over its tabs, and the
+   places a dragged tab can be pinned to. */
+.head {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -155,7 +156,7 @@ svg { display: block; }
   font-weight: 500;
   letter-spacing: 0.01em;
 }
-.space-head .rule { flex: 1; height: 1px; background: var(--line); }
+.head .rule { flex: 1; height: 1px; background: var(--line); }
 .space-head #space-name:empty { display: none; }
 
 .tab {
@@ -238,29 +239,20 @@ svg { display: block; }
 #drag .lifted.tile.down { background: var(--press); }
 #drag .lifted.tile.down.active { background: var(--selected); }
 
-/* The places a tab can be pinned to show while they're empty: once the tab is carried up towards
-   them (`pinning`), or when the drag itself has emptied one (`vacant`). Each is the size of what
-   lands in it, so nothing shifts when the tab arrives. */
-body.pinning #pinned:empty, body.pinning #essentials:empty, body.dragging #pinned.vacant, body.dragging #essentials.vacant {
-  display: block;
-  height: 36px;
-  border-radius: var(--round);
-  outline: 1px dashed var(--line-strong);
-  outline-offset: -1px;
-}
-body.pinning #essentials:empty, body.dragging #essentials.vacant { height: 46px; margin-top: 8px; }
-/* Which is which, while there's nothing in them to tell by. */
-body.pinning #pinned:empty::before, body.pinning #essentials:empty::before, body.dragging #pinned.vacant::before, body.dragging #essentials.vacant::before {
-  content: "Pinned";
-  height: 100%;
-  display: grid;
-  place-items: center;
-  color: var(--faint);
-  font-size: 11.5px;
-  font-weight: 500;
-}
-body.pinning #essentials:empty::before, body.dragging #essentials.vacant::before { content: "Essentials"; }
-body.pinning #pinned:empty, body.dragging #pinned.vacant { margin-bottom: 2px; }
+/* The places a tab can be pinned to, while they're empty: a heading and a line each, shown once
+   the tab is carried up towards them. The one the tab is over stands out, and stays a line until
+   the tab is let go there. */
+.place { transition: color 0.14s var(--ease); animation: slot 0.2s var(--ease); }
+.place .rule { transition: background 0.14s var(--ease); }
+.place.aimed { color: var(--text); }
+.place.aimed .rule { background: var(--faint); }
+.slot.flat { height: 0; background: none; }
+#essentials-head { margin-top: 6px; }
+#essentials-head + #essentials { margin-top: 0; }
+#essentials-head[hidden] + #essentials { margin-top: 8px; }
+/* With Pinned named, the line under it is named too, unless it has the workspace's name. */
+#lists:has(#pinned-head:not([hidden])) #space-name:empty { display: inline; animation: slot 0.2s var(--ease); }
+#lists:has(#pinned-head:not([hidden])) #space-name:empty::before { content: "Tabs"; }
 body.dragging * { cursor: grabbing !important; }
 body.dragging .tab:not(.active):not(.lifted):hover { background: none; color: var(--muted); }
 body.dragging .tile:not(.active):hover { background: var(--field); }
@@ -460,6 +452,11 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .menu .tools .icon { flex: 1; height: 30px; border-radius: 6px; }
 .menu .sep { height: 1px; background: var(--line); margin: 5px 8px; }
 .menu .heading { padding: 6px 10px 4px; color: var(--faint); font-size: 11.5px; }
+/* What the menu is about: a name, and a line under it. */
+.menu .about { padding: 6px 10px 9px; }
+.menu .about .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu .about .note { margin-top: 1px; color: var(--faint); font-size: 11.5px; }
+.menu .item .glyph img { width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
 .menu input.rename { width: 100%; height: 30px; border: 0; outline: 1px solid var(--line-strong); border-radius: 6px; background: var(--field); padding: 0 9px; user-select: text; }
 
 /* ---------- Glance: a link opened over the page ---------- */
@@ -489,7 +486,6 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 /* ---------- Extensions ---------- */
 
-.icon.ext img { width: 16px; height: 16px; object-fit: contain; }
 
 /* An extension's pop-up: a view of its own, shown through this hole. */
 #popup { position: fixed; inset: 0; z-index: 12; }

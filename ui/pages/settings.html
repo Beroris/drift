@@ -225,6 +225,12 @@
     <section id="shortcuts" hidden>
       <h2>Shortcuts</h2>
       <p class="lede">What the keyboard does. The usual ones for copying, finding on the page and zooming work as they do in any browser.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys, listed at the foot of this page. A website's own single-key shortcuts give way to them.</div></div>
+          <button class="switch" data-key="vimKeys" role="switch" aria-label="Vim keys"></button>
+        </div>
+      </div>
       <div id="keys"></div>
     </section>
 
@@ -261,6 +267,8 @@ const SHORTCUTS = [
   ]],
   ['Pages', [
     ['Address bar', 'Ctrl+L'],
+    ['Down or up the address bar\u2019s list', 'Ctrl+J', 'Ctrl+K'],
+    ['The same, with Alt', 'Alt+J', 'Alt+K'],
     ['Copy the page\u2019s address', 'Ctrl+Shift+C'],
     ['Back or forward', 'Alt+Left', 'Alt+Right'],
     ['Reload', 'Ctrl+R'],
@@ -284,6 +292,28 @@ const SHORTCUTS = [
     ['Settings', 'Ctrl+,'],
     ['Clear browsing data', 'Ctrl+Shift+Del'],
     ['Developer tools', 'F12'],
+  ]],
+  ['Vim keys, when they\u2019re on', [
+    ['Scroll down or up', 'j', 'k'],
+    ['Scroll left or right', 'h', 'l'],
+    ['Half a page down or up', 'd', 'u'],
+    ['Top or bottom of the page', 'gg', 'G'],
+    ['Follow a link: type the letters shown on it', 'f'],
+    ['The same, opening it in a new tab behind', 'F'],
+    ['Go to the first box to type in', 'gi'],
+    ['Back or forward', 'H', 'L'],
+    ['Reload', 'r'],
+    ['Next or previous tab', 'J', 'K'],
+    ['First or last tab', 'g0', 'g$'],
+    ['Close tab', 'x'],
+    ['Reopen closed tab', 'X'],
+    ['New tab', 't'],
+    ['Address bar', 'o'],
+    ['Copy the page\u2019s address', 'yy'],
+    ['Let the page have every key, until Esc', 'i'],
+    ['Leave a box you\u2019re typing in', 'Esc'],
+    ['Down or up a menu', 'j', 'k'],
+    ['This list', '?'],
   ]],
 ];
 /** Settings the engine is only told as it starts. */
@@ -406,7 +436,6 @@ $('keys').replaceChildren(
     el('div.group.keys-list', {}, ...rows.map(([name, ...combos]) => el('div.row', {}, el('div.text', {}, el('div.name', {}, name)), el('div.combo', {}, ...combos.map((combo) => el('kbd', {}, combo)))))),
   ]),
 );
-$('keys').querySelector('h3').style.marginTop = '0';
 
 // ---------- About ----------
 

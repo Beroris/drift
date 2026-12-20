@@ -24,17 +24,19 @@ export function slide(elements, change) {
   const before = new Map(elements.map((each) => [each, each.getBoundingClientRect()]));
   settle();
   change();
-  if (still()) return;
-  for (const [each, was] of before) {
-    if (!each.isConnected) continue;
-    const now = each.getBoundingClientRect();
-    const dx = was.left - now.left;
-    const dy = was.top - now.top;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-    const running = each.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], SLIDE);
-    sliding.set(each, running);
-    running.finished.then(() => sliding.get(each) === running && sliding.delete(each), () => {});
-  }
+  for (const [each, was] of before) from(each, was);
+}
+
+/** Slides `element` to where it is now from where `was` says it stood. */
+export function from(element, was) {
+  if (still() || !element.isConnected) return;
+  const now = element.getBoundingClientRect();
+  const dx = was.left - now.left;
+  const dy = was.top - now.top;
+  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+  const running = element.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], SLIDE);
+  sliding.set(element, running);
+  running.finished.then(() => sliding.get(element) === running && sliding.delete(element), () => {});
 }
 
 /** Something new: it fades in, a touch small at first. */
