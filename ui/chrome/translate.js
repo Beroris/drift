@@ -216,14 +216,15 @@ export function translateRow(tab) {
   let list = null;
   // Looked at now, so the menu beside it knows. It's one short look at the page.
   if (!found) languageOf(tab).then((from) => (found = from));
-  languages().then((all) => (list = all));
   const site = host(tab.url);
-  const choose = (codes, chosen, run) => codes.map((code) => ({ label: nameOf(code), checked: code === chosen, run: () => run(code) }));
+  const choose = (codes, chosen, run) => () => (list ? codes(list).map((code) => ({ label: nameOf(code), checked: code === chosen, run: () => run(code) })) : [{ note: 'The languages couldn’t be listed. Check your connection.' }]);
   return {
     label: job ? 'Show original' : 'Translate page',
     icon: 'translate',
     run: () => (job ? stop(tab) : start(tab)),
     items: () => {
+      // Mozilla's list is asked for only once this is opened.
+      languages().then((all) => (list = all));
       const { always, never } = rules();
       const to = job?.to ?? target();
       return [
@@ -237,9 +238,9 @@ export function translateRow(tab) {
           setRules({ never: flip(never, site) });
           if (!never.includes(site) && jobOf(tab)) stop(tab);
         } },
-        list && null,
-        list && { label: 'The page is in', items: choose(sources(list), found, (from) => start(tab, { from })) },
-        list && { label: 'Translate to', items: choose(targets(list), to, (next) => {
+        null,
+        { label: 'The page is in', items: choose(sources, found, (from) => start(tab, { from })) },
+        { label: 'Translate to', items: choose(targets, to, (next) => {
           setRules({ to: next === own() ? '' : next });
           start(tab, { from: found, to: next });
         }) },

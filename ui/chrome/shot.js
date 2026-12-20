@@ -5,7 +5,7 @@ import { ask, send } from './host.js';
 import { S, current, titleOf } from './model.js';
 import { $, toast } from './view.js';
 import { cardOf, hideCard, showCard } from './card.js';
-import { inPage, pick, scrollBack, unpick, unroll } from './inpage.js';
+import { inPage, leaveOff, pick, scrollBack, unpick, unroll } from './inpage.js';
 
 /** The tallest picture taken, in the page's own units. Some pages never end. */
 const TALLEST = 30_000;
@@ -41,7 +41,8 @@ function cancel(tab) {
   turn += 1;
   inPage(tab.id, unpick);
   send('shot.drop');
-  uncover();
+  // Uncovered once the page is back where it was.
+  inPage(tab.id, leaveOff).then(() => setTimeout(() => cardOf() === 'shot' || uncover(), 80));
 }
 
 const begin = (tab) => {

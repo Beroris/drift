@@ -53,7 +53,8 @@ function unfold(box, row) {
 function put(box, x, y, flip = null) {
   layer.append(box);
   open.push(box);
-  const { width, height } = box.getBoundingClientRect();
+  // Its full size: it's still growing as it opens.
+  const { offsetWidth: width, offsetHeight: height } = box;
   const left = flip !== null && x + width > window.innerWidth - 6 ? flip - width : x;
   box.style.left = `${Math.max(6, Math.min(left, window.innerWidth - width - 6))}px`;
   box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
@@ -238,8 +239,9 @@ function build(items) {
  * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`,
  * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in,
  * `{ make }` for a row built elsewhere, `{ note }` for small print at the foot, or null for a rule.
- * `items` may be a function, called as that menu opens; with a `run` too, a click runs it. An item may have an `image` to show in place of its icon, and `more`, which
- * gives the items of a menu a right click on it opens.
+ * `items` may be a function, called as that menu opens; with a `run` too, a click runs it. An item
+ * may have an `image` to show in place of its icon, and `more`, which gives the items of a menu a
+ * right click on it opens.
  *
  * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.
  * `keyboard` takes the keyboard from the page, for a menu opened over one. `width` is the least

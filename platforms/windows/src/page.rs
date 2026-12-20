@@ -46,9 +46,9 @@ struct State {
 struct Mark {
     /// Which view this is about: a tab that's unloaded and opened again gets a new one.
     view: usize,
-    /// What hides parts of the documents it loads, and the engine's name for the script that
-    /// puts it there.
-    css: String,
+    /// What's hidden in the documents it loads, and the engine's name for the script that hides
+    /// it.
+    hidden: String,
     script: String,
     dark: bool,
 }
@@ -121,21 +121,21 @@ fn site(address: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 
-/// What a page at `address` is to have: the style that hides parts of it, and whether it's
-/// darkened.
+/// What a page at `address` is to have: the list of selectors for what's hidden, as JSON, or
+/// nothing, and whether it's darkened.
 fn wanted(address: &str) -> (String, bool) {
     state(|state| {
         let boosts = state.boosts.get_or_insert_with(|| bridge::stored("boosts").as_object().cloned().unwrap_or_default());
         let Some(boost) = boosts.get(site(address)) else { return (String::new(), false) };
         let zaps = boost.get("zaps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-        // Each part has a rule of its own, so one the engine can't read doesn't undo the others.
-        let css = zaps.map(|zap| format!("{zap} {{ display: none !important }}\n")).collect();
-        (css, boost.get("dark").and_then(Value::as_bool).unwrap_or(false))
+        let zaps: Vec<&str> = zaps.collect();
+        let hidden = if zaps.is_empty() { String::new() } else { json!(zaps).to_string() };
+        (hidden, boost.get("dark").and_then(Value::as_bool).unwrap_or(false))
     })
 }
 
-fn hide_script(css: &str) -> String {
-    include_str!("zap.js").replace("__CSS__", &json!(css).to_string())
+fn hide_script(hidden: &str) -> String {
+    include_str!("zap.js").replace("__SELECTORS__", if hidden.is_empty() { "[]" } else { hidden })
 }
 
 /// Looks at `id`'s mark, starting a new one if the tab has another view than it had.
@@ -153,8 +153,8 @@ fn mark<T>(id: &str, webview: &ICoreWebView2, act: impl FnOnce(&mut Mark) -> T) 
 /// Whether there's anything to do for a tab at all: something is kept for the site it's on or
 /// going to, or something was put in the tab before.
 fn concerns(id: &str, address: &str) -> bool {
-    let (css, dark) = wanted(address);
-    dark || !css.is_empty() || state(|state| state.marked.contains_key(id))
+    let (hidden, dark) = wanted(address);
+    dark || !hidden.is_empty() || state(|state| state.marked.contains_key(id))
 }
 
 /// A tab is about to go to `address`: the parts hidden there are hidden before it first draws.
@@ -168,9 +168,9 @@ pub fn going(id: &str, webview: &ICoreWebView2, address: &str) {
 /// the page that was there before has gone.
 pub fn arrived(id: &str, webview: &ICoreWebView2, address: &str) {
     if concerns(id, address) {
-        let (css, dark) = wanted(address);
+        let (hidden, dark) = wanted(address);
         darken(id, webview, dark);
-        if css.is_empty() && !dark {
+        if hidden.is_empty() && !dark {
             state(|state| state.marked.remove(id));
         }
     }
@@ -181,30 +181,30 @@ pub fn closed(id: &str) {
     state(|state| state.marked.remove(id));
 }
 
-/// Has the documents a tab loads from now on hide what `css` hides, in place of what they did.
-fn keep_hidden(id: &str, webview: &ICoreWebView2, css: String) {
+/// Has the documents a tab loads from now on hide what's in `hidden`, in place of what they did.
+fn keep_hidden(id: &str, webview: &ICoreWebView2, hidden: String) {
     let old = mark(id, webview, |mark| {
-        if mark.css == css {
+        if mark.hidden == hidden {
             return None;
         }
-        mark.css = css.clone();
+        mark.hidden = hidden.clone();
         Some(std::mem::take(&mut mark.script))
     });
     let Some(old) = old else { return };
     if !old.is_empty() {
         call(webview, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }), |_| {});
     }
-    if css.is_empty() {
+    if hidden.is_empty() {
         return;
     }
     let (name, page) = (id.to_string(), webview.clone());
     call(webview, "Page.enable", &json!({}), |_| {});
-    call(webview, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": hide_script(&css), "worldName": WORLD }), move |added| {
+    call(webview, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": hide_script(&hidden), "worldName": WORLD }), move |added| {
         let Some(script) = added.ok().and_then(|added| added["identifier"].as_str().map(str::to_string)) else { return };
         let view = page.as_raw() as usize;
         // Changed again before the engine answered: this one comes straight back out.
         let kept = state(|state| match state.marked.get_mut(&name) {
-            Some(mark) if mark.view == view && mark.css == css && mark.script.is_empty() => {
+            Some(mark) if mark.view == view && mark.hidden == hidden && mark.script.is_empty() => {
                 mark.script = script.clone();
                 true
             }
@@ -237,10 +237,10 @@ pub fn set_boosts(boosts: &Value) {
         if !concerns(&id, &address) {
             continue;
         }
-        let (css, dark) = wanted(&address);
-        if mark(&id, &webview, |mark| mark.css != css) {
-            run(&id, hide_script(&css), |_| {});
-            keep_hidden(&id, &webview, css);
+        let (hidden, dark) = wanted(&address);
+        if mark(&id, &webview, |mark| mark.hidden != hidden) {
+            run(&id, hide_script(&hidden), |_| {});
+            keep_hidden(&id, &webview, hidden);
         }
         darken(&id, &webview, dark);
     }

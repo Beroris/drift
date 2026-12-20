@@ -51,7 +51,7 @@ export const icons = {
   trash: line('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 7.75a1.25 1.25 0 0 0 1.25 1.25h3.5a1.25 1.25 0 0 0 1.25-1.25l.5-7.75"/>'),
   // Doing things to the page: two kinds of writing, a part taken out, a swatch, a frame.
   translate: line('<path d="M2.25 4h6.5M5.5 2.5V4M7.4 4c-.5 2.6-2.3 4.6-4.9 5.6M3.7 6c.8 1.6 2 2.7 3.6 3.4"/><path d="m8 13.5 2.9-6.75 2.9 6.75M9 11.25h3.8"/>'),
-  zap: line('<path d="M5.5 2.75h-1a1.75 1.75 0 0 0-1.75 1.75v1M10.5 2.75h1a1.75 1.75 0 0 1 1.75 1.75v1M2.75 10.5v1a1.75 1.75 0 0 0 1.75 1.75h1M13.25 10.5v1a1.75 1.75 0 0 1-1.75 1.75h-1"/><path d="m6.25 6.25 3.5 3.5M9.75 6.25l-3.5 3.5"/>'),
+  zap: line('<rect x="2.5" y="3" width="11" height="10" rx="2.25" stroke-dasharray="2.4 2"/><path d="M5.75 8h4.5"/>'),
   restyle: line('<rect x="2.5" y="3" width="11" height="10" rx="2.25"/><path d="M2.7 9.25h10.6M8 9.25V13"/>'),
   shot: line('<path d="M5.5 2.75h-1a1.75 1.75 0 0 0-1.75 1.75v1M10.5 2.75h1a1.75 1.75 0 0 1 1.75 1.75v1M2.75 10.5v1a1.75 1.75 0 0 0 1.75 1.75h1M13.25 10.5v1a1.75 1.75 0 0 1-1.75 1.75h-1"/><circle cx="8" cy="8" r="2"/>'),
   keys: line('<rect x="2" y="4" width="12" height="8" rx="2"/><path d="M4.75 6.75h.01M7 6.75h.01M9.25 6.75h.01M11.5 6.75h.01M5.5 9.5h5"/>'),

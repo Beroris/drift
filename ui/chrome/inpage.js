@@ -243,13 +243,19 @@ export async function unroll(most) {
     if (root.scrollHeight <= tall) break;
   }
   const pictures = [...document.images].filter((image) => !image.complete && image.getBoundingClientRect().width);
-  await Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500)]);
-  jump(0);
-  await wait(120);
+  if (globalThis.driftUnroll) await Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500)]);
   const stopped = !globalThis.driftUnroll;
   delete globalThis.driftUnroll;
+  if (stopped) scrollTo({ left: was.x, top: was.y, behavior: 'instant' });
+  else {
+    jump(0);
+    await wait(120);
+  }
   return { stopped, was, w: Math.max(root.clientWidth, Math.min(root.scrollWidth, root.clientWidth * 1.5)), h: Math.min(root.scrollHeight, most), tall: root.scrollHeight, ratio: devicePixelRatio };
 }
+
+/** Has `unroll` leave off, if it's under way. */
+export const leaveOff = () => void (globalThis.driftUnroll &&= false);
 
 export function scrollBack(x, y) {
   delete globalThis.driftUnroll;
