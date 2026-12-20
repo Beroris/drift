@@ -5,6 +5,7 @@ import { send, ask, on } from './host.js';
 import { S, current, changed, newTab, watch, saveSettings, INTERNAL } from './model.js';
 import { $, toast } from './view.js';
 import { icons } from './icons.js';
+import { leave, stay } from './motion.js';
 import { menu } from './menu.js';
 
 /** What a pop-up may be, as in other browsers. */
@@ -231,7 +232,7 @@ function drawOffer() {
   const card = $('offer');
   const offer = offerNow();
   if (!offer || S.popup || S.glance) {
-    card.hidden = true;
+    leave(card);
     return;
   }
   const busy = adding === offer.id;
@@ -244,6 +245,7 @@ function drawOffer() {
     add.textContent = busy ? 'Adding…' : 'Add';
     add.disabled = busy;
   }
+  stay(card);
   card.hidden = false;
 }
 

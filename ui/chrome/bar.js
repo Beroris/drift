@@ -6,6 +6,7 @@ import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
 import { find, suggestions } from './history.js';
+import { leave, stay, highlight } from './motion.js';
 
 const bar = $('bar');
 const input = $('bar-input');
@@ -25,6 +26,7 @@ export function openBar(how, below = null) {
   const tab = current();
   under = below;
   mode = how === 'edit' && tab ? 'edit' : 'new';
+  stay(bar);
   bar.hidden = false;
   overlay('bar', true);
   send('ui.focus');
@@ -40,7 +42,7 @@ export function closeBar(refocus = true) {
   if (!barOpen()) return;
   mode = null;
   turn++;
-  bar.hidden = true;
+  leave(bar, { inner: bar.querySelector('.box') });
   overlay('bar', false);
   const tab = current();
   if (refocus && tab) send('view.focus', { id: S.glance?.id ?? tab.id });
@@ -69,6 +71,7 @@ function show() {
       return row;
     }),
   );
+  highlight(list, list.children[picked] ?? null);
 }
 
 async function refresh() {

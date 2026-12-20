@@ -24,10 +24,20 @@
   --accent-text: #7dd3fc;
   --danger: #e5484d;
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  /* Three heights a thing in a list can be at, written layer for layer alike so one eases into
+     another: flat with the rest, resting a hair above them (the one that's chosen), and picked
+     up (the one being carried). */
+  --flat: inset 0 0 0 1px transparent, 0 0 0 1px transparent, 0 0 0 0 transparent, 0 0 0 0 transparent;
+  --rest: inset 0 0 0 1px var(--line), 0 0 0 1px transparent, 0 0 0 0 transparent, 0 1px 2px rgba(0, 0, 0, 0.22);
+  --lift: inset 0 0 0 1px transparent, 0 0 0 1px var(--line-strong), 0 12px 32px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.18);
+  /* What's laid over a page to quieten it under a panel. */
+  --scrim: rgba(0, 0, 0, 0.26);
   --radius: 8px;
   --radius-lg: 12px;
   --font: "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  /* Two curves, both easing out: `ease` for what changes in place, `glide` for what travels. */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --glide: cubic-bezier(0.2, 0, 0, 1);
 }
 
 :root[data-theme="light"] {
@@ -48,6 +58,9 @@
   --accent-text: #0369a1;
   --danger: #c62f35;
   --shadow: 0 16px 48px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --rest: inset 0 0 0 1px var(--line), 0 0 0 1px transparent, 0 0 0 0 transparent, 0 1px 2px rgba(0, 0, 0, 0.07);
+  --lift: inset 0 0 0 1px transparent, 0 0 0 1px var(--line-strong), 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --scrim: rgba(0, 0, 0, 0.12);
 }
 
 @media (prefers-reduced-motion: reduce) {

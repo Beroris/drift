@@ -3,6 +3,7 @@
 import { $, overlay } from './view.js';
 import { send } from './host.js';
 import { icons } from './icons.js';
+import { leave } from './motion.js';
 
 const layer = $('menus');
 let closing = null;
@@ -11,11 +12,12 @@ let open = [];
 
 export const menuOpen = () => layer.classList.contains('open');
 
-/** Shuts every menu. `chosen` is the item that was picked, if one was. */
+/** Shuts every menu. `chosen` is the item that was picked, if one was. The menus fade out, and
+ *  take no clicks while they do: what's under them can be used at once. */
 export function closeMenu(chosen = null) {
   if (!menuOpen()) return;
   layer.classList.remove('open');
-  layer.replaceChildren();
+  for (const box of open) leave(box, { done: () => box.remove() });
   open = [];
   overlay('menu', false);
   const done = closing;
@@ -54,6 +56,13 @@ function put(box, x, y, flip = null) {
   const left = flip !== null && x + width > window.innerWidth - 6 ? flip - width : x;
   box.style.left = `${Math.max(6, Math.min(left, window.innerWidth - width - 6))}px`;
   box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
+  grow(box, x, y);
+}
+
+/** A menu opens out of the point it was asked for at, wherever it ended up beside it. */
+function grow(box, x, y) {
+  const { left, top, width, height } = box.getBoundingClientRect();
+  box.style.transformOrigin = `${Math.max(0, Math.min(width, x - left))}px ${Math.max(0, Math.min(height, y - top))}px`;
 }
 
 function build(items) {
@@ -143,12 +152,17 @@ function build(items) {
  */
 export function menu(x, y, items, { onClose, above = false, keyboard = false } = {}) {
   closeMenu();
+  // One still fading out makes way at once.
+  layer.replaceChildren();
   closing = onClose ?? null;
   const box = build(items);
   layer.classList.add('open');
   overlay('menu', true);
   put(box, x, y);
-  if (above) box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
+  if (above) {
+    box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
+    grow(box, x, y);
+  }
   if (keyboard) send('ui.focus');
   const field = box.querySelector('input.rename');
   if (field) {

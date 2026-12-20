@@ -4,6 +4,7 @@
 import { S, space, ordered, activate, titleOf, host } from './model.js';
 import { send } from './host.js';
 import { $, overlay, face } from './view.js';
+import { leave, stay, highlight } from './motion.js';
 
 const panel = $('switcher');
 const list = panel.querySelector('.box');
@@ -28,16 +29,18 @@ function show() {
       return row;
     }),
   );
+  stay(panel);
   panel.hidden = false;
   overlay('switch', true);
+  highlight(list, null);
   paint();
 }
 
 function paint() {
-  [...list.children].forEach((row, index) => {
-    row.classList.toggle('on', index === walk.at);
-    if (index === walk.at) row.scrollIntoView({ block: 'nearest' });
-  });
+  [...list.children].forEach((row, index) => row.classList.toggle('on', index === walk.at));
+  const row = list.children[walk.at];
+  row?.scrollIntoView({ block: 'nearest' });
+  highlight(list, row ?? null);
 }
 
 function end() {
@@ -45,8 +48,8 @@ function end() {
   clearTimeout(walk.timer);
   walk = null;
   if (panel.hidden) return;
-  panel.hidden = true;
-  list.replaceChildren();
+  // The list stays as it was while it fades: it's cleared when next shown.
+  leave(panel, { inner: list });
   overlay('switch', false);
 }
 

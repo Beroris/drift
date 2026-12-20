@@ -5,11 +5,11 @@
 
 import { S, space, place, titleOf } from './model.js';
 import { $, face, hold, draw } from './view.js';
+import { GLIDE, slide as glide, settle } from './motion.js';
 
 const sidebar = $('sidebar');
 const lists = { essentials: $('essentials'), pinned: $('pinned'), tabs: $('tabs') };
-const SLIDE = { duration: 190, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
-const SETTLE = { duration: 210, easing: 'cubic-bezier(0.2, 0, 0, 1)', fill: 'forwards' };
+const SETTLE = { duration: 210, easing: GLIDE, fill: 'forwards' };
 /** How far the pointer travels before a press becomes a drag. */
 const START = 5;
 /** Past the sidebar's edge by this much, the tab is being carried off: letting go puts it back. */
@@ -19,24 +19,7 @@ const AWAY = 56;
 const movable = () => [...lists.essentials.children, ...lists.pinned.children, ...lists.tabs.children, ...$('lists').children].filter((each) => !each.hidden && !each.classList.contains('slot') && !each.classList.contains('list'));
 
 /** Slides to its new place whatever `change` moved, instead of letting it jump there. */
-const sliding = new Map();
-function slide(change) {
-  const moved = movable();
-  const before = new Map(moved.map((each) => [each, each.getBoundingClientRect()]));
-  for (const running of sliding.values()) running.cancel();
-  sliding.clear();
-  change();
-  for (const each of moved) {
-    const was = before.get(each);
-    const now = each.getBoundingClientRect();
-    const dx = was.left - now.left;
-    const dy = was.top - now.top;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
-    const running = each.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], SLIDE);
-    sliding.set(each, running);
-    running.finished.then(() => sliding.get(each) === running && sliding.delete(each), () => {});
-  }
-}
+const slide = (change) => glide(movable(), change);
 
 /** The tabs of a list other than the one being dragged. */
 const others = (container) => [...container.children].filter((each) => each.dataset.id && !each.hidden);
@@ -231,15 +214,15 @@ sidebar.addEventListener('pointerdown', (event) => {
     await landing.finished.catch(() => {});
     const landed = { ...drop };
     const changed = keep && (landed.list !== home.list || landed.index !== home.index);
-    for (const running of sliding.values()) running.cancel();
-    sliding.clear();
+    settle();
     slot.remove();
     vacancies();
     item.hidden = false;
     hold.on = false;
     document.body.classList.remove('dragging', 'pinning');
     if (changed) place(id, landed.list, landed.index, landed.list === 'essentials' ? null : space());
-    draw();
+    // The tab has already been seen to its place: the list is redrawn with nothing moving.
+    draw(true);
     flight.remove();
   };
   const up = () => finish(true);

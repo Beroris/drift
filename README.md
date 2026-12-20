@@ -22,6 +22,9 @@ the start.
   the window's own buttons in one row at the top, so pages get the full height of the window.
   Drag its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the
   window's left edge.
+- **Nothing jumps.** A tab that opens, closes or is moved slides to its place, and the others make
+  room. Menus, the address bar and the tab switcher fade in and out, and all of it is over in a
+  fifth of a second.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile

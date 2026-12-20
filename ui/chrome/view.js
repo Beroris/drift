@@ -3,6 +3,7 @@
 import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
+import { GLIDE, slide, arrive, depart, still } from './motion.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -10,9 +11,11 @@ const app = $('app');
 /** Favicon addresses that failed to load, so they aren't tried again. */
 const broken = new Set();
 
-/** Makes `container`'s children match `items`, in order, reusing the elements already there. */
-function sync(container, items, make, update) {
-  const have = new Map([...container.children].map((element) => [element.dataset.id, element]));
+/** Makes `container`'s children match `items`, in order, reusing the elements already there.
+ *  Given a `pool` of elements to draw on, it takes from that and leaves the rest in it; the
+ *  elements it had to make are added to `fresh`. */
+function sync(container, items, make, update, pool = null, fresh = null) {
+  const have = pool ?? new Map([...container.children].map((element) => [element.dataset.id, element]));
   let before = null;
   for (const item of items) {
     let element = have.get(item.id);
@@ -20,13 +23,14 @@ function sync(container, items, make, update) {
     else {
       element = make(item);
       element.dataset.id = item.id;
+      fresh?.push(element);
     }
     update(element, item);
     const wanted = before ? before.nextSibling : container.firstChild;
     if (element !== wanted) container.insertBefore(element, wanted);
     before = element;
   }
-  for (const element of have.values()) element.remove();
+  if (!pool) for (const element of have.values()) element.remove();
 }
 
 /** A tab's picture: its favicon, a spinner while it loads, or the first letter of its site. */
@@ -105,26 +109,82 @@ function updateTile(tile, tab) {
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
 
-function drawSidebar() {
+const scroller = $('lists');
+
+/** Whether the lists have more above or below than fits: the edge they run off fades out. */
+function edges() {
+  scroller.classList.toggle('above', scroller.scrollTop > 1);
+  scroller.classList.toggle('below', scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1);
+}
+scroller.addEventListener('scroll', edges, { passive: true });
+new ResizeObserver(edges).observe(scroller);
+
+/** Which tabs the sidebar lists and in what order, as last drawn: a redraw that changes it has
+ *  something to move. */
+let arranged = null;
+
+/** Draws the lists. When what's in them has changed, nothing jumps: a new tab fades in, a closed
+ *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
+function drawLists(here, fixed) {
+  const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
+  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs) };
+  const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => tab.id).join(','))].join('|');
+  const was = arranged;
+  arranged = shape;
+  const tiles = [...$('essentials').children];
+  const rows = [...$('pinned').children, ...$('tabs').children];
+  const fresh = [];
+
+  const lay = () => {
+    sync($('essentials'), lists.essentials, makeTile, updateTile, null, fresh);
+    // A row keeps its element when it moves between the pinned tabs and the rest, so it can
+    // slide from one to the other.
+    const pool = new Map(rows.map((row) => [row.dataset.id, row]));
+    sync($('pinned'), lists.pinned, makeRow, updateRow, pool, fresh);
+    sync($('tabs'), lists.tabs, makeRow, updateRow, pool, fresh);
+    for (const row of pool.values()) row.remove();
+    // The row that opens a new tab: above the tabs, below them, or not there.
+    const add = $('new-tab');
+    if (add.dataset.at !== at) {
+      add.dataset.at = at;
+      add.hidden = at === 'off';
+      if (at === 'bottom') $('tabs').after(add);
+      else $('tabs').before(add);
+    }
+    // The tab that has just come to the front is brought into sight: a new one may be at the end.
+    if (drawLists.front !== here.active) {
+      drawLists.front = here.active;
+      [...scroller.querySelectorAll('.tab[data-id]')].find((row) => row.dataset.id === here.active)?.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
+  if (shape === was || was === null || fixed || still()) return lay();
+
+  // Another workspace: its tabs come in from the side that workspace is on.
+  const [from] = was.split('|');
+  if (from !== S.space) {
+    lay();
+    const side = Math.sign(S.spaces.findIndex((each) => each.id === S.space) - S.spaces.findIndex((each) => each.id === from)) || 1;
+    scroller.animate([{ opacity: 0, transform: `translateX(${side * 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: GLIDE });
+    return;
+  }
+
+  const kept = new Set([...lists.pinned, ...lists.tabs].map((tab) => tab.id));
+  const tiled = new Set(lists.essentials.map((tab) => tab.id));
+  const inSight = scroller.getBoundingClientRect();
+  const gone = [...tiles.filter((tile) => !tiled.has(tile.dataset.id)), ...rows.filter((row) => !kept.has(row.dataset.id))]
+    .map((element) => ({ element, box: element.getBoundingClientRect() }))
+    .filter(({ element, box }) => element.classList.contains('tile') || (box.top >= inSight.top - 1 && box.bottom <= inSight.bottom + 1));
+  slide([...tiles, ...rows, ...scroller.children].filter((each) => !each.classList.contains('list')), lay);
+  for (const element of fresh) arrive(element);
+  for (const { element, box } of gone) depart(element, box, app);
+}
+
+function drawSidebar(fixed = false) {
   const here = space();
   if (!here) return;
-  sync($('essentials'), tabsOf(S.essentials), makeTile, updateTile);
-  sync($('pinned'), tabsOf(here.pinned), makeRow, updateRow);
-  sync($('tabs'), tabsOf(here.tabs), makeRow, updateRow);
-  // The tab that has just come to the front is brought into sight: a new one may be at the end.
-  if (drawSidebar.front !== here.active) {
-    drawSidebar.front = here.active;
-    [...$('lists').querySelectorAll('.tab[data-id]')].find((row) => row.dataset.id === here.active)?.scrollIntoView({ block: 'nearest' });
-  }
-  // The row that opens a new tab: above the tabs, below them, or not there.
-  const add = $('new-tab');
-  const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  if (add.dataset.at !== at) {
-    add.dataset.at = at;
-    add.hidden = at === 'off';
-    if (at === 'bottom') $('tabs').after(add);
-    else $('tabs').before(add);
-  }
+  drawLists(here, fixed);
+  edges();
   $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
 
   sync(
@@ -222,6 +282,7 @@ function drawStage() {
           <button class="icon" data-glance="split" title="Open beside this page">${icons.split}</button>
         </div>`;
     }
+    if (glance.hidden) reportWhileMoving(240);
     glance.hidden = false;
   } else if (!glance.hidden) {
     glance.hidden = true;
@@ -275,7 +336,8 @@ export function reportWhileMoving(time = 260) {
 /** While a tab is being dragged the sidebar is the drag's to arrange: see drag.js. */
 export const hold = { on: false };
 
-export function draw() {
+/** Redraws everything. `fixed` is for when what moved has already been seen to its place. */
+export function draw(fixed = false) {
   app.style.setProperty('--side', `${S.side.width}px`);
   app.classList.toggle('compact', S.side.compact);
   app.classList.toggle('fullscreen', S.window.fullscreen);
@@ -286,7 +348,7 @@ export function draw() {
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
   $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
-  if (!hold.on) drawSidebar();
+  if (!hold.on) drawSidebar(fixed === true);
   drawStage();
   report();
 }
