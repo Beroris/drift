@@ -4,6 +4,7 @@
 import { send, ask, on } from './host.js';
 import { S, INTERNAL } from './model.js';
 import { engineOf, fill } from '../shared/engines.js';
+import { forgetBangs } from './used.js';
 
 /** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms, s: the workspace it was
  *  last in, when there's more than one }. Newest last. One that played something has `p`:
@@ -90,12 +91,52 @@ export function bring(theirs) {
   tellPages();
 }
 
+/** The picture of a site that's been visited, by its host, or ''. */
+export function iconOf(host) {
+  const at = [`https://${host}/`, `https://www.${host}/`];
+  return visits.findLast((visit) => visit.i && at.some((front) => visit.u.startsWith(front)))?.i ?? '';
+}
+
+/** Whether anywhere on a site has been visited. */
+export const known = (host) => visits.some((visit) => visit.u.startsWith(`https://${host}/`) || visit.u.startsWith(`http://${host}/`));
+
+/** Lately, and how many visits in that time make a site one that's gone to often. */
+const LATELY = 14 * 86_400_000;
+const OFTEN = 4;
+/** Hosts that are only passed through on the way to somewhere. */
+const DOOR = /^(accounts?|auth\d?|login|signin|sso|id|oauth)\./;
+
+/** The front of the site gone to most lately whose address starts with what's been typed, or ''
+ *  when none has been gone to often enough. */
+export function oftenAt(typed) {
+  const start = typed.toLowerCase();
+  if (!/^[^\s/:@!]{2,}$/.test(start)) return '';
+  const since = Date.now() - LATELY;
+  const hidden = lockedAway();
+  const sites = new Map();
+  for (const visit of visits) {
+    if (visit.at < since || hidden.has(visit.s)) continue;
+    const [front, , host] = /^https?:\/\/(www\.)?([^/?#]+)/.exec(visit.u) ?? [];
+    if (!host?.startsWith(start) || DOOR.test(host)) continue;
+    const site = sites.get(host) ?? { times: 0, front };
+    site.times += visit.n;
+    // As it was gone to last: with www or without.
+    site.front = front;
+    sites.set(host, site);
+  }
+  const [best] = [...sites.values()].sort((a, b) => b.times - a.times);
+  return best?.times >= OFTEN ? `${best.front}/` : '';
+}
+
+/** The workspaces whose visits aren't to be shown now. */
+const lockedAway = () => new Set(S.locked ? S.spaces.filter((each) => each.lock).map((each) => each.id) : []);
+
 /** Visits matching every word typed, the most used and most recent first. */
 export function find(typed, limit = 5) {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
   const now = Date.now();
-  const hidden = new Set(S.locked ? S.spaces.filter((each) => each.lock).map((each) => each.id) : []);
+  const hidden = lockedAway();
   return visits
     .filter((visit) => {
       if (hidden.has(visit.s)) return false;
@@ -133,6 +174,7 @@ export function forget(url) {
 
 /** Forgets everything, or with `since`, only the visits of that many seconds back. */
 export function clear(since = 0) {
+  forgetBangs(since);
   visits = since ? visits.filter((visit) => visit.at < Date.now() - since * 1000) : [];
   clearTimeout(saving);
   send('store.set', { key: 'history', value: { v: 1, visits } });

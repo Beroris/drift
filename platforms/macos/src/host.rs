@@ -416,12 +416,13 @@ pub fn handle_key(event: &NSEvent) -> bool {
     let (focus, switching, extensions, taken, freed, recording) = app(|app| (app.focus.clone(), app.switching, app.keys.clone(), app.taken.clone(), app.freed.clone(), app.recording));
     let page = matches!(focus, Target::Page(_));
     let state = State { page, switching, extensions: &extensions, taken: &taken, freed: &freed, recording };
+    let pressed = press.pressed();
     let Some((name, swallow)) = keys::shortcut(press, state) else { return false };
     let id = match focus {
         Target::Page(id) => Some(id),
         Target::Ui => None,
     };
-    emit(json!({ "e": "key", "key": name, "id": id }));
+    emit(json!({ "e": "key", "key": name, "id": id, "press": pressed }));
     swallow
 }
 

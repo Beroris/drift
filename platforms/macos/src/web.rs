@@ -324,6 +324,7 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
         }
         // Web Inspector inside Drift, for ⌥⌘I: being inspectable only lets Safari's Develop menu
         // in, and this setting, also WebKit's own, is what lets the inspector open here.
+        set_keep_pages(&preferences);
         if responds(&preferences, sel!(_setDeveloperExtrasEnabled:)) {
             let _: () = msg_send![&*preferences, _setDeveloperExtrasEnabled: true];
         }
@@ -462,6 +463,10 @@ pub enum World {
 /// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
 /// that over. WebKit takes it for something the person did, so it may start sound.
 pub fn ask_frame(web: &WKWebView, frame: Option<&objc2_web_kit::WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
+    if crate::rest::sleeping(web) {
+        let (page, inside, code) = (web.retain(), frame.map(|frame| frame.retain()), code.to_string());
+        return crate::rest::awake(web, move || ask_frame(&page, inside.as_deref(), world, &code, then));
+    }
     let Some(mtm) = MainThreadMarker::new() else { return then(Err("not now".into())) };
     let body = format!("const it = await (\n{}\n);\nreturn it === undefined ? null : JSON.stringify(it);", code.trim_end().trim_end_matches(';'));
     let then = RefCell::new(Some(then));
@@ -488,11 +493,19 @@ pub fn ask(web: &WKWebView, code: &str, then: impl FnOnce(Value) + 'static) {
 
 /// Runs a script in a web view's main frame, in the page's world, and forgets it.
 pub fn run_script(web: &WKWebView, script: &str) {
+    if crate::rest::sleeping(web) {
+        let (page, script) = (web.retain(), script.to_string());
+        return crate::rest::awake(web, move || run_script(&page, &script));
+    }
     unsafe { web.evaluateJavaScript_completionHandler(&ns(script), None) };
 }
 
 /// Runs a script in Drift's own world in a page's main frame.
 pub fn run_in_drift(web: &WKWebView, script: &str) {
+    if crate::rest::sleeping(web) {
+        let (page, script) = (web.retain(), script.to_string());
+        return crate::rest::awake(web, move || run_in_drift(&page, &script));
+    }
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), None, &drift_world(mtm), None) };
 }
@@ -517,6 +530,7 @@ pub fn post_to_page(id: &str, message: &Value) {
 
 /// Closes a page and frees its part of the browser.
 pub fn close(id: &str) {
+    crate::rest::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
         app.muted.remove(id);
@@ -633,6 +647,7 @@ pub fn apply_everywhere() {
             web.setAllowsBackForwardNavigationGestures(swipe);
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
+            set_keep_pages(&config.preferences());
             set_occlusion(web, rest);
         }
         if !id.starts_with('~') {
@@ -641,6 +656,16 @@ pub fn apply_everywhere() {
         }
     }
     crate::links::tell(&pages.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, web)| web.clone()).collect::<Vec<_>>());
+}
+
+/// Instant back and forward: WebKit keeps the pages a tab has just left, ready to show again.
+/// Off unless it's turned on, as on Windows.
+fn set_keep_pages(preferences: &objc2_web_kit::WKPreferences) {
+    if responds(preferences, sel!(_setUsesPageCache:)) {
+        unsafe {
+            let _: () = msg_send![preferences, _setUsesPageCache: setting_bool("keepPages", false)];
+        }
+    }
 }
 
 /// Whether a page that's covered by other windows is treated as hidden, and so rests.
@@ -707,6 +732,12 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
     let was = app(|app| if level < 1.0 { app.volumes.insert(id.to_string(), level) } else { app.volumes.remove(id) }).unwrap_or(1.0);
     let Some((web, frames)) = app(|app| app.views.get(id).map(|view| (view.web.clone(), view.frames.clone()))) else { return };
     let Some(mtm) = MainThreadMarker::new() else { return };
+    if crate::rest::sleeping(&web) {
+        let id = id.to_string();
+        // Put back as it was, for the call once it's awake to see the same change.
+        app(|app| if was < 1.0 { app.volumes.insert(id.clone(), was) } else { app.volumes.remove(&id) });
+        return crate::rest::awake(&web, move || set_volume(&id, level, settled));
+    }
     if was < 1.0 || level < 1.0 {
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
         let live = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
@@ -792,8 +823,14 @@ pub fn set_zoom(id: &str, factor: f64) {
     }) else {
         return;
     };
-    unsafe { web.setPageZoom(factor) };
-    emit(json!({ "e": "mac", "do": "zoomed", "id": id, "factor": factor }));
+    unsafe {
+        web.setPageZoom(factor);
+        // Back to normal is back from a pinch too.
+        if factor == 1.0 && web.magnification() != 1.0 {
+            web.setMagnification(1.0);
+        }
+    }
+    emit(json!({ "e": "view", "id": id, "zoom": factor }));
 }
 
 /// The sizes zooming goes through, one step at a time.
@@ -813,6 +850,10 @@ pub fn step_zoom(id: &str, by: i64) {
 pub fn find(id: &str, text: &str, back: bool, answer: impl FnOnce(Value) + 'static) {
     let Some(web) = web(id) else { return answer(Value::Null) };
     let Some(mtm) = MainThreadMarker::new() else { return answer(Value::Null) };
+    if crate::rest::sleeping(&web) {
+        let (id, text) = (id.to_string(), text.to_string());
+        return crate::rest::awake(&web, move || find(&id, &text, back, answer));
+    }
     if text.is_empty() {
         clear_find(&web);
         return answer(json!({ "found": false, "count": 0 }));
@@ -872,6 +913,10 @@ pub fn print(id: &str) {
 /// Prints a page: with the print panel, or straight into a PDF at `file`, for the test door.
 pub fn print_to(id: &str, file: Option<&str>) {
     let (Some(web), Some(window)) = (web(id), window_of(id)) else { return };
+    if crate::rest::sleeping(&web) {
+        let (id, file) = (id.to_string(), file.map(str::to_string));
+        return crate::rest::awake(&web, move || print_to(&id, file.as_deref()));
+    }
     let info = objc2_app_kit::NSPrintInfo::sharedPrintInfo();
     let info = match file {
         Some(file) => {

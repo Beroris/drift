@@ -96,6 +96,10 @@ svg { display: block; }
 .address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 .address .where .rest { color: var(--faint); }
 .address .where.empty { color: var(--faint); }
+/* How large the page is, while that isn't its own size. */
+.address .zoom { flex: none; height: 22px; padding: 0 7px; margin: 0 -2px; border-radius: 6px; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); background: color-mix(in srgb, var(--text) 6%, transparent); transition: background 0.12s, color 0.12s; }
+.address .zoom:hover { background: var(--hover); color: var(--text); }
+.address:has(.zoom:hover) { background: var(--field); }
 /* The one button in it: the extensions, and what can be done with the page. */
 .address #site { width: 26px; height: 26px; border-radius: 6px; color: var(--faint); margin-left: -4px; }
 /* Quiet under the pointer: the glyph brightens and the ground barely shows. */
@@ -162,6 +166,10 @@ svg { display: block; }
 }
 .head .rule { flex: 1; height: 1px; background: var(--line); }
 .space-head #space-name:empty { display: none; }
+/* On the line under the pinned tabs: closes the tabs below it. Quiet until it's wanted. */
+.head .clear { flex: none; height: 20px; padding: 0 6px; margin-right: -6px; border-radius: 5px; font: inherit; letter-spacing: inherit; color: var(--faint); transition: color 0.12s, background 0.12s; }
+.head .clear:hover { color: var(--text); background: var(--hover); }
+body.dragging .head .clear { visibility: hidden; }
 /* A private window says so over its tabs, where the eye already is. */
 :root[data-private] #space-name { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; letter-spacing: 0; }
 :root[data-private] #space-name svg { width: 16px; height: 16px; }
@@ -210,6 +218,14 @@ svg { display: block; }
 .tab .close { display: none; opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s, display 0.12s allow-discrete; }
 .tab:hover .close { display: grid; opacity: 1; }
 @starting-style { .tab:hover .close { opacity: 0; } }
+
+/* A tab with a glance open over it: see `sayGlance` in view.js. It stays where it is under the mouse
+   and the close button comes in beside it, so that a click meant for it doesn't close the tab. */
+.glanced { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--faint); transition: color 0.12s; }
+.glanced[hidden] { display: none; }
+.glanced svg { width: 14px; height: 14px; }
+.glanced:hover, .tab.active .glanced { color: var(--muted); }
+.tile .glanced { position: absolute; right: -1px; bottom: -1px; }
 
 /* A tab that has just been closed: a copy of it, fading out where it was. */
 .ghost { position: fixed; margin: 0; z-index: 7; pointer-events: none; }
@@ -301,6 +317,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
    nothing still runs, flickering and drawn as often as the screen refreshes: it keeps its turn. */
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 0.7s !important; }
+  #glance .hole .spinner { animation-duration: 0.7s, 0s !important; }
 }
 
 #spaces { flex: 1; display: flex; justify-content: center; gap: 4px; min-width: 0; overflow: hidden; }
@@ -464,10 +481,13 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .result .glyph { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--faint); }
 .result .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .result .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); flex: 1 1 0; }
-.result .action { font-size: 11.5px; color: var(--faint); flex: none; opacity: 0; }
-.result.on .action { opacity: 1; }
 
-/* A command's row ends in what's typed for it, and before that its key, while it's the one lit. */
+/* The parts of a list shown before anything is typed after its mark. */
+#bar-results .head { flex: none; padding: 9px 10px 5px; font-size: 12px; color: var(--faint); }
+#bar-results .head:first-child { padding-top: 3px; }
+
+/* A command's or a bang's row ends in what's typed for it, and before that its key, or what Enter
+   does, while it's the one lit. */
 .result .word { flex: none; font-size: 12px; color: var(--muted); background: var(--field); padding: 1px 7px; border-radius: 5px; font-variant-numeric: tabular-nums; }
 .result .keys { flex: none; font-size: 12px; color: var(--faint); opacity: 0; }
 .result.on .keys { opacity: 1; }
@@ -572,27 +592,49 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 /* ---------- Glance: a link opened over the page ---------- */
 
-#glance { position: fixed; inset: 0; z-index: 10; }
+/* The arrow that follows two fingers going sideways over a page (pageswipe.js). */
+.swipe-lane { position: fixed; z-index: 9; overflow: hidden; pointer-events: none; }
+.swipe-chip { position: absolute; top: 50%; left: 0; width: 36px; height: 36px; margin-top: -18px; display: grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); box-shadow: var(--lift); opacity: 0; transition: background 0.14s var(--ease), color 0.14s var(--ease); will-change: transform, opacity; }
+.swipe-chip.forward { left: auto; right: 0; }
+.swipe-chip.went { background: var(--text); color: var(--bg); }
+
+/* It covers where the pages are and no more, so the sidebar can still be used. glance.js puts it
+   there, over the pages and under the sidebar. */
+#glance, .glance-out { position: fixed; border-radius: 10px; overflow: hidden; }
 #glance .hole {
-  position: absolute;
-  inset: 5vh 12vw 5vh 12vw;
-  border-radius: var(--radius-lg);
-  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45);
-  outline: 1px solid var(--line-strong);
-  /* The page comes up into place as the one behind it dims. */
-  animation: glance 0.22s var(--glide);
+  inset: 4.5% max(60px, 9%);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
 }
-@keyframes glance { from { transform: translateY(14px); box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0); outline-color: transparent; } }
-#glance .actions {
+/* The sheet a glance's page shows on, and the dimming around it. glance.js moves it, and says how
+   solid it is, how much of the sheet is still to be seen, and how far the rest is dimmed. */
+#glance .hole, .glance-out .hole {
   position: absolute;
-  top: 5vh;
-  left: calc(88vw + 10px);
+  border-radius: var(--radius-lg);
+  background: rgb(from var(--bg) r g b / var(--sheet, 0));
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / calc(0.45 * var(--dim, 1)));
+  outline: 1px solid color-mix(in srgb, var(--line-strong) calc(100% * var(--solid, 1)), transparent);
+}
+/* Only for a page that's slow to come. */
+#glance .hole .spinner { animation: spin 0.7s steps(42) infinite, appear 0.2s var(--ease) 0.6s backwards; }
+.glance-out { pointer-events: none; }
+/* Its page is over the interface and a little ahead of it. With no gap left in the dimming for the
+   page, none shows as a bright rim around it. */
+.glance-out .hole.bare { background: rgb(0 0 0 / calc(0.45 * var(--dim, 1))); outline-color: transparent; }
+/* Another glance is opening over this one. */
+.glance-out .hole.sunk { inset: 4.5% max(60px, 9%); background: rgb(0 0 0 / calc(0.45 * var(--sunk, 0))); outline-color: transparent; }
+.glance-out .veil { position: absolute; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45); }
+#glance .actions, .glance-out .actions {
+  position: absolute;
+  top: 4.5%;
+  right: calc(max(60px, 9%) - 42px);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: appear 0.2s var(--ease) 0.08s backwards;
+  animation: appear 0.2s var(--ease) 0.12s backwards;
 }
-#glance .actions .icon { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); width: 32px; height: 32px; border-radius: 9px; }
+:is(#glance, .glance-out) .actions .icon { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); width: 32px; height: 32px; border-radius: 9px; }
 #glance .actions .icon:hover { background: var(--raised-2); }
 
 /* ---------- Extensions ---------- */
@@ -684,6 +726,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 #toast.out { opacity: 0; transform: translateX(8px); }
 #toast .glyph { display: grid; flex: none; color: var(--accent-text); }
 #toast .glyph:empty { display: none; }
+#toast:has(.glyph:empty) { padding-left: 16px; }
 #toast .glyph svg { width: 16px; height: 16px; }
 #toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

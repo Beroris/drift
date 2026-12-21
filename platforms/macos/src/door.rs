@@ -128,7 +128,8 @@ fn run(asked: &Value, reply: Reply) {
                 let text = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<objc2_foundation::NSString>()).map(|text| text.to_string()).unwrap_or_else(|| "null".to_string());
                 reply.send(json!({ "value": serde_json::from_str::<Value>(&text).unwrap_or(Value::Null) }));
             });
-            unsafe { web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, None, &world, Some(&done)) };
+            let page = web.clone();
+            crate::rest::awake(&web, move || unsafe { page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, None, &world, Some(&done)) });
         }
         // A picture of one web view, or with no target, of the whole window as it looks.
         "shot" => {
@@ -479,7 +480,8 @@ fn snapshot(web: &web::WebView, then: impl FnOnce(Option<Retained<NSImage>>) + '
             then(image);
         }
     });
-    unsafe { web.takeSnapshotWithConfiguration_completionHandler(None, &done) };
+    let page = web.retain();
+    crate::rest::awake(web, move || unsafe { page.takeSnapshotWithConfiguration_completionHandler(None, &done) });
 }
 
 fn save_png(image: &NSImage, path: &str) -> Value {

@@ -39,7 +39,8 @@ define_class!(
                 crate::layout::Target::Page(id) => Some(id.clone()),
                 _ => app.front.clone(),
             });
-            emit(json!({ "e": "key", "key": name, "id": front }));
+            // Picked from the menu, it's Drift's: a site isn't offered it first.
+            emit(json!({ "e": "key", "key": name, "id": front, "menu": true }));
         }
 
         #[unsafe(method(about:))]

@@ -3,6 +3,10 @@
 //! A page about to load over plain `http` is stopped and asked for over `https` instead. If the
 //! site has no secure version, Drift's own page says so and lets the person go on anyway.
 //!
+//! A site whose certificate can't be trusted isn't opened either. The page that says so is drawn
+//! by the interface (`ui/chrome/failed.js`), and going on anyway is remembered here, for that
+//! site and that certificate only.
+//!
 //! Names and addresses of the home network are left alone: what runs there often has no secure
 //! version, or has something else answering in its place. Most can be told by looking at them.
 //! A name that looks public is looked up first, the way Windows does, since a home network can
@@ -41,6 +45,11 @@ struct State {
     /// Navigations stopped here, whose end is nobody else's business.
     stopped: HashSet<(String, u64)>,
     serial: u32,
+    /// The certificate each site was last turned away for, by host and port.
+    doubted: HashMap<String, String>,
+    /// Sites the person chose to open all the same, each with the certificate it had then. They
+    /// hold until Drift closes.
+    trusted: HashSet<(String, String)>,
 }
 
 thread_local! {
@@ -218,6 +227,46 @@ pub fn allow(address: &str) -> bool {
     })
 }
 
+/// The host and port in a secure address, as written.
+fn site_of(address: &str) -> Option<String> {
+    let rest = address.get(..8).filter(|start| start.eq_ignore_ascii_case("https://")).map(|_| &address[8..]).or_else(|| address.get(..6).filter(|start| start.eq_ignore_ascii_case("wss://")).map(|_| &address[6..]))?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+    let authority = authority.strip_suffix(":443").unwrap_or(&authority);
+    (!authority.is_empty()).then(|| authority.to_string())
+}
+
+/// Something at `address` showed a certificate that can't be trusted. True if the person has
+/// chosen to open that site with that very certificate; if not, it's kept in case they do.
+pub fn doubted(address: &str, certificate: String) -> bool {
+    let Some(site) = site_of(address).filter(|_| !certificate.is_empty()) else { return false };
+    state(|state| {
+        if state.trusted.contains(&(site.clone(), certificate.clone())) {
+            return true;
+        }
+        // A page can ask for things from any number of sites: the list isn't left to grow.
+        if state.doubted.len() >= 256 && !state.doubted.contains_key(&site) {
+            state.doubted.clear();
+        }
+        state.doubted.insert(site, certificate);
+        false
+    })
+}
+
+/// The person chose to open a site whose certificate can't be trusted. False if it hasn't shown
+/// one that was turned away.
+pub fn trust(address: &str) -> bool {
+    let Some(site) = site_of(address) else { return false };
+    state(|state| match state.doubted.remove(&site) {
+        Some(certificate) => {
+            log!("secure: {site} is opened with a certificate nobody vouches for");
+            state.trusted.insert((site, certificate));
+            true
+        }
+        None => false,
+    })
+}
+
 /// Whether an address is the page that says a site has no secure version.
 fn warning(address: &str) -> bool {
     address.strip_prefix(bridge::SITE).is_some_and(|page| page.starts_with("pages/insecure.html?"))
@@ -272,6 +321,22 @@ pub fn forget(id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_doubted_certificate_is_trusted_only_as_it_was() {
+        assert_eq!(site_of("https://Router.Home:8443/admin?x"), Some("router.home:8443".to_string()));
+        assert_eq!(site_of("https://example.com:443/"), Some("example.com".to_string()));
+        assert_eq!(site_of("http://example.com/"), None);
+        // Nothing was turned away yet, so there is nothing to trust.
+        assert!(!trust("https://router.home:8443/"));
+        assert!(!doubted("https://router.home:8443/", "one".to_string()));
+        assert!(trust("https://router.home:8443/admin"));
+        assert!(doubted("https://router.home:8443/again", "one".to_string()));
+        // Another certificate, another port or another site is asked about afresh.
+        assert!(!doubted("https://router.home:8443/", "two".to_string()));
+        assert!(!doubted("https://router.home/", "one".to_string()));
+        assert!(!doubted("https://other.home:8443/", "one".to_string()));
+    }
 
     #[test]
     fn hosts_are_read() {

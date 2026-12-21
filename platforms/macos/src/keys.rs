@@ -23,6 +23,19 @@ pub struct Press<'a> {
     pub shift: bool,
 }
 
+impl Press<'_> {
+    /// The keys as pressed, `meta+shift+k`, for a site that is offered a letter first: a site on
+    /// a Mac listens for Command, and some of Drift's keys here aren't the letter they stand for.
+    pub fn pressed(&self) -> Option<String> {
+        let letter = self.chars.to_lowercase();
+        if letter.len() != 1 || !letter.chars().all(|letter| letter.is_ascii_lowercase()) {
+            return None;
+        }
+        let held = [(self.ctrl, "ctrl+"), (self.alt, "alt+"), (self.shift, "shift+"), (self.cmd, "meta+")];
+        Some(held.iter().filter(|(down, _)| *down).map(|(_, name)| *name).collect::<String>() + &letter)
+    }
+}
+
 /// What Drift is doing when the key comes.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct State<'a> {

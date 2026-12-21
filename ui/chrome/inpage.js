@@ -11,6 +11,113 @@ export async function inPage(id, act, ...given) {
   return answer && !('error' in answer) ? answer.value ?? null : undefined;
 }
 
+// ---------- A page that couldn't be opened ----------
+
+/**
+ * What the engine's page for an address that failed says went wrong: { code, firm }. `code` is the
+ * engine's name for it, such as ERR_CONNECTION_REFUSED, or empty if it gives none; `firm` is set
+ * when the page offers no way past a certificate it doesn't trust. Null if this isn't such a page,
+ * if Drift has written in it already, or if it's a warning Drift leaves to the engine. The name
+ * is drawn a moment after the page loads, so `patient` waits a little for it.
+ */
+export function reason(patient) {
+  if (location.href !== 'chrome-error://chromewebdata/' || document.documentElement.hasAttribute('data-drift')) return null;
+  // A warning that isn't about reaching the site, such as of a dangerous one, is the engine's to
+  // give: its page is let show.
+  const WARNINGS = ['safe-browsing', 'captive-portal', 'lookalike-url', 'insecure-form', 'blocked-interception', 'enterprise-block', 'enterprise-warn', 'supervised-user-block'];
+  if (WARNINGS.some((kind) => document.body?.classList.contains(kind))) {
+    document.adoptedStyleSheets = [];
+    return null;
+  }
+  const read = () => /\b(ERR_[A-Z0-9_]+|DNS_PROBE_[A-Z_]+)\b/.exec(document.querySelector('.error-code')?.textContent ?? '')?.[1] ?? '';
+  const told = (code) => ({ code, firm: !document.querySelector('#proceed-link') });
+  if (read() || !patient) return told(read());
+  return new Promise((resolve) => {
+    const since = performance.now();
+    const look = () => (read() || performance.now() - since > 300 ? resolve(told(read())) : setTimeout(look, 15));
+    look();
+  });
+}
+
+/**
+ * Writes what went wrong into the engine's own page for an address that failed, and waits for one
+ * of its buttons: 'again', 'back' or 'trust'. Null if this isn't such a page, or it's been written
+ * in already. `say` is { title, text, note, again, certificate, firm, online, url, code, back, look,
+ * font }: `again` names the button that tries once more, and the font is the file's bytes in base64.
+ */
+export function failure(say) {
+  const root = document.documentElement;
+  if (location.href !== 'chrome-error://chromewebdata/' || root.hasAttribute('data-drift')) return null;
+  root.setAttribute('data-drift', '');
+  const make = (name, text = '', className = '') => {
+    const element = document.createElement(name);
+    if (text) element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  };
+  const { look } = say;
+  const css = `
+    @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+    :root { color-scheme: ${look.scheme}; visibility: visible; }
+    * { box-sizing: border-box; }
+    html { background: ${look.bg}; }
+    body { margin: 0; min-height: 100vh; padding: 0 24px; display: grid; align-content: center; cursor: default;
+      font: 13px/1.45 "Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; color: ${look.text}; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 440px; margin: 0 auto; padding-bottom: 8vh; animation: enter 0.22s cubic-bezier(0.2, 0, 0, 1); }
+    h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; margin: 0 0 10px; overflow-wrap: anywhere; }
+    p { margin: 0 0 10px; color: ${look.muted}; line-height: 1.55; }
+    .buttons { display: flex; gap: 8px; margin-top: 24px; }
+    button { height: 32px; padding: 0 14px; border: 0; border-radius: 7px; font: inherit; color: inherit; background: ${look.field};
+      transition: background 0.12s, opacity 0.12s, scale 0.12s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    button:hover { background: ${look.press}; }
+    button:active { scale: 0.97; }
+    button.primary { background: ${look.text}; color: ${look.bg}; font-weight: 500; }
+    button.primary:hover { opacity: 0.88; }
+    button:focus-visible { outline: 2px solid ${look.muted}; outline-offset: 1px; }
+    .note { margin: 14px 0 0; }
+    .where { margin: 28px 0 0; font-size: 12px; color: ${look.faint}; overflow-wrap: anywhere;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; user-select: text; cursor: text; }
+    .code { margin: 2px 0 0; font-size: 12px; color: ${look.faint}; user-select: text; cursor: text; }
+    @media (prefers-reduced-motion: reduce) { main { animation: none; } }`;
+  return new Promise((resolve) => {
+    const answer = (word) => () => resolve(word);
+    const button = (label, word, primary) => {
+      const made = make('button', label, primary ? 'primary' : '');
+      made.addEventListener('click', answer(word));
+      return made;
+    };
+    const buttons = make('div', '', 'buttons');
+    if (say.certificate) buttons.append(button(say.back ? 'Go back' : 'Close', 'back', true), ...(say.firm ? [] : [button('Open it anyway', 'trust')]));
+    else buttons.append(button(say.again ?? 'Try again', 'again', true), ...(say.back ? [button('Go back', 'back')] : []));
+    const main = make('main');
+    main.append(make('h1', say.title), ...say.text.map((line) => make('p', line)), buttons);
+    if (say.note) main.append(make('p', say.note, 'note'));
+    main.append(make('p', say.url, 'where'));
+    if (say.code) main.append(make('p', say.code, 'code'));
+    const head = make('head');
+    const body = make('body');
+    body.append(main);
+    root.replaceChildren(head, body);
+    // A sheet made here is the page's own, whatever it says may be loaded, and takes the place
+    // of the one that kept the engine's page out of sight.
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      document.adoptedStyleSheets = [sheet];
+    } catch {
+      head.append(make('style', css));
+      root.style.setProperty('visibility', 'visible', 'important');
+      root.style.setProperty('background', look.bg, 'important');
+    }
+    // Drift's own typeface, handed over as text. Without it, Windows' stands in.
+    try {
+      if (say.font) document.fonts.add(new FontFace('Geist', Uint8Array.from(atob(say.font), (letter) => letter.charCodeAt(0)), { weight: '100 900' }));
+    } catch {}
+    // Back on the network, the page is worth another try.
+    if (say.online) addEventListener('online', answer('again'), { once: true });
+  });
+}
+
 // ---------- Picking something on the page ----------
 
 /**
@@ -230,27 +337,50 @@ export async function unroll(most) {
   const stop = performance.now() + 15000;
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
   const jump = (y) => scrollTo({ left: 0, top: y, behavior: 'instant' });
+  /** Long enough at one place for the page to see where it is: two drawings of it. */
+  const seen = () => Promise.all([wait(16), Promise.race([new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), wait(45)])]);
   globalThis.driftUnroll = true;
   let top = 0;
   while (globalThis.driftUnroll && performance.now() < stop && top < most) {
     top += Math.max(200, innerHeight * 0.9);
     jump(top);
-    await wait(45);
+    await seen();
     if (top + innerHeight < root.scrollHeight) continue;
     // At the foot of it: a page that loads more as it's read gets a moment to do so.
     const tall = root.scrollHeight;
     await wait(300);
     if (root.scrollHeight <= tall) break;
   }
-  const pictures = [...document.images].filter((image) => !image.complete && image.getBoundingClientRect().width);
-  if (globalThis.driftUnroll) await Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500)]);
+  /** Only what will be in the picture is worth waiting for. */
+  const within = (image) => {
+    const box = image.getBoundingClientRect();
+    return box.width && box.top + scrollY < most && box.bottom + scrollY > 0;
+  };
+  // Scripts that look only now and then for what to load may have missed some on the way down.
+  // Those places are gone back to, for longer.
+  const late = performance.now() + 2000;
+  const missed = [...document.querySelectorAll('img[data-src], img[data-srcset], img[data-lazy-src], img[data-original]')].filter((image) => /^(data:|$)/.test(image.currentSrc || image.src) && within(image));
+  let from = -Infinity;
+  for (const image of missed) {
+    if (!globalThis.driftUnroll || performance.now() > late) break;
+    const y = image.getBoundingClientRect().top + scrollY;
+    if (Math.abs(y - from) < innerHeight * 0.6 || !/^(data:|$)/.test(image.currentSrc || image.src)) continue;
+    from = y;
+    jump(y - innerHeight * 0.2);
+    await wait(120);
+  }
+  const pictures = [...document.images].filter((image) => !image.complete && within(image));
+  if (globalThis.driftUnroll) {
+    const calledOff = async () => {
+      while (globalThis.driftUnroll) await wait(40);
+    };
+    // Back at the top while they arrive, so that what moves with the page has settled there.
+    jump(0);
+    await Promise.all([wait(120), Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500), calledOff()])]);
+  }
   const stopped = !globalThis.driftUnroll;
   delete globalThis.driftUnroll;
   if (stopped) scrollTo({ left: was.x, top: was.y, behavior: 'instant' });
-  else {
-    jump(0);
-    await wait(120);
-  }
   return { stopped, was, w: Math.max(root.clientWidth, Math.min(root.scrollWidth, root.clientWidth * 1.5)), h: Math.min(root.scrollHeight, most), tall: root.scrollHeight, ratio: devicePixelRatio };
 }
 
@@ -260,6 +390,16 @@ export const leaveOff = () => void (globalThis.driftUnroll &&= false);
 export function scrollBack(x, y) {
   delete globalThis.driftUnroll;
   scrollTo({ left: x, top: y, behavior: 'instant' });
+}
+
+// ---------- Keys ----------
+
+/** Presses a key in the page, as far as its scripts can tell, where the keyboard is. True if the
+ *  page took it: a script of its own said the key was dealt with. */
+export function offerKey(key, code, keyCode, ctrlKey, altKey, shiftKey, metaKey = false) {
+  let target = document.activeElement ?? document.body ?? document.documentElement;
+  while (target.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
+  return !target.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, ctrlKey, altKey, shiftKey, metaKey, bubbles: true, cancelable: true, composed: true, view: window }));
 }
 
 // ---------- Looking at the page ----------

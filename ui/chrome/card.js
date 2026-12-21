@@ -8,9 +8,10 @@
 import { S, current, keeps, openGlance, navigate, activate, newTab, watch, INTERNAL } from './model.js';
 import { $, hold, hush, reportWhileMoving, report } from './view.js';
 import { icons } from './icons.js';
-import { GLIDE, leave, stay, still, highlight } from './motion.js';
+import { GLIDE, leave, stay, still, highlight, placeOf } from './motion.js';
 import { menu, menuOpen } from './menu.js';
-import { SOURCES, choices, choose, isOn, isSetUp, isRefused, standsFor, list, refresh, onNews, ago, until } from './live.js';
+import { SOURCES, choices, choose, isOn, isSetUp, isRefused, isDiary, signIn, standsFor, list, refresh, onNews, ago, until } from './live.js';
+import { saw } from './news.js';
 
 /** How long the pointer rests on a tab before its card comes: with none open, and with one. */
 const SETTLE = 340;
@@ -22,6 +23,8 @@ const AWAY = 240;
 /** And when it was the card that shrank away from under the pointer, not the pointer that left. */
 const SHRANK = 3_000;
 const WAIT = 500;
+/** How many letters are shown before the rest wait behind a button, when there are events too. */
+const LETTERS = 3;
 /** News younger than this is shown as it is. */
 const FRESH = 45_000;
 
@@ -70,8 +73,10 @@ const button = (icon, title, run) => {
 
 const WAYS = { glance: 'Open over this page', tab: 'Open in its tab', new: 'Open in a new tab' };
 
-/** Opens an address from the card. `tab` is the pinned tab it's about, if there is one. */
-export function openFrom(url, how, tab) {
+/** Opens an address from the card. `tab` is the pinned tab it's about, if there is one, and `row`
+ *  what was clicked, which is where a glance comes out of. */
+export function openFrom(url, how, tab, row) {
+  const origin = placeOf(row);
   close(true);
   if (!url) return;
   // An essential is in every workspace: the new tab joins the one that's showing.
@@ -79,7 +84,7 @@ export function openFrom(url, how, tab) {
   else if (how === 'tab' && tab && S.tabs.has(tab.id)) {
     navigate(tab.id, url);
     activate(tab.id);
-  } else openGlance(url, current()?.id ?? tab?.id ?? null);
+  } else openGlance(url, current()?.id ?? tab?.id ?? null, origin);
 }
 
 const usual = () => (Object.hasOwn(WAYS, choices().opens ?? '') ? choices().opens : 'glance');
@@ -89,17 +94,17 @@ const usual = () => (Object.hasOwn(WAYS, choices().opens ?? '') ? choices().open
 function opens(row, url, tab) {
   if (!url) return;
   row.classList.add('opens');
-  row.addEventListener('click', (event) => openFrom(url, event.ctrlKey ? 'new' : event.altKey ? 'glance' : usual(), tab));
+  row.addEventListener('click', (event) => openFrom(url, event.ctrlKey ? 'new' : event.altKey ? 'glance' : usual(), tab, row));
   row.addEventListener('auxclick', (event) => event.button === 1 && openFrom(url, 'new', tab));
   row.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     const ways = Object.keys(WAYS).filter((how) => how !== 'tab' || tab);
     const pictures = { glance: 'expand', tab: 'tab', new: 'newtab' };
-    menu(event.clientX, event.clientY, ways.map((how) => ({ label: WAYS[how], icon: pictures[how], run: () => openFrom(url, how, tab) })), { onClose: () => linger() });
+    menu(event.clientX, event.clientY, ways.map((how) => ({ label: WAYS[how], icon: pictures[how], run: () => openFrom(url, how, tab, row) })), { onClose: () => linger() });
   });
   // The two ways that aren't the usual one, where the age was.
   const others = Object.keys(WAYS).filter((how) => how !== usual() && (how !== 'tab' || tab));
-  const ways = make('span.ways', '', ...others.map((how) => button({ glance: 'expand', tab: 'tab', new: 'newtab' }[how], WAYS[how], () => openFrom(url, how, tab))));
+  const ways = make('span.ways', '', ...others.map((how) => button({ glance: 'expand', tab: 'tab', new: 'newtab' }[how], WAYS[how], () => openFrom(url, how, tab, row))));
   row.append(ways);
 }
 
@@ -163,13 +168,28 @@ function upNext(entry, tab) {
   }
   if (entry.url) {
     box.classList.add('opens');
-    box.addEventListener('click', () => openFrom(entry.url, usual(), tab));
+    box.addEventListener('click', () => openFrom(entry.url, usual(), tab, box));
   }
   return box;
 }
 
 /** What a list says when there's nothing to list. */
-const NOTHING = { gmail: 'No unread mail', github: 'Nothing open', calendar: 'Nothing in the next week', feeds: 'No posts' };
+const NOTHING = { gmail: 'No unread mail', outlook: 'No unread mail', github: 'Nothing open', calendar: 'Nothing in the next week', feeds: 'No posts' };
+
+/** What's ahead in a calendar: the next thing, then each day's, for up to `most` days. */
+function agenda(ahead, tab, most) {
+  const parts = [];
+  const soon = ahead.find((entry) => !entry.allDay && entry.start - Date.now() < 12 * 3_600_000);
+  if (soon) parts.push(upNext(soon, tab));
+  const days = new Map();
+  for (const entry of ahead) {
+    if (entry === soon) continue;
+    const day = dayName(Math.max(entry.start, Date.now()));
+    days.set(day, [...(days.get(day) ?? []), entry]);
+  }
+  for (const [day, entries] of [...days].slice(0, most)) parts.push(make('div.group', day), ...entries.slice(0, 12).map((entry) => event(entry, tab)));
+  return parts;
+}
 
 function body(about, news) {
   const { source, scope, tab } = about;
@@ -183,33 +203,36 @@ function body(about, news) {
     }
     return [box];
   };
-  if (news.error === 'signin') return say(`You\u2019re signed out of ${name}.`, 'Sign in', () => openFrom(SOURCES[source].sign, tab ? 'tab' : 'new', tab));
+  if (news.error === 'signin') return say(`You\u2019re signed out of ${name}.`, 'Sign in', () => openFrom(signIn(source, scope), tab ? 'tab' : 'new', tab));
+  if (news.error === 'odd' && !news.entries.length) return say(`${name} answered in a way Drift can\u2019t read.`, 'Try again', () => refresh(source, scope));
   if (news.error && !news.entries.length) return say(source === 'feeds' ? 'The feed didn\u2019t answer.' : `${name} didn\u2019t answer.`, 'Try again', () => refresh(source, scope));
   if (!news.at) return say(source === 'calendar' ? 'Reading your calendar\u2026' : `Asking ${source === 'feeds' ? 'the site' : name}\u2026`);
 
-  if (source === 'calendar') {
+  if (isDiary(source, scope)) {
     const ahead = news.entries.filter((entry) => entry.end > Date.now());
-    if (!ahead.length) return say(NOTHING.calendar);
-    const parts = [];
-    const soon = ahead.find((entry) => !entry.allDay && entry.start - Date.now() < 12 * 3_600_000);
-    if (soon) parts.push(upNext(soon, tab));
-    const days = new Map();
-    for (const entry of ahead) {
-      if (entry === soon) continue;
-      const day = dayName(Math.max(entry.start, Date.now()));
-      days.set(day, [...(days.get(day) ?? []), entry]);
-    }
-    for (const [day, entries] of [...days].slice(0, 3)) parts.push(make('div.group', day), ...entries.slice(0, 12).map((entry) => event(entry, tab)));
-    return parts;
+    return ahead.length ? agenda(ahead, tab, 3) : say(NOTHING.calendar);
   }
-  if (!news.entries.length) return say(NOTHING[source]);
+  // A mailbox that comes with a calendar: what's left of today and tomorrow goes under the mail.
+  const tomorrow = new Date().setHours(48, 0, 0, 0);
+  const ahead = (news.events ?? []).filter((entry) => entry.end > Date.now() && entry.start < tomorrow);
+  const after = ahead.length ? agenda(ahead, tab, 2) : news.noEvents ? [make('div.group', 'The calendar didn\u2019t answer')] : [];
+  if (!news.entries.length) return [...say(NOTHING[source]), ...after];
   const parts = [];
+  const few = ahead.length > 0 && !about.all && news.entries.length > LETTERS + 1;
   let group = '';
-  for (const entry of news.entries) {
+  for (const entry of few ? news.entries.slice(0, LETTERS) : news.entries) {
     if (entry.group && entry.group !== group) parts.push(make('div.group', (group = entry.group)));
     parts.push(source === 'github' ? work(entry, tab, false, scope.startsWith('repo') ? entry.repo : '') : letter(entry, tab));
   }
-  return parts;
+  if (few) {
+    const more = make('button.more', `Show ${news.entries.length - LETTERS} more`);
+    more.addEventListener('click', () => {
+      about.all = true;
+      fill(true);
+    });
+    parts.push(more);
+  }
+  return [...parts, ...after];
 }
 
 /** The card for one entry of a live folder: all of its title, and what it says. */
@@ -219,11 +242,11 @@ function single({ entry, folder }) {
   const copy = part.cloneNode(true);
   copy.querySelector('.ways')?.remove();
   copy.classList.remove('opens');
-  const ways = make('div.foot', '', ...[['Open', () => folder.open(entry)], ['Open over this page', () => openFrom(entry.url, 'glance')]].map(([label, run]) => {
+  const ways = make('div.foot', '', ...[['Open', () => folder.open(entry)], ['Open over this page', (act) => openFrom(entry.url, 'glance', null, act)]].map(([label, run]) => {
     const act = make('button.button', label);
     act.addEventListener('click', () => {
       close(true);
-      run();
+      run(act);
     });
     return act;
   }));
@@ -255,7 +278,7 @@ function offer({ source }) {
 }
 
 function head({ source, scope, tab }, news) {
-  const title = source === 'gmail' ? 'Inbox' : source === 'calendar' ? 'Calendar' : news.title || (source === 'github' ? 'GitHub' : 'Latest');
+  const title = isDiary(source, scope) ? 'Calendar' : source === 'gmail' || source === 'outlook' ? 'Inbox' : news.title || (source === 'github' ? 'GitHub' : 'Latest');
   const row = make('div.card-head', '', make('span.name', title), make('span.note', news.entries.length || news.note ? news.note || '' : ''), make('span.grow'));
   row.querySelector('.name').title = source === 'gmail' ? news.title ?? '' : '';
   const write = news.compose ?? (source === 'calendar' && /^https:\/\/calendar\.google\.com/.test(tab?.home ?? tab?.url ?? '') ? { url: 'https://calendar.google.com/calendar/u/0/r/eventedit', label: 'New event' } : null);
@@ -266,7 +289,7 @@ function head({ source, scope, tab }, news) {
     close(true);
     newTab(`${INTERNAL}settings.html#live`);
   }));
-  if (write) row.append(button('plus', write.label, () => openFrom(write.url, usual() === 'tab' ? 'tab' : 'glance', tab)));
+  if (write) row.append(button('plus', write.label, () => openFrom(write.url, usual() === 'tab' ? 'tab' : 'glance', tab, row)));
   return row;
 }
 
@@ -319,6 +342,7 @@ function put() {
 function show(about) {
   const before = shown && !card.hidden ? card.getBoundingClientRect() : null;
   shown = about;
+  if (about.source && !about.offer) saw(about.source, about.scope);
   clearTimeout(closing);
   closing = 0;
   stay(card);
@@ -335,7 +359,7 @@ function show(about) {
     card.querySelector('.scroll').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
   }
   clearInterval(ticking);
-  if (about.source === 'calendar') ticking = setInterval(tick, 15_000);
+  if (isDiary(about.source, about.scope ?? '') || about.source === 'outlook') ticking = setInterval(tick, 15_000);
 }
 
 /** The countdown moves on, and what's over leaves the card. */
@@ -345,7 +369,7 @@ function tick() {
   const before = count.textContent;
   count.tick();
   const news = list(shown.source, shown.scope);
-  if (news.entries.some((entry) => entry.end <= Date.now() && entry.end > Date.now() - 16_000) || (before.startsWith('In') && count.textContent.startsWith('Now'))) fill(true);
+  if ([...news.entries, ...(news.events ?? [])].some((entry) => entry.end <= Date.now() && entry.end > Date.now() - 16_000) || (before.startsWith('In') && count.textContent.startsWith('Now'))) fill(true);
 }
 
 export function close(now = false) {
@@ -402,7 +426,7 @@ function subjectOf(tab, element) {
 hush.title = (tab) => !!subjectOf(tab, null);
 
 /** Anything else that's open over the page, or going on, comes first. */
-const busy = () => hold.on || !!S.glance || !!S.popup || menuOpen() || !$('bar').hidden || !$('switcher').hidden || S.window.fullscreen;
+const busy = () => hold.on || !!S.popup || menuOpen() || !$('bar').hidden || !$('switcher').hidden || S.window.fullscreen;
 
 let last = { x: 0, y: 0, at: 0, right: 0, fast: 0 };
 
@@ -446,7 +470,7 @@ async function arrive(about) {
     return;
   }
   if (!about.entry && !about.offer) {
-    const asked = refresh(about.source, about.scope, FRESH);
+    const asked = refresh(about.source, about.scope, FRESH, 'look');
     // With nothing to show yet, the card waits a little, so it can open with the news in it.
     if (!list(about.source, about.scope).at) await Promise.race([asked, new Promise((done) => setTimeout(done, WAIT))]);
   }

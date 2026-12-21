@@ -127,5 +127,28 @@ pub fn act(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
     }
     let value = json!(message.get("value").and_then(Value::as_f64).unwrap_or(0.0));
     let id = id.to_string();
-    survey(&id.clone(), false, move |place, _| run(&id, place.as_deref(), &what, &value, answer));
+    survey(&id.clone(), false, move |place, _| {
+        let (page, frame, asked) = (id.clone(), place.clone(), what.clone());
+        run(&id, place.as_deref(), &asked, &value, move |said| {
+            // Going in and out of a window of its own takes WebKit a moment, and the interface
+            // reads the page again soon after: it waits until the video is where it was sent.
+            match what.as_str() {
+                "pop" | "unpop" if said["done"] == true => settle(page, frame, what == "pop", 20, move || answer(said)),
+                _ => answer(said),
+            }
+        });
+    });
+}
+
+/// Calls `then` once a frame has a video in a window of its own, or none, as `popped` says, or
+/// after `tries` tenths of a second.
+fn settle(id: String, frame: Place, popped: bool, tries: u32, then: impl FnOnce() + 'static) {
+    let Some(page) = web::web(&id) else { return then() };
+    let inside = frame.clone();
+    web::ask_frame(&page, inside.as_deref(), World::Drift, "!!document.pictureInPictureElement", move |answer| {
+        if tries == 0 || answer.is_err() || answer.as_ref().is_ok_and(|now| now.as_bool() == Some(popped)) {
+            return then();
+        }
+        crate::app::after(100, move || settle(id, frame, popped, tries - 1, then));
+    });
 }

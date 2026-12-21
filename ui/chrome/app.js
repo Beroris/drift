@@ -3,17 +3,18 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
-import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
+import { $, draw, report, reportWhileMoving, overlay, toast, copy, percent } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen, goTo } from './bar.js';
-import { pressed, given, lend } from './keys.js';
+import { pressed, given, lend, sitesFirst } from './keys.js';
 import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
-import { closePopup, extensionShortcut } from './ext.js';
+import { closePopup, extensionShortcut, extensionKey } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
+import { failed } from './failed.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
 import { findFolder, openFolder } from './folders.js';
@@ -23,8 +24,11 @@ import { pop, playing } from './media.js';
 import * as updates from './update.js';
 import { openWelcome, firstRun } from './welcome.js';
 import { comboOf } from '../shared/actions.js';
+import './glance.js';
 import './drag.js';
 import './swipe.js';
+import './pageswipe.js';
+import { inPage, offerKey } from './inpage.js';
 import './context.js';
 import { cardOpen } from './card.js';
 import { newFolderItems } from './livefolders.js';
@@ -88,11 +92,17 @@ on('init', (message) => {
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
   if (!tab) return;
-  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading']) {
+  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading', 'rest']) {
     if (key in message) tab[key] = message[key];
   }
   // A sound or a download that starts or stops is use, whenever the timer below next looks.
   if ('audible' in message || 'downloading' in message) tab.seen = Date.now();
+  if ('zoom' in message) {
+    const was = tab.zoom ?? 1;
+    tab.zoom = message.zoom;
+    // Said of a page that's showing, since the address box may be out of sight.
+    if (Math.abs(was - tab.zoom) > 0.001 && model.showing().includes(tab.id)) toast(`Zoom ${percent(tab.zoom)}`, 1500, '');
+  }
   if (tab.popup && 'url' in message && message.url && message.url !== 'about:blank') {
     tab.popup = false;
     // The page asked for a website and an ad blocker put its own page there instead: the tab was
@@ -102,10 +112,11 @@ on('view', (message) => {
   }
   if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
   if ('icon' in message) tab.icon = message.icon;
-  if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
+  if (message.done && message.ok && !model.glanceOf(message.id)) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
   else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
+  if (message.done && !message.ok) failed(tab, message, () => (model.glanceOf(tab.id) ? model.closeGlance({ glance: model.glanceOf(tab.id) }) : model.closeTab(tab.id)));
   changed();
 });
 
@@ -124,7 +135,7 @@ function release(tab) {
 }
 
 on('opened', (message) => {
-  const opener = S.glance?.id === message.opener ? S.glance.parent : message.opener;
+  const opener = model.under(message.opener);
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.
   const home = model.spaceOf(opener);
@@ -168,7 +179,10 @@ on('open', (message) => {
   for (const url of message.urls ?? []) model.newTab(model.toAddress(url));
 });
 
-on('glance', (message) => model.openGlance(message.url, message.id));
+/** Where the host says a link is on the page, for a glance to grow out of and go back to. */
+const onPage = (at) => (at ? { x: at[0] / devicePixelRatio, y: at[1] / devicePixelRatio, w: at[2] / devicePixelRatio, h: at[3] / devicePixelRatio, page: true } : null);
+
+on('glance', (message) => model.openGlance(message.url, message.id, onPage(message.at)));
 
 function setSetting(key, value) {
   S.settings[key] = value;
@@ -203,6 +217,7 @@ setInterval(() => {
   const now = Date.now();
   const showing = new Set(model.showing());
   const wait = Number(S.settings.unload ?? 60) * 60_000;
+  const sleep = Number(S.settings.sleep ?? 0) * 60_000;
   for (const tab of S.tabs.values()) {
     if (!tab.loaded) continue;
     const busy = showing.has(tab.id) || tab.id === S.glance?.id || tab.audible || tab.loading || tab.downloading;
@@ -211,10 +226,15 @@ setInterval(() => {
     // The host has the last word: it knows of a download or a sound the moment it starts. When
     // it says yes, the page has already gone; if the tab has been given another since, the
     // answer isn't about that one.
+    // It also watches the page for a while first, so the answer can take minutes, and a page in
+    // the middle of something is left as it is.
+    else if (model.keptAwake(tab)) continue;
     else if (wait && now - tab.seen > wait) {
       const made = tab.made;
-      ask('view.unload', { id: tab.id }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
+      ask('view.unload', { id: tab.id, look: true }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
     }
+    // Asked every minute, and the host passes over one that's asleep or was busy just now.
+    else if (sleep && now - tab.seen > sleep && /^https?:/.test(tab.url)) send('view.sleep', { id: tab.id });
   }
 }, 60_000);
 
@@ -224,7 +244,28 @@ on('quit', () => {
   send('quit');
 });
 
-on('key', (message) => given(message.key) || typedHere(message.key, message.id) || shortcut(message.key));
+/** Offers a key to the page it was pressed in, as a press of its own. True if the page took it.
+ *  A page too busy to answer in a quarter of a second isn't waited for. On a Mac the host says
+ *  which keys were pressed, `press`, as a site there listens for Command, not Ctrl. */
+async function took(tab, combo, press = combo) {
+  const held = press.split('+');
+  const letter = held.pop().toUpperCase();
+  const shift = held.includes('shift');
+  const asked = inPage(tab.id, offerKey, shift ? letter : letter.toLowerCase(), `Key${letter}`, letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift, held.includes('meta'));
+  return (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 250, false))])) === true;
+}
+
+// A key pressed in a page. A site with a use of its own for it gets it first, so one key waits
+// for the page's answer before the next is looked at, and they stay in the order they were pressed.
+let keys = Promise.resolve();
+on('key', (message) => {
+  keys = keys.then(async () => {
+    if (given(message.key) || typedHere(message.key, message.id)) return;
+    const tab = S.tabs.get(message.id);
+    if (!switching() && !message.menu && !extensionKey(message.key) && sitesFirst(message.key, tab) && (await took(tab, message.key, message.press ?? message.key))) return;
+    shortcut(message.key);
+  }).catch(() => {});
+});
 on('vim', (message) => vim(String(message.do ?? ''), message.id));
 
 // ---------- Keyboard ----------
@@ -280,7 +321,7 @@ function vim(what, from) {
     case 'prev': step(-1); break;
     case 'first': if (ids.length) model.activate(ids[0]); break;
     case 'last': if (ids.length) model.activate(ids.at(-1)); break;
-    case 'close': if (S.glance?.id === from) model.closeGlance(); else if (S.tabs.has(from)) model.closeTab(from); break;
+    case 'close': if (S.tabs.has(from)) model.closeTab(from); break;
     case 'reopen': model.reopen(); break;
     case 'new': openBar('new'); break;
     case 'edit': openBar('edit'); break;
@@ -294,7 +335,7 @@ function vim(what, from) {
       try {
         url = decodeURIComponent(what.slice(5));
       } catch {}
-      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: S.glance?.id === from ? S.glance.parent : from, behind: true });
+      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: model.under(from), behind: true });
     }
   }
 }
@@ -388,7 +429,7 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
-    case 'ctrl+shift+s': openShot(); return true;
+    case 'ctrl+shift+s': closeBar(); openShot(); return true;
     case 'ctrl+alt+shift+c': copyAddress(true); return true;
     case 'ctrl+d': if (many.length) pinMany(many); else if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;
@@ -434,7 +475,7 @@ function splitKey(layout, side) {
 /** Glances at the link under the pointer, or the one the keyboard is on. */
 async function glanceAtLink() {
   const found = await ask('link.under', { id: S.glance?.id ?? current()?.id ?? '' });
-  if (found?.url) model.openGlance(found.url, found.id);
+  if (found?.url) model.openGlance(found.url, found.id, onPage(found.at));
   else toast('No link under the pointer', 2200, 'link');
 }
 
@@ -463,6 +504,8 @@ sidebar.addEventListener('click', (event) => {
   if (item && item.closest('#spaces')) return model.switchSpace(item.dataset.id);
   if (item) {
     if (action === 'close') return model.closeTab(item.dataset.id);
+    // A shut folder's mark is for a tab that's out of sight in it.
+    if (action === 'glance') return model.activate(event.target.closest('[data-do]').dataset.on);
     if (action === 'mute') return model.toggleMute(item.dataset.id);
     if (action === 'home') {
       // With Ctrl, the page it had got to is kept, in a tab behind.
@@ -494,6 +537,12 @@ sidebar.addEventListener('mousedown', (event) => {
   if (event.button === 1) event.preventDefault();
 });
 
+/** How a tab left alone rests, or what kept it from resting, for its menu. */
+const RESTS = {
+  asleep: 'Asleep', sending: 'Awake: sending something', receiving: 'Awake: receiving something', busy: 'Awake: busy working', file: 'Awake: you gave it a file',
+  typed: 'Kept: you left something in it', notify: 'Awake: may have news for you', engine: 'Awake: in use by the page',
+};
+
 function tabMenu(id, x, y) {
   const tab = S.tabs.get(id);
   if (!tab) return;
@@ -523,7 +572,9 @@ function tabMenu(id, x, y) {
     !essential && { label: 'Move to', icon: 'move', items: moveItems([id]) },
     routeItem(tab),
     null,
+    tab.loaded && RESTS[tab.rest] && { heading: RESTS[tab.rest] },
     { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => unloadAll([id]) },
+    model.siteOf(tab.url) && { label: 'Keep this site awake', checked: model.keptAwake(tab), run: () => model.setAwake(model.siteOf(tab.url), !model.keptAwake(tab)) },
     { label: model.keeps(id) ? 'Close and keep' : 'Close', icon: 'close', keys: 'Ctrl+W', run: () => model.closeTab(id) },
     listed >= 0 && { label: 'Close other tabs', disabled: here.tabs.length < 2, run: () => model.closeOthers(id) },
     listed >= 0 && { label: 'Close tabs below', disabled: listed === here.tabs.length - 1, run: () => model.closeOthers(id, { below: true }) },
@@ -566,15 +617,23 @@ sidebar.addEventListener('contextmenu', (event) => {
   ]);
 });
 
+/** Closes the tabs under the line: the ones that aren't pinned, and aren't being looked at. */
+function clearTabs() {
+  const gone = model.clearTabs();
+  if (gone) toast(gone === 1 ? 'Closed 1 tab' : `Closed ${gone} tabs`, 2400, 'close');
+}
+
 function newSpace() {
   const from = $('add-space').getBoundingClientRect();
   menu(from.left, from.top - 8, newSpaceItems(), { above: true, keyboard: true });
 }
 
 $('new-tab').addEventListener('click', () => openBar('new'));
+$('clear').addEventListener('click', clearTabs);
 $('address').addEventListener('click', (event) => {
-  if (!event.target.closest('#site')) openBar('edit');
+  if (!event.target.closest('#site, #zoom')) openBar('edit');
 });
+$('zoom').addEventListener('click', () => current() && send('view.zoom', { id: current().id, factor: 1 }));
 $('back').addEventListener('click', () => current() && send('view.back', { id: current().id }));
 $('forward').addEventListener('click', () => current() && send('view.forward', { id: current().id }));
 $('reload').addEventListener('click', () => {
@@ -657,9 +716,11 @@ $('win-close').addEventListener('click', () => send('win.close'));
 
 $('glance').addEventListener('click', (event) => {
   const action = event.target.closest('[data-glance]')?.dataset.glance;
-  if (action === 'keep') model.keepGlance(false);
+  if (action === 'close') model.closeGlance();
+  else if (action === 'keep') model.keepGlance(false);
   else if (action === 'split') model.keepGlance(true) || toast(...FULL);
-  else model.closeGlance();
+  // The second press of a double click on a link isn't meant for what's around the glance.
+  else if (!event.target.closest('.hole') && !model.glancing.arriving()) model.closeGlance();
 });
 
 window.addEventListener('contextmenu', (event) => {

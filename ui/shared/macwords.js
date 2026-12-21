@@ -43,6 +43,11 @@ const WORDS = new Map([
   ['It\u2019s this PC\u2019s default browser.', 'It\u2019s this Mac\u2019s default browser.'],
   ['Windows asks you to choose this yourself. In its settings, press Set default at the top of Drift\u2019s page, then come back.', 'macOS asks you to confirm it.'],
   ['Open Windows settings', 'Make default'],
+  // News.
+  ['A Windows notification', 'A Mac notification'],
+  ['Notifications are off in Windows', 'Notifications are off in macOS'],
+  ['Windows won\u2019t show Drift\u2019s until they\u2019re turned on there, for Windows and for Drift.', 'macOS won\u2019t show Drift\u2019s until they\u2019re turned on for Drift in System Settings, under Notifications.'],
+  ['Live folders only look in the workspace you\u2019re in. Nothing looks while Drift is out of sight, unless Windows is to tell you.', 'Live folders only look in the workspace you\u2019re in. Nothing looks while Drift is out of sight, unless macOS is to tell you.'],
 ]);
 
 /** Texts with something in them that changes. */

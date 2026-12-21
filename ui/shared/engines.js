@@ -1,3 +1,5 @@
+import { slip } from './slip.js';
+
 // The search engines Drift knows. `suggest` is where each one offers what you may be typing, and
 // it's only ever asked when it's the engine in use. One without it has nothing to offer.
 
@@ -58,23 +60,53 @@ export function bangForSite(table, host) {
   return first < 0 ? null : lineAt(table, first);
 }
 
-/** Bangs whose trigger or name has what was typed: the trigger itself first, then in order of use. */
+/** How many matches are looked at for the best ones. The table is in order of use, so the ones
+ *  past that are hardly ever used. */
+const LOOKED_AT = 80;
+
+/** Bangs whose trigger or name has what was typed: the trigger itself first, then triggers and
+ *  names that start with it, then names with it further in. Each lot is in order of use. */
 export function searchBangs(table, typed, most = 8) {
   const needle = typed.toLowerCase().replace(/^!/, '');
   if (!needle) return [];
   const exact = findBang(table, needle);
-  const found = exact ? [exact] : [];
+  const lots = [[], [], []];
+  const seen = new Set(exact ? [exact.url] : []);
   // Triggers and names come before the address, so a match is checked to be in one of those.
   const seek = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-  while (found.length < most) {
+  for (let at = 0; at < LOOKED_AT && lots[0].length < most; at++) {
     const match = seek.exec(table);
     if (!match) break;
     const bang = lineAt(table, match.index);
     seek.lastIndex = (table.indexOf('\n', match.index) + 1 || table.length + 1) - 1;
-    if (exact && bang.url === exact.url) continue;
-    if (bang.name.toLowerCase().includes(needle) || bang.keys.some((key) => key.startsWith(needle))) found.push(bang);
+    if (seen.has(bang.url)) continue;
+    const name = bang.name.toLowerCase();
+    const lot = name.startsWith(needle) || bang.keys.some((key) => key.startsWith(needle)) ? 0 : name.includes(` ${needle}`) ? 1 : name.includes(needle) ? 2 : -1;
+    if (lot < 0) continue;
+    seen.add(bang.url);
+    lots[lot].push(bang);
   }
-  return found;
+  return [...(exact ? [exact] : []), ...lots.flat()].slice(0, most);
+}
+
+/** The well-known bangs a trigger that isn't one may have been meant as: { bang, key }. */
+export function nearBangs(table, typed, most = 2) {
+  const meant = typed.toLowerCase();
+  if (meant.length < 3) return [];
+  const found = [];
+  for (const line of table.slice(0, 40_000).split('\n')) {
+    const key = line.slice(1, line.indexOf('\t')).split('\x01').find((each) => each.length > 1 && slip(each, meant));
+    // The first letter is the one people get right.
+    if (key && [...key].sort().join('') === [...meant].sort().join('')) found.unshift({ bang: read(line), key });
+    else if (key && key[0] === meant[0]) found.push({ bang: read(line), key });
+  }
+  return found.slice(0, most);
+}
+
+/** What's written for a bang's address, put right, or '' when it isn't one. */
+export function bangAddress(written) {
+  const to = written && !/^[a-z][a-z\d+.-]*:\/\//i.test(written) && !written.startsWith('?') ? `https://${written}` : written;
+  return to.startsWith('?') || (!/\s/.test(to) && /^(https?|file):/.test(to) && URL.canParse(to.replaceAll('%s', 'x'))) ? to : '';
 }
 
 /** Where a bang goes with some words, or with none. */

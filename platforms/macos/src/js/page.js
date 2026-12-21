@@ -22,13 +22,23 @@
       if (said === null || /^\s*(#!?)?\s*$/.test(said)) continue;
       try {
         const url = new URL(said, node.baseURI);
-        if (/^(https?|file):$/.test(url.protocol)) return url.href;
+        if (/^(https?|file):$/.test(url.protocol)) return ((linkOf.at = node), url.href);
       } catch {}
       return '';
     }
     return '';
   };
   const targetOf = (event) => event.composedPath()[0] ?? event.target;
+  // Where the link just found shows, in the page's points from its corner, for a glance to grow
+  // out of: the line clicked, if it runs over several. Only the top page knows where it is.
+  const spotOf = (event) => {
+    if (!top || !linkOf.at?.getClientRects) return null;
+    const eye = visualViewport, scale = eye ? eye.scale : 1;
+    const lines = [...linkOf.at.getClientRects()].filter((each) => each.width > 1 && each.height > 1);
+    const box = lines.find((each) => event.clientX >= each.left && event.clientX <= each.right && event.clientY >= each.top && event.clientY <= each.bottom) ?? lines[0];
+    if (!box) return null;
+    return [(box.left - (eye ? eye.offsetLeft : 0)) * scale, (box.top - (eye ? eye.offsetTop : 0)) * scale, box.width * scale, box.height * scale];
+  };
 
   // Clicks with one of Drift's keys held: over the page (glance) or beside it (split).
   let clicks = __CLICKS__;
@@ -60,25 +70,60 @@
       const act = actOf(event);
       if (!act) return;
       const url = linkOf(targetOf(event));
+      const spot = url ? spotOf(event) : null;
       if (url && clicks.first !== 'site') {
         stop(event);
-        post({ k: 'click', act, url });
+        post({ k: 'click', act, url, spot });
         return;
       }
       // Either there's no link here that Drift can see, or the site goes first. Where it goes
       // next, if it goes anywhere, is taken for the link.
       if (!url && clicks.first === 'site') return;
-      post({ k: 'armed', act, url, history: top ? history.length : 0 });
+      post({ k: 'armed', act, url, spot, history: top ? history.length : 0 });
       if (!url) return;
       if (decide) removeEventListener('click', decide);
       decide = (last) => {
         decide = null;
         if (last.defaultPrevented) return post({ k: 'disarm' });
         last.preventDefault();
-        post({ k: 'click', act, url });
+        post({ k: 'click', act, url, spot });
       };
       addEventListener('click', decide, { once: true });
     }, true);
+  }
+
+  // The boxes somebody has put something in, so that a tab with words or files in it that were
+  // never sent isn't unloaded (rest.rs). Only that there's something is ever told, never what.
+  {
+    const touched = new Set();
+    const note = (event) => {
+      if (!event.isTrusted) return;
+      const box = event.composedPath()[0];
+      if (box instanceof Element) touched.add(box);
+    };
+    // A file given to the page may be on its way for as long as the page is open.
+    let files = false;
+    const given = (event) => {
+      if (event.isTrusted && (event.target?.files ?? (event.dataTransfer ?? event.clipboardData)?.files)?.length) files = true;
+    };
+    for (const kind of ['change', 'drop', 'paste']) addEventListener(kind, given, { capture: true, passive: true });
+    addEventListener('input', note, { capture: true, passive: true });
+    addEventListener('change', note, { capture: true, passive: true });
+    // A search is done with once it's made, and isn't anybody's work.
+    const search = (box) => box.type === 'search' || box.getAttribute('role') === 'searchbox' || /^(q|query|search|search_query)$/i.test(box.getAttribute('name') ?? '') || !!box.closest('[role="search"], search');
+    const holds = (box) => {
+      if (!box.isConnected || search(box)) return false;
+      if (box instanceof HTMLInputElement) {
+        if (box.type === 'file') return false;
+        return box.type === 'checkbox' || box.type === 'radio' ? box.checked !== box.defaultChecked : box.value !== '';
+      }
+      if (box instanceof HTMLTextAreaElement) return box.value !== '';
+      return !!box.closest('[contenteditable]') && box.textContent.trim() !== '';
+    };
+    Object.defineProperty(window, '__driftWork', { value: () => {
+      for (const box of touched) if (!box.isConnected) touched.delete(box);
+      return { files, typed: [...touched].some(holds), video: [...document.querySelectorAll('video')].some((video) => !video.paused && !video.ended) };
+    } });
   }
 
   // The page's icon: the one it names, or the site's /favicon.ico.

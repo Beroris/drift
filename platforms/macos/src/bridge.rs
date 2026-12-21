@@ -125,7 +125,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
 const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset",
-    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
+    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -292,6 +292,10 @@ pub fn command(from: &Target, message: Value) {
         return;
     }
     let answer = answer_to(from, &message);
+    // A page asleep answers nothing: anything asked of it but rest wakes it.
+    if !id.is_empty() && (name.starts_with("view.") || name.starts_with("shot.") || name.starts_with("media.") || name.starts_with("page.")) && !matches!(name.as_str(), "view.sleep" | "view.unload" | "view.close" | "view.mute") {
+        crate::rest::wake(&id);
+    }
     match name.as_str() {
         "ready" => ready(),
         "layout" => {
@@ -315,6 +319,16 @@ pub fn command(from: &Target, message: Value) {
         "view.close" => web::close(&id),
         // Closing a page that's been left alone, unless it turns out to be in use: answers
         // whether it was closed.
+        // With `look`, the page is watched for a while first, and the answer waits for that.
+        "view.unload" if message.get("look").and_then(Value::as_bool).unwrap_or(false) => crate::rest::unload(&id, move |gone| answer(json!(gone))),
+        "view.sleep" => crate::rest::sleep(&id),
+        "news.notify" => crate::notify::show(word(&message, "key"), word(&message, "title"), word(&message, "body")),
+        "news.allowed" => crate::notify::allowed(answer),
+        "news.settings" => crate::notify::settings(),
+        "news.seen" => crate::notify::seen(word(&message, "key")),
+        // What the `/touchpad` and `/outlook` commands copy: on a Mac there's no record to give.
+        "touchpad.said" => answer(json!("Drift on a Mac records nothing of the touchpad: macOS and WebKit do the swipe back and forward and the pinch themselves.")),
+        "outlook.said" => answer(json!("Drift on a Mac doesn't read Outlook yet: WebKit gives it no way to see the pass Outlook's page signs its questions with.")),
         "view.unload" => {
             let free = !web::busy(&id);
             if free {

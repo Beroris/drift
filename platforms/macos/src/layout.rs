@@ -36,6 +36,13 @@ pub struct Pane {
     pub round: f64,
     /// The size the page itself keeps while the pane changes, so it's laid out once.
     pub held: Option<(f64, f64)>,
+    /// The page, laid out at its `held` size, is drawn smaller to fit the pane, rather than cut
+    /// off: a glance on its way out of a link. It can't be clicked meanwhile.
+    pub fit: bool,
+    /// How solid it is: 1 hides all behind it, 0 shows none of it.
+    pub fade: f64,
+    /// A glance at rest: under the interface, as any page is, rather than over it.
+    pub under: bool,
 }
 
 /// Which view something is meant for.
@@ -78,7 +85,18 @@ impl Layout {
         let list = |name: &str| message.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
         let panes = list("panes")
             .iter()
-            .map(|pane| Pane { id: pane.get("id").and_then(Value::as_str).unwrap_or("").to_string(), rect: rect(pane, scale), round: number(pane, "r") / scale, held: pane.get("sw").map(|_| (number(pane, "sw") / scale, number(pane, "sh") / scale)).filter(|(w, h)| *w > 0.0 && *h > 0.0) })
+            .map(|pane| {
+                let truth = |name: &str| pane.get(name).and_then(Value::as_bool).unwrap_or(false);
+                Pane {
+                    id: pane.get("id").and_then(Value::as_str).unwrap_or("").to_string(),
+                    rect: rect(pane, scale),
+                    round: number(pane, "r") / scale,
+                    held: pane.get("sw").map(|_| (number(pane, "sw") / scale, number(pane, "sh") / scale)).filter(|(w, h)| *w > 0.0 && *h > 0.0),
+                    fit: truth("fit"),
+                    fade: pane.get("fade").and_then(Value::as_f64).filter(|fade| fade.is_finite()).map_or(1.0, |fade| fade.clamp(0.0, 1.0)),
+                    under: truth("under"),
+                }
+            })
             .collect();
         let covers = list("covers").iter().map(|cover| rect(cover, scale)).collect();
         let lights = message.get("lights").filter(|lights| lights.is_object()).map(|lights| (number(lights, "x") / scale, number(lights, "y") / scale));
@@ -99,13 +117,17 @@ impl Layout {
         }
         // A page shown over everything, such as a pop-up, is over the interface too.
         if let Some(only) = self.only.as_ref() {
-            let inside = self.panes.iter().any(|pane| pane.id == *only && pane.rect.contains(x, y)) && exists(only);
+            // One on the move isn't there to be clicked yet.
+            let pane = self.panes.iter().find(|pane| pane.id == *only && !pane.fit && pane.rect.contains(x, y));
+            // A glance at rest is under the interface, as any page is.
+            let covered = pane.is_some_and(|pane| pane.under) && self.covers.iter().any(|cover| cover.contains(x, y));
+            let inside = pane.is_some() && !covered && exists(only);
             return if inside { Target::Page(only.clone()) } else { Target::Ui };
         }
         if self.covers.iter().any(|cover| cover.contains(x, y)) {
             return Target::Ui;
         }
-        self.panes.iter().rev().find(|pane| pane.rect.contains(x, y) && exists(&pane.id)).map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
+        self.panes.iter().rev().find(|pane| !pane.fit && pane.rect.contains(x, y) && exists(&pane.id) && self.only.as_ref().is_none_or(|only| *only == pane.id)).map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
     }
 }
 

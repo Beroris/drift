@@ -79,10 +79,14 @@ define_class!(
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response(&self, _web: &WKWebView, response: &WKNavigationResponse, decide: &block2::DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-            // What WebKit can't show is downloaded, as are files the website says to save.
-            let attachment = unsafe { response.response() }.downcast::<NSHTTPURLResponse>().ok().and_then(|http| http.valueForHTTPHeaderField(&ns("Content-Disposition"))).is_some_and(|value| value.to_string().to_ascii_lowercase().starts_with("attachment"));
+            // What WebKit can't show is downloaded, as are files the website says to save. An
+            // error the site doesn't say to save, such as a sign-in turned down, is its page,
+            // empty if WebKit can't show it, and not a file: Safari does the same.
+            let http = unsafe { response.response() }.downcast::<NSHTTPURLResponse>().ok();
+            let attachment = http.as_ref().and_then(|http| http.valueForHTTPHeaderField(&ns("Content-Disposition"))).is_some_and(|value| value.to_string().to_ascii_lowercase().starts_with("attachment"));
+            let error = http.as_ref().is_some_and(|http| http.statusCode() >= 400);
             let main = unsafe { response.isForMainFrame() };
-            let policy = if unsafe { !response.canShowMIMEType() } || (attachment && main) { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
+            let policy = if (unsafe { !response.canShowMIMEType() } && !error) || (attachment && main) { WKNavigationResponsePolicy::Download } else { WKNavigationResponsePolicy::Allow };
             decide.call((policy,));
         }
 
@@ -687,6 +691,7 @@ fn changed(web: &WKWebView, key: &str) {
         "title" => {
             let title = unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default();
             emit(json!({ "e": "view", "id": id, "title": title }));
+            crate::rest::titled(&id);
         }
         "URL" => {
             let address = address_of(web);

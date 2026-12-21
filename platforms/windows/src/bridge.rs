@@ -233,7 +233,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -434,6 +434,8 @@ pub fn clear_sites_apart(done: impl FnOnce(bool) + 'static) {
 }
 
 fn clear_one(profile: &ICoreWebView2Profile2, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, since: f64, done: impl FnOnce(bool) + 'static) {
+    // Whoever was signed in may not be any more.
+    crate::outlook::forget_all();
     let done = webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
         done(result.is_ok());
         Ok(())
@@ -509,6 +511,7 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "layout" => {
+            let truth = |pane: &Value, name: &str| pane.get(name).and_then(Value::as_bool).unwrap_or(false);
             let panes: Vec<Pane> = message
                 .get("panes")
                 .and_then(Value::as_array)
@@ -517,7 +520,7 @@ pub fn command(from: &Target, message: Value) {
                         .iter()
                         .map(|pane| {
                             let (x, y) = (number(pane, "x"), number(pane, "y"));
-                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))) }
+                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))), fit: truth(pane, "fit"), fade: pane.get("fade").and_then(Value::as_f64).unwrap_or(1.0) as f32, under: truth(pane, "under") }
                         })
                         .collect()
                 })
@@ -556,6 +559,9 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "view.close" => view::close(&id),
+        // With `look`, the page is watched for a while first, and the answer waits for that.
+        "view.unload" if message.get("look").and_then(Value::as_bool).unwrap_or(false) => crate::rest::unload(&id, move |gone| answer(json!(gone))),
+        "view.sleep" => crate::rest::sleep(&id),
         // Closing a page that's been left alone, unless it turns out to be in use: answers
         // whether it was closed.
         "view.unload" => {
@@ -565,15 +571,26 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.nav" => {
+            let (page, address) = (id.clone(), word(&message, "url").to_string());
+            view::ready(&id, move || view::navigate(&page, &address));
+        }
         "view.back" if secure::back(&id) => {}
-        "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
+        "view.back" | "view.forward" | "view.reload" => {
             if let Some(webview) = view::webview(&id) {
-                unsafe {
+                view::ready(&id, move || unsafe {
                     let _ = match name.as_str() {
                         "view.back" => webview.GoBack(),
                         "view.forward" => webview.GoForward(),
-                        "view.reload" => webview.Reload(),
+                        _ => webview.Reload(),
+                    };
+                });
+            }
+        }
+        "view.stop" | "view.devtools" | "view.print" => {
+            if let Some(webview) = view::webview(&id) {
+                unsafe {
+                    let _ = match name.as_str() {
                         "view.stop" => webview.Stop(),
                         "view.print" => webview.cast::<ICoreWebView2_16>().and_then(|webview| webview.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)),
                         _ => webview.OpenDevToolsWindow(),
@@ -592,8 +609,14 @@ pub fn command(from: &Target, message: Value) {
             let controller = app(|app| app.views.get(&id).map(|view| view.controller.clone()));
             if let Some(controller) = controller {
                 unsafe {
-                    let _ = controller.SetZoomFactor(message.get("factor").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.25, 5.0));
+                    let factor = message.get("factor").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.25, 5.0);
+                    let _ = controller.SetZoomFactor(factor);
+                    emit(json!({ "e": "view", "id": id, "zoom": factor }));
                 }
+            }
+            // Back to normal is back from a pinch too.
+            if message.get("factor").and_then(Value::as_f64).unwrap_or(1.0) == 1.0 {
+                crate::pinch::undo(&id);
             }
         }
         "view.zoom.step" => {
@@ -605,6 +628,7 @@ pub fn command(from: &Target, message: Value) {
                     let next = if number(&message, "by") > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
                     if let Some(next) = next {
                         let _ = controller.SetZoomFactor(*next);
+                        emit(json!({ "e": "view", "id": id, "zoom": next }));
                     }
                 }
             }
@@ -657,6 +681,7 @@ pub fn command(from: &Target, message: Value) {
             view::apply_keys();
             crate::away::check();
             leave::changed();
+            crate::outlook::changed();
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
@@ -747,11 +772,32 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        // For tests: two fingers going sideways over a page, which nothing but a touchpad can do.
+        "swipe.try" if util::dev() => {
+            let number = |name: &str| message.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;
+            let sideways = message.get("down").and_then(Value::as_bool) != Some(true);
+            let ctrl = message.get("ctrl").and_then(Value::as_bool) == Some(true);
+            let pad = message.get("mouse").and_then(Value::as_bool) != Some(true);
+            answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), ctrl, POINT { x: number("x"), y: number("y") }, pad)));
+        }
+        "grab.try" if util::dev() => answer(json!(crate::grab::tried(message.get("alt").and_then(Value::as_bool)))),
+        "touchpad.said" => answer(json!(crate::touchpad::report(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } * 100 / 96))),
+        "news.notify" => {
+            if let Err(error) = crate::notify::show(word(&message, "key"), word(&message, "title"), word(&message, "body")) {
+                crate::log!("notification: {error}");
+            }
+        }
+        "news.allowed" => answer(json!(crate::notify::allowed())),
+        "news.settings" => unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(Some(hwnd), w!("open"), w!("ms-settings:notifications"), None, None, SW_SHOWNORMAL);
+        },
+        "news.seen" => crate::notify::seen(word(&message, "key")),
+        "outlook.said" => answer(json!(crate::outlook::report())),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
-            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), answer);
+            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), message.get("quick").and_then(Value::as_bool) == Some(true), answer);
         }
         "shot.copy" => crate::page::copy_shot(hwnd, answer),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
@@ -774,6 +820,8 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "secure.allow" => answer(json!(secure::allow(word(&message, "url")))),
+        // Not for pages: only the person, through the interface, gets to say this.
+        "secure.trust" => answer(json!(secure::trust(word(&message, "url")))),
         _ if name.starts_with("mini.") => answer(mini::command(&name, &id, &message)),
         "keys" => {
             let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();

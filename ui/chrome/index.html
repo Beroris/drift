@@ -34,6 +34,7 @@
     <div class="address" id="address" role="button" tabindex="-1">
       <span class="lead" id="address-lead"></span>
       <span class="where" id="address-text"></span>
+      <button class="zoom" id="zoom" hidden></button>
       <button class="icon" id="site" title="Extensions and page options"></button>
     </div>
     <div class="head place" id="essentials-head" hidden><span>Essentials</span><span class="rule"></span></div>
@@ -44,6 +45,7 @@
       <div class="head space-head" id="space-head">
         <span id="space-name"></span>
         <span class="rule"></span>
+        <button class="clear" id="clear" title="Close every tab that isn't pinned or showing" hidden>Clear</button>
       </div>
       <button class="tab" id="unlock" hidden>
         <span class="glyph" data-icon="lock"></span>
@@ -65,12 +67,12 @@
   </aside>
   <main id="stage">
     <div id="panes"></div>
+    <div id="glance" hidden></div>
   </main>
 </div>
 <section id="welcome" data-cover aria-label="Welcome to Drift" hidden></section>
 <div id="offer" data-cover hidden></div>
 <div id="update" data-cover hidden></div>
-<div id="glance" hidden></div>
 <div id="popup" hidden></div>
 <div id="bar" hidden>
   <div class="box">

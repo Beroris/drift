@@ -1,7 +1,7 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, INTERNAL } from './model.js';
-import { rowsOf } from './tree.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, clearable, INTERNAL } from './model.js';
+import { flat, rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
@@ -72,12 +72,14 @@ export function face(slot, tab) {
 
 /** Whether a tab's own tooltip is kept away, because it has a card instead: see card.js. */
 export const hush = { title: () => false };
+/** Whether a tab has the dot that says its source has something new: see news.js. */
+export const tells = { news: () => false };
 
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button><span class="glanced" data-do="glance" hidden>${icons.glanced}</span></span>`;
   return row;
 }
 
@@ -89,6 +91,7 @@ function updateRow(row, tab) {
   row.classList.toggle('asleep', !tab.loaded);
   row.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   row.classList.toggle('paired', !!splitOf(tab.id));
+  row.classList.toggle('news', tells.news(tab));
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   const title = titleOf(tab);
@@ -102,8 +105,24 @@ function updateRow(row, tab) {
     sound.innerHTML = noisy ? icons[noisy] : '';
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
+  sayGlance(row, [tab.id]);
   row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
   wayBack(row, tab);
+}
+
+/** The mark on a tab with a glance open over it, or on a shut folder for the tabs out of sight in
+ *  it. Pressed, it goes to that tab, and so to the glance. */
+export function sayGlance(element, ids) {
+  const mark = element.querySelector('.glanced');
+  const id = ids.find((each) => S.glances.has(each));
+  const came = mark.hidden && !!id;
+  mark.hidden = !id;
+  if (!id) return;
+  mark.dataset.on = id;
+  // A tab that has a card instead of a tooltip has none here either.
+  mark.title = hush.title(S.tabs.get(id)) ? '' : `Glance: ${titleOf(S.tabs.get(S.glances.get(id).id))}`;
+  // Not on a row that's only now being made, as when the workspace changes.
+  if (came && element.isConnected && !still()) mark.animate([{ opacity: 0 }, {}], { duration: 160, easing: 'ease-out' });
 }
 
 /** The button that takes a pinned tab back to its own address: there once it has left it. */
@@ -117,7 +136,7 @@ function makeFolder() {
   const row = document.createElement('div');
   row.className = 'tab folder';
   row.setAttribute('role', 'button');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="turn">${icons.chevron}</span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><span class="turn">${icons.chevron}</span>`;
   return row;
 }
 
@@ -134,6 +153,8 @@ function updateFolder(row, folder) {
   const label = row.querySelector('.label');
   if (label.textContent !== folder.name) label.textContent = folder.name;
   row.title = folder.name;
+  const on = showing();
+  sayGlance(row, folder.open ? [] : flat(folder.items).filter((id) => !on.includes(id)));
 }
 
 const makeListed = (item) => (item.folder ? makeFolder() : makeRow());
@@ -149,7 +170,7 @@ function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = `<span class="face"></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
+  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 
@@ -157,7 +178,9 @@ function updateTile(tile, tab) {
   tile.classList.toggle('active', tab.id === space().active);
   tile.classList.toggle('asleep', !tab.loaded);
   tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
+  tile.classList.toggle('news', tells.news(tab));
   wayBack(tile, tab);
+  sayGlance(tile, [tab.id]);
   face(tile.querySelector('.face'), tab);
   tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
 }
@@ -186,6 +209,7 @@ export function pictureOf(each) {
   const pinned = rows(each.tree);
   const head = $('space-head').cloneNode(true);
   head.querySelector('#space-name').textContent = each.name;
+  head.querySelector('#clear').hidden = !clearable(each).length;
   tone(head, each.hue);
   const lock = $('unlock').cloneNode(true);
   lock.hidden = !shut(each);
@@ -286,6 +310,7 @@ function drawSidebar(fixed = false) {
   if (S.private) {
     if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
   } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  $('clear').hidden = !clearable(here).length;
   tone($('space-head'), here.hue);
   // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
   if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
@@ -332,6 +357,15 @@ function drawSidebar(fixed = false) {
   }
   reload.disabled = !tab;
 
+  // How large the page is, while that isn't its own size. Pressed, it puts the page back.
+  const zoom = $('zoom');
+  const zoomed = !!tab?.loaded && Math.abs((tab.zoom ?? 1) - 1) > 0.001;
+  zoom.hidden = !zoomed;
+  if (zoomed && zoom.textContent !== percent(tab.zoom)) {
+    zoom.textContent = percent(tab.zoom);
+    zoom.title = titled('Back to 100% (Ctrl+0)');
+  }
+
   const url = warned(tab?.url) || (tab?.url ?? '');
   const text = $('address-text');
   const lead = $('address-lead');
@@ -353,29 +387,13 @@ function drawSidebar(fixed = false) {
   }
 }
 
-/** The stage is drawn by panes.js, which puts its own functions here. */
-export const stage = { draw() {}, size: () => ({}), dock() {} };
+/** The stage is drawn by panes.js, and the glance over it by glance.js. They put their own
+ *  functions here. */
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
 
 function drawStage() {
   stage.draw();
-  const glance = $('glance');
-  if (S.glance) {
-    if (glance.dataset.id !== S.glance.id) {
-      glance.dataset.id = S.glance.id;
-      glance.innerHTML = `<div class="hole" data-view="${S.glance.id}" data-round="12"></div>
-        <div class="actions">
-          <button class="icon" data-glance="close" title="Close (Esc)">${icons.close}</button>
-          <button class="icon" data-glance="keep" title="Open as a tab">${icons.expand}</button>
-          <button class="icon" data-glance="split" title="Open beside this page">${icons.split}</button>
-        </div>`;
-    }
-    if (glance.hidden) reportWhileMoving(240);
-    glance.hidden = false;
-  } else if (!glance.hidden) {
-    glance.hidden = true;
-    glance.dataset.id = '';
-    glance.replaceChildren();
-  }
+  stage.glance();
 }
 
 /** Reasons the interface needs every click, such as the address bar or a menu being open. */
@@ -399,10 +417,10 @@ export function report() {
     return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
   };
   const message = {
-    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view) })),
+    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
-    only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
+    only: (S.popup?.w ? S.popup.view : null) ?? stage.over(),
     // What the numbers were multiplied by, and on a Mac where the window's buttons go.
     scale,
     lights: lights(scale),
@@ -448,6 +466,9 @@ export function draw(fixed = false) {
 
 
 /** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
+/** How large a page is, as it's said: 1.1 is "110%". */
+export const percent = (zoom) => `${Math.round(zoom * 100)}%`;
+
 export function toast(text, time = 2200, icon = 'check') {
   const box = $('toast');
   box.querySelector('.text').textContent = text;

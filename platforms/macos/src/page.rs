@@ -282,7 +282,8 @@ fn visible(page: &WebView, rect: NSRect, scale: f64, answer: Answer) {
             }
         }
     });
-    unsafe { page.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken) };
+    let web = page.retain();
+    crate::rest::awake(page, move || unsafe { web.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken) });
 }
 
 /// A picture of part of a page that isn't all showing. A snapshot has only what the window
@@ -303,7 +304,8 @@ fn beyond(page: &WebView, rect: NSRect, scale: f64, answer: Answer) {
             }
         }
     });
-    unsafe { page.createPDFWithConfiguration_completionHandler(Some(&config), &made) };
+    let web = page.retain();
+    crate::rest::awake(page, move || unsafe { web.createPDFWithConfiguration_completionHandler(Some(&config), &made) });
 }
 
 /// Draws a picture at its size in pixels and makes a PNG of it, the slow part away from the window.

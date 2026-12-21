@@ -7,6 +7,7 @@ import * as model from './model.js';
 import { S } from './model.js';
 import { openBar } from './bar.js';
 import * as history from './history.js';
+import { failed } from './failed.js';
 
 /** Each by its page's id: { id, opener, url, title, icon, loading, back, maximised, active, shown,
  *  said, draw }. `draw` is its frame's, once that has loaded. */
@@ -135,6 +136,7 @@ on('view', (message) => {
   }
   if ('title' in message) send('mini.title', { id: mini.id, title: mini.title });
   if (message.done && message.ok) history.visited(mini.url, mini.title, mini.icon);
+  if (message.done && !message.ok) failed(mini, message, () => close(mini.id));
   redraw(mini);
 });
 

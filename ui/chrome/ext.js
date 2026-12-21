@@ -41,6 +41,9 @@ function comboOf(keys) {
   return `${parts.includes('ctrl') ? 'ctrl+' : ''}${parts.includes('alt') ? 'alt+' : ''}${parts.includes('shift') ? 'shift+' : ''}${key}`;
 }
 
+/** Whether a key is one an extension has asked for. */
+export const extensionKey = (combo) => enabled().some((each) => comboOf(each.keys) === combo);
+
 /** Opens the pop-up of the extension a shortcut belongs to. True if there was one. */
 export function extensionShortcut(combo) {
   const extension = enabled().find((each) => comboOf(each.keys) === combo);

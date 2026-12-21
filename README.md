@@ -34,28 +34,43 @@ Settings, Privacy & Security.
 - **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward, and
   the window's own buttons in one row at the top, so pages get the full height of the window.
   Drag its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the
-  window's left edge.
+  window's left edge. To move the window, drag the top of the sidebar, the top of a page, or
+  hold `Alt` and drag anywhere on a page.
 - **Nothing jumps.** A tab that opens, closes or is moved slides to its place, and the others make
   room. Menus, the address bar and the tab switcher fade in and out, and all of it is over in a
   fifth of a second.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
-  searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
+  searches your open tabs and your history as you type. `git` and `Enter` goes to github.com if you're
+  there often, which Settings, Search can turn off. `Ctrl+J` and `Ctrl+K` walk its list, as
   the arrow keys do.
 - **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
-  narrow it down. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
-  the second tab in the sidebar. The list says what will happen before you press `Enter`. In
-  Settings, Shortcuts you can give a command as many names as you like, and pick the letters that
-  stand for tab, count and workspace.
+  narrow it down; the ones you use come first. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
+  the second tab in the sidebar. The list says what will happen before you press `Enter`, and
+  `Tab` finishes what you're typing. Full names work too (`/duplicate tab`), and a slip like `/dpu`
+  gets you the one you meant. `/name dp dup` gives a command another name. In Settings, Shortcuts
+  you can change every name, and pick the letters that stand for tab, count and workspace.
 - **Search any site from the address bar.** `!yt lo-fi` searches YouTube, and so on for more than
-  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site. Or
-  type the start of a site's name, press `Tab`, and type what to look for. Add your own in
-  Settings, Search, where you also pick the search engine.
+  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site, and
+  it suggests bangs as you type one. `@r headphones` looks for Reddit's pages with your own search
+  engine. Or type the start of a site's name, press `Tab`, and type what to look for. To add your
+  own, search a site and type `/bang` and a word, or go to Settings, Search, where you also pick the
+  search engine.
 - **Your own shortcuts.** Click a key in Settings, Shortcuts and press another. If something else
   has it, Drift says what, and any key can be put back.
+- **Sites keep their keys.** A site with its own use for a key, such as `Ctrl+K` for its search or
+  `Ctrl+B` for bold, gets the key and Drift stays out of it. The keys for tabs, windows and the
+  address, and any you've set yourself, are always Drift's.
+- **Swipe back and forward.** Two fingers sideways on a touchpad go back or forward, with an arrow
+  that follows them. A page with a use for the swipe keeps it: a box that scrolls sideways, or a map.
+- **Pinch to look closer.** Pinching on a touchpad enlarges the page where the fingers are, as it
+  would a picture, and nothing on the page moves about. `Ctrl` with `+`, `-` or the wheel still
+  makes the page itself larger, and the address box says by how much. Press that to put it back.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing
   pinned yet, the two places show as a heading and a line each.
+- **Clear the rest.** "Clear" on the line under the pinned tabs closes every tab below it, except
+  the one you're on. `Ctrl+Shift+T` brings them back, one at a time.
 - **Pinned tabs know where they belong.** One keeps the address it was pinned at. Wander off, and a
   button on the tab takes you back; nothing else does, not sleeping and not a restart. Right-click
   the tab to change the address. Any tab can have a name and an icon of your own: double-click its
@@ -77,17 +92,20 @@ Settings, Privacy & Security.
   page and the others slide aside to show where it will land. Drag the dividers to share the room
   out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
   opens a link beside the page.
-- **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
+- **Glance.** Hold `Alt` and click a link to open it over the page you're on. It grows out of the link and
+  stays with its tab: switch away and it is there when you come back, and a small mark on the
+  tab in the sidebar says it's waiting. Close it, or keep it
   as a tab or beside the page. It works on links in frames, links a site handles itself and
   buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
   itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
   first when both want the same click.
-- **See what's new without opening it.** Rest the mouse on a pinned Gmail, GitHub or calendar tab
-  and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
+- **See what's new without opening it.** Rest the mouse on a pinned Gmail, Outlook, GitHub or
+  calendar tab and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
   button to join the next call. Click one to open it over the page you're on. It's off until you
-  say yes, for each of them, and Drift asks only the service itself.
+  say yes, for each of them, and Drift asks only the service itself. When something new comes,
+  the tab gets a small dot, and Drift or Windows can tell you if you ask them to.
 - **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
-  issues from GitHub, unread mail from Gmail, or the latest posts from any site with a feed. What
+  issues from GitHub, unread mail from Gmail or Outlook, or the latest posts from any site with a feed. What
   has come since you last looked stands out.
 - **Small windows for pop-ups.** When a website asks for a window of its own, as a sign-in or a
   popped-out player does, it gets a small one with just the page and its address. `Ctrl+O` makes
@@ -105,8 +123,9 @@ Settings, Privacy & Security.
   of the list. `Alt+P` pops out the video on the page in front.
 - **One library.** `Ctrl+H` turns the sidebar over to show it: the pages you've been to, your
   downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
-  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
-  setting to have it open over the page instead.
+  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. While a
+  file is downloading its button shows how far along it is and opens your downloads. Settings say
+  what it opens at otherwise, and can have it open over the page instead.
 - **Translates pages, on your PC.** The same button translates the page in front, from 57
   languages, and shows the original again when you ask. It can always translate a language, and
   never translate a site. Nothing on the page is sent anywhere: it uses Mozilla's translator, the
@@ -115,7 +134,11 @@ Settings, Privacy & Security.
   light site dark and a dark one light. Drift remembers for each site, and you can undo any of it.
   Sites you haven't changed get nothing added.
 - **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
-  showing or the whole page, however far down it goes. Copy it or save it.
+  showing or the whole page, however far down it goes. Copy it or save it. `Enter` does what you
+  did last time, so `Ctrl+Shift+S`, `Enter`, `Enter` is a picture taken your usual way.
+- **Says what went wrong.** A page that won't open tells you why in plain words, on a screen of
+  Drift's own: the site refused, the name doesn't exist, its certificate can't be trusted, the
+  page crashed. The engine's code for it, such as `ERR_CONNECTION_REFUSED`, is there too.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
@@ -127,9 +150,15 @@ Settings, Privacy & Security.
   starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
   loads again when you open it; the settings let you change how long, or say never. A tab that is
   playing sound, downloading or in the middle of loading a page is never unloaded on its own.
+  Nor is one that's sending something, or that you typed in or gave a file to. If you like, tabs
+  can sleep first: Settings, Tabs has it, off to begin with. Drift watches a tab for two minutes,
+  leaves it awake if it's at work, and says why in its right-click menu. Keep this site awake,
+  there too, spares a site for good.
   Extensions idling in the background are asked the same, and so is everything else once you've
   turned to another window: the page in front and the engine behind it give back what they aren't
   using until you come back.
+- **Instant back and forward.** Drift can keep a tab's last pages ready, so going back shows them
+  at once. It takes more memory, and is off until you turn it on in Settings, Engine.
 - **Idle when you can't see it.** Minimised, on another desktop, wholly behind other windows, or
   with the screen locked or off, Drift stops drawing its pages, as Chrome does. Sound keeps
   playing. A window you can still see keeps drawing, focused or not.
@@ -139,6 +168,8 @@ Settings, Privacy & Security.
   data, the download folder, secure DNS, and whether the keyboard's media keys are Drift's to
   answer. Site names are looked up the way Windows does, so names only your own network knows
   work.
+- **Find a setting.** Type in the box at the top of the settings, or press `Ctrl+F` there, and
+  the settings that match show together from every section.
 - **Secure connections only, if you want it.** Drift asks every site for its secure version, and
   warns you before opening one that has none. Your own network is left alone.
 - **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever

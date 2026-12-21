@@ -254,6 +254,9 @@ pub fn arrange() {
         round: Option<f64>,
         /// What of it shows, when it's held at a size other than its pane's. None shows it all.
         clip: Option<Option<(f64, f64)>>,
+        /// The size it's laid out at, drawn to fit its pane, or None to draw it as it is.
+        fit: Option<Option<(f64, f64)>>,
+        fade: Option<f64>,
         reload: bool,
     }
     let Some(window) = app(|app| app.window.clone()) else { return };
@@ -268,7 +271,7 @@ pub fn arrange() {
             ui.bounds = whole;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { web: ui.web.clone(), bounds, show, round: None, clip: None, reload: false });
+                moves.push(Move { web: ui.web.clone(), bounds, show, round: None, clip: None, fit: None, fade: None, reload: false });
             }
         }
         let panes = app.layout.panes.clone();
@@ -282,10 +285,18 @@ pub fn arrange() {
             // While a pane slides, its page keeps the size it's going to have, with what doesn't
             // fit cut off, so the page is laid out once.
             let held = pane.and_then(|pane| pane.held);
+            // On its way out of a link, a glance is laid out at its full size and drawn smaller.
+            let fitted = pane.filter(|pane| pane.fit).and(held);
+            let held = held.filter(|_| fitted.is_none());
             let place = pane.map(|pane| held.map_or(pane.rect, |(w, h)| Rect { w, h, ..pane.rect }));
             let shows = pane.filter(|_| held.is_some()).map(|pane| (pane.rect.w, pane.rect.h));
             let clip = (view.held != shows).then_some(shows);
             view.held = shows;
+            let fit = (view.fitted != fitted || (fitted.is_some() && place.is_some_and(|place| place != view.bounds))).then_some(fitted);
+            view.fitted = fitted;
+            let fade = pane.map_or(1.0, |pane| pane.fade);
+            let faded = (fade != view.fade).then_some(fade);
+            view.fade = fade;
             let bounds = place.or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
             let show = (shown != view.shown).then_some(shown);
             if let Some(bounds) = bounds {
@@ -293,7 +304,8 @@ pub fn arrange() {
             }
             view.shown = shown;
             let round = pane.map_or(0.0, |pane| pane.round);
-            let floating = shown && round > 0.0;
+            // A glance at rest lies under the interface, with the tabs' pages.
+            let floating = shown && round > 0.0 && !pane.is_some_and(|pane| pane.under);
             let changed_round = (round != view.round || floating != view.floating).then_some(round);
             view.floating = floating;
             view.round = round;
@@ -301,12 +313,12 @@ pub fn arrange() {
             if reload {
                 view.dead = false;
             }
-            if bounds.is_some() || show.is_some() || changed_round.is_some() || clip.is_some() || reload {
-                moves.push(Move { web: view.web.clone(), bounds, show, round: changed_round, clip, reload });
+            if bounds.is_some() || show.is_some() || changed_round.is_some() || clip.is_some() || fit.is_some() || faded.is_some() || reload {
+                moves.push(Move { web: view.web.clone(), bounds, show, round: changed_round, clip, fit, fade: faded, reload });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
-        let wanted: Vec<String> = panes.iter().filter(|pane| pane.round == 0.0 && app.order.contains(&pane.id)).map(|pane| pane.id.clone()).collect();
+        let wanted: Vec<String> = panes.iter().filter(|pane| (pane.round == 0.0 || pane.under) && app.order.contains(&pane.id)).map(|pane| pane.id.clone()).collect();
         let tail: Vec<String> = app.order.iter().rev().take(wanted.len()).rev().cloned().collect();
         if !wanted.is_empty() && tail != wanted {
             app.order.retain(|other| !wanted.contains(other));
@@ -319,6 +331,17 @@ pub fn arrange() {
         let view: &NSView = &change.web;
         if let Some(bounds) = change.bounds {
             view.setFrame(NSRect::new(NSPoint::new(bounds.x, bounds.y), NSSize::new(bounds.w.max(0.0), bounds.h.max(0.0))));
+        }
+        // Bounds of another size than the frame: the page is laid out at the one and drawn at
+        // the other.
+        if let Some(fit) = change.fit {
+            let frame = view.frame().size;
+            let (w, h) = fit.unwrap_or((frame.width, frame.height));
+            view.setBoundsOrigin(NSPoint::new(0.0, 0.0));
+            view.setBoundsSize(NSSize::new(w.max(1.0), h.max(1.0)));
+        }
+        if let Some(fade) = change.fade {
+            view.setAlphaValue(fade);
         }
         if let Some(clip) = change.clip {
             view.setWantsLayer(true);
@@ -348,6 +371,9 @@ pub fn arrange() {
         if let Some(show) = change.show {
             let view: &NSView = &change.web;
             view.setHidden(!show);
+            if let Some(id) = app(|app| app.id_of(Retained::as_ptr(&change.web).cast())) {
+                crate::rest::shown(&id, show);
+            }
         }
         if change.reload {
             crate::web::reload_dead(&change.web);

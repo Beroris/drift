@@ -5,19 +5,23 @@
 // - WebKit has no `app-region: drag`, so a press on the empty parts of the sidebar asks the host
 //   to move the window.
 // - Shortcut labels read the Mac way (⇧⌘T).
-// - What WebView2 shows by itself on Windows is shown here: the box for finding in the page, how
-//   far a page is zoomed, and the line that says where a link goes.
+// - What WebView2 shows by itself on Windows is shown here: the box for finding in the page
+//   and the line that says where a link goes.
 
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, current } from './model.js';
-import { $, report, reportWhileMoving, toast } from './view.js';
+import { $, report, reportWhileMoving } from './view.js';
 import { mac, keys } from '../shared/platform.js';
 import { say, sayAll } from '../shared/macwords.js';
+import { SOURCES } from './live.js';
 
 if (mac) start();
 
 function start() {
+  // Outlook is read with a pass its page signs what it asks with, which WebKit gives Drift no way
+  // to see: no tab stands for it, so none offers it or has news from it.
+  SOURCES.outlook.match = () => null;
   const app = $('app');
 
   // ---------- The window's buttons ----------
@@ -183,7 +187,6 @@ function start() {
     }
     // Finding, from the shortcut or the address bar's command, perhaps with what to look for.
     if (message.do === 'find') openFind(message.words);
-    if (message.do === 'zoomed') toast(`Zoom ${Math.round(message.factor * 100)}%`, 1400, message.factor < 1 ? 'min' : 'plus');
     // An extension asked for one of the tabs to be shown.
     if (message.do === 'activate' && S.tabs.has(message.id)) model.activate(message.id);
   });

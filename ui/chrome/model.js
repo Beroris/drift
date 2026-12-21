@@ -44,8 +44,13 @@ export const S = {
   /** The tabs selected to be acted on together, by id. Empty when none are: see select.js. */
   picked: new Set(),
   side: { width: 248, compact: false },
-  /** A link opened over the page: { id, parent }. */
-  glance: null,
+  /** The links opened over a page, by the tab each was opened from, or by the workspace for one
+   *  opened with no tab in front: { id, parent, origin }. */
+  glances: new Map(),
+  /** The one over the tab in front, if it has one. */
+  get glance() {
+    return S.glances.get(current()?.id ?? S.space) ?? null;
+  },
   /** The extensions installed, as the host lists them. */
   extensions: [],
   /** An extension's pop-up, open: { ext, view, anchor, w, h }. */
@@ -54,14 +59,15 @@ export const S = {
    *  `tabCycle` is how Ctrl+Tab walks the tabs: 'recent' or 'order'. The rest are the engine's,
    *  and the host's to apply: see settings.html for what each is. */
   settings: {
-    search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, unload: 60, tabCycle: 'recent',
+    search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, oftenFirst: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-    gpu: true, swipe: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, updates: 'auto',
+    gpu: true, swipe: true, siteKeys: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, libraryKind: 'all', updates: 'auto', sleep: 0, awake: [], keepPages: false,
     // What may show news, and how: see live.js. A source is off until it's turned on here.
     live: {},
     // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
     // 'off'. `clickFirst` is who has it when a site uses the same one: 'drift' or 'site'.
-    glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
+    // `moveTop` and `moveAlt` are the drags on a page that move the window: see the host's grab.rs.
+    glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true, moveTop: true, moveAlt: true,
     // Sites that open in a workspace of their own: { site, space }. And what opens the locked
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
@@ -94,6 +100,10 @@ export function changed() {
   queueMicrotask(() => {
     queued = false;
     for (const each of S.spaces) inStep(each);
+    // A glance goes with the tab it's over.
+    for (const [on, glance] of S.glances) if (!S.tabs.has(on) && !S.spaces.some((each) => each.id === on)) closeGlance({ glance });
+    // One that was left alone long enough was put to sleep, as a tab is.
+    if (S.glance) load(S.tabs.get(S.glance.id));
     for (const redraw of watchers) redraw();
     clearTimeout(saving);
     saving = setTimeout(save, 400);
@@ -212,7 +222,9 @@ export function veiled(id) {
 /** Locks every workspace that locks. Their pages stay as they are, out of sight. */
 export function lock() {
   if (S.locked || !lockable()) return false;
-  if (S.glance && S.spaces.some((each) => each.lock && [...each.pinned, ...each.tabs].includes(S.glance.parent))) closeGlance();
+  for (const each of S.spaces.filter((one) => one.lock)) {
+    for (const on of [each.id, ...each.pinned, ...each.tabs]) if (S.glances.has(on)) closeGlance({ glance: S.glances.get(on), atOnce: true });
+  }
   S.locked = true;
   if (!showing().length) send('ui.focus');
   changed();
@@ -287,6 +299,15 @@ export function siteOf(text) {
   }
 }
 
+/** Whether a tab's site is one that's never put to sleep or unloaded by itself. */
+export const keptAwake = (tab) => (S.settings.awake ?? []).includes(siteOf(tab?.url ?? ''));
+
+export function setAwake(site, on) {
+  if (!site) return;
+  S.settings.awake = [...(S.settings.awake ?? []).filter((each) => each !== site), ...(on ? [site] : [])].sort();
+  saveSettings();
+}
+
 /** The rule an address falls under: its site's, or failing that the nearest above it. */
 export function ruleFor(url) {
   if (!S.settings.routes?.length || !/^https?:/i.test(url ?? '')) return null;
@@ -317,6 +338,9 @@ export function setRoute(site, into) {
 // ---------- Addresses ----------
 
 /** Turns what was typed into somewhere to go: an address as it is, anything else a search. */
+/** Endings of files that no address has: `package.json` is something to look up, not a site. */
+const FILE = /^[^/:]+\.(js|mjs|cjs|jsx|ts|tsx|json|html?|css|scss|vue|svelte|txt|xml|ya?ml|toml|ini|cfg|conf|log|lock|csv|sql|exe|dll|msi|bat|cmd|psd?1|cpp|hpp|cs|java|kt|go|swift|rb|php|lua|wasm|png|jpe?g|gif|svg|webp|ico|mp3|mp4|wav|pdf|docx?|xlsx?|pptx?|rar|gz|7z|iso)$/i;
+
 export function toAddress(typed) {
   const text = typed.trim();
   if (!text) return null;
@@ -325,7 +349,7 @@ export function toAddress(typed) {
   if (/^(https?|file|about|edge|chrome|chrome-extension|webkit-extension|view-source|data|blob):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
   const looksLikeHost = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/.*)?$/i.test(text) || /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(text);
-  if (looksLikeHost && !/\s/.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;
+  if (looksLikeHost && !/\s/.test(text) && !FILE.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;
   return S.settings.search.replace('%s', encodeURIComponent(text));
 }
 
@@ -435,6 +459,9 @@ export const newAtEnd = () => S.settings.newTabRow === 'bottom' || S.settings.ne
 export function activate(id) {
   const tab = S.tabs.get(id);
   if (!tab) return;
+  // A glance is gone to by way of the tab it's over.
+  const over = glanceOf(id);
+  if (over) return void (S.tabs.has(over.parent) && activate(over.parent));
   // Going to a tab that isn't one of the selected ones lets the selection go.
   if (!S.picked.has(id)) S.picked.clear();
   if (!isEssential(id)) {
@@ -453,7 +480,7 @@ export function activate(id) {
   load(tab);
   for (const other of showing()) load(S.tabs.get(other));
   if (veiled(id)) send('ui.focus');
-  else send('view.focus', { id });
+  else send('view.focus', { id: S.glance?.id ?? id });
   changed();
 }
 
@@ -467,7 +494,7 @@ export function unload(id, { closed = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab?.loaded) return;
   if (!closed) send('view.close', { id });
-  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false });
+  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false, rest: '' });
   if (closed && showing().includes(id)) load(tab);
   changed();
 }
@@ -490,7 +517,8 @@ function neighbour(here, id) {
 export function closeTab(id, { forget = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab) return;
-  if (S.glance?.id === id) return closeGlance();
+  if (glanceOf(id)) return closeGlance({ glance: glanceOf(id) });
+  if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   S.picked.delete(id);
   const here = spaceOf(id);
   for (const each of S.spaces) {
@@ -508,7 +536,7 @@ export function closeTab(id, { forget = false } = {}) {
     unload(id);
   } else {
     if (!forget) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
-    if (S.closed.length > 25) S.closed.shift();
+    if (S.closed.length > 50) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
     send('view.close', { id });
@@ -537,6 +565,8 @@ export function reopen(last = S.closed.findLast((each) => !shut(S.spaces.find((o
 export function navigate(id, url) {
   const tab = S.tabs.get(id);
   if (!tab) return;
+  // Sent somewhere else, it isn't the page the glance was opened from.
+  if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   tab.url = url;
   tab.crashed = false;
   if (tab.loaded) {
@@ -694,12 +724,8 @@ export function describe(id, more) {
   changed();
 }
 
-/** Closes the ordinary tabs of the workspace `id` is in: all but it, or only those listed under it. */
-export function closeOthers(id, { below = false } = {}) {
-  const here = spaceOf(id);
-  const at = here.tabs.indexOf(id);
-  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
-  if (S.tabs.has(id) && going.length) activate(id);
+/** Closes some of a workspace's ordinary tabs at once. */
+function closeThese(here, going) {
   // A folder left with nothing in it by this goes too.
   const held = (tree) => new Set(foldersIn(tree).filter(({ folder }) => flat(folder.items).length).map(({ folder }) => folder.id));
   inStep(here);
@@ -709,6 +735,31 @@ export function closeOthers(id, { below = false } = {}) {
   const now = held(here.tabTree);
   for (const folder of was) if (!now.has(folder)) take(here.tabTree, folder);
   changed();
+}
+
+/** Closes the ordinary tabs of the workspace `id` is in: all but it, or only those listed under it. */
+export function closeOthers(id, { below = false } = {}) {
+  const here = spaceOf(id);
+  const at = here.tabs.indexOf(id);
+  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
+  if (S.tabs.has(id) && going.length) activate(id);
+  closeThese(here, going);
+}
+
+/** The tabs "Clear" would close: a workspace's ordinary tabs, in folders or not, but for the ones
+ *  being looked at and the ones a live folder shows. Pinned tabs and essentials aren't ordinary
+ *  tabs. */
+export function clearable(here = space()) {
+  if (!here || shut(here)) return [];
+  const kept = here === space() ? showing() : [];
+  return here.tabs.filter((id) => !kept.includes(id) && !inFolder(S.tabs.get(id)));
+}
+
+/** Closes them, and says how many went. */
+export function clearTabs(here = space()) {
+  const going = clearable(here);
+  closeThese(here, going);
+  return going.length;
 }
 
 export const pin = (id) => place(id, 'pinned', Infinity);
@@ -726,7 +777,6 @@ export function addSpace(name, { icon, hue, own } = {}) {
 
 export function switchSpace(id) {
   if (!S.spaces.some((each) => each.id === id)) return;
-  if (S.glance) closeGlance();
   S.picked.clear();
   S.space = id;
   const now = current();
@@ -746,7 +796,7 @@ export function removeSpace(id) {
   if (S.spaces.length < 2) return;
   const gone = S.spaces.find((each) => each.id === id);
   if (!gone) return;
-  if (S.glance && spaceOf(S.glance.parent) === gone) closeGlance();
+  for (const on of [id, ...gone.pinned, ...gone.tabs]) if (S.glances.has(on)) closeGlance({ glance: S.glances.get(on), atOnce: true });
   for (const tab of [...gone.pinned, ...gone.tabs]) {
     send('view.close', { id: tab });
     S.tabs.delete(tab);
@@ -920,7 +970,7 @@ export function front(id) {
 
 /** Opens a link in a tab beside the page it's on. False if it had to be a tab on its own. */
 export function openBeside(url, from, side = 'right') {
-  const parent = S.glance?.id === from ? S.glance.parent : from;
+  const parent = under(from);
   if (S.glance) closeGlance();
   const tab = newTab(url, { opener: S.tabs.has(parent) ? parent : null, behind: true });
   if (splitAt(tab.id, S.tabs.has(parent) ? parent : null, side)) return true;
@@ -928,29 +978,54 @@ export function openBeside(url, from, side = 'right') {
   return false;
 }
 
-/** Opens a link over the current page, to look at without leaving it. */
-export function openGlance(url, from) {
+/** glance.js draws a glance, and closes its page once that's out of sight. */
+export const glancing = {
+  close: (id) => send('view.close', { id }),
+  arriving: () => false,
+};
+
+/** The glance that `id` is the page of, over the tab in front or any other, or null. */
+export const glanceOf = (id) => [...S.glances.values()].find((each) => each.id === id) ?? null;
+/** The tab under a glance's page, or the tab itself when it's not one. */
+export const under = (id) => glanceOf(id)?.parent ?? id;
+
+/** Opens a link over the current page, to look at without leaving it. It stays with that tab: it's
+ *  out of sight while another is in front, and there again on coming back. `origin` is where in the
+ *  window it grows from, `{ x, y, w, h }`, with `page` set if that's on the page itself and so
+ *  still there when the glance is closed. */
+export function openGlance(url, from, origin = null) {
   // One opened from another takes its place, over the same page.
-  const parent = S.glance?.id === from ? S.glance.parent : from;
+  let parent = under(from);
+  if (parent !== current()?.id) {
+    // From the other page of a split, that one is in front now. Otherwise it's over what is.
+    if (showing().includes(parent)) activate(parent);
+    else parent = current()?.id ?? null;
+  }
   if (S.glance) closeGlance();
   const id = fresh();
   const jar = S.tabs.has(parent) ? jarOf(S.tabs.get(parent)) : '';
   S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar });
   send('view.create', { id, url, ...jarName(jar) });
   send('view.focus', { id });
-  S.glance = { id, parent };
+  S.glances.set(parent ?? S.space, { id, parent, origin });
   changed();
 }
 
-export function closeGlance() {
-  if (!S.glance) return;
-  const { id } = S.glance;
-  S.glance = null;
+/** Closes the glance over the tab in front, or the one given. */
+export function closeGlance({ glance = S.glance, atOnce = false } = {}) {
+  if (!glance) return;
+  const { id } = glance;
+  const seen = glance === S.glance;
+  forget(glance);
   S.tabs.delete(id);
-  send('view.close', { id });
+  glancing.close(id, atOnce);
   const now = current();
-  if (now) send('view.focus', { id: now.id });
+  if (seen && now) send('view.focus', { id: now.id });
   changed();
+}
+
+function forget(glance) {
+  for (const [on, each] of S.glances) if (each === glance) S.glances.delete(on);
 }
 
 /** Makes the glanced page a tab of its own. `beside` puts it next to the page it came from, on
@@ -958,7 +1033,7 @@ export function closeGlance() {
 export function keepGlance(beside = false, side = 'right') {
   if (!S.glance) return true;
   const { id, parent } = S.glance;
-  S.glance = null;
+  forget(S.glance);
   const home = spaceOf(parent);
   if (!listUnder(home, parent, id)) home.tabs.unshift(id);
   keepJar(S.tabs.get(id), S.tabs.get(id).jar);

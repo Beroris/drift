@@ -33,6 +33,24 @@ export function pressed(combo) {
   return beganWith(combo) ? null : undefined;
 }
 
+// ---------- A site's own use of a key ----------
+
+/** Keys that are Drift's whatever a page does with them: the ones for tabs, windows and the
+ *  address, which have to work on a page that takes every key, or is too busy to say. */
+const ALWAYS = new Set(['ctrl+t', 'ctrl+w', 'ctrl+shift+w', 'ctrl+shift+t', 'ctrl+n', 'ctrl+shift+n', 'ctrl+shift+p', 'ctrl+l', 'alt+d']);
+
+/**
+ * Whether the site in `tab` is asked before Drift does anything with a key: other browsers work
+ * so, and sites count on it, for a search on Ctrl+K or bold on Ctrl+B. It's asked about a letter
+ * with Ctrl or Alt, unless the key is one of ALWAYS, or one the owner gave Drift themselves.
+ */
+export function sitesFirst(combo, tab) {
+  if (S.settings.siteKeys === false || !tab || !/^https?:/.test(tab.url)) return false;
+  if (!/^(ctrl\+)?(alt\+)?(shift\+)?[a-z]$/.test(combo) || ALWAYS.has(combo)) return false;
+  const [action] = owners(combo, S.settings);
+  return !(action && changedKeys(action) && !action.keys?.includes(combo));
+}
+
 // ---------- Telling the host ----------
 
 const each = (key) => (key.includes('#') ? [...'123456789'].map((digit) => key.replace('#', digit)) : [key]);

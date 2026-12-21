@@ -42,11 +42,15 @@ mod mini;
 #[cfg(target_os = "macos")]
 mod net;
 #[cfg(target_os = "macos")]
+mod notify;
+#[cfg(target_os = "macos")]
 mod page;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
 mod private;
+#[cfg(target_os = "macos")]
+mod rest;
 #[cfg(target_os = "macos")]
 mod secure;
 #[cfg(target_os = "macos")]

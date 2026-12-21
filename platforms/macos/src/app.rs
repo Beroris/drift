@@ -52,11 +52,15 @@ pub struct View {
     pub suited: String,
     /// The size it's held at while its pane slides, if that isn't the pane's.
     pub held: Option<(f64, f64)>,
+    /// The size it's laid out at while drawn smaller to fit its pane, if it is.
+    pub fitted: Option<(f64, f64)>,
+    /// How solid it's drawn.
+    pub fade: f64,
 }
 
 impl View {
     pub fn new(web: Retained<WebView>) -> View {
-        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None }
+        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None, fitted: None, fade: 1.0 }
     }
 }
 

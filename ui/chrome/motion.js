@@ -6,6 +6,20 @@
 export const GLIDE = 'cubic-bezier(0.2, 0, 0, 1)';
 export const SLIDE = { duration: 190, easing: GLIDE };
 
+// The same curve worked out for a moment in time, for what's moved a frame at a time.
+const [X1, Y1, X2, Y2] = GLIDE.match(/[\d.]+/g).map(Number);
+const curve = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+export function eased(time) {
+  let low = 0;
+  let high = 1;
+  for (let turn = 0; turn < 18; turn++) {
+    const middle = (low + high) / 2;
+    if (curve(X1, X2, middle) < time) low = middle;
+    else high = middle;
+  }
+  return curve(Y1, Y2, (low + high) / 2);
+}
+
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 /** True when Windows is set to show no animations. */
 export const still = () => calm.matches;
@@ -38,6 +52,12 @@ export function from(element, was) {
   const running = element.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], SLIDE);
   sliding.set(element, running);
   running.finished.then(() => sliding.get(element) === running && sliding.delete(element), () => {});
+}
+
+/** Where `element` is in the window, for a glance to come out of, or null if it isn't showing. */
+export function placeOf(element) {
+  const { left, top, width, height } = element?.getBoundingClientRect() ?? {};
+  return width && height ? { x: left, y: top, w: width, h: height } : null;
 }
 
 /** Something new: it fades in, a touch small at first. */

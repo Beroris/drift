@@ -28,6 +28,7 @@ export const icons = {
   split: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6"/>'),
   stacked: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M2.2 8h11.6"/>'),
   quarters: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6M2.2 8h11.6"/>'),
+  glanced: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><rect x="5.25" y="5.75" width="5.5" height="4.5" rx="1.1" fill="currentColor" stroke="none"/>'),
   expand: line('<path d="M9.5 2.75h3.75V6.5M13 3 9.25 6.75M6.5 13.25H2.75V9.5M3 13l3.75-3.75"/>'),
   history: line('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.25l2 1.5"/>'),
   tab: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25"/>'),
@@ -88,6 +89,8 @@ export const icons = {
   file: line('<path d="M9 2.5H5.75A1.75 1.75 0 0 0 4 4.25v7.5a1.75 1.75 0 0 0 1.75 1.75h4.5A1.75 1.75 0 0 0 12 11.75V5.5l-3-3Z"/><path d="M9 2.75V5.5h2.75"/>'),
   // What has drifted by, settling one on another.
   library: line('<path d="M6 3.5h4M4.5 6.5h7"/><path d="M2.75 9.5v1a2.5 2.5 0 0 0 2.5 2.5h5.5a2.5 2.5 0 0 0 2.5-2.5v-1"/>'),
+  // One of the library's lines, falling. Small in its box: a ring goes round it.
+  arriving: line('<path d="M8 3.6v1.9"/><path d="M4.6 7.6 8 11.3l3.4-3.7"/>'),
   min: hair('<path d="M0 5.5h10"/>'),
   max: hair('<rect x=".5" y=".5" width="9" height="9" rx="1.5"/>'),
   restore: hair('<rect x=".5" y="2.5" width="7" height="7" rx="1.5"/><path d="M2.5 2.5V2A1.5 1.5 0 0 1 4 .5h4A1.5 1.5 0 0 1 9.5 2v4A1.5 1.5 0 0 1 8 7.5h-.5"/>'),

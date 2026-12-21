@@ -27,6 +27,8 @@ struct Armed {
     history: i64,
     /// The only address it's for, when the click did have a link and the site was given it first.
     only: Option<String>,
+    /// Where the link was in the window, if the page could say.
+    spot: Option<[f64; 4]>,
 }
 
 #[derive(Default)]
@@ -70,9 +72,22 @@ fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
-fn open(act: &str, id: &str, url: &str) {
+fn open(act: &str, id: &str, url: &str, spot: Option<[f64; 4]>) {
     let name = if act == "split" { "split" } else { "glance" };
-    emit(json!({ "e": name, "url": url, "id": id }));
+    emit(json!({ "e": name, "url": url, "id": id, "at": spot }));
+}
+
+/// Where a page said its link is, as the interface is told it: in the window, in its pixels, and
+/// only what shows of it in the page's pane.
+fn spot_in(id: &str, said: &Value) -> Option<[f64; 4]> {
+    let side = |at: usize| said["spot"][at].as_f64().filter(|side| side.is_finite());
+    let (left, top, width, height) = (side(0)?, side(1)?, side(2)?, side(3)?);
+    let ((page, zoom), window) = app(|app| app.views.get(id).map(|view| (view.bounds, view.zoom)).zip(app.window.clone()))?;
+    let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+    let pixels = window.backingScaleFactor();
+    let (x, y) = ((page.x + left * zoom).max(page.x), (page.y + top * zoom).max(page.y));
+    let (right, bottom) = ((page.x + (left + width) * zoom).min(page.x + page.w), (page.y + (top + height) * zoom).min(page.y + page.h));
+    (right > x && bottom > y).then_some([x * pixels, y * pixels, (right - x) * pixels, (bottom - y) * pixels])
 }
 
 /// A page's script says there was a click with one of Drift's keys held.
@@ -83,13 +98,13 @@ pub fn clicked(id: &str, said: &Value) {
         "click" => {
             state(|state| state.armed = None);
             if is_web(&url) || url.starts_with("file:") {
-                open(&act, id, &url);
+                open(&act, id, &url, spot_in(id, said));
             }
         }
         // The site has dealt with it.
         "disarm" => state(|state| state.armed = None),
         _ => {
-            let armed = Armed { id: id.to_string(), act, at: Instant::now(), history: said.get("history").and_then(Value::as_i64).unwrap_or(0), only: Some(url).filter(|url| !url.is_empty()) };
+            let armed = Armed { id: id.to_string(), act, at: Instant::now(), history: said.get("history").and_then(Value::as_i64).unwrap_or(0), only: Some(url).filter(|url| !url.is_empty()), spot: spot_in(id, said) };
             state(|state| state.armed = Some(armed));
         }
     }
@@ -113,7 +128,7 @@ pub fn caught(id: &str, address: &str) -> bool {
     if armed.only.as_ref().is_some_and(|only| only != address) {
         return false;
     }
-    open(&armed.act, id, address);
+    open(&armed.act, id, address, armed.spot);
     true
 }
 
@@ -158,7 +173,7 @@ pub fn leaves(id: &str, address: &str) -> bool {
     if !is_web(&from) || site(&from) == site(address) || signs_in(address) {
         return false;
     }
-    open("glance", id, address);
+    open("glance", id, address, None);
     true
 }
 
@@ -183,7 +198,7 @@ pub fn swapped(id: &str) {
         }
         later(move || {
             unsafe { page.goBack() };
-            open(&armed.act, &id, &address);
+            open(&armed.act, &id, &address, armed.spot);
         });
     });
 }

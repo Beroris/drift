@@ -3,7 +3,7 @@
 // On Windows this does nothing.
 
 import { mac, keys } from '../shared/platform.js';
-import { sayAll } from '../shared/macwords.js';
+import { say, sayAll } from '../shared/macwords.js';
 
 /** Extensions whose Chrome versions WebKit can't run: tried, and their background stops as it
  *  starts (1Password needs chrome.notifications; Bitwarden doesn't know the browser it's in). */
@@ -21,11 +21,18 @@ function start() {
   const fix = (root) => {
     if (!(root instanceof Element)) return;
     sayAll(root, '.theirs');
+    // What a screen reader says of a switch, too.
+    for (const each of root.querySelectorAll('[aria-label]')) {
+      const label = each.getAttribute('aria-label');
+      if (say(label) !== label) each.setAttribute('aria-label', say(label));
+    }
     // Settings with no counterpart in WebKit: their rows go.
     for (const key of HIDDEN) {
       for (const control of root.querySelectorAll(`[data-key="${key}"]`)) control.closest('.row')?.setAttribute('hidden', '');
     }
     for (const box of root.querySelectorAll('#clear input[value="autofill"]')) box.closest('.row')?.setAttribute('hidden', '');
+    // Outlook can't be read on a Mac yet: see SOURCES.outlook in chrome/mac.js.
+    for (const control of root.querySelectorAll('[data-live="outlook"]')) control.closest('.row')?.setAttribute('hidden', '');
     // The engine's own pages are Chromium's.
     for (const button of root.querySelectorAll('[data-open^="edge://"]')) button.closest('.row')?.setAttribute('hidden', '');
     // Shortcuts, wherever the list of them names one.

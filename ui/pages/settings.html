@@ -11,6 +11,11 @@
 <div class="frame">
   <nav id="nav" aria-label="Settings">
     <h1>Settings</h1>
+    <div class="find" role="search">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/></svg>
+      <input id="find" type="text" spellcheck="false" autocomplete="off" placeholder="Find a setting" aria-label="Find a setting" title="Find a setting (Ctrl+F)">
+      <button id="find-clear" title="Clear" aria-label="Clear" hidden><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4.75 4.75 6.5 6.5M11.25 4.75l-6.5 6.5"/></svg></button>
+    </div>
     <a href="#general">General</a>
     <a href="#tabs">Tabs</a>
     <a href="#spaces">Workspaces</a>
@@ -23,7 +28,7 @@
     <a href="#engine">Engine</a>
     <a href="#shortcuts">Shortcuts</a>
     <div class="rule"></div>
-    <a href="extensions.html">Extensions</a>
+    <a href="extensions.html" data-section="extensions">Extensions</a>
   </nav>
 
   <main>
@@ -32,7 +37,7 @@
       <p class="lede">How Drift looks, and where links open.</p>
       <h3>Appearance</h3>
       <div class="group">
-        <div class="row">
+        <div class="row" data-also="dark mode light mode colours colors">
           <div class="text"><div class="name">Theme</div></div>
           <select data-key="theme">
             <option value="system">Match Windows</option>
@@ -40,7 +45,7 @@
             <option value="light">Light</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" data-also="dark mode light mode">
           <div class="text"><div class="name">Websites</div><div class="hint">Which side a website shows, when it has a dark one and a light one.</div></div>
           <select data-key="siteTheme">
             <option value="match">Match Drift</option>
@@ -56,9 +61,20 @@
           <button class="button" id="default">Open settings</button>
         </div>
       </div>
-      <h3>Setting up</h3>
+      <h3>Moving the window</h3>
       <div class="group">
         <div class="row">
+          <div class="text"><div class="name">Drag the top of a page</div><div class="hint">A drag that starts in the top tenth of the window moves it, in place of selecting text. Clicks still reach the page, and so do its scroll bars, fields and sliders.</div></div>
+          <button class="switch" data-key="moveTop" role="switch" aria-label="Drag the top of a page to move the window"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Hold Alt and drag</div><div class="hint">Moves the window from anywhere on a page.</div></div>
+          <button class="switch" data-key="moveAlt" role="switch" aria-label="Hold Alt and drag a page to move the window"></button>
+        </div>
+      </div>
+      <h3>Setting up</h3>
+      <div class="group">
+        <div class="row" data-also="import bookmarks">
           <div class="text"><div class="name">Bring things over</div><div class="hint">Pinned tabs, open tabs, history and more, from Zen, Firefox, Chrome or Edge.</div></div>
           <button class="button" id="bring">Choose a browser</button>
         </div>
@@ -103,12 +119,31 @@
             <option value="off">Hidden</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" data-also="history downloads">
           <div class="text"><div class="name">Library opens over the page</div><div class="hint">In a wide panel in the middle of the window. Off, it opens in the sidebar, in place of your tabs.</div></div>
           <button class="switch" data-key="libraryPanel" role="switch" aria-label="Library opens over the page"></button>
         </div>
-        <div class="row">
-          <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
+        <div class="row" data-also="history downloads files">
+          <div class="text"><div class="name">Library opens at</div><div class="hint">What its button and its shortcut show first. While a file is downloading, and for a few seconds after, the button opens your downloads instead.</div></div>
+          <select data-key="libraryKind">
+            <option value="all">Everything</option>
+            <option value="page">Pages</option>
+            <option value="file">Downloads</option>
+            <option value="played">Played</option>
+            <option value="closed">Closed tabs</option>
+          </select>
+        </div>
+        <div class="row" data-also="memory ram suspend freeze">
+          <div class="text"><div class="name">Put tabs left alone to sleep</div><div class="hint">A sleeping tab stops working and carries on where it was when you open it. Drift watches each one for two minutes first, and leaves it awake if it's sending or receiving something, busy, or able to notify you.</div></div>
+          <select data-key="sleep" data-number>
+            <option value="0">Never</option>
+            <option value="5">After 5 minutes</option>
+            <option value="15">After 15 minutes</option>
+            <option value="30">After 30 minutes</option>
+          </select>
+        </div>
+        <div class="row" data-also="memory ram sleep discard">
+          <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it. One that's sending something, or that you typed in or gave a file to, is kept.</div></div>
           <select data-key="unload" data-number>
             <option value="0">Never</option>
             <option value="30">After 30 minutes</option>
@@ -117,11 +152,13 @@
             <option value="240">After 4 hours</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" data-also="minimized background">
           <div class="text"><div class="name">Rest when Drift can’t be seen</div><div class="hint">Minimised, or wholly behind other windows, Drift stops drawing its pages. Sound keeps playing.</div></div>
           <button class="switch" data-key="restCovered" role="switch" aria-label="Rest when Drift can’t be seen"></button>
         </div>
       </div>
+      <h3>Sites kept awake</h3>
+      <div class="group" id="awake"></div>
     </section>
 
     <section id="spaces" hidden>
@@ -189,6 +226,10 @@
           <button class="switch" data-live="gmail" role="switch" aria-label="Gmail"></button>
         </div>
         <div class="row">
+          <div class="text"><div class="name">Outlook</div><div class="hint">Unread mail and what’s next in the calendar, for personal, work and school accounts. Uses the sign-in Drift already has, and asks only Outlook. When Outlook isn’t open, Drift opens it out of sight for a few seconds.</div></div>
+          <button class="switch" data-live="outlook" role="switch" aria-label="Outlook"></button>
+        </div>
+        <div class="row">
           <div class="text"><div class="name">GitHub</div><div class="hint">Pull requests, review requests and issues. Uses the sign-in Drift already has, and asks only GitHub.</div></div>
           <button class="switch" data-live="github" role="switch" aria-label="GitHub"></button>
         </div>
@@ -211,6 +252,26 @@
           <div class="hint" id="calendar-note" hidden></div>
         </div>
       </div>
+      <h3>News</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">A dot on the tab</div><div class="hint">On a pinned tab or an essential, when something has come since you last looked there.</div></div>
+          <button class="switch" data-live="dot" data-usual="on" role="switch" aria-label="A dot on the tab"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">A note in Drift</div><div class="hint">At the top right, for a few seconds, while you’re using Drift.</div></div>
+          <button class="switch" data-live="toast" role="switch" aria-label="A note in Drift"></button>
+        </div>
+        <div class="row" data-also="notifications">
+          <div class="text"><div class="name">A Windows notification</div><div class="hint">When Drift is behind other windows or minimised. Drift keeps looking for news while it’s out of sight.</div></div>
+          <button class="switch" data-live="notify" role="switch" aria-label="A Windows notification"></button>
+        </div>
+        <div class="row" id="notify-off" hidden>
+          <div class="text"><div class="name">Notifications are off in Windows</div><div class="hint">Windows won’t show Drift’s until they’re turned on there, for Windows and for Drift.</div></div>
+          <button class="button" id="notify-open">Open settings</button>
+        </div>
+      </div>
+      <p class="note">News is what has come since Drift last looked, and an event ten minutes before it starts. How often Drift looks is set below.</p>
       <h3>Cards and folders</h3>
       <div class="group">
         <div class="row">
@@ -226,7 +287,7 @@
           </select>
         </div>
         <div class="row">
-          <div class="text"><div class="name">Live folders look for news</div><div class="hint">Only in the workspace you’re in, and not while Drift is out of sight.</div></div>
+          <div class="text"><div class="name">Looking for news</div><div class="hint">Live folders only look in the workspace you’re in. Nothing looks while Drift is out of sight, unless Windows is to tell you.</div></div>
           <select data-live="every">
             <option value="5">Every 5 minutes</option>
             <option value="15">Every 15 minutes</option>
@@ -249,6 +310,10 @@
           <div class="text"><div class="name">Suggestions as you type</div><div class="hint" id="suggest-hint"></div></div>
           <button class="switch" data-key="suggest" role="switch" aria-label="Suggestions as you type"></button>
         </div>
+        <div class="row">
+          <div class="text"><div class="name">Go to sites you visit often</div><div class="hint">When what you type starts the address of one, such as <kbd>git</kbd> for github.com, Enter goes there. The search is the next row down.</div></div>
+          <button class="switch" data-key="oftenFirst" role="switch" aria-label="Go to sites you visit often"></button>
+        </div>
       </div>
       <h3>Search one site</h3>
       <div class="group">
@@ -257,17 +322,21 @@
           <div class="combo"><kbd>git</kbd><kbd>Tab</kbd></div>
         </div>
         <div class="row">
-          <div class="text"><div class="name">With a bang</div><div class="hint">Put one anywhere in what you type and the search goes straight to that site. On its own, it opens the site.</div></div>
+          <div class="text"><div class="name">With a bang</div><div class="hint">Put one anywhere in what you type and the search goes straight to that site. On its own, it opens the site. Type <kbd>!</kbd> to choose from a list.</div></div>
           <div class="combo"><kbd>!yt lo-fi</kbd></div>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">With an @</div><div class="hint">The same words after an @ keep to your search engine, and show only that site’s pages.</div></div>
+          <div class="combo"><kbd>@r headphones</kbd></div>
         </div>
         <div class="row stack">
           <input class="search" id="bang-find" type="text" spellcheck="false" autocomplete="off" placeholder="Find a site’s bang" aria-label="Find a site’s bang">
         </div>
-        <div id="bang-found"></div>
+        <div id="bang-found" data-with-above></div>
       </div>
       <h3 class="with-button">Your own <button class="button quiet small" id="own-add">Add</button></h3>
       <div class="group" id="own"></div>
-      <p class="note">Yours work as <kbd>!word</kbd>, and as the first word of what you type.</p>
+      <p class="note">Yours work as <kbd>!word</kbd>, and as the first word of what you type. To add one from the address bar, search a site, then type <kbd>/bang</kbd> and a word.</p>
     </section>
 
     <section id="privacy" hidden>
@@ -275,7 +344,7 @@
       <p class="lede">What sites can learn, and what Drift keeps on this PC.</p>
       <h3>Protection</h3>
       <div class="group">
-        <div class="row">
+        <div class="row" data-also="trackers ads">
           <div class="text"><div class="name">Tracking prevention</div><div class="hint">Blocks trackers from sites you haven't been to. Strict blocks most of them, and can break parts of some sites.</div></div>
           <select data-key="tracking">
             <option value="none">Off</option>
@@ -284,7 +353,7 @@
             <option value="strict">Strict</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" data-also="http">
           <div class="text"><div class="name">Secure connections only</div><div class="hint">Asks every site for its secure version (https), which nobody between you and the site can read or change, and warns you before opening one that has none. Things on your own network open as they always did.</div></div>
           <button class="switch" data-key="httpsOnly" role="switch" aria-label="Secure connections only"></button>
         </div>
@@ -292,7 +361,7 @@
           <div class="text"><div class="name">Microsoft Defender SmartScreen</div><div class="hint">Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.</div></div>
           <button class="switch" data-key="smartScreen" role="switch" aria-label="Microsoft Defender SmartScreen"></button>
         </div>
-        <div class="row">
+        <div class="row" data-also="doh">
           <div class="text"><div class="name">Secure DNS</div><div class="hint">Looks site names up over an encrypted connection when one of Windows' DNS servers offers it, so your network can't see them. Off, names are looked up the way Windows does, which names that only your own network knows need.</div></div>
           <button class="switch" data-key="secureDns" role="switch" aria-label="Secure DNS"></button>
         </div>
@@ -303,13 +372,13 @@
           <div class="text"><div class="name">Offer to save passwords</div><div class="hint">Leave this off if a password manager extension saves them.</div></div>
           <button class="switch" data-key="savePasswords" role="switch" aria-label="Offer to save passwords"></button>
         </div>
-        <div class="row">
+        <div class="row" data-also="autofill">
           <div class="text"><div class="name">Fill in addresses and other details</div><div class="hint">Remembers what you type into forms and offers it again.</div></div>
           <button class="switch" data-key="autofill" role="switch" aria-label="Fill in addresses and other details"></button>
         </div>
       </div>
       <h3>Clear browsing data</h3>
-      <div class="group" id="clear">
+      <div class="group" id="clear" data-whole>
         <div class="row">
           <div class="text"><div class="name">From</div></div>
           <select id="clear-range">
@@ -332,18 +401,18 @@
         </div>
       </div>
       <h3>When Drift closes</h3>
-      <div class="group" id="leaving">
+      <div class="group" id="leaving" data-whole>
         <div class="row">
           <div class="text"><div class="name">Clear data every time Drift closes</div><div class="hint">You pick what goes. Your tabs, pins, settings and extensions always stay.</div></div>
           <button class="switch" data-key="clearOnExit" role="switch" aria-label="Clear data every time Drift closes"></button>
         </div>
-        <div class="fold" id="leaving-more"><div>
+        <div class="fold" id="leaving-more" data-opener="[data-key='clearOnExit']"><div>
           <label class="row"><input type="checkbox" value="history"><div class="text"><div class="name">History</div><div class="hint">The pages you've been to, and what the address bar offers from them.</div></div></label>
           <label class="row"><input type="checkbox" value="cookies"><div class="text"><div class="name">Cookies and site data</div><div class="hint">What sites use to remember you. Clearing it signs you out everywhere except the sites listed below.</div></div></label>
           <label class="row"><input type="checkbox" value="cache"><div class="text"><div class="name">Cached pictures and files</div><div class="hint">Copies kept to load pages faster. Sites load a little slower the next day.</div></div></label>
           <label class="row"><input type="checkbox" value="downloads"><div class="text"><div class="name">Download list</div><div class="hint">The files themselves stay.</div></div></label>
           <label class="row"><input type="checkbox" value="autofill"><div class="text"><div class="name">Saved form details and passwords</div><div class="hint">Only what Drift itself saved. A password manager extension keeps its own.</div></div></label>
-          <div class="fold" id="keep-more"><div>
+          <div class="fold" id="keep-more" data-opener="#leaving input[value='cookies']"><div>
             <form class="row" id="keep-add">
               <div class="text"><div class="name">Stay signed in to</div><div class="hint">Sites whose cookies and data are left alone, such as your email.</div></div>
               <input class="field" id="keep-site" type="text" spellcheck="false" autocomplete="off" placeholder="example.com" aria-label="A site to stay signed in to">
@@ -388,18 +457,18 @@
           <div class="text"><div class="name">Media keys control Drift</div><div class="hint">Play, pause and skip on the keyboard act on what's playing in Drift, and Windows shows it in its media controls. Off, the keys are left to your other apps.</div></div>
           <button class="switch" data-key="mediaKeys" role="switch" aria-label="Media keys control Drift"></button>
         </div>
-        <div class="row">
+        <div class="row" data-also="autoplay">
           <div class="text"><div class="name">Videos start on their own</div><div class="hint">Off, a video with sound waits for you to press play when its page opens. Silent videos still play, and so does anything on a page you've clicked in.</div></div>
           <button class="switch" data-key="autoplay" role="switch" aria-label="Videos start on their own"></button>
         </div>
-        <div class="row">
+        <div class="row" data-also="picture in picture pip">
           <div class="text"><div class="name">Videos come with you</div><div class="hint">Leave a tab while its video plays and the video moves to a small window over everything, until you go back.</div></div>
           <button class="switch" data-key="popOut" role="switch" aria-label="Videos come with you"></button>
         </div>
       </div>
       <h3>Downloads</h3>
       <div class="group">
-        <div class="row">
+        <div class="row" data-also="download folder location">
           <div class="text"><div class="name">Save files to</div><div class="hint clip" id="folder"></div></div>
           <div class="buttons">
             <button class="button quiet" id="folder-reset" hidden>Reset</button>
@@ -413,26 +482,30 @@
       <h2>Engine</h2>
       <p class="lede" id="engine-about">Drift shows pages with Chromium, through Microsoft Edge WebView2.</p>
       <div class="group">
-        <div class="row">
+        <div class="row" data-also="hardware gpu">
           <div class="text"><div class="name">Graphics acceleration</div><div class="hint">Draws pages and plays video with the graphics card. Turn it off if pages flicker or show black boxes.</div></div>
           <button class="switch" data-key="gpu" role="switch" aria-label="Graphics acceleration"></button>
+        </div>
+        <div class="row" data-also="bfcache cache history">
+          <div class="text"><div class="name">Instant back and forward</div><div class="hint">Keeps the last pages of each tab ready, so going back shows them at once. Uses more memory. This one is new: if a page or your password manager misbehaves after going back, turn it off.</div></div>
+          <button class="switch" data-key="keepPages" role="switch" aria-label="Instant back and forward"></button>
         </div>
         <div class="row">
           <div class="text"><div class="name">Swipe to go back and forward</div><div class="hint">With two fingers on a touchpad, or one on a touch screen.</div></div>
           <button class="switch" data-key="swipe" role="switch" aria-label="Swipe to go back and forward"></button>
         </div>
-        <div class="row">
+        <div class="row" data-also="status bar">
           <div class="text"><div class="name">Show where a link goes</div><div class="hint">At the bottom of the page, while the mouse is over the link.</div></div>
           <button class="switch" data-key="statusBar" role="switch" aria-label="Show where a link goes"></button>
         </div>
       </div>
       <h3>Advanced</h3>
       <div class="group">
-        <div class="row stack">
+        <div class="row stack" data-also="flags">
           <div class="text"><div class="name">Extra switches</div><div class="hint">Chromium command line switches, with a space between each. A wrong one can stop pages from showing: empty the box to undo it.</div></div>
           <input class="field" data-key="flags" type="text" spellcheck="false" autocomplete="off" placeholder="--force-device-scale-factor=1.25">
         </div>
-        <div class="row">
+        <div class="row" data-also="flags">
           <div class="text"><div class="name">Engine pages</div><div class="hint">Chromium's own pages for experiments and reports.</div></div>
           <div class="buttons">
             <button class="button" data-open="edge://flags">Experiments</button>
@@ -451,9 +524,26 @@
           <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys, listed at the foot of this page. A website's own single-key shortcuts give way to them.</div></div>
           <button class="switch" data-key="vimKeys" role="switch" aria-label="Vim keys"></button>
         </div>
+        <div class="row">
+          <div class="text"><div class="name">Sites get a shortcut first</div><div class="hint">A site with its own use for a key, such as <kbd>Ctrl+K</kbd> for its search, gets the key, and Drift does nothing with it. The keys for tabs, windows and the address, and keys you've set yourself, are always Drift's.</div></div>
+          <button class="switch" data-key="siteKeys" role="switch" aria-label="Sites get a shortcut first"></button>
+        </div>
       </div>
       <div id="keys"></div>
     </section>
+
+    <!-- Only ever shown among what's been found: extensions have a page of their own. -->
+    <section id="extensions" hidden>
+      <h2>Extensions</h2>
+      <div class="group">
+        <div class="row" data-also="add-ons addons plugins ad blocker adblock ublock password manager store">
+          <div class="text"><div class="name">Extensions</div><div class="hint">Add them, turn them off or remove them. They have a page of their own.</div></div>
+          <button class="button" id="extensions-open">Open</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="group" id="nothing" role="status" hidden><div class="empty"></div></div>
 
     <div id="restart" hidden>
       <div class="text">Some changes take hold when Drift starts. Your tabs come back as they are.</div>
@@ -468,6 +558,7 @@ import { showSpaces } from './spaces.js';
 import { translation } from './translation.js';
 import { shortcuts } from './shortcuts.js';
 import { searching } from './engines.js';
+import { finding } from './find.js';
 
 // Keys that can be changed are in shared/actions.js, and the rows here of the same names are left
 // out of the page: see LISTED in shortcuts.js.
@@ -557,15 +648,17 @@ const SHORTCUTS = [
   ]],
 ];
 /** Settings the engine is only told as it starts. */
-const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns'];
+const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns', 'keepPages'];
 
 const $ = (id) => document.getElementById(id);
 const about = (await ask('about')) ?? {};
 
 // ---------- Sections ----------
 
-const sections = [...document.querySelectorAll('main > section')];
+const sections = [...document.querySelectorAll('main > section:not(#extensions)')];
 function show() {
+  find.stop();
+  $('extensions').hidden = true;
   const wanted = sections.find((section) => `#${section.id}` === location.hash) ?? sections[0];
   for (const section of sections) section.hidden = section !== wanted;
   for (const link of document.querySelectorAll('#nav a')) link.classList.toggle('on', link.getAttribute('href') === `#${wanted.id}`);
@@ -632,6 +725,20 @@ $('bring').addEventListener('click', () => tell('welcome', { part: 'bring' }));
 $('welcome').addEventListener('click', () => tell('welcome'));
 $('restart-go').addEventListener('click', () => tell('restart'));
 
+// ---------- Sites kept awake ----------
+
+function showAwake() {
+  $('awake').replaceChildren(...(kept.awake?.length ? kept.awake.map((site) => {
+    const remove = el('button.button.quiet.small', { type: 'button' }, 'Remove');
+    remove.addEventListener('click', () => {
+      set('awake', kept.awake.filter((each) => each !== site));
+      showAwake();
+    });
+    return el('div.row', {}, el('div.text', {}, el('div.name', {}, site)), remove);
+  }) : [el('div.empty', {}, 'None yet. Right-click a tab and choose Keep this site awake.')]));
+}
+showAwake();
+
 // ---------- Updates ----------
 
 let update = null;
@@ -694,6 +801,16 @@ showFolder();
 
 // ---------- Live ----------
 
+/** Says so when Windows won't show the notifications that are asked for here. */
+async function allowed() {
+  const wanted = kept.live?.notify === true;
+  const off = wanted && (await ask('news.allowed')) === 'off';
+  $('notify-off').hidden = !off || kept.live?.notify !== true;
+}
+$('notify-open').addEventListener('click', () => send('news.settings'));
+// Back from Windows' settings, it may be different.
+addEventListener('focus', allowed);
+
 /** Cards and folders keep what's chosen here together, under one setting. */
 const USUAL = { opens: 'glance', every: '15' };
 const setLive = (change) => set('live', { ...kept.live, ...change });
@@ -705,6 +822,7 @@ function showLive() {
     if (control.matches('select')) control.value = String(live[key] ?? USUAL[key]);
     else control.setAttribute('aria-checked', String(control.dataset.usual ? live[key] !== false : live[key] === true));
   }
+  allowed();
   $('calendars').replaceChildren(
     ...(live.calendars ?? []).map((address) => {
       const remove = el('button.button.quiet', {}, 'Remove');
@@ -853,9 +971,39 @@ on('settings', (message) => {
   if (onTheWay[message.key]) onTheWay[message.key]--;
   for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
   showLive();
+  showAwake();
 });
 const loadTranslation = translation(kept, set);
 checkRestart();
+
+// ---------- Finding a setting ----------
+
+let translationLoaded = false;
+const find = finding({
+  field: $('find'),
+  clear: $('find-clear'),
+  nav: $('nav'),
+  main: document.querySelector('main'),
+  nothing: $('nothing'),
+  back: show,
+  load() {
+    translationLoaded = false;
+    listPermissions();
+    showSpaces();
+    // The shortcuts' own box would go on hiding what it has.
+    const own = $('keys').querySelector('.search');
+    own.value = '';
+    own.dispatchEvent(new Event('input'));
+  },
+  // The list of languages can come from the internet, so it waits until it's wanted.
+  loadOne(id) {
+    if (id !== 'translation' || translationLoaded) return;
+    translationLoaded = true;
+    loadTranslation();
+  },
+});
+$('extensions-open').addEventListener('click', () => (location.href = 'extensions.html'));
+
 show();
 </script>
 </body>
