@@ -1,13 +1,13 @@
 {
-  "version": "1.9.2",
-  "notes": "https://github.com/Beroris/drift/releases/tag/v1.9.2",
+  "version": "1.9.3",
+  "notes": "https://github.com/Beroris/drift/releases/tag/v1.9.3",
   "setup": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.9.2/Drift-1.9.2-Setup.exe",
-    "sha256": "b6d9403b7003900ae6159d9413d1822322809e66649a1ed8cc0b6eccc97b5bde"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.9.3/Drift-1.9.3-Setup.exe",
+    "sha256": "4add1a258913e430413ae0f28171fc5fb08e0df3c7accb397e5165aefccb33a3"
   },
   "portable": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.9.2/Drift-1.9.2-Portable.exe",
-    "sha256": "314939f4c3af625af48e867453cd6cfdab6041338c1fa1c578efed9604c75458"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.9.3/Drift-1.9.3-Portable.exe",
+    "sha256": "aac761b7c487b10384af7e840885f8279aa21d962c2e3afe9472edf024f7ca23"
   },
-  "signature": "H5j8YHIX/2Z1LVyjpZWZ8dNanYXtm8ufaQOhgkmOxajd+/jIOD97c9lW8Obng7OeA+GBl2cMedtxOsdB7s/iBg=="
+  "signature": "jLP7Ai+77F1/nC5xsLnWC/+MG1Sl5PWN7G7HTt0YDycQVDPWhzOSqDJ/XuVd3rZx2g8cMzLHOmr6sgqMcuN1qA=="
 }
