@@ -225,7 +225,7 @@ function updateHead(row, { folder }) {
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab live';
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><span class="age"></span><button class="mini close">${icons.close}</button><span class="glanced" data-do="glance" hidden>${icons.glanced}</span></span>`;
+  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><span class="label"></span><span class="side"><span class="age"></span><button class="mini close">${icons.close}</button></span>`;
   row.addEventListener('click', (event) => {
     const { folder, entry, tab } = row.item;
     if (event.target.closest('.close')) return dismiss(folder, entry, tab);

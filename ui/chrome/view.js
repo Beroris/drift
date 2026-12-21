@@ -78,7 +78,7 @@ function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button><span class="glanced" data-do="glance" hidden>${icons.glanced}</span></span>`;
+  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
   return row;
 }
 
@@ -110,14 +110,18 @@ function updateRow(row, tab) {
 }
 
 /** The mark on a tab with a glance open over it, or on a shut folder for the tabs out of sight in
- *  it. Pressed, it goes to that tab, and so to the glance. */
+ *  it: the picture of the page being glanced at, over the corner of the tab's own, as the glance
+ *  is over the page. Pressed, it goes to that tab, and so to the glance. */
 export function sayGlance(element, ids) {
   const mark = element.querySelector('.glanced');
   const id = ids.find((each) => S.glances.has(each));
   const came = mark.hidden && !!id;
   mark.hidden = !id;
+  element.classList.toggle('glancing', !!id);
   if (!id) return;
   mark.dataset.on = id;
+  // It's too small to turn while its page loads.
+  face(mark, { ...S.tabs.get(S.glances.get(id).id), loading: false });
   // A tab that has a card instead of a tooltip has none here either.
   mark.title = hush.title(S.tabs.get(id)) ? '' : `Glance: ${titleOf(S.tabs.get(S.glances.get(id).id))}`;
   // Not on a row that's only now being made, as when the workspace changes.
@@ -135,7 +139,7 @@ function makeFolder() {
   const row = document.createElement('div');
   row.className = 'tab folder';
   row.setAttribute('role', 'button');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><span class="turn">${icons.chevron}</span>`;
+  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><span class="label"></span><span class="turn">${icons.chevron}</span>`;
   return row;
 }
 
@@ -169,7 +173,7 @@ function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
+  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 
