@@ -28,6 +28,7 @@ export const icons = {
   split: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6"/>'),
   stacked: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M2.2 8h11.6"/>'),
   quarters: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><path d="M8 3.2v9.6M2.2 8h11.6"/>'),
+  glanced: line('<rect x="2" y="3" width="12" height="10" rx="2.5"/><rect x="5.25" y="5.75" width="5.5" height="4.5" rx="1.1" fill="currentColor" stroke="none"/>'),
   expand: line('<path d="M9.5 2.75h3.75V6.5M13 3 9.25 6.75M6.5 13.25H2.75V9.5M3 13l3.75-3.75"/>'),
   history: line('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.25l2 1.5"/>'),
   tab: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25"/>'),

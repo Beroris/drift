@@ -219,6 +219,14 @@ body.dragging .head .clear { visibility: hidden; }
 .tab:hover .close { display: grid; opacity: 1; }
 @starting-style { .tab:hover .close { opacity: 0; } }
 
+/* A tab with a glance open over it: see `sayGlance` in view.js. It stays where it is under the mouse
+   and the close button comes in beside it, so that a click meant for it doesn't close the tab. */
+.glanced { width: 22px; height: 22px; flex: none; display: grid; place-items: center; color: var(--faint); transition: color 0.12s; }
+.glanced[hidden] { display: none; }
+.glanced svg { width: 14px; height: 14px; }
+.glanced:hover, .tab.active .glanced { color: var(--muted); }
+.tile .glanced { position: absolute; right: -1px; bottom: -1px; }
+
 /* A tab that has just been closed: a copy of it, fading out where it was. */
 .ghost { position: fixed; margin: 0; z-index: 7; pointer-events: none; }
 /* What's in a folder while it opens or shuts. */
