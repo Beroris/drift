@@ -590,9 +590,11 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .swipe-chip.forward { left: auto; right: 0; }
 .swipe-chip.went { background: var(--text); color: var(--bg); }
 
-#glance { position: fixed; inset: 0; z-index: 10; }
+/* It covers where the pages are and no more, so the sidebar can still be used. glance.js puts it
+   there, over the pages and under the sidebar. */
+#glance, .glance-out { position: fixed; border-radius: 10px; overflow: hidden; }
 #glance .hole {
-  inset: 5vh 12vw 5vh 12vw;
+  inset: 4.5% max(60px, 9%);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -608,17 +610,17 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 }
 /* Only for a page that's slow to come. */
 #glance .hole .spinner { animation: spin 0.7s steps(42) infinite, appear 0.2s var(--ease) 0.6s backwards; }
-.glance-out { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+.glance-out { pointer-events: none; }
 /* Its page is over the interface and a little ahead of it. With no gap left in the dimming for the
    page, none shows as a bright rim around it. */
 .glance-out .hole.bare { background: rgb(0 0 0 / calc(0.45 * var(--dim, 1))); outline-color: transparent; }
 /* Another glance is opening over this one. */
-.glance-out .hole.sunk { inset: 5vh 12vw 5vh 12vw; background: rgb(0 0 0 / calc(0.45 * var(--sunk, 0))); outline-color: transparent; }
+.glance-out .hole.sunk { inset: 4.5% max(60px, 9%); background: rgb(0 0 0 / calc(0.45 * var(--sunk, 0))); outline-color: transparent; }
 .glance-out .veil { position: absolute; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45); }
 #glance .actions, .glance-out .actions {
   position: absolute;
-  top: 5vh;
-  left: calc(88vw + 10px);
+  top: 4.5%;
+  right: calc(max(60px, 9%) - 42px);
   display: flex;
   flex-direction: column;
   gap: 6px;

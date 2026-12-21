@@ -18,7 +18,7 @@ import { shownKey } from './keys.js';
 
 const GAP = 8;
 const ROUND = 10;
-const TIME = 210;
+export const TIME = 210;
 /** The place a tab being carried would land in. */
 const SLOT = '+';
 /** Within this much of the stage's edge, a tab goes along that whole side. */
@@ -90,8 +90,13 @@ function inset(cell, box) {
   return { x: cell.x + left, y: cell.y + top, w: Math.max(0, cell.w - left - right), h: Math.max(0, cell.h - top - bottom) };
 }
 
+/** The whole of where pages show, which a glance is centred in and dims. */
+export const pageArea = () => inset(stage(), stage());
+/** Whether a tab is being carried over the pages now. */
+export const carrying = () => !!plan;
+
 /** A pane's size in the screen's own pixels, rounded the way the host is told it. */
-function device({ x, y, w, h }) {
+export function device({ x, y, w, h }) {
   const scale = window.devicePixelRatio;
   return { w: Math.round((x + w) * scale) - Math.round(x * scale), h: Math.round((y + h) * scale) - Math.round(y * scale) };
 }
@@ -107,7 +112,7 @@ function paneSize(id) {
 function put(pane) {
   const { x, y, w, h } = pane.at;
   Object.assign(pane.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-  if (pane.veil) Object.assign(pane.veil.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  if (pane.veil) Object.assign(pane.veil.el.style, { left: `${x - pane.veil.area.x}px`, top: `${y - pane.veil.area.y}px`, width: `${w}px`, height: `${h}px` });
   if (!pane.hole) return;
   for (const [name, value] of Object.entries({ x, y, width: w, height: h, rx: isFull() ? 0 : ROUND })) pane.hole.setAttribute(name, value);
 }
@@ -144,16 +149,16 @@ function step() {
 }
 
 /** A glance that was kept is a pane now. What it was drawn in, `el`, goes along with the pane and
- *  lets the dimming around it fade. */
-export function veil(id, el, done) {
+ *  lets the dimming around it fade. `area` is where the element it's in lies. */
+export function veil(id, el, area, done) {
   const pane = panes.get(id);
   if (!pane || !moving) return done();
   el.className = 'veil';
   Object.assign(el.style, { inset: 'auto', borderRadius: `${ROUND}px` });
-  pane.veil = el;
+  pane.veil = { el, area };
   put(pane);
   const over = () => {
-    if (pane.veil === el) pane.veil = null;
+    if (pane.veil?.el === el) pane.veil = null;
     done();
   };
   el.animate([{}, { boxShadow: '0 0 0 200vmax rgba(0, 0, 0, 0)' }], { duration: TIME, easing: GLIDE, fill: 'forwards' }).finished.then(over, over);
@@ -455,6 +460,7 @@ function show(next) {
   if (plan?.key === next?.key) return;
   plan = next;
   drawPanes();
+  drawing.glance();
   report();
 }
 

@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, titleOf, shown, host, veiled, elsewhere } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, glanceOf, titleOf, shown, host, veiled, elsewhere } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -214,7 +214,7 @@ async function lookUp() {
   if (wrong) return withIdeas(typed, [first, ...bangs], (idea) => ({ kind: 'idea', title: idea, url: search.on({ url: search.engine().url }, idea) }), mine);
   const needle = typed.toLowerCase();
   const open = [...S.tabs.values()]
-    .filter((tab) => tab.id !== S.glance?.id && !veiled(tab.id) && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
+    .filter((tab) => !glanceOf(tab.id) && !veiled(tab.id) && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
     .slice(0, 3)
     .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(tab.url), icon: tab.icon }));
   // One word that starts the address of a site gone to often is most likely that site.

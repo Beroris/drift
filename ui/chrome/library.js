@@ -88,7 +88,6 @@ function peek(show) {
 export function openLibrary(which = 'all') {
   // Asked for again, it's done with.
   if (libraryOpen() && which === kind) return closeLibrary();
-  if (S.glance) model.closeGlance();
   stay(panel);
   if (!libraryOpen()) {
     settle();
