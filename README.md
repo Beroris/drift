@@ -253,16 +253,22 @@ engine in Safari, and the window has the Mac's own buttons at the top of the sid
   Inspector. `Ctrl+Tab` stays `⌃Tab`. Hold `Option` and click a link for a glance. The menu bar
   lists them all.
 - Extensions come from the Chrome Web Store as on Windows, and run through WebKit's support for
-  Safari's web extensions. uBlock Origin Lite works, with its pop-up and its options page.
-  Extensions that need parts of Chrome WebKit doesn't have say so on the Extensions page and
-  don't run: among them 1Password and Bitwarden, whose own Mac apps fill passwords in Safari's
-  place. Drift doesn't offer those two on a Mac.
+  Safari's web extensions. uBlock Origin Lite works, with its pop-up and its options page, and
+  so do Bitwarden and 1Password. Drift puts a small stand-in in front of each extension's
+  background for the parts of Chrome WebKit lacks, such as `chrome.notifications`. There's no
+  native messaging, so 1Password can't talk to its desktop app, and an extension that needs
+  more of Chrome than that says so on the Extensions page and doesn't run.
+- Tabs left alone go to sleep and wake when you come back, as on Windows, using WebKit's own page
+  suspension. Instant back and forward follows the setting, as on Windows.
+- Notifications from live folders and news are Mac notifications, and only the installed app
+  can show them.
 - Settings only WebView2 has are left out: tracking prevention levels, secure DNS, saving
   passwords and autofill, media keys, GPU and engine flags. Safari's fraudulent website warning
   takes SmartScreen's place.
 - Tabs you've left are unloaded after the time set in Settings, as on Windows, but WebKit has no
   way to ask a page to use less memory before then. Pages you can't see, because the window is
   minimised, covered or on another desktop, are slowed down by WebKit itself.
+- Outlook isn't offered as a live folder source, because WebKit can't see the sign-in it needs.
 
 ## Build it yourself
 

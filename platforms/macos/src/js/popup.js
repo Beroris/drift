@@ -9,12 +9,12 @@
     const root = document.documentElement;
     if (!root) return;
     // A page that doesn't say how large it is takes the size of what's in it.
+    // Looked at each time until the page is laid out: early on the view may not have its size.
     if (!root.dataset.driftSized) {
       root.dataset.driftSized = '1';
-      const style = getComputedStyle(root);
-      if (!root.style.width && style.width === `${window.innerWidth}px`) root.style.width = 'max-content';
       if (!root.style.height) root.style.height = 'max-content';
     }
+    if (!root.style.width && getComputedStyle(root).width === `${window.innerWidth}px` && window.innerWidth) root.style.width = 'max-content';
     const box = root.getBoundingClientRect();
     const w = Math.ceil(Math.max(box.width, document.body?.scrollWidth ?? 0));
     const h = Math.ceil(Math.max(box.height, document.body?.scrollHeight ?? 0));

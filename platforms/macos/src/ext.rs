@@ -235,6 +235,7 @@ fn trouble(context: &WKWebExtensionContext) -> Option<String> {
     if !errors.iter().any(|error| error.contains("background content failed to load")) {
         return None;
     }
+    log!("extensions: {} stopped: {errors:?}", unsafe { context.uniqueIdentifier() });
     Some(match errors.iter().find_map(|error| missing_api(error)) {
         Some(api) => format!("Doesn't run in Drift on a Mac: it needs {api}, which WebKit doesn't have."),
         None => "Doesn't run in Drift on a Mac: WebKit stopped it as it started.".to_string(),
@@ -269,6 +270,13 @@ pub fn start(mtm: MainThreadMarker) {
         }
     };
     unsafe { config.setDefaultWebsiteDataStore(Some(&web::data_store(mtm))) };
+    // Extensions tell browsers apart by the user agent, as pages do: without Safari's name in
+    // it, Bitwarden finds no browser it knows and stops as it starts.
+    unsafe {
+        let pages = config.webViewConfiguration();
+        pages.setApplicationNameForUserAgent(Some(&ns(&web::agent_name())));
+        config.setWebViewConfiguration(Some(&pages));
+    }
     let controller = unsafe { WKWebExtensionController::initWithConfiguration(WKWebExtensionController::alloc(mtm), &config) };
     let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(mtm), init] };
     let window: Retained<ExtWindow> = unsafe { msg_send![ExtWindow::alloc(mtm), init] };
@@ -298,11 +306,85 @@ pub fn start(mtm: MainThreadMarker) {
     });
 }
 
+/// The file Drift puts in front of an extension's background, and the one it starts from.
+const SHIM: &str = "drift-shim.js";
+const STARTER: &str = "drift-background.js";
+/// Put at the head of a background that's a module, to give it the stand-ins (see js/extshim.js).
+const GIVEN: &str = "/* Drift */const chrome = globalThis.__driftChrome ?? globalThis.chrome, browser = globalThis.__driftBrowser ?? globalThis.browser;";
+
+/// Puts Drift's stand-ins for what WebKit lacks (js/extshim.js) in front of an extension's
+/// background service worker. Done each time it's read, so an update or a newer Drift gets them
+/// too; the extension's own files are left as they came but for the line at the head of a
+/// module background, which keeps its line numbers.
+fn fit(place: &Path) {
+    let Some(mut manifest) = read_manifest(place) else { return };
+    let Some(background) = manifest.get_mut("background").and_then(Value::as_object_mut) else { return };
+    let Some(worker) = background.get("service_worker").and_then(Value::as_str).map(|worker| worker.trim_start_matches('/').to_string()) else { return };
+    let module = background.get("type").and_then(Value::as_str) == Some("module");
+    if std::fs::write(place.join(SHIM), include_str!("js/extshim.js")).is_err() {
+        return;
+    }
+    if worker == STARTER {
+        return;
+    }
+    // A worker that names `chrome` or `browser` itself can't be given them as well.
+    let own = place.join(&worker);
+    let Ok(text) = std::fs::read_to_string(&own) else { return };
+    let names_them = names_api(&text);
+    let start = if module {
+        if !names_them && !text.starts_with("/* Drift */") && std::fs::write(&own, format!("{GIVEN}{text}")).is_err() {
+            return;
+        }
+        format!("import './{SHIM}';\nimport './{worker}';\n")
+    } else if names_them {
+        format!("importScripts('{SHIM}', '{worker}');\n")
+    } else {
+        format!("importScripts('{SHIM}');\n{}\nimportScripts('{worker}');\n", GIVEN.trim_start_matches("/* Drift */"))
+    };
+    if std::fs::write(place.join(STARTER), start).is_err() {
+        return;
+    }
+    background.insert("service_worker".into(), json!(STARTER));
+    match serde_json::to_string_pretty(&manifest) {
+        Ok(text) if std::fs::write(place.join("manifest.json"), &text).is_ok() => log!("extensions: stand-ins put in front of {}", place.display()),
+        _ => log!("extensions: stand-ins not put in front of {}", place.display()),
+    }
+}
+
+/// Whether a script declares or imports a name `chrome` or `browser` of its own, so that one
+/// given at its head would clash. Errs on the side of yes.
+fn names_api(text: &str) -> bool {
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    let named = |part: &str| {
+        ["chrome", "browser"].iter().any(|name| {
+            part.match_indices(name).any(|(at, _)| {
+                let before = part[..at].chars().next_back();
+                let after = part[at + name.len()..].chars().next();
+                !before.is_some_and(word) && !after.is_some_and(word) && before != Some('.')
+            })
+        })
+    };
+    // What an import brings in, up to its `from`.
+    let imports = text.match_indices("import").any(|(at, _)| {
+        let rest = &text[at + "import".len()..];
+        let end = rest.find("from").filter(|end| *end < 400).unwrap_or(0);
+        named(&rest[..end])
+    });
+    let declares = ["var ", "let ", "const ", "function ", "class ", "var\n", "let\n", "const\n"].iter().any(|keyword| {
+        text.match_indices(keyword).any(|(at, _)| {
+            let name: String = text[at + keyword.len()..].trim_start().chars().take_while(|c| word(*c)).collect();
+            name == "chrome" || name == "browser"
+        })
+    });
+    imports || declares
+}
+
 /// Has WebKit read the extension in its folder and keeps what it made of it. Loads it unless
 /// it was turned off.
 fn read_extension(id: String, then: impl FnOnce(Result<(), String>) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let place = folder().join(&id);
+    fit(&place);
     let url = NSURL::fileURLWithPath_isDirectory(&ns(&place.to_string_lossy()), true);
     let then = Cell::new(Some(then));
     let read = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
@@ -323,6 +405,13 @@ fn read_extension(id: String, then: impl FnOnce(Result<(), String>) + 'static) {
             // What it asked for at install, which the person agreed to by adding it.
             for permission in extension.requestedPermissions().iter() {
                 context.setPermissionStatus_forPermission(WKWebExtensionContextPermissionStatus::GrantedExplicitly, &permission);
+            }
+            // Native messages only ever reach Drift's own answer that there's no app. An
+            // extension built for Safari may wait on that answer in a loop without asking for
+            // the permission first, and spins if WebKit refuses it at once.
+            let native = objc2_foundation::ns_string!("nativeMessaging");
+            if extension.optionalPermissions().containsObject(native) {
+                context.setPermissionStatus_forPermission(WKWebExtensionContextPermissionStatus::GrantedExplicitly, native);
             }
             for pattern in extension.allRequestedMatchPatterns().iter() {
                 context.setPermissionStatus_forMatchPattern(WKWebExtensionContextPermissionStatus::GrantedExplicitly, &pattern);
@@ -647,6 +736,16 @@ fn tab_list() -> Vec<Retained<ProtocolObject<dyn WKWebExtensionTab>>> {
     order.iter().rev().filter_map(|id| tab(id)).map(ProtocolObject::<dyn WKWebExtensionTab>::from_retained).collect()
 }
 
+/// How long an extension waits to hear there's no app to message.
+const NO_APP_MS: u64 = 10_000;
+
+/// The error an extension hears when it messages an app: Drift has none to pass it to.
+fn no_app() -> Retained<NSError> {
+    let words = ns("Drift has no app for this extension to talk to.");
+    let info = objc2_foundation::NSDictionary::from_slices(&[unsafe { objc2_foundation::NSLocalizedDescriptionKey }], &[&*words as &objc2::runtime::AnyObject]);
+    unsafe { NSError::errorWithDomain_code_userInfo(&ns("Drift"), 1, Some(&info)) }
+}
+
 fn done_with(done: &DynBlock<dyn Fn(*mut NSError)>) {
     done.call((null_mut(),));
 }
@@ -756,7 +855,8 @@ define_class!(
         }
 
         #[unsafe(method(closeForWebExtensionContext:completionHandler:))]
-        fn close_for(&self, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+        fn close_for(&self, context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            log!("extensions: {} closes tab {}", unsafe { context.uniqueIdentifier() }, self.ivars());
             emit(json!({ "e": "closed", "id": self.ivars() }));
             done_with(done);
         }
@@ -856,6 +956,7 @@ define_class!(
             done: &DynBlock<dyn Fn(*mut ProtocolObject<dyn WKWebExtensionTab>, *mut NSError)>,
         ) {
             let address = util::url_text(unsafe { config.url() }.as_deref());
+            log!("extensions: new tab {address}");
             let behind = unsafe { !config.shouldBeActive() };
             let opener = app(|app| app.front.clone()).unwrap_or_default();
             let made = pages::open_tab(&opener, if address.is_empty() { "about:blank" } else { &address }, true, behind, None);
@@ -864,6 +965,33 @@ define_class!(
                 Some(made) => done.call((Retained::as_ptr(&made) as *mut _, null_mut())),
                 None => done.call((null_mut(), null_mut())),
             }
+        }
+
+        #[unsafe(method(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:))]
+        fn native_message(
+            &self,
+            _controller: &WKWebExtensionController,
+            message: &objc2::runtime::AnyObject,
+            application: Option<&NSString>,
+            context: &WKWebExtensionContext,
+            reply: &DynBlock<dyn Fn(*mut objc2::runtime::AnyObject, *mut NSError)>,
+        ) {
+            let command = message.downcast_ref::<objc2_foundation::NSDictionary>().and_then(|message| message.objectForKey(&ns("command"))).and_then(|command| command.downcast::<NSString>().ok()).map(|command| command.to_string());
+            log!("extensions: {} messaged app {:?} ({command:?}): no app here", unsafe { context.uniqueIdentifier() }, application.map(|app| app.to_string()));
+            // No app is there to answer, and that's said only after a pause: some extensions
+            // built for Safari wait on their app in a loop (Bitwarden asks its app to "sleep",
+            // and the app answers some seconds later), and an answer at once makes them spin.
+            let reply = reply.copy();
+            crate::app::after(NO_APP_MS, move || reply.call((null_mut(), Retained::as_ptr(&no_app()) as *mut _)));
+        }
+
+        #[unsafe(method(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:))]
+        fn native_port(&self, _controller: &WKWebExtensionController, port: &objc2_web_kit::WKWebExtensionMessagePort, context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
+            log!("extensions: {} connected to app {:?}: no app here", unsafe { context.uniqueIdentifier() }, unsafe { port.applicationIdentifier() }.map(|app| app.to_string()));
+            // Refused: the extension's runtime.connectNative() throws. Drift's stand-in in front of
+            // its background turns that into what Chrome does (see js/extshim.js), as WebKit
+            // passes on no error for a port closed once open.
+            done.call((Retained::as_ptr(&no_app()) as *mut _,));
         }
 
         #[unsafe(method(webExtensionController:openOptionsPageForExtensionContext:completionHandler:))]
@@ -980,5 +1108,21 @@ mod tests {
     fn extension_pages_have_their_own_scheme() {
         assert_eq!(page("abc", Some("/popup.html")).as_deref(), Some("webkit-extension://abc/popup.html"));
         assert_eq!(page("abc", None), None);
+    }
+}
+
+#[cfg(test)]
+mod names {
+    use super::names_api;
+
+    #[test]
+    fn sees_its_own_chrome_or_browser() {
+        assert!(names_api("import { browser } from './ext.js';\nbrowser.runtime.id;"));
+        assert!(names_api("import{x as y,browser as b}from\"./a.js\""));
+        assert!(names_api("import chrome from './c.js'"));
+        assert!(names_api("const browser = globalThis.browser;"));
+        assert!(names_api("let chrome=1"));
+        assert!(!names_api("import{coerce as P}from\"./vendor/semver.js\";chrome.runtime.id;browser.tabs.query({})"));
+        assert!(!names_api("const browserName = 'x'; let chromeVersion = 2; a.browser = 1"));
     }
 }
