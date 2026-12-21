@@ -87,7 +87,8 @@ the start.
   out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
   opens a link beside the page.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. It grows out of the link and
-  stays with its tab: switch away and it is there when you come back. Close it, or keep it
+  stays with its tab: switch away and it is there when you come back, and a small mark on the
+  tab in the sidebar says it's waiting. Close it, or keep it
   as a tab or beside the page. It works on links in frames, links a site handles itself and
   buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
   itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
@@ -161,6 +162,8 @@ the start.
   data, the download folder, secure DNS, and whether the keyboard's media keys are Drift's to
   answer. Site names are looked up the way Windows does, so names only your own network knows
   work.
+- **Find a setting.** Type in the box at the top of the settings, or press `Ctrl+F` there, and
+  the settings that match show together from every section.
 - **Secure connections only, if you want it.** Drift asks every site for its secure version, and
   warns you before opening one that has none. Your own network is left alone.
 - **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
