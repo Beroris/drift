@@ -46,6 +46,11 @@ the start.
   Settings, Search, where you also pick the search engine.
 - **Your own shortcuts.** Click a key in Settings, Shortcuts and press another. If something else
   has it, Drift says what, and any key can be put back.
+- **Sites keep their keys.** A site with its own use for a key, such as `Ctrl+K` for its search or
+  `Ctrl+B` for bold, gets the key and Drift stays out of it. The keys for tabs, windows and the
+  address, and any you've set yourself, are always Drift's.
+- **Swipe back and forward.** Two fingers sideways on a touchpad go back or forward, with an arrow
+  that follows them. A page with a use for the swipe keeps it: a box that scrolls sideways, or a map.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing

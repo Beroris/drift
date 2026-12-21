@@ -572,6 +572,12 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 /* ---------- Glance: a link opened over the page ---------- */
 
+/* The arrow that follows two fingers going sideways over a page (pageswipe.js). */
+.swipe-lane { position: fixed; z-index: 9; overflow: hidden; pointer-events: none; }
+.swipe-chip { position: absolute; top: 50%; left: 0; width: 36px; height: 36px; margin-top: -18px; display: grid; place-items: center; border-radius: 50%; background: var(--raised); color: var(--muted); box-shadow: var(--lift); opacity: 0; transition: background 0.14s var(--ease), color 0.14s var(--ease); will-change: transform, opacity; }
+.swipe-chip.forward { left: auto; right: 0; }
+.swipe-chip.went { background: var(--text); color: var(--bg); }
+
 #glance { position: fixed; inset: 0; z-index: 10; }
 #glance .hole {
   position: absolute;

@@ -24,6 +24,7 @@ mod page;
 mod private;
 mod rest;
 mod secure;
+mod swipe;
 mod update;
 mod util;
 mod view;

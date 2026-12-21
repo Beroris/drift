@@ -264,6 +264,19 @@ pub fn app<T>(act: impl FnOnce(&mut App) -> T) -> T {
     APP.with(|app| act(&mut app.borrow_mut()))
 }
 
+/// For tests: a touchpad's wheel turned over a page, at a place inside it. Returns whether the
+/// page was told.
+pub fn turn_wheel(id: &str, sideways: bool, turned: i32, at: POINT) -> bool {
+    let pass = crate::swipe::wheel(id, sideways, turned, false, true);
+    if pass && let Some(comp) = app(|app| app.view(&Target::Page(id.to_string())).map(|view| view.comp.clone())) {
+        let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(if sideways { WM_MOUSEHWHEEL } else { WM_MOUSEWHEEL } as i32);
+        unsafe {
+            let _ = comp.SendMouseInput(kind, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, turned as u32, at);
+        }
+    }
+    pass
+}
+
 /// Runs `task` from the message loop, once whatever is running now has finished.
 pub fn later(task: impl FnOnce() + 'static) {
     let hwnd = app(|app| {
@@ -805,6 +818,14 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
             }
         }
         let Some(comp) = comp else { return };
+        // Two fingers going sideways over a page that has no use for it go back or forward.
+        if wheel && let Target::Page(id) = &target {
+            const MK_CONTROL: usize = 0x0008;
+            let turned = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
+            if !crate::swipe::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, false) {
+                return;
+            }
+        }
         let data = match message {
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => ((wparam.0 >> 16) & 0xffff) as i16 as i32 as u32,
             WM_XBUTTONDOWN | WM_XBUTTONUP | WM_XBUTTONDBLCLK => ((wparam.0 >> 16) & 0xffff) as u32,

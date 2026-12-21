@@ -747,6 +747,12 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        // For tests: two fingers going sideways over a page, which nothing but a touchpad can do.
+        "swipe.try" if util::dev() => {
+            let number = |name: &str| message.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;
+            let sideways = message.get("down").and_then(Value::as_bool) != Some(true);
+            answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), POINT { x: number("x"), y: number("y") })));
+        }
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);

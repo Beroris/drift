@@ -6,10 +6,10 @@ import { S, space, current, changed, watch } from './model.js';
 import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen, goTo } from './bar.js';
-import { pressed, given, lend } from './keys.js';
+import { pressed, given, lend, sitesFirst } from './keys.js';
 import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
-import { closePopup, extensionShortcut } from './ext.js';
+import { closePopup, extensionShortcut, extensionKey } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
@@ -25,6 +25,8 @@ import { openWelcome, firstRun } from './welcome.js';
 import { comboOf } from '../shared/actions.js';
 import './drag.js';
 import './swipe.js';
+import './pageswipe.js';
+import { inPage, offerKey } from './inpage.js';
 import './context.js';
 import { cardOpen } from './card.js';
 import { newFolderItems } from './livefolders.js';
@@ -223,7 +225,27 @@ on('quit', () => {
   send('quit');
 });
 
-on('key', (message) => given(message.key) || shortcut(message.key));
+/** Offers a key to the page it was pressed in, as a press of its own. True if the page took it.
+ *  A page too busy to answer in a quarter of a second isn't waited for. */
+async function took(tab, combo) {
+  const held = combo.split('+');
+  const letter = held.pop().toUpperCase();
+  const shift = held.includes('shift');
+  const asked = inPage(tab.id, offerKey, shift ? letter : letter.toLowerCase(), `Key${letter}`, letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift);
+  return (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 250, false))])) === true;
+}
+
+// A key pressed in a page. A site with a use of its own for it gets it first, so one key waits
+// for the page's answer before the next is looked at, and they stay in the order they were pressed.
+let keys = Promise.resolve();
+on('key', (message) => {
+  keys = keys.then(async () => {
+    if (given(message.key)) return;
+    const tab = S.tabs.get(message.id);
+    if (!switching() && !extensionKey(message.key) && sitesFirst(message.key, tab) && (await took(tab, message.key))) return;
+    shortcut(message.key);
+  }).catch(() => {});
+});
 on('vim', (message) => vim(String(message.do ?? ''), message.id));
 
 // ---------- Keyboard ----------
