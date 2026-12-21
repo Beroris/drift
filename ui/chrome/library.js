@@ -8,6 +8,7 @@ import * as model from './model.js';
 import { S, current, changed, watch, host, shown } from './model.js';
 import { $, overlay, copy, toast, reportWhileMoving } from './view.js';
 import { icons } from './icons.js';
+import { titled } from './keys.js';
 import { menu, menuOpen } from './menu.js';
 import { GLIDE, still, leave, stay, highlight } from './motion.js';
 import * as history from './history.js';
@@ -85,7 +86,10 @@ function peek(show) {
   reportWhileMoving();
 }
 
-export function openLibrary(which = 'all') {
+/** The part of it the settings say it opens at. */
+const usual = () => (KINDS.some(([each]) => each === S.settings.libraryKind) ? S.settings.libraryKind : 'all');
+
+export function openLibrary(which = usual()) {
   // Asked for again, it's done with.
   if (libraryOpen() && which === kind) return closeLibrary();
   stay(panel);
@@ -523,24 +527,54 @@ panel.addEventListener('pointerdown', (event) => {
 
 // ---------- Its button ----------
 
-// Beside the menu, at the foot of the sidebar. While files are on their way, a ring round it
-// says how far they've got.
-const button = Object.assign(document.createElement('button'), { id: 'open-library', className: 'icon', innerHTML: icons.library });
+// Beside the menu, at the foot of the sidebar. While files are on their way it's the downloads'
+// button: it says so, with a ring for how far they've got, and opens the library at them. It
+// stays theirs for a moment after the last one, however that ended.
+const AFTER = 5000;
+const button = Object.assign(document.createElement('button'), { id: 'open-library', className: 'icon', innerHTML: icons.library + icons.arriving });
 $('menu').after(button);
-button.addEventListener('click', () => (libraryOpen() ? closeLibrary() : openLibrary(files.active().length ? 'file' : 'all')));
+button.addEventListener('click', () => (libraryOpen() ? closeLibrary() : (button.classList.contains('busy') ? openLibrary('file') : openLibrary())));
 
-function ring() {
+let after = 0;
+let said = '';
+function call(title, label) {
+  said = title;
+  button.title = titled(title);
+  button.setAttribute('aria-label', label);
+}
+function rest() {
+  after = 0;
+  button.classList.remove('busy');
+  call('Library (Ctrl+H)', 'Library');
+}
+
+function ring(told) {
   const going = files.active();
+  if (!going.length) {
+    // Nothing on its way, and no word of one that was.
+    if (!told && (after || !button.classList.contains('busy'))) return;
+    clearTimeout(after);
+    after = setTimeout(rest, AFTER);
+    button.classList.add('busy');
+    // One that's here closes the ring. One that isn't leaves it where it stopped.
+    if (told?.state === 'done') button.style.setProperty('--far', '1');
+    const what = told?.state === 'done' ? `Downloaded ${files.fileName(told)}` : told?.state === 'failed' ? `Couldn\u2019t download ${files.fileName(told)}` : '';
+    call(what || 'Downloads (Ctrl+J)', what ? `Downloads. ${what}` : 'Downloads');
+    return;
+  }
+  clearTimeout(after);
+  after = 0;
   const total = going.reduce((sum, file) => sum + file.total, 0);
   const got = going.reduce((sum, file) => sum + (file.total ? file.got : 0), 0);
-  button.classList.toggle('busy', going.length > 0);
+  button.classList.add('busy');
   button.style.setProperty('--far', String(total ? got / total : 0.08));
-  button.title = !going.length ? 'Library (Ctrl+H)' : going.length === 1 ? `${files.fileName(going[0])}\n${files.about(going[0])}` : `${going.length} files on their way\n${files.bytes(got)} of ${files.bytes(total)}`;
+  const title = going.length === 1 ? `${files.fileName(going[0])}\n${files.about(going[0])}` : `${going.length} files on their way\n${files.bytes(got)} of ${files.bytes(total)}`;
+  call(title, `Downloads. ${title.replace('\n', ', ')}`);
 }
-ring();
+rest();
 
-files.watchFiles(() => {
-  ring();
+files.watchFiles((told) => {
+  ring(told);
   if (!libraryOpen()) return;
   // A file getting further only moves its own row along: the list is drawn again when one
   // starts or stops.
@@ -569,6 +603,8 @@ on('init', () => setTimeout(() => {
   }
 }, 0));
 watch(() => {
+  // Its key can be changed.
+  if (button.title !== titled(said)) button.title = titled(said);
   const tab = current();
   // In the sidebar it's gone once there's another tab to see, or once the sidebar is.
   if (libraryOpen() && aside && ((tab?.id ?? null) !== front || S.window.fullscreen || (S.side.compact && !$('app').classList.contains('peek')))) closeLibrary(false);
