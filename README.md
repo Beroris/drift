@@ -119,7 +119,8 @@ the start.
   light site dark and a dark one light. Drift remembers for each site, and you can undo any of it.
   Sites you haven't changed get nothing added.
 - **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
-  showing or the whole page, however far down it goes. Copy it or save it.
+  showing or the whole page, however far down it goes. Copy it or save it. `Enter` does what you
+  did last time, so `Ctrl+Shift+S`, `Enter`, `Enter` is a picture taken your usual way.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.

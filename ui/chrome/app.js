@@ -415,7 +415,7 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
-    case 'ctrl+shift+s': openShot(); return true;
+    case 'ctrl+shift+s': closeBar(); openShot(); return true;
     case 'ctrl+alt+shift+c': copyAddress(true); return true;
     case 'ctrl+d': if (many.length) pinMany(many); else if (tab) model.isPinned(tab.id) ? model.unpin(tab.id) : model.pin(tab.id); return true;
     case 'ctrl+shift+d': if (tab) model.isEssential(tab.id) ? model.unpin(tab.id) : model.makeEssential(tab.id); return true;

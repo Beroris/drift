@@ -55,7 +55,7 @@ export const ACTIONS = [
   { id: 'page.address', group: 'Pages', name: 'Address bar', icon: 'search', keys: ['ctrl+l', 'alt+d', 'f6', 'ctrl+k', 'ctrl+e'] },
   { id: 'page.copy', group: 'Pages', name: 'Copy the page’s address', icon: 'link', keys: ['ctrl+shift+c'], command: 'cp', takes: { t: true, many: true, lone: 't' }, also: 'url link' },
   { id: 'page.copymd', group: 'Pages', name: 'Copy the address as Markdown', icon: 'markdown', keys: ['ctrl+alt+shift+c'], command: 'md', also: 'url link' },
-  { id: 'page.shot', group: 'Pages', name: 'Take a screenshot', icon: 'shot', keys: ['ctrl+shift+s'], command: 'shot', also: 'picture capture' },
+  { id: 'page.shot', group: 'Pages', name: 'Take a screenshot', icon: 'shot', keys: ['ctrl+shift+s'], command: 'shot', takes: { words: 'part, visible or whole' }, also: 'picture capture' },
   { id: 'page.translate', group: 'Pages', name: 'Translate page', icon: 'translate', command: 'tr', also: 'language original' },
   { id: 'page.zap', group: 'Pages', name: 'Hide parts of the page', icon: 'zap', command: 'zap', also: 'remove restyle' },
   { id: 'page.back', group: 'Pages', name: 'Back', icon: 'back', keys: ['alt+left'], engine: true, command: 'b' },

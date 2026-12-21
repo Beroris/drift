@@ -12,6 +12,7 @@ import { ENGINES, engineOf } from '../shared/engines.js';
 import { unloadRest } from './spaces.js';
 import { jobOf, start as translate, stop as stopTranslating } from './translate.js';
 import { zapCurrent } from './boost.js';
+import { openShot } from './shot.js';
 
 const MOST = 20;
 
@@ -55,6 +56,7 @@ function clearing(words) {
 const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]);
 const SECTIONS = { general: 'General', tabs: 'Tabs', spaces: 'Workspaces', links: 'Split view and Glance', live: 'Live', search: 'Search', privacy: 'Privacy', translation: 'Translation', media: 'Media and downloads', engine: 'Engine', shortcuts: 'Shortcuts' };
 const sectionOf = (words) => (words ? Object.entries(SECTIONS).find(([id, name]) => id.startsWith(words.toLowerCase()) || name.toLowerCase().startsWith(words.toLowerCase())) : null);
+const SHOTS = { part: 'Take a screenshot of a part of the page', visible: 'Take a screenshot of the visible part', whole: 'Take a screenshot of the whole page' };
 const THEMES = { dark: 'dark', light: 'light', windows: 'system', system: 'system' };
 const engines = () => [...ENGINES, ...(S.settings.bangs ?? []).filter((bang) => bang.url.includes('%s'))];
 const engineNamed = (words) => engines().find((engine) => engine.name.toLowerCase().startsWith(words.toLowerCase()));
@@ -216,6 +218,13 @@ export const DO = {
     run: () => (jobOf(current()) ? stopTranslating(current()) : translate(current())),
   },
   'page.zap': { say: () => (/^https?:/.test(current()?.url ?? '') ? '' : no('Nothing here to hide')), run: () => zapCurrent() },
+  'page.shot': {
+    say: ({ words }) => {
+      if (!S.tabs.get(front())?.loaded) return no('No page to take a picture of');
+      return words && (SHOTS[starting(Object.keys(SHOTS), words)] ?? no('Say part, visible or whole'));
+    },
+    run: ({ words }) => openShot(words && starting(Object.keys(SHOTS), words)),
+  },
   'page.print': { run: () => send('view.print', { id: front() }) },
   'page.devtools': { run: () => send('view.devtools', { id: front() }) },
   'page.source': {
