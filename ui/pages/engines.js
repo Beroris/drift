@@ -134,4 +134,6 @@ export function searching({ kept, set }) {
 
   $('own-add').addEventListener('click', () => open(own().length));
   drawOwn();
+  /** Shows them as they are now, but for one that's being typed. */
+  return () => (editing === null ? drawOwn() : drawEngine());
 }

@@ -170,6 +170,9 @@ pub fn save(key: &str, value: &Value) {
         return;
     }
     let Some(path) = store_path(key) else { return };
+    if key == "settings" {
+        crate::sync::saved(value);
+    }
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
@@ -233,7 +236,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -736,6 +739,15 @@ pub fn command(from: &Target, message: Value) {
             SetTimer(Some(hwnd), 2, 25, Some(ctrl_watch));
         },
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
+        "sync.state" => answer(crate::sync::state()),
+        "sync.connect" => {
+            let (server, token) = (word(&message, "server").to_string(), word(&message, "token").to_string());
+            // Sealing the token and writing it down is quick, but not the interface thread's to wait on.
+            elsewhere(move || crate::sync::connect(&server, &token), answer);
+        }
+        "sync.now" => crate::sync::now_please(),
+        "sync.off" => crate::sync::off(),
         "store.get" => {
             let key = word(&message, "key");
             // A private window knows the settings, and nothing of where the ordinary one has been.
@@ -760,6 +772,8 @@ pub fn command(from: &Target, message: Value) {
             "engine": util::engine(),
             "started": app(|app| app.started.clone()),
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
+            // This host keeps settings in step with a sync server, when it's set up.
+            "sync": !private::is(),
         })),
         "suggest" => suggest(word(&message, "url").chars().take(2000).collect(), answer),
         "live.ask" => crate::live::ask(&message, answer),

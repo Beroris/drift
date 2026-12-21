@@ -333,4 +333,10 @@ export function shortcuts({ box, kept, set, fixed }) {
   );
   draw();
   drawLetters();
+  /** Shows them as they are now, unless a key is being waited for. */
+  return () => {
+    if (asking) return;
+    draw();
+    drawLetters();
+  };
 }
