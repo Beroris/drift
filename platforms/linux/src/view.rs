@@ -458,11 +458,14 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "loading": true, "pending": there }));
         }
         LoadEvent::Committed => {
-            let coming = with(id, |view| {
+            let (coming, linked) = with(id, |view| {
                 view.address = there.clone();
-                view.link.clear();
-                view.failed.as_ref().is_some_and(|failed| failed.coming)
-            });
+                (view.failed.as_ref().is_some_and(|failed| failed.coming), !std::mem::take(&mut view.link).is_empty())
+            })
+            .unzip();
+            if linked == Some(true) {
+                emit(json!({ "e": "hover", "id": id, "url": "" }));
+            }
             if coming == Some(false) {
                 secure::answered(id);
             }
@@ -821,9 +824,11 @@ pub fn find(id: &str, words: &str) {
     WORDS.with(|kept| kept.replace(words.to_string()));
     let Some(finder) = app::sheet(id).and_then(|sheet| sheet.find_controller()) else { return };
     if words.is_empty() {
+        mark(id, false);
         finder.search_finish();
         return emit(json!({ "e": "find", "id": id, "count": 0 }));
     }
+    mark(id, true);
     let how = (webkit::FindOptions::CASE_INSENSITIVE | webkit::FindOptions::WRAP_AROUND).bits();
     finder.search(words, how, 1000);
     finder.count_matches(words, how, 1000);
@@ -839,7 +844,21 @@ pub fn find_next(id: &str, on: bool) {
     if on { finder.search_next() } else { finder.search_previous() }
 }
 
+/// Has the words that were found stand out while the keyboard is in the find bar. WebKit marks
+/// them as it marks what's selected in a page that isn't in front, which is hard to see.
+fn mark(id: &str, on: bool) {
+    let Some(sheet) = app::sheet(id) else { return };
+    let script = r#"(() => {
+  const others = document.adoptedStyleSheets.filter((each) => each !== globalThis.driftFound);
+  if (ON === others.length < document.adoptedStyleSheets.length) return;
+  if (!globalThis.driftFound) (globalThis.driftFound = new CSSStyleSheet()).replaceSync('::selection { background: #f7c948 !important; color: #111 !important; }');
+  document.adoptedStyleSheets = ON ? [...others, globalThis.driftFound] : others;
+})()"#;
+    run(&sheet, &script.replace("ON", &on.to_string()), Some(WORLD), |_| {});
+}
+
 pub fn find_stop(id: &str) {
+    mark(id, false);
     if let Some(finder) = app::sheet(id).and_then(|sheet| sheet.find_controller()) {
         finder.search_finish();
     }

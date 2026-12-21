@@ -167,8 +167,11 @@ pub const MAKE: &str = "--make-rules";
 
 /// Makes the rules and keeps them where the copy that asked looks for them. True if it went well.
 pub fn make() -> bool {
-    // There's no window here, and nothing of GTK's that needs a display is used.
-    unsafe { gtk::set_initialized() };
+    // Nothing here draws, but the bindings won't have WebKit used before GTK has started.
+    if let Err(error) = gtk::init() {
+        log!("ads: {error}");
+        return false;
+    }
     let (all, name) = standing();
     let (rules, count) = lists::rules(&all.iter().map(String::as_str).collect::<Vec<_>>());
     drop(all);

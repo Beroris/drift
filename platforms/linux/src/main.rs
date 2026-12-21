@@ -80,6 +80,20 @@ fn name() -> String {
     name
 }
 
+/// Takes the name, or finds the copy that has it. One that's just closing may hold it and not
+/// answer, so it's asked for again until that one has gone.
+fn held() -> gtk::Application {
+    let make = || gtk::Application::builder().application_id(name()).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    let mut application = make();
+    for _ in 0..20 {
+        let Err(error) = application.register(gio::Cancellable::NONE) else { break };
+        log!("name: {error}");
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        application = make();
+    }
+    application
+}
+
 fn main() -> glib::ExitCode {
     std::panic::set_hook(Box::new(|panic| {
         let _ = util::write(&util::data_dir().join("crash.txt"), panic.to_string().as_bytes());
@@ -90,10 +104,16 @@ fn main() -> glib::ExitCode {
         return if block::make() { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
     }
     fonts::start();
+    // GTK looks for every Vulkan driver there is, which on a laptop with two graphics cards wakes
+    // the one that sleeps, and holds the first window back by seconds. OpenGL does all Drift draws.
+    if std::env::var_os("GDK_DISABLE").is_none() && std::env::var_os("GSK_RENDERER").is_none() {
+        // SAFETY: nothing that reads this is running yet.
+        unsafe { std::env::set_var("GDK_DISABLE", "vulkan") };
+    }
     glib::set_application_name("Drift");
     // The desktop finds the icon for a window by this.
     glib::set_prgname(Some(ID));
-    let application = gtk::Application::builder().application_id(name()).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    let application = held();
     application.connect_command_line(|application, command| {
         let words: Vec<String> = command.arguments().into_iter().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
         let running = app::window().is_some();

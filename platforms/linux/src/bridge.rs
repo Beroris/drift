@@ -346,6 +346,10 @@ pub fn command(from: &Target, message: Value) {
         "view.find" if message.get("next").is_some() => view::find_next(&id, on(&message, "next", true)),
         "view.find" if on(&message, "stop", false) => view::find_stop(&id),
         "view.find" if on(&message, "type", false) => view::find(&id, word(&message, "words")),
+        "view.find" if !word(&message, "words").is_empty() => {
+            app::focus(Target::Ui);
+            emit(json!({ "e": "find", "id": id, "open": true, "words": word(&message, "words") }));
+        }
         "view.find" => view::find_key(&id, "ctrl+f"),
         "view.focus" => {
             // A page still being made gets the keyboard when it's ready.
