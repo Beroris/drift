@@ -247,6 +247,11 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     let settings = settings();
     dress(&settings);
     let sheet = Sheet::new(target, Making { session: &session, context: &context, manager: &manager, settings: &settings, policies: Some(&policies), related: opener });
+    if opener.is_none() {
+        // The interface's grey until something has come, so an opening tab doesn't glare in the dark.
+        let shade = f32::from(crate::app::ground(app(|app| app.dark))) / 255.0;
+        sheet.set_background_color(&gdk::RGBA::new(shade, shade, shade, 1.0));
+    }
     stage.add_page(&sheet, ui.as_ref());
     app(|app| app.views.insert(id.to_string(), View::new(sheet.clone(), manager, String::new())));
     listen(id, &sheet);
@@ -468,6 +473,10 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
                 (view.failed.as_ref().is_some_and(|failed| failed.coming), !std::mem::take(&mut view.link).is_empty())
             })
             .unzip();
+            // Many pages name no background and count on white.
+            if !there.starts_with(bridge::SITE) {
+                sheet.set_background_color(&gdk::RGBA::WHITE);
+            }
             // What the last page wanted to use went with it.
             permit::closed(id);
             if linked == Some(true) {
