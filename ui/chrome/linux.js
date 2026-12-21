@@ -34,6 +34,7 @@ if (linux) {
   // The panes are made by a file that may load after this one.
   setTimeout(cutting);
   finding();
+  $('site').title = 'Page options';
   asking();
   hovering();
 }

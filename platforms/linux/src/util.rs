@@ -94,13 +94,17 @@ pub fn dev() -> bool {
     *DEV.get_or_init(|| std::env::var_os("DRIFT_DEV").is_some())
 }
 
-/// Adds a line to `drift.log` in the data folder. Only in a debug build or with `DRIFT_DEV`.
+/// Adds a line to `drift.log` in the data folder. Only in a debug build or with `DRIFT_DEV`. A
+/// private window says it to the terminal instead, as lines can name a site.
 pub fn log(line: &str) {
     if !cfg!(debug_assertions) && !dev() {
         return;
     }
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     let since = START.get_or_init(std::time::Instant::now).elapsed().as_millis();
+    if crate::private::is() {
+        return eprintln!("[{since:>7}] {line}");
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir().join("drift.log")) {
         let _ = writeln!(file, "[{since:>7}] {line}");
     }

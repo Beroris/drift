@@ -19,7 +19,7 @@ pub fn open() {
     if !util::quiet() || !util::apart() {
         return;
     }
-    let path = util::data_dir().join("door");
+    let path = util::data_dir().join(if crate::private::is() { "door-private" } else { "door" });
     let _ = std::fs::remove_file(&path);
     let service = gio::SocketService::new();
     if let Err(error) = service.add_address(&gio::UnixSocketAddress::new(&path), gio::SocketType::Stream, gio::SocketProtocol::Default, None::<&glib::Object>) {

@@ -15,6 +15,7 @@ import { MOST, leaves, without, renamed, beside, layoutOf, measure, shape, shut 
 import { report, reportWhileMoving, overlay, toast, face, draw, stage as drawing } from './view.js';
 import { menu } from './menu.js';
 import { shownKey } from './keys.js';
+import { linux } from '../shared/platform.js';
 
 const GAP = 8;
 const ROUND = 10;
@@ -41,7 +42,7 @@ const nothing = (key) => `<div class="blank">No tab open${key ? `<br>${key.split
 const PRIVATE = `<div class="about-private">
   <h1>Private window</h1>
   <p>When you close this window, Drift forgets where you went in it, and signs you out of everything.</p>
-  <p>Files you download stay. The sites themselves, and whoever runs your network, can still see your visits. Extensions are off here.</p>
+  <p>Files you download stay. The sites themselves, and whoever runs your network, can still see your visits.${linux ? '' : ' Extensions are off here.'}</p>
   <p class="keys"><kbd>Ctrl</kbd> <kbd>T</kbd> to open a tab</p>
 </div>`;
 const blank = Object.assign(document.createElement('div'), { className: 'pane empty', innerHTML: nothing('Ctrl+T') });

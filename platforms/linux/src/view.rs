@@ -271,8 +271,13 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
 
 /// Makes a page that goes to `address`.
 pub fn create(id: &str, address: Option<&str>) {
-    if app(|app| app.views.contains_key(id) || app.leaving) {
+    if app(|app| app.leaving) {
         return;
+    }
+    if let Some(sheet) = app::sheet(id) {
+        // An interface that had to start over asks for pages that are still here.
+        emit(json!({ "e": "view", "id": id, "url": sheet.uri().unwrap_or_default().as_str(), "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
+        return tell_history(id);
     }
     if make_page(id, None).is_none() {
         return emit(json!({ "e": "closed", "id": id }));
@@ -399,8 +404,13 @@ fn listen(id: &str, sheet: &Sheet) {
     let name = id.to_string();
     sheet.connect_web_process_terminated(move |_, reason| {
         log!("page {name}: process went: {reason:?}");
-        with(&name, |view| view.going = None);
+        let address = with(&name, |view| view.going.take().unwrap_or_else(|| view.address.clone()));
+        permit::closed(&name);
         emit(json!({ "e": "view", "id": name, "crashed": true, "loading": false }));
+        // The engine leaves the last picture of the page standing, with nothing behind it.
+        if let Some(address) = address.filter(|address| !address.is_empty() && reason != webkit::WebProcessTerminationReason::TerminatedByApi) {
+            show_failure(&name, &address, Trouble::Crashed);
+        }
     });
     let name = id.to_string();
     sheet.connect_mouse_target_changed(move |_, hit, _| {
@@ -711,6 +721,8 @@ enum Trouble {
     Certificate(gio::TlsCertificate),
     /// It's on the lists of advertisements.
     Refused,
+    /// The process that drew it went.
+    Crashed,
     Other(String),
 }
 
@@ -764,6 +776,7 @@ fn show_failure(id: &str, address: &str, trouble: Trouble) {
             Some(certificate),
         ),
         Trouble::Refused => (format!("{} is blocked", escaped(&host)), "It’s on the lists Drift blocks ads and trackers by. To go there anyway, allow ads on this site with the button at the end of the address box.", String::new(), None),
+        Trouble::Crashed => (format!("{} stopped working", escaped(&host)), "The process showing this page closed unexpectedly. Anything typed into the page and not sent is gone.", String::new(), None),
         Trouble::Other(why) => (format!("{} didn’t load", escaped(&host)), "Check the address and the connection, then try again.", format!("<p class=\"why\">{}</p>", escaped(&why)), None),
     };
     let page = format!(

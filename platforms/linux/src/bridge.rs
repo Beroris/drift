@@ -309,8 +309,8 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             if !app(|app| app.views.contains_key(&id)) {
                 jars::put(&id, word(&message, "jar"));
-                view::create(&id, message.get("url").and_then(Value::as_str));
             }
+            view::create(&id, message.get("url").and_then(Value::as_str));
         }
         "view.close" => view::close(&id),
         // Closing a page that's been left alone, unless it turns out to be in use: answers
