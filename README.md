@@ -116,8 +116,9 @@ the start.
   of the list. `Alt+P` pops out the video on the page in front.
 - **One library.** `Ctrl+H` turns the sidebar over to show it: the pages you've been to, your
   downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
-  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
-  setting to have it open over the page instead.
+  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. While a
+  file is downloading its button shows how far along it is and opens your downloads. Settings say
+  what it opens at otherwise, and can have it open over the page instead.
 - **Translates pages, on your PC.** The same button translates the page in front, from 57
   languages, and shows the original again when you ask. It can always translate a language, and
   never translate a site. Nothing on the page is sent anywhere: it uses Mozilla's translator, the

@@ -88,6 +88,8 @@ export const icons = {
   file: line('<path d="M9 2.5H5.75A1.75 1.75 0 0 0 4 4.25v7.5a1.75 1.75 0 0 0 1.75 1.75h4.5A1.75 1.75 0 0 0 12 11.75V5.5l-3-3Z"/><path d="M9 2.75V5.5h2.75"/>'),
   // What has drifted by, settling one on another.
   library: line('<path d="M6 3.5h4M4.5 6.5h7"/><path d="M2.75 9.5v1a2.5 2.5 0 0 0 2.5 2.5h5.5a2.5 2.5 0 0 0 2.5-2.5v-1"/>'),
+  // One of the library's lines, falling. Small in its box: a ring goes round it.
+  arriving: line('<path d="M8 3.6v1.9"/><path d="M4.6 7.6 8 11.3l3.4-3.7"/>'),
   min: hair('<path d="M0 5.5h10"/>'),
   max: hair('<rect x=".5" y=".5" width="9" height="9" rx="1.5"/>'),
   restore: hair('<rect x=".5" y="2.5" width="7" height="7" rx="1.5"/><path d="M2.5 2.5V2A1.5 1.5 0 0 1 4 .5h4A1.5 1.5 0 0 1 9.5 2v4A1.5 1.5 0 0 1 8 7.5h-.5"/>'),

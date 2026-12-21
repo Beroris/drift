@@ -18,8 +18,9 @@ export const fileName = (file) => file.path.split(/[\\/]/).pop() || file.url.spl
 export const active = () => files.filter((file) => file.state === 'going' || file.state === 'paused');
 export const watchFiles = (redraw) => watchers.add(redraw);
 
-function tell() {
-  for (const redraw of watchers) redraw();
+/** `file` is the one there's word of, when it's word from the host. */
+function tell(file) {
+  for (const redraw of watchers) redraw(file);
 }
 
 on('init', async () => {
@@ -63,7 +64,7 @@ on('download', (message) => {
     if (state === 'failed') toast(`Couldn\u2019t download ${fileName(file)}`, 3200, 'download');
     save();
   }
-  tell();
+  tell(file);
 });
 
 export const pause = (file) => ask('dl.pause', { name: file.name });
