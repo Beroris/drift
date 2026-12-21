@@ -264,17 +264,43 @@ export function scrollBack(x, y) {
 
 // ---------- Looking at the page ----------
 
-/** Whether the page's ground is dark. */
-export function isDark() {
-  for (const element of [document.body, document.documentElement]) {
-    if (!element) continue;
-    const context = new OffscreenCanvas(1, 1).getContext('2d');
+/**
+ * Whether the page's ground is dark, going by what's behind most of five places on it: one dark
+ * thing on a light page, such as a film, doesn't make the page dark. Given a side, 'light' or
+ * 'dark', it first waits until the page has been told to show that side and has drawn again, so
+ * the answer is about what the page made of it.
+ */
+export async function isDark(side) {
+  if (side) {
+    const asked = matchMedia(`(prefers-color-scheme: ${side})`);
+    for (let waited = 0; !asked.matches && waited < 40; waited++) await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+      setTimeout(resolve, 250);
+    });
+  }
+  const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  /** Whether an element's own ground is dark, or null when it has none to speak of. */
+  const ground = (element) => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = '#0000';
     context.fillStyle = getComputedStyle(element).backgroundColor;
     context.fillRect(0, 0, 1, 1);
     const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-    if (a > 128) return 0.2126 * r + 0.7152 * g + 0.0722 * b < 110;
-  }
-  return matchMedia('(prefers-color-scheme: dark)').matches && /dark/.test(getComputedStyle(document.documentElement).colorScheme);
+    return a > 128 ? 0.2126 * r + 0.7152 * g + 0.0722 * b < 110 : null;
+  };
+  /** What's behind a place: the nearest thing there with a ground of its own. With none, it's the
+   *  engine's ground, which goes by what the page says it suits. */
+  const behind = (x, y) => {
+    for (let each = document.elementFromPoint(x, y); each; each = each.parentElement) {
+      const dark = ground(each);
+      if (dark !== null) return dark;
+    }
+    const suits = getComputedStyle(document.documentElement).colorScheme;
+    return /dark/.test(suits) && (!/light/.test(suits) || matchMedia('(prefers-color-scheme: dark)').matches);
+  };
+  const places = [[0.5, 0.5], [0.12, 0.12], [0.88, 0.12], [0.12, 0.88], [0.88, 0.88]];
+  return places.filter(([x, y]) => behind(innerWidth * x, innerHeight * y)).length >= 3;
 }
 
 /** A few thousand letters of what the page says, and the language it claims to be in. */

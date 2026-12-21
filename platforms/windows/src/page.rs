@@ -1,5 +1,5 @@
-//! Things done to the page in front when they're asked for: hiding parts of a site and darkening
-//! it, pictures of the page, and the files the translator needs.
+//! Things done to the page in front when they're asked for: hiding parts of a site and making it
+//! dark or light, pictures of the page, and the files the translator needs.
 //!
 //! None of it touches a page until it's used. What runs in a page runs in a script world of its
 //! own, which the page's scripts can't see into, and is put there through the engine's developer
@@ -46,11 +46,28 @@ struct State {
 struct Mark {
     /// Which view this is about: a tab that's unloaded and opened again gets a new one.
     view: usize,
-    /// What's hidden in the documents it loads, and the engine's name for the script that hides
-    /// it.
+    /// What's hidden in the documents it loads and whether they're turned over, and the engine's
+    /// name for the script that does both.
     hidden: String,
+    turned: bool,
     script: String,
-    dark: bool,
+    look: Look,
+    /// It has set off for a new page, and hasn't got there.
+    going: bool,
+}
+
+/// How a site is to look.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Look {
+    /// As it comes.
+    #[default]
+    Own,
+    /// Dark: its own dark side if it has one, and the engine's darkening if not.
+    Dark,
+    /// Light, by its own light side.
+    Light,
+    /// Light, though it has no light side: it's kept dark and its colours are turned over.
+    Turned,
 }
 
 thread_local! {
@@ -122,20 +139,30 @@ fn site(address: &str) -> &str {
 }
 
 /// What a page at `address` is to have: the list of selectors for what's hidden, as JSON, or
-/// nothing, and whether it's darkened.
-fn wanted(address: &str) -> (String, bool) {
+/// nothing, and how it's to look.
+fn wanted(address: &str) -> (String, Look) {
     state(|state| {
         let boosts = state.boosts.get_or_insert_with(|| bridge::stored("boosts").as_object().cloned().unwrap_or_default());
-        let Some(boost) = boosts.get(site(address)) else { return (String::new(), false) };
+        let Some(boost) = boosts.get(site(address)) else { return (String::new(), Look::Own) };
         let zaps = boost.get("zaps").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
         let zaps: Vec<&str> = zaps.collect();
         let hidden = if zaps.is_empty() { String::new() } else { json!(zaps).to_string() };
-        (hidden, boost.get("dark").and_then(Value::as_bool).unwrap_or(false))
+        let look = match boost.get("light").and_then(Value::as_str) {
+            Some("turned") => Look::Turned,
+            Some(_) => Look::Light,
+            None if boost.get("dark").and_then(Value::as_bool).unwrap_or(false) => Look::Dark,
+            None => Look::Own,
+        };
+        (hidden, look)
     })
 }
 
 fn hide_script(hidden: &str) -> String {
     include_str!("zap.js").replace("__SELECTORS__", if hidden.is_empty() { "[]" } else { hidden })
+}
+
+fn turn_script(turned: bool) -> String {
+    include_str!("turn.js").replace("__TURNED__", if turned { "true" } else { "false" })
 }
 
 /// Looks at `id`'s mark, starting a new one if the tab has another view than it had.
@@ -153,14 +180,17 @@ fn mark<T>(id: &str, webview: &ICoreWebView2, act: impl FnOnce(&mut Mark) -> T) 
 /// Whether there's anything to do for a tab at all: something is kept for the site it's on or
 /// going to, or something was put in the tab before.
 fn concerns(id: &str, address: &str) -> bool {
-    let (hidden, dark) = wanted(address);
-    dark || !hidden.is_empty() || state(|state| state.marked.contains_key(id))
+    let (hidden, look) = wanted(address);
+    look != Look::Own || !hidden.is_empty() || state(|state| state.marked.contains_key(id))
 }
 
-/// A tab is about to go to `address`: the parts hidden there are hidden before it first draws.
+/// A tab is about to go to `address`: the parts hidden there are hidden, and its colours turned
+/// over if they're to be, before it first draws.
 pub fn going(id: &str, webview: &ICoreWebView2, address: &str) {
     if concerns(id, address) {
-        keep_hidden(id, webview, wanted(address).0);
+        let (hidden, look) = wanted(address);
+        keep(id, webview, hidden, look == Look::Turned);
+        mark(id, webview, |mark| mark.going = true);
     }
 }
 
@@ -168,9 +198,19 @@ pub fn going(id: &str, webview: &ICoreWebView2, address: &str) {
 /// the page that was there before has gone.
 pub fn arrived(id: &str, webview: &ICoreWebView2, address: &str) {
     if concerns(id, address) {
-        let (hidden, dark) = wanted(address);
-        darken(id, webview, dark);
-        if hidden.is_empty() && !dark {
+        let (hidden, look) = wanted(address);
+        // The engine may have begun the page before it took in what `going` asked for it, as it
+        // does with the first page of a tab. Both of these are the same done twice.
+        if mark(id, webview, |mark| std::mem::take(&mut mark.going)) {
+            if !hidden.is_empty() {
+                run(id, hide_script(&hidden), |_| {});
+            }
+            if look == Look::Turned {
+                run(id, turn_script(true), |_| {});
+            }
+        }
+        dress(id, webview, look);
+        if hidden.is_empty() && look == Look::Own {
             state(|state| state.marked.remove(id));
         }
     }
@@ -181,30 +221,36 @@ pub fn closed(id: &str) {
     state(|state| state.marked.remove(id));
 }
 
-/// Has the documents a tab loads from now on hide what's in `hidden`, in place of what they did.
-fn keep_hidden(id: &str, webview: &ICoreWebView2, hidden: String) {
+/// Has the documents a tab loads from now on hide what's in `hidden`, and turn their colours over
+/// if `turned`, in place of what they did.
+fn keep(id: &str, webview: &ICoreWebView2, hidden: String, turned: bool) {
     let old = mark(id, webview, |mark| {
-        if mark.hidden == hidden {
+        if mark.hidden == hidden && mark.turned == turned {
             return None;
         }
         mark.hidden = hidden.clone();
+        mark.turned = turned;
         Some(std::mem::take(&mut mark.script))
     });
     let Some(old) = old else { return };
     if !old.is_empty() {
         call(webview, "Page.removeScriptToEvaluateOnNewDocument", &json!({ "identifier": old }), |_| {});
     }
-    if hidden.is_empty() {
+    if hidden.is_empty() && !turned {
         return;
+    }
+    let mut source = if hidden.is_empty() { String::new() } else { hide_script(&hidden) };
+    if turned {
+        source.push_str(&turn_script(true));
     }
     let (name, page) = (id.to_string(), webview.clone());
     call(webview, "Page.enable", &json!({}), |_| {});
-    call(webview, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": hide_script(&hidden), "worldName": WORLD }), move |added| {
+    call(webview, "Page.addScriptToEvaluateOnNewDocument", &json!({ "source": source, "worldName": WORLD }), move |added| {
         let Some(script) = added.ok().and_then(|added| added["identifier"].as_str().map(str::to_string)) else { return };
         let view = page.as_raw() as usize;
         // Changed again before the engine answered: this one comes straight back out.
         let kept = state(|state| match state.marked.get_mut(&name) {
-            Some(mark) if mark.view == view && mark.hidden == hidden && mark.script.is_empty() => {
+            Some(mark) if mark.view == view && mark.hidden == hidden && mark.turned == turned && mark.script.is_empty() => {
                 mark.script = script.clone();
                 true
             }
@@ -216,13 +262,20 @@ fn keep_hidden(id: &str, webview: &ICoreWebView2, hidden: String) {
     });
 }
 
-/// Turns the engine's own darkening of light pages on or off for a tab. A site with a dark side
-/// of its own shows that instead.
-fn darken(id: &str, webview: &ICoreWebView2, dark: bool) {
-    if mark(id, webview, |mark| std::mem::replace(&mut mark.dark, dark)) == dark {
+/// Has a tab's pages told which side of theirs to show, and turns the engine's own darkening of
+/// light pages on or off. A site with a dark side of its own shows that instead of being darkened.
+fn dress(id: &str, webview: &ICoreWebView2, look: Look) {
+    if mark(id, webview, |mark| std::mem::replace(&mut mark.look, look)) == look {
         return;
     }
-    let (force, features) = if dark { (json!({ "enabled": true }), json!([{ "name": "prefers-color-scheme", "value": "dark" }])) } else { (json!({}), json!([])) };
+    let (force, asks) = match look {
+        Look::Own => (json!({}), None),
+        Look::Dark => (json!({ "enabled": true }), Some("dark")),
+        Look::Light => (json!({ "enabled": false }), Some("light")),
+        // What's turned over has to be dark to begin with, whatever Windows is set to.
+        Look::Turned => (json!({ "enabled": false }), Some("dark")),
+    };
+    let features: Vec<Value> = asks.map(|side| json!({ "name": "prefers-color-scheme", "value": side })).into_iter().collect();
     call(webview, "Emulation.setAutoDarkModeOverride", &force, |_| {});
     call(webview, "Emulation.setEmulatedMedia", &json!({ "features": features }), |_| {});
 }
@@ -237,12 +290,17 @@ pub fn set_boosts(boosts: &Value) {
         if !concerns(&id, &address) {
             continue;
         }
-        let (hidden, dark) = wanted(&address);
-        if mark(&id, &webview, |mark| mark.hidden != hidden) {
+        let (hidden, look) = wanted(&address);
+        let turned = look == Look::Turned;
+        let (rehide, returned) = mark(&id, &webview, |mark| (mark.hidden != hidden, mark.turned != turned));
+        if rehide {
             run(&id, hide_script(&hidden), |_| {});
-            keep_hidden(&id, &webview, hidden);
         }
-        darken(&id, &webview, dark);
+        if returned {
+            run(&id, turn_script(turned), |_| {});
+        }
+        keep(&id, &webview, hidden, turned);
+        dress(&id, &webview, look);
     }
 }
 

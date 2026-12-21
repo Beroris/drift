@@ -49,6 +49,7 @@ export const icons = {
   behind: line('<rect x="2.5" y="5.5" width="8.5" height="7.5" rx="2"/><path d="M5.5 5.5V5A2 2 0 0 1 7.5 3h4a2 2 0 0 1 2 2v3.5a2 2 0 0 1-2 2H11"/>'),
   grid: line('<rect x="2.75" y="2.75" width="4.25" height="4.25" rx="1.25"/><rect x="9" y="2.75" width="4.25" height="4.25" rx="1.25"/><rect x="2.75" y="9" width="4.25" height="4.25" rx="1.25"/><rect x="9" y="9" width="4.25" height="4.25" rx="1.25"/>'),
   sleep: line('<path d="M13 9.6A5.5 5.5 0 0 1 6.4 3a5.5 5.5 0 1 0 6.6 6.6Z"/>'),
+  sun: line('<circle cx="8" cy="8" r="2.6"/><path d="M8 1.9v1.35M8 12.75v1.35M1.9 8h1.35M12.75 8h1.35M3.69 3.69l.95.95M11.36 11.36l.95.95M3.69 12.31l.95-.95M11.36 4.64l.95-.95"/>'),
   code: line('<path d="m5.25 5-3 3 3 3M10.75 5l3 3-3 3M9.1 3.5 6.9 12.5"/>'),
   inspect: line('<path d="M13 7V4.5A1.5 1.5 0 0 0 11.5 3h-7A1.5 1.5 0 0 0 3 4.5v7A1.5 1.5 0 0 0 4.5 13H7"/><path d="m8.5 8.5 1.9 5 .9-2.1 2.1-.9-4.9-2Z"/>'),
   print: line('<path d="M4.5 6V2.75h7V6"/><rect x="2.5" y="6" width="11" height="5" rx="1.5"/><path d="M4.5 9.5h7v3.75h-7z"/>'),

@@ -105,9 +105,9 @@ the start.
   languages, and shows the original again when you ask. It can always translate a language, and
   never translate a site. Nothing on the page is sent anywhere: it uses Mozilla's translator, the
   one in Firefox, and downloads a language (about 15 to 40 MB) the first time you need it.
-- **Restyle a site.** Click away the parts you don't want to see, lay a colour over it, or make it
-  dark. Drift remembers for each site, and you can undo any of it. Sites you haven't changed get
-  nothing added.
+- **Restyle a site.** Click away the parts you don't want to see, lay a colour over it, or make a
+  light site dark and a dark one light. Drift remembers for each site, and you can undo any of it.
+  Sites you haven't changed get nothing added.
 - **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
   showing or the whole page, however far down it goes. Copy it or save it.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
