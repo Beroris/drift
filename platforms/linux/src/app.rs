@@ -66,6 +66,10 @@ pub struct View {
     pub failed: Option<crate::view::Failed>,
     /// Where it's on its way to, until it has arrived.
     pub going: Option<String>,
+    /// Drift sent it where it's going, rather than the page that was there.
+    pub sent: bool,
+    /// A website opened it, and it has only gone where that website sent it.
+    pub popup: bool,
 }
 
 /// A page on the screen: which one, and where in the window.

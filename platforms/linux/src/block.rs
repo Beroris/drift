@@ -42,6 +42,8 @@ struct State {
     /// Something went wrong with them. They aren't tried again until Drift starts afresh.
     failed: bool,
     looking: bool,
+    /// The hosts that are only refused in a pop-up.
+    popups: HashSet<String>,
     /// The pages that have the rules now.
     given: HashSet<String>,
 }
@@ -84,6 +86,24 @@ pub fn going(id: &str, address: &str) {
     if state(|state| if on { state.given.insert(id.to_string()) } else { state.given.remove(id) }) {
         if on { manager.add_filter(&filter) } else { manager.remove_filter(&filter) }
     }
+}
+
+/// Whether a load failed because the rules refuse it. The engine has a code for it that the
+/// bindings don't name.
+pub fn refused(error: &glib::Error) -> bool {
+    error.is::<webkit::PolicyError>() && error.message().contains("content blocker")
+}
+
+/// Whether an address is one that pop-ups lead to, and the page may not go there. The engine only
+/// looks at where a pop-up starts out, not at where it's sent from there.
+pub fn is_popup(id: &str, address: &str) -> bool {
+    let Some(host) = crate::secure::host_of(address) else { return false };
+    if !state(|state| state.given.contains(id)) || !wanted() || allowed(address) {
+        return false;
+    }
+    let host = host.to_ascii_lowercase();
+    let mut names = std::iter::successors(Some(host.as_str()), |host| host.split_once('.').map(|(_, rest)| rest));
+    state(|state| names.any(|name| state.popups.contains(name)))
 }
 
 pub fn closed(id: &str) {
@@ -129,7 +149,12 @@ fn start() {
     }
     glib::spawn_future_local(async {
         let given_up = || state(|state| (state.busy, state.failed) = (false, true));
-        let Ok(name) = gio::spawn_blocking(|| standing().1).await else { return given_up() };
+        let standing = gio::spawn_blocking(|| {
+            let (all, name) = standing();
+            (name, lists::popups(&all.iter().map(String::as_str).collect::<Vec<_>>()))
+        });
+        let Ok((name, popups)) = standing.await else { return given_up() };
+        state(|state| state.popups = popups);
         let store = webkit::UserContentFilterStore::new(&place().to_string_lossy());
         if let Ok(filter) = store.load_future(&name).await {
             return ready(filter);

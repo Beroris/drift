@@ -71,6 +71,11 @@ fn serve(request: &webkit::URISchemeRequest) {
     headers.append("X-Content-Type-Options", "nosniff");
     headers.append("X-Frame-Options", "DENY");
     let (status, reason, kind, content) = match bridge::asset(&address, !whole) {
+        // Said in the page itself, or it would be drawn dark until it had asked.
+        Some((kind, content)) if !whole && kind.starts_with("text/html") => {
+            let theme = if app(|app| app.dark) { "<html data-theme=\"dark\"" } else { "<html data-theme=\"light\"" };
+            (200, "OK", kind, glib::Bytes::from_owned(String::from_utf8_lossy(&content).replacen("<html", theme, 1).into_bytes()))
+        }
         Some((kind, std::borrow::Cow::Borrowed(content))) => (200, "OK", kind, glib::Bytes::from_static(content)),
         Some((kind, std::borrow::Cow::Owned(content))) => (200, "OK", kind, glib::Bytes::from_owned(content)),
         None => {
@@ -226,7 +231,7 @@ fn make_ui() {
 
 impl View {
     pub fn new(sheet: Sheet, manager: webkit::UserContentManager, address: String) -> Self {
-        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, going: None }
+        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, going: None, sent: false, popup: false }
     }
 }
 
@@ -385,7 +390,7 @@ fn listen(id: &str, sheet: &Sheet) {
         if full { sheet.connect_enter_fullscreen(changed) } else { sheet.connect_leave_fullscreen(changed) };
     }
     let name = id.to_string();
-    sheet.connect_close(move |_| emit(json!({ "e": "closed", "id": name })));
+    sheet.connect_close(move |_| gone(&name));
     let name = id.to_string();
     sheet.connect_web_process_terminated(move |_, reason| {
         log!("page {name}: process went: {reason:?}");
@@ -489,6 +494,19 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
     }
 }
 
+/// A page has closed itself, or is one nobody should see.
+fn gone(id: &str) {
+    // The interface closes a tab. It hasn't heard of what isn't one yet, or is in a window of its own.
+    if with(id, |view| view.popup) != Some(true) && !mini::has(id) {
+        return emit(json!({ "e": "closed", "id": id }));
+    }
+    let id = id.to_string();
+    later(move || {
+        close(&id);
+        emit(json!({ "e": "closed", "id": id }));
+    });
+}
+
 /// Whether a page may go somewhere, or its answer be shown.
 fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
     use webkit::PolicyDecisionType::{NavigationAction, NewWindowAction, Response};
@@ -549,6 +567,21 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
         return refuse();
     }
     if links::starting(id, &action, &address) {
+        return refuse();
+    }
+    let (sent, popup) = with(id, |view| {
+        // The page that's there is going somewhere by itself, or somebody is taking it there.
+        if !action.is_redirect() && view.going.as_deref() != Some(&address) {
+            view.sent = false;
+        }
+        view.popup &= view.address.is_empty() || !action.is_user_gesture();
+        (view.sent, view.popup)
+    })
+    .unwrap_or_default();
+    // Where a pop-up is sent on to, once it's open, is often the advertisement.
+    if popup && !sent && crate::block::is_popup(id, &address) {
+        log!("page {id}: a pop-up for {address} closed");
+        gone(id);
         return refuse();
     }
     // The engine doesn't say whether it's the tab or a frame in it that's going. It's the tab if
@@ -625,18 +658,22 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     let id = new_id();
     jars::put(&id, &jars::of(opener));
     let sheet = make_page(&id, Some(&from))?;
+    with(&id, |view| view.popup = true);
     // How large it's to be is known once the engine says it's ready to be shown.
     let behind = (ctrl || action.mouse_button() == 2) && !shift;
     let opener = opener.to_string();
     let told = Rc::new(Cell::new(false));
     let tell = move |sheet: &Sheet| {
-        if told.replace(true) {
+        // It may have been closed by now, as an advertisement.
+        if told.replace(true) || app::sheet(&id).is_none() {
             return;
         }
-        let place = sheet.window_properties().map(|properties| (properties.geometry(), properties.is_toolbar_visible()));
-        let sized = place.is_some_and(|(place, _)| place.width() > 0 && place.height() > 0);
+        // One that asked for nothing about its size is said to be as large as the window it came from.
+        let usual: Vec<(i32, i32)> = app::sheet(&opener).and_then(|sheet| sheet.root()).and_downcast::<gtk::Window>().map(|window| vec![(window.width(), window.height()), window.default_size()]).unwrap_or_default();
+        let place = sheet.window_properties().map(|properties| properties.geometry());
+        let sized = place.is_some_and(|place| place.width() > 0 && place.height() > 0 && !usual.contains(&(place.width(), place.height())));
         let small = by_user && (sized || (shift && !ctrl));
-        if small && mini::open(&id, &opener, place.map(|(place, _)| place).filter(|_| sized)) {
+        if small && mini::open(&id, &opener, place.filter(|_| sized)) {
             emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
         } else {
             emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
@@ -657,6 +694,8 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
 
 enum Trouble {
     Certificate(gio::TlsCertificate),
+    /// It's on the lists of advertisements.
+    Refused,
     Other(String),
 }
 
@@ -667,7 +706,16 @@ fn anyway() -> &'static str {
 }
 
 fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
-    let stopped = error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) || error.matches(webkit::MediaError::Load);
+    // An advertisement the content rules refused. A pop-up for it goes, and a page that was about
+    // to be swapped for it stays. Somebody who asked for it is told.
+    let refused = crate::block::refused(error);
+    let (first, sent, popup) = with(id, |view| (view.address.is_empty(), view.sent, view.popup)).unwrap_or_default();
+    if refused && popup {
+        log!("page {id}: a pop-up for {address} closed");
+        gone(id);
+        return true;
+    }
+    let stopped = (refused && !sent && !first) || error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) || error.matches(webkit::MediaError::Load);
     log!("page {id}: {address}: {error}");
     if stopped {
         with(id, |view| view.going = None);
@@ -682,7 +730,7 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
     if secure::ended(id, lost) {
         return true;
     }
-    show_failure(id, address, Trouble::Other(error.message().to_string()));
+    show_failure(id, address, if refused { Trouble::Refused } else { Trouble::Other(error.message().to_string()) });
     true
 }
 
@@ -700,6 +748,7 @@ fn show_failure(id: &str, address: &str, trouble: Trouble) {
             format!("<a class=\"quiet\" href=\"{}\">Go on anyway</a>", anyway()),
             Some(certificate),
         ),
+        Trouble::Refused => (format!("{} is blocked", escaped(&host)), "It’s on the lists Drift blocks ads and trackers by. To go there anyway, allow ads on this site with the button at the end of the address box.", String::new(), None),
         Trouble::Other(why) => (format!("{} didn’t load", escaped(&host)), "Check the address and the connection, then try again.", format!("<p class=\"why\">{}</p>", escaped(&why)), None),
     };
     let page = format!(
@@ -744,7 +793,7 @@ pub fn navigate(id: &str, address: &str) {
     }
     let Some(sheet) = app::sheet(id) else { return };
     // Said first, since the policy asks at once whether Drift sent it there.
-    with(id, |view| view.going = Some(address.to_string()));
+    with(id, |view| (view.going, view.sent, view.popup) = (Some(address.to_string()), true, false));
     sheet.load_uri(address);
 }
 

@@ -8,7 +8,7 @@
 //! A rule only ever refuses or hides, so a list can't make Drift run anything.
 
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The most rules WebKit takes in one file.
 const MOST: usize = 150_000;
@@ -38,8 +38,8 @@ pub fn rules(lists: &[&str]) -> (String, usize) {
     let mut hidden: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
     let mut everywhere: Vec<(String, Vec<String>)> = Vec::new();
     let mut spared: HashMap<String, Vec<String>> = HashMap::new();
-    let mut never = std::collections::HashSet::new();
-    let mut taken_back = std::collections::HashSet::new();
+    let mut never = HashSet::new();
+    let mut taken_back = HashSet::new();
     let lines = || lists.iter().flat_map(|list| wanted(list));
     for line in lines() {
         if let Some(rule) = line.strip_suffix(",badfilter").or_else(|| line.strip_suffix("$badfilter")) {
@@ -102,7 +102,7 @@ pub fn rules(lists: &[&str]) -> (String, usize) {
     let mut all = rules.hide;
     all.extend(rules.show);
     // The lists have a good deal in common.
-    let mut had = std::collections::HashSet::new();
+    let mut had = HashSet::new();
     all.extend(rules.block.into_iter().filter(|rule| had.insert(rule.to_string())));
     let room = MOST.saturating_sub(rules.allow.len() + rules.insist.len());
     all.truncate(room);
@@ -325,6 +325,24 @@ fn request(line: &str, rules: &mut Rules) {
     }
 }
 
+/// The hosts that `lists` refuse to pop-ups wherever they come from.
+pub fn popups(lists: &[&str]) -> HashSet<String> {
+    let (mut found, mut spared) = (HashSet::new(), HashSet::new());
+    for line in lists.iter().flat_map(|list| wanted(list)) {
+        let (line, to) = match line.strip_prefix("@@") {
+            Some(line) => (line, &mut spared),
+            None => (line, &mut found),
+        };
+        let Some((pattern, options)) = line.split_once('$') else { continue };
+        let plain = |option: &str| ["popup", "document", "doc", "third-party", "3p", "important"].contains(&option);
+        if let Some(host) = whole_host(pattern).filter(|_| options.split(',').any(|option| option == "popup") && options.split(',').all(plain)) {
+            to.insert(host.to_ascii_lowercase());
+        }
+    }
+    found.retain(|host| !spared.contains(host));
+    found
+}
+
 /// The host in `||ads.example^`, if the pattern is that and nothing more.
 fn whole_host(pattern: &str) -> Option<&str> {
     let host = pattern.strip_prefix("||")?;
@@ -403,6 +421,12 @@ mod tests {
         let rules = made("||pop.example^$popup,third-party");
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0]["trigger"]["resource-type"], json!(["popup"]));
+    }
+
+    #[test]
+    fn a_popup_can_be_told_by_its_host() {
+        let found = popups(&["! list\n||pop.example^$popup,third-party\n||one.example^$popup,domain=a.example\n||all.example^\n||path.example/x$popup\n||fine.example^$popup\n@@||fine.example^$popup"]);
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["pop.example"]);
     }
 
     #[test]
