@@ -61,6 +61,7 @@ pub const TRAVELS: &[(&str, Kind)] = &[
     ("suggest", Kind::Switch),
     ("oftenFirst", Kind::Switch),
     ("tracking", Kind::Text),
+    ("hideCookies", Kind::Switch),
     ("httpsOnly", Kind::Switch),
     ("smartScreen", Kind::Switch),
     ("secureDns", Kind::Switch),
