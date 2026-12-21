@@ -1,0 +1,13 @@
+{
+  "version": "1.8.1",
+  "notes": "https://github.com/Beroris/drift/releases/tag/v1.8.1",
+  "setup": {
+    "url": "https://github.com/Beroris/drift/releases/download/v1.8.1/Drift-1.8.1-Setup.exe",
+    "sha256": "c7e96eef8e095aee891287976a0a26b83332bb4a07c392994ea396b2f482cbbb"
+  },
+  "portable": {
+    "url": "https://github.com/Beroris/drift/releases/download/v1.8.1/Drift-1.8.1-Portable.exe",
+    "sha256": "2e10951462f497d0ba252f994c50265152ce51665160473321c36a2607079518"
+  },
+  "signature": "m7UNvjmTQ7zovPQsWTRjleNad8gTOQosFIw5CYFaJrj6uP7qW4JW5LSleiNRQnew+ejeVEH4vv69psnlvjWpfA=="
+}
