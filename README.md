@@ -14,6 +14,13 @@ and run it. It installs for your account only and adds Drift to Windows' list of
 Prefer not to install anything? `Drift-<version>-Portable.exe` from the same page runs from
 wherever you put it and keeps its settings in a `Drift settings` folder beside itself.
 
+The first time it runs, Drift walks you through setting it up, with a small Drift beside the words
+that changes as you choose: the sites you open every day, dark or light, how tabs behave and ad
+blocking. It can bring your pinned tabs, open tabs, workspaces, history and search engine over from
+Zen or Firefox, or your history from Chrome or Edge, and it lists the extensions you had, to add
+again if you want them. Passwords stay where they are. Every step can be skipped, and it's all in
+Settings, General later on.
+
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
@@ -34,24 +41,88 @@ Settings, Privacy & Security.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
   searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
   the arrow keys do.
+- **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
+  narrow it down. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
+  the second tab in the sidebar. The list says what will happen before you press `Enter`. In
+  Settings, Shortcuts you can give a command as many names as you like, and pick the letters that
+  stand for tab, count and workspace.
+- **Search any site from the address bar.** `!yt lo-fi` searches YouTube, and so on for more than
+  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site. Or
+  type the start of a site's name, press `Tab`, and type what to look for. Add your own in
+  Settings, Search, where you also pick the search engine.
+- **Your own shortcuts.** Click a key in Settings, Shortcuts and press another. If something else
+  has it, Drift says what, and any key can be put back.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing
   pinned yet, the two places show as a heading and a line each.
-- **Workspaces.** Separate sets of tabs for separate things. `Ctrl+Alt+Left` and `Ctrl+Alt+Right`
-  move between them.
-- **Split view.** Two tabs side by side, with a divider you can drag.
+- **Pinned tabs know where they belong.** One keeps the address it was pinned at. Wander off, and a
+  button on the tab takes you back; nothing else does, not sleeping and not a restart. Right-click
+  the tab to change the address. Any tab can have a name and an icon of your own: double-click its
+  title to rename it.
+- **Folders.** Group tabs in folders, pinned or not, and folders in folders. Drag a tab in, out or between
+  them. Hold it over a shut folder and the folder opens. A shut folder still shows the tab you're on.
+- **Several tabs at once.** `Ctrl` or `Shift` and click selects more than one, to drag, pin, close,
+  unload, move, split or copy the addresses of together.
+- **Workspaces.** Separate sets of tabs for separate things, each with an icon and a colour if you
+  like. Swipe across the sidebar with two fingers to go from one to the next, or press `Alt+1` to
+  `Alt+9`. Give a site a workspace and its links open there. One click unloads the tabs of every
+  workspace but the one you're in.
+- **Separate sign-ins.** A workspace can keep its own, so two accounts on one site are two
+  workspaces. Your extensions come along. A workspace that doesn't costs nothing extra.
+- **A lock.** Put a workspace behind Windows Hello or a PIN, and it locks when you press
+  `Ctrl+Alt+L`, when Windows locks or sleeps, and after a few minutes with nobody there. It keeps
+  people out of your tabs. It isn't encryption.
+- **Split view.** Up to four pages at once: side by side, stacked or in a grid. Drag a tab onto the
+  page and the others slide aside to show where it will land. Drag the dividers to share the room
+  out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
+  opens a link beside the page.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
-  as a tab or beside the page.
+  as a tab or beside the page. It works on links in frames, links a site handles itself and
+  buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
+  itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
+  first when both want the same click.
+- **See what's new without opening it.** Rest the mouse on a pinned Gmail, GitHub or calendar tab
+  and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
+  button to join the next call. Click one to open it over the page you're on. It's off until you
+  say yes, for each of them, and Drift asks only the service itself.
+- **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
+  issues from GitHub, unread mail from Gmail, or the latest posts from any site with a feed. What
+  has come since you last looked stands out.
+- **Small windows for pop-ups.** When a website asks for a window of its own, as a sign-in or a
+  popped-out player does, it gets a small one with just the page and its address. `Ctrl+O` makes
+  it a tab without loading it again. Hold `Shift` and click a link to open one yourself.
+- **Private windows.** `Ctrl+Shift+P` opens one. It's always dark, and once it's closed Drift
+  forgets where you went in it and the cookies it was given. Extensions don't run there.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
   offers to add it. One button in the address box lists them. Password managers and ad blockers
   work, pop-ups and all.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
+- **Pause from the sidebar.** Move the mouse to the sidebar and the picture of each tab that's
+  playing turns into a pause button. Over the row there's a skip, where the site offers one, and a
+  button that pops its video out into a small window. Tabs that play out of sight wait at the foot
+  of the list. `Alt+P` pops out the video on the page in front.
+- **One library.** `Ctrl+H` turns the sidebar over to show it: the pages you've been to, your
+  downloads, what you've played and the tabs you've closed, in one list by day. Type to search it,
+  or type a day. `Enter` opens what you picked, or goes to its tab if it's open already. There's a
+  setting to have it open over the page instead.
+- **Translates pages, on your PC.** The same button translates the page in front, from 57
+  languages, and shows the original again when you ask. It can always translate a language, and
+  never translate a site. Nothing on the page is sent anywhere: it uses Mozilla's translator, the
+  one in Firefox, and downloads a language (about 15 to 40 MB) the first time you need it.
+- **Restyle a site.** Click away the parts you don't want to see, lay a colour over it, or make a
+  light site dark and a dark one light. Drift remembers for each site, and you can undo any of it.
+  Sites you haven't changed get nothing added.
+- **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
+  showing or the whole page, however far down it goes. Copy it or save it.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
+- **Keeps itself current.** Once a day, while you're using it, Drift looks for a new version. It
+  fetches it quietly, checks it's the one that was published, and puts it in when you close Drift.
+  Settings can have it ask first, or not look. The portable exe replaces itself and keeps its name.
 - **Easy on memory.** A tab you've left carries on running, but after about half a minute Drift
   starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
   loads again when you open it; the settings let you change how long, or say never. A tab that is
@@ -68,6 +139,10 @@ Settings, Privacy & Security.
   data, the download folder, secure DNS, and whether the keyboard's media keys are Drift's to
   answer. Site names are looked up the way Windows does, so names only your own network knows
   work.
+- **Secure connections only, if you want it.** Drift asks every site for its secure version, and
+  warns you before opening one that has none. Your own network is left alone.
+- **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
+  it closes, and leave the sites you list signed in.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
   There's a setting if you'd rather they started.
 
@@ -79,34 +154,59 @@ Settings, Privacy & Security.
 | `Ctrl+L` | Change the address |
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Shift+T` | Reopen the tab you closed |
+| `Ctrl+Shift+P` | New private window |
 | `Ctrl+Tab` | Back to the tab you were on last. Hold `Ctrl` and keep pressing `Tab` for older ones |
 | `Ctrl+PgDn`, `Ctrl+PgUp` | Next or previous tab in the list |
 | `Ctrl+Shift+PgDn`, `Ctrl+Shift+PgUp` | Move the tab down or up |
 | `Ctrl+1` to `Ctrl+9` | Go to a tab by its place |
 | `Ctrl+M` | Mute or unmute the tab |
 | `Ctrl+Shift+C` | Copy the page's address |
+| `Ctrl+Alt+Shift+C` | Copy it as a Markdown link |
+| `Ctrl` or `Shift` + click a tab | Select several tabs. The keys that copy, pin and close then act on them all |
+| `Ctrl+Shift+S` | Take a screenshot |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |
-| `Ctrl+Alt+V` | Split with the next tab |
+| `Ctrl+Alt+V`, `Ctrl+Alt+H`, `Ctrl+Alt+G` | Split side by side, stacked or in a grid |
 | `Ctrl+Alt+U` | Leave split view |
 | `Ctrl+Alt+Left`, `Ctrl+Alt+Right` | Previous or next workspace |
-| `Alt` + click | Glance at a link |
-| `Ctrl+H` | History |
-| `Ctrl+J` | Downloads |
+| `Alt+1` to `Alt+9` | Go to a workspace by its place |
+| `Ctrl+Alt+L` | Lock the workspaces that lock |
+| `Alt` + click | Glance at a link. On a tab in the sidebar, open it beside the page |
+| `Ctrl+Alt` + click | Open a link beside the page |
+| `Ctrl+Alt+K` | Glance at the link under the mouse, or the one the keyboard is on |
+| `Ctrl+Alt+O` | Keep the glance as a tab |
+| `Shift+Enter` in the address bar | Open it as a glance |
+| `Shift` + click | Open a link in a small window |
+| `Ctrl+O` | Make a small window's page a tab |
+| `Ctrl+H`, `Alt+Shift+L` | Library |
+| `Ctrl+J` | Library, at your downloads |
+| `Alt+P` | Pop the page's video out, or put it back |
 | `Ctrl+Shift+A` | Extensions |
 | `Ctrl+,` | Settings |
 | `Ctrl+Shift+Del` | Clear browsing data |
 | `F11` | Full screen |
 
-`Ctrl+Tab` can go down the list instead: Settings, Tabs. The full list is in Settings, Shortcuts.
+`Ctrl+Tab` can go down the list instead: Settings, Tabs. The full list is in
+Settings, Shortcuts, where you can change them.
 
 ## What it doesn't do yet
 
+- Folders of pinned tabs brought over from Zen are laid out flat.
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
 - An extension shows its icon but not the badge or icon changes it makes while running.
 - A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
   games do, only mutes.
+- An extension in a workspace with its own sign-ins is set up and signed in apart from the same
+  one elsewhere.
+- A site's skip buttons can be missing the first time it plays, until it moves to its next track.
+  Drift remembers the site after that.
+- A download that was cut off when Drift closed starts again from the beginning.
+- Clearing when Drift closes leaves the sites you list signed in only where workspaces share their
+  sign-ins. A workspace with its own is cleared whole.
+- Translating leaves out frames from other sites, text in pictures, and what's typed in boxes. A
+  colour laid over a site isn't in its screenshots.
+- A whole-page screenshot stops after 30,000 pixels of page, for pages that never end.
 - With Vim keys on, `/` doesn't open find on the page (`Ctrl+F` does), and a frame from another
   site inside a page only gets the keys that scroll.
 
@@ -148,6 +248,10 @@ To build the installer and the portable exe into `dist/`, install Inno Setup 6
 pwsh scripts/package-windows.ps1
 ```
 
+Copies of Drift learn of a new version from one small file, `update.json`, at the address in
+`platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
+it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
+
 On a Mac you need Rust and Xcode's command line tools (`xcode-select --install`). `cargo build`
 builds only the Windows version, so name the Mac one:
 
@@ -167,9 +271,18 @@ ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
 
 The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe or the app. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
-`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one.
+`DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that
+set, `DRIFT_UPDATE_FROM` is another address to look for updates at, and `DRIFT_IMPORT_FROM` a folder
+with `Roaming` and `Local` in it to look for other browsers in.
+
+Everything with a key or a command is listed in `ui/shared/actions.js`; its first lines say how to
+add one. `node scripts/sync-bangs.mjs` fetches the latest list of bangs.
 
 ## Licence
 
 GPL-3.0-only. See [LICENSE](LICENSE). The interface is set in Geist, under the SIL Open Font
-License (`assets/fonts/Geist-LICENSE.txt`).
+License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot translator
+(`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
+under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The site marks in the welcome are from
+[Simple Icons](https://simpleicons.org), under CC0. The list of bangs is made from Kagi's and Unduck's, both under the
+MIT License (`ui/shared/bangs-LICENSE.txt`).

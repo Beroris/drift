@@ -67,6 +67,19 @@ macro_rules! log {
     ($($part:tt)*) => { $crate::util::log(&format!($($part)*)) };
 }
 
+/// Text with `%20` and the like put back.
+pub fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = (bytes[at] == b'%').then(|| text.get(at + 1..at + 3)).flatten().and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        out.push(hex.unwrap_or(bytes[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Bytes as base64 text.
 pub fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -125,11 +138,16 @@ pub fn free_path(folder: &std::path::Path, name: &str) -> PathBuf {
     if !first.exists() {
         return first;
     }
+    (2..10_000).map(|number| folder.join(numbered(name, number))).find(|path| !path.exists()).unwrap_or(first)
+}
+
+/// "name 2.zip" for "name.zip".
+pub fn numbered(name: &str, number: u32) -> String {
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => (stem.to_string(), format!(".{extension}")),
         _ => (name.to_string(), String::new()),
     };
-    (2..10_000).map(|number| folder.join(format!("{stem} {number}{extension}"))).find(|path| !path.exists()).unwrap_or(first)
+    format!("{stem} {number}{extension}")
 }
 
 /// What an error says, asked without objc2's debug checks: some of WebKit's errors are proxies

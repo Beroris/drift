@@ -6,6 +6,7 @@ import * as model from './model.js';
 import { S } from './model.js';
 import { menu, closeMenu } from './menu.js';
 import { toast, copy } from './view.js';
+import { clickFor, openBeside } from './panes.js';
 
 /**
  * The engine's items, by the name it gives each: the picture it gets here, and a shorter label
@@ -107,8 +108,9 @@ on('context', (message) => {
     items.push(
       { label: 'Open link in new tab', icon: 'newtab', run: () => open(link) },
       { label: 'Open link in background', icon: 'behind', run: () => open(link, { behind: true }) },
-      { label: 'Open link in split view', icon: 'split', run: () => model.split(id, open(link, { behind: true }).id) },
-      { label: 'Glance at link', icon: 'expand', keys: 'Alt+Click', run: () => model.openGlance(link, id) },
+      { label: 'Open link in split view', icon: 'split', keys: clickFor('split'), run: () => openBeside(link, id) },
+      { label: 'Glance at link', icon: 'expand', keys: clickFor('glance'), run: () => model.openGlance(link, id) },
+      !S.private && /^https?:/i.test(link) && { label: 'Open link in private window', icon: 'private', run: () => send('private.open', { urls: [link] }) },
       null,
     );
   }

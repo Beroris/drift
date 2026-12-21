@@ -1,0 +1,84 @@
+/* Workspaces: their colours, the menu that sets them, the locked one, and swiping between them.
+   Everything a colour does is quiet: the glyph, the name, and the faintest lean of the ground. */
+
+.toned { --tone: oklch(var(--tone-l) var(--tone-c) var(--hue)); }
+
+/* The ground of the window, which eases from one workspace's to the next. Only that: a change of
+   theme is as quick as it ever was. */
+@property --ground { syntax: "<color>"; inherits: true; initial-value: #1b1b1b; }
+#app { --ground: var(--bg); }
+#app.toned { --ground: color-mix(in oklab, var(--bg), var(--tone) var(--lean)); }
+#app.toning { transition: --ground 0.24s var(--ease); }
+#app > * { --bg: var(--ground); }
+#app.compact.toned #sidebar { background: color-mix(in oklab, var(--raised), var(--tone) var(--lean)); }
+
+/* ---------- The row of them at the foot of the sidebar ---------- */
+
+/* With more than fit, they close up before any is pushed out. */
+#spaces { justify-content: safe center; }
+#spaces .space { flex: none; }
+#spaces .space:has(svg) { width: 28px; padding: 0; }
+#spaces.crowded { gap: 0; }
+#spaces.crowded .space { flex: 0 1 26px; min-width: 18px; padding: 0; border-radius: 6px; font-size: 10px; }
+.space.toned:is(.active, :hover) { color: var(--tone); }
+.space-head.toned #space-name { color: color-mix(in oklab, var(--faint), var(--tone) 70%); }
+#sidebar { overscroll-behavior-x: none; }
+
+/* ---------- Choosing how one looks ---------- */
+
+.look { width: 246px; padding: 8px 0 3px; }
+.look .glyphs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.look button { display: grid; place-items: center; height: 32px; border-radius: 7px; color: var(--muted); transition: background 0.12s, color 0.12s, scale 0.12s var(--ease); }
+.look button:hover { background: var(--hover); color: var(--text); }
+.look button:active { scale: 0.94; }
+.look button[aria-checked="true"] { background: var(--selected); color: var(--text); }
+.look.toned .glyphs button[aria-checked="true"] { color: var(--tone); }
+.look .letters { font-size: 11.5px; font-weight: 600; }
+.look .hues { display: grid; grid-template-columns: repeat(9, 1fr); gap: 2px; margin-top: 8px; }
+.look .hues button { height: 26px; }
+.look .hues button::before { content: ""; width: 14px; height: 14px; border-radius: 50%; }
+.look .hues button.toned::before { background: var(--tone); }
+.look .hues button:not(.toned)::before { box-shadow: inset 0 0 0 1.4px var(--faint); }
+.menu .about.long { max-width: 270px; padding-right: 10px; }
+.menu .about.long .note { line-height: 1.45; margin-top: 3px; }
+
+/* ---------- A locked one ---------- */
+
+#unlock { margin-bottom: 2px; flex: none; }
+#lock { display: flex; flex-direction: column; align-items: center; text-align: center; color: var(--muted); }
+#lock .mark { width: 44px; height: 44px; display: grid; place-items: center; color: var(--tone, var(--muted)); font-size: 17px; font-weight: 600; }
+#lock .mark svg { width: 28px; height: 28px; stroke-width: 1.1; }
+#lock .title { margin-top: 8px; color: var(--text); font-size: 15px; font-weight: 500; }
+#lock .said, #ask .said { min-height: 18px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+#lock .said { max-width: 260px; }
+#lock .primary { margin-top: 18px; height: 32px; padding: 0 16px; }
+
+/* Where a PIN goes: a place for each figure, filled in as it's typed. The field itself is over
+   them, with nothing of its own to see. */
+.pin { position: relative; display: flex; align-items: center; justify-content: center; gap: 12px; height: 36px; min-width: 176px; margin-top: 16px; padding: 0 16px; border-radius: 9px; background: var(--field); transition: background 0.12s, opacity 0.16s; }
+.pin:focus-within { background: var(--press); }
+.pin .spot { width: 8px; height: 8px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.4px var(--faint); transition: background 0.1s, box-shadow 0.1s; }
+.pin .spot.in { background: var(--text); box-shadow: inset 0 0 0 1.4px var(--text); }
+.pin input { position: absolute; inset: 0; width: 100%; border: 0; outline: 0; background: none; color: transparent; caret-color: transparent; text-align: center; }
+.pin input::selection { background: transparent; }
+.pin.off { opacity: 0.45; }
+
+/* Setting one up, over the page. */
+#ask { position: fixed; inset: 0; z-index: 21; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 30vh, calc(100vh - 300px)); background: var(--scrim); animation: dim 0.18s var(--ease); }
+#ask .box { width: 340px; max-width: calc(100vw - 48px); height: max-content; padding: 20px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow); animation: rise 0.16s var(--ease); }
+#ask .title { font-size: 15px; font-weight: 500; }
+#ask .note { margin-top: 5px; color: var(--muted); line-height: 1.5; }
+#ask .actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
+#ask .plain { height: 28px; padding: 0 12px; border-radius: 7px; color: var(--muted); transition: background 0.12s, color 0.12s; }
+#ask .plain:hover { background: var(--hover); color: var(--text); }
+#ask .ways { display: flex; flex-direction: column; gap: 4px; margin: 14px -8px -6px; }
+#ask .ways button { width: 100%; padding: 9px 8px; border-radius: 9px; text-align: left; transition: background 0.12s; }
+#ask .ways button:hover, #ask .ways button:focus-visible { background: var(--hover); outline: 0; }
+#ask .ways .name { font-weight: 500; }
+#ask .ways .hint { margin-top: 1px; font-size: 12px; color: var(--muted); }
+
+/* ---------- Swiping from one to the next ---------- */
+
+#sidebar.swiping { overflow: clip; }
+#sidebar.swiping #lists, .beside { will-change: transform; }
+.beside { position: absolute; display: flex; flex-direction: column; overflow: hidden; pointer-events: none; }

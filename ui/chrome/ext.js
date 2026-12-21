@@ -6,7 +6,12 @@ import { S, current, changed, newTab, watch, saveSettings, host, toggleMute, set
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
+import { markdown } from './select.js';
 import { menu } from './menu.js';
+import { pop } from './media.js';
+import { translateRow } from './translate.js';
+import { boostRow } from './boost.js';
+import { shotRow } from './shot.js';
 
 /** What a pop-up may be, as in other browsers. */
 const LARGEST = { w: 800, h: 600 };
@@ -84,11 +89,15 @@ function openPanel() {
   const tab = current();
   const id = tab?.id;
   const all = enabled();
-  const manage = { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  // Extensions don't run in a private window, so there are none to list.
+  const manage = !S.private && { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
-    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url && { icon: 'link', label: 'Copy address', run: () => copy(tab.url, 'Address copied', 'link') } },
+    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url ? [
+      { icon: 'markdown', label: 'Copy as Markdown (Ctrl+Alt+Shift+C)', run: () => copy(markdown(tab), 'Copied as Markdown', 'markdown') },
+      { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(tab.url, 'Address copied', 'link') },
+    ] : [] },
     plays && {
       range: tab.volume ?? 1,
       name: 'Volume',
@@ -104,11 +113,14 @@ function openPanel() {
         return sound(tab);
       },
     },
+    ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),
+    null,
+    tab?.play?.video && { label: tab.play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
     all.length > 0 && null,
     manage,
-    { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
+    !S.private && { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
   ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom }, onClose: () => $('site').classList.remove('open') });
   $('site').classList.add('open');
 }
@@ -219,7 +231,7 @@ const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
 
 /** Asked once, the first time Drift runs: whether to block ads. */
 function blockerOffer() {
-  if (!listed || !S.ready || S.settings.offeredBlocker || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
+  if (!listed || !S.ready || S.settings.offeredBlocker || S.settings.welcome === 'later' || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
   return { id: BLOCKER, store: 'chrome', name: 'uBlock Origin Lite', text: 'Block ads and trackers with uBlock Origin Lite?', once: true };
 }
 
@@ -235,7 +247,7 @@ let adding = null;
 function drawOffer() {
   const card = $('offer');
   const offer = offerNow();
-  if (!offer || S.popup || S.glance) {
+  if (!offer || S.popup || S.glance || S.private || document.body.classList.contains('welcoming')) {
     leave(card);
     return;
   }

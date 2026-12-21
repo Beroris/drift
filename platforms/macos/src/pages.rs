@@ -1,17 +1,16 @@
 //! What WebKit tells Drift about its web views, and asks of it: one object for every web view,
 //! which looks up which view it's about each time.
 
-use crate::app::{Download, app, emit, later};
+use crate::app::{app, emit, later};
 use crate::layout::Target;
 use crate::util::{self, ns};
 use crate::web::{self, SCHEME, SITE, WebView};
-use crate::{bridge, log};
+use crate::{bridge, downloads, links, log, mini, page, secure};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::NSUserInterfaceItemIdentification;
-use objc2_foundation::NSProgressReporting;
 use objc2_app_kit::{NSAlert, NSAlertStyle, NSMenu, NSModalResponse, NSOpenPanel, NSSecureTextField, NSTextField, NSView};
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSHTTPURLResponse, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLAuthenticationChallenge, NSURLCredential, NSURLRequest, NSURLResponse, NSURLSessionAuthChallengeDisposition};
 use objc2_web_kit::*;
@@ -105,6 +104,12 @@ define_class!(
                     view.ours = false;
                 }
             });
+            secure::answered(&id);
+            links::forget(&id);
+            let ours = app(|app| app.views.get(&id).map(|view| view.web.clone()));
+            if let Some(ours) = ours.filter(|_| !id.starts_with('~')) {
+                page::arrived(&id, &ours, &address);
+            }
             emit(json!({ "e": "view", "id": id, "url": address }));
         }
 
@@ -144,19 +149,19 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_download(&self, web: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
-            start_download(web, download);
+            downloads::started(web, download);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_download(&self, web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
-            start_download(web, download);
+            downloads::started(web, download);
         }
     }
 
     unsafe impl WKUIDelegate for Pages {
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn create(&self, web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
-            new_window(web, config, action)
+        fn create(&self, web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
+            new_window(web, config, action, features)
         }
 
         #[unsafe(method(webViewDidClose:))]
@@ -231,7 +236,7 @@ define_class!(
     unsafe impl WKDownloadDelegate for Pages {
         #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
         fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, done: &block2::DynBlock<dyn Fn(*mut NSURL)>) {
-            let path = download_path(download, &suggested.to_string());
+            let path = downloads::destination(download, &suggested.to_string());
             match path {
                 Some(path) => {
                     let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
@@ -243,12 +248,12 @@ define_class!(
 
         #[unsafe(method(downloadDidFinish:))]
         fn download_done(&self, download: &WKDownload) {
-            download_ended(download, None);
+            downloads::ended(download, None, None);
         }
 
         #[unsafe(method(download:didFailWithError:resumeData:))]
-        fn download_failed(&self, download: &WKDownload, error: &NSError, _resume: Option<&NSData>) {
-            download_ended(download, Some(error.code()));
+        fn download_failed(&self, download: &WKDownload, error: &NSError, rest: Option<&NSData>) {
+            downloads::ended(download, Some(error.code()), rest);
         }
     }
 
@@ -269,7 +274,7 @@ define_class!(
         /// A download started from WebKit's own right-click menu ("Download Linked File").
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_download(&self, web: &WKWebView, download: &WKDownload) {
-            start_download(web, download);
+            downloads::started(web, download);
         }
     }
 );
@@ -328,6 +333,19 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
     let kind = unsafe { action.navigationType() };
     let source = unsafe { action.sourceFrame() };
     let from = source.as_ref().map(|frame| util::url_text(unsafe { frame.request() }.URL().as_deref())).unwrap_or_default();
+    // Where a page goes after a click with one of Drift's keys held is Drift's to open. It comes
+    // first, since WebKit takes Option held on a link for wanting to download it.
+    let page = match &target {
+        Some(Target::Page(id)) if !id.starts_with('~') => Some(id.clone()),
+        _ => None,
+    };
+    let fresh = kind == WKNavigationType::LinkActivated || kind == WKNavigationType::Other;
+    if let Some(id) = page.as_ref().filter(|_| main && fresh)
+        && !app(|app| app.views.get(id).is_some_and(|view| view.ours || view.mini))
+        && links::caught(id, &address)
+    {
+        return WKNavigationActionPolicy::Cancel;
+    }
     if unsafe { action.shouldPerformDownload() } {
         return WKNavigationActionPolicy::Download;
     }
@@ -337,6 +355,10 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
             if main && !address.is_empty() && address != "about:blank" {
                 emit(json!({ "e": "open", "urls": [address] }));
             }
+            return WKNavigationActionPolicy::Cancel;
+        }
+        // The bar of a mini window stays what it is too.
+        if mini::framed_by(web).is_some() && !address.starts_with(SITE) {
             return WKNavigationActionPolicy::Cancel;
         }
         return WKNavigationActionPolicy::Allow;
@@ -363,6 +385,11 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
         return WKNavigationActionPolicy::Allow;
     }
     let scheme = address.split(':').next().unwrap_or("").to_ascii_lowercase();
+    // The source of a page, which only Drift shows.
+    if scheme == "view-source" {
+        let ours = app(|app| app.views.get(&id).is_some_and(|view| view.ours));
+        return if ours { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel };
+    }
     if !["http", "https", "about", "data", "blob", "file", "javascript", "chrome-extension", "webkit-extension", ""].contains(&scheme.as_str()) {
         // mailto:, facetime: and the like belong to other apps, and only a click can send there.
         if main && kind == WKNavigationType::LinkActivated
@@ -381,6 +408,16 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
         later(move || drop(open_tab(&opener, &address, true, behind, None)));
         return WKNavigationActionPolicy::Cancel;
     }
+    // A link in a pinned tab or an essential that leaves its site opens over it.
+    if main && kind == WKNavigationType::LinkActivated && page.is_some() && links::leaves(&id, &address) {
+        return WKNavigationActionPolicy::Cancel;
+    }
+    if main && !id.starts_with('~') {
+        if secure::starting(&id, &address, kind == WKNavigationType::LinkActivated || kind == WKNavigationType::FormSubmitted) {
+            return WKNavigationActionPolicy::Cancel;
+        }
+        web::rescript(&id, &address);
+    }
     if main {
         app(|app| {
             if let Some(view) = app.views.get_mut(&id) {
@@ -395,6 +432,9 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
 /// `config`, WebKit's configuration for it, which keeps the page that opened it as its opener.
 pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let id = app(|app| app.fresh_id());
+    // It belongs to the workspace of the page it came from, sign-ins and all.
+    let jar = app(|app| app.jars.get(opener).cloned()).unwrap_or_default();
+    crate::jars::put(&id, &jar);
     emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind }));
     // A page WebKit is waiting for loads by itself, once it has its view.
     let web = web::create_page(&id, if config.is_some() { None } else { Some(address) }, config);
@@ -409,9 +449,13 @@ pub fn open_tab_for(opener: &str, address: &str, behind: bool) {
 
 /// A page asked for a new window, by a link or by script: it gets a tab. The page that asked
 /// stays its opener, which sign-in pop-ups rely on.
-fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction) -> Option<Retained<WKWebView>> {
+fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavigationAction, features: &WKWindowFeatures) -> Option<Retained<WKWebView>> {
     let address = util::url_text(unsafe { action.request() }.URL().as_deref());
-    let opener = page_id(web)?;
+    let opener = match who(web)? {
+        // The interface opens the bars of the mini windows, and nothing else.
+        Target::Ui => return mini::dress(&address, config, MainThreadMarker::new()?),
+        Target::Page(id) => id,
+    };
     // The Vim keys script asking for something: no window is made for it.
     if web::keys_asked(&opener, &address) {
         return None;
@@ -425,7 +469,29 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
         return None;
     }
     let flags = unsafe { action.modifierFlags() };
-    let behind = flags.contains(objc2_app_kit::NSEventModifierFlags::Command) && !flags.contains(objc2_app_kit::NSEventModifierFlags::Shift);
+    let held = |key| flags.contains(key);
+    let (command, shift) = (held(objc2_app_kit::NSEventModifierFlags::Command), held(objc2_app_kit::NSEventModifierFlags::Shift));
+    let in_mini = app(|app| app.views.get(&opener).is_some_and(|view| view.mini));
+    if !in_mini && links::caught(&opener, &address) {
+        return None;
+    }
+    let by_link = unsafe { action.navigationType() } == WKNavigationType::LinkActivated;
+    let shape = mini::wanted(features, user, shift && !command && by_link);
+    if shape.is_none() && user && !command && !shift && !in_mini && links::leaves(&opener, &address) {
+        return None;
+    }
+    if let Some(shape) = shape {
+        let mtm = MainThreadMarker::new()?;
+        let id = app(|app| app.fresh_id());
+        let jar = app(|app| app.jars.get(&opener).cloned()).unwrap_or_default();
+        crate::jars::put(&id, &jar);
+        mini::open(&id, &opener, &shape, mtm);
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
+        let made = web::create_page(&id, None, Some(config))?;
+        mini::fill(&id);
+        return Some(Retained::into_super(made));
+    }
+    let behind = command && !shift;
     let made = open_tab(&opener, &address, user, behind, Some(config))?;
     Some(Retained::into_super(made))
 }
@@ -441,6 +507,9 @@ fn failed(web: &WKWebView, error: &NSError) {
     let address = failing.unwrap_or_else(|| address_of(web));
     // Stopped, or WebKit handing the load to a download, or a frame load interrupted by a policy
     // change: none of them is a failure to show.
+    if domain != "WebKitErrorDomain" && secure::failed(&id, code) {
+        return;
+    }
     let quiet = (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && (code == 102 || code == 204));
     if quiet || is_drift(&address) {
         emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "url": address_of(web) }));
@@ -511,7 +580,7 @@ fn authenticate(web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answe
     }
     let asks = ["NSURLAuthenticationMethodHTTPBasic", "NSURLAuthenticationMethodHTTPDigest", "NSURLAuthenticationMethodDefault", "NSURLAuthenticationMethodNTLM"].contains(&method.as_str());
     let shown = page_id(web).is_some_and(|id| app(|app| app.views.get(&id).is_some_and(|view| view.shown)));
-    let window = app(|app| app.window.clone());
+    let window = window_for(web);
     let (Some(window), Some(mtm), true, true) = (window, MainThreadMarker::new(), asks, failures < 3) else {
         answer.call((NSURLSessionAuthChallengeDisposition::PerformDefaultHandling, std::ptr::null_mut()));
         return;
@@ -615,6 +684,7 @@ fn changed(web: &WKWebView, key: &str) {
         "URL" => {
             let address = address_of(web);
             if !address.is_empty() {
+                links::swapped(&id);
                 emit(json!({ "e": "view", "id": id, "url": address }));
             }
         }
@@ -665,12 +735,7 @@ fn heard(message: &WKScriptMessage) {
             }
             let word = |name: &str| said.get(name).and_then(Value::as_str).unwrap_or("").to_string();
             match word("k").as_str() {
-                "glance" if main && !id.starts_with('~') => {
-                    let url = word("url");
-                    if url.starts_with("http:") || url.starts_with("https:") {
-                        emit(json!({ "e": "glance", "url": url, "id": id }));
-                    }
-                }
+                "click" | "armed" | "disarm" if !id.starts_with('~') => links::clicked(&id, &said),
                 "icon" if main => emit(json!({ "e": "view", "id": id, "icon": word("url") })),
                 "size" if main && id.starts_with("~popup") => {
                     let size = |name: &str| said.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
@@ -680,6 +745,7 @@ fn heard(message: &WKScriptMessage) {
                     let url = word("url");
                     let shown = app(|app| app.views.get(&id).is_some_and(|view| view.shown));
                     if shown {
+                        links::hovered(&id, &url);
                         emit(json!({ "e": "hover", "id": id, "url": url }));
                     }
                 }
@@ -704,7 +770,12 @@ fn heard(message: &WKScriptMessage) {
                 _ => {}
             }
         }
-        None => {}
+        // The bar of a mini window may move its own window, and nothing else.
+        None => {
+            if let Some(id) = mini::framed_by(&web).filter(|_| main && from_drift && world.is_none() && frame_address.starts_with(SITE)) {
+                mini::asked(&id, &said);
+            }
+        }
     }
 }
 
@@ -714,7 +785,7 @@ fn serve(web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
     let request = unsafe { task.request() };
     let address = util::url_text(request.URL().as_deref());
     let document = util::url_text(request.mainDocumentURL().as_deref());
-    let is_ui = who(web) == Some(Target::Ui);
+    let is_ui = who(web) == Some(Target::Ui) || mini::framed_by(web).is_some();
     // A page in a tab may have Drift's files only for one of Drift's own pages, and never the
     // interface's.
     let allowed = document.starts_with(SITE) || (document.is_empty() && address.starts_with(SITE));
@@ -739,6 +810,11 @@ fn serve(web: &WKWebView, task: &ProtocolObject<dyn WKURLSchemeTask>) {
 
 // ---------- Dialogs ----------
 
+/// The window a page's dialogs go on.
+fn window_for(web: &WKWebView) -> Option<Retained<objc2_app_kit::NSWindow>> {
+    page_id(web).and_then(|id| web::window_of(&id)).or_else(|| app(|app| app.window.clone()))
+}
+
 enum Ask {
     Alert,
     Confirm,
@@ -752,7 +828,7 @@ fn dialog(web: &WKWebView, frame: &WKFrameInfo, message: &str, ask: Ask, done: B
         Some(Target::Page(id)) => app(|app| app.views.get(&id).is_some_and(|view| view.shown)),
         _ => false,
     };
-    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (window, mtm) = (window_for(web), MainThreadMarker::new());
     let (Some(window), Some(mtm), true) = (window, mtm, shown) else {
         return done(None);
     };
@@ -792,11 +868,10 @@ fn dialog(web: &WKWebView, frame: &WKFrameInfo, message: &str, ask: Ask, done: B
 
 /// A file picker for a page's `<input type=file>`, as a sheet.
 fn choose_files(web: &WKWebView, many: bool, folders: bool, done: RcBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (window, mtm) = (window_for(web), MainThreadMarker::new());
     let (Some(window), Some(mtm)) = (window, mtm) else {
         return done.call((std::ptr::null_mut(),));
     };
-    let _ = web;
     let panel = NSOpenPanel::openPanel(mtm);
     panel.setAllowsMultipleSelection(many);
     panel.setCanChooseDirectories(folders);
@@ -870,7 +945,7 @@ fn ask_permission(web: &WKWebView, origin: &str, kind: Permission, decide: Box<d
         return decide(allowed);
     }
     let shown = page_id(web).is_some_and(|id| app(|app| app.views.get(&id).is_some_and(|view| view.shown)));
-    let (window, mtm) = (app(|app| app.window.clone()), MainThreadMarker::new());
+    let (window, mtm) = (window_for(web), MainThreadMarker::new());
     let (Some(window), Some(mtm), true) = (window, mtm, shown) else { return decide(false) };
     if window.attachedSheet().is_some() {
         return decide(false);
@@ -891,67 +966,6 @@ fn ask_permission(web: &WKWebView, origin: &str, kind: Permission, decide: Box<d
         decide(allowed);
     });
     alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
-}
-
-// ---------- Downloads ----------
-
-fn start_download(web: &WKWebView, download: &WKDownload) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*delegate(mtm)))) };
-    let tab = page_id(web);
-    let source = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
-    let number = app(|app| {
-        let number = app.downloads.iter().map(|each| each.number).max().unwrap_or(0) + 1;
-        app.downloads.push(Download { number, name: String::new(), path: None, source, tab: tab.clone(), done: false, failed: false, task: Some(download.retain()), bytes: 0, total: -1 });
-        number
-    });
-    log!("download {number} started");
-    if let Some(tab) = tab {
-        emit(json!({ "e": "view", "id": tab, "downloading": true }));
-    }
-    crate::menu::watch_downloads();
-}
-
-fn download_path(download: &WKDownload, suggested: &str) -> Option<std::path::PathBuf> {
-    let chosen = app(|app| app.settings.get("downloads").and_then(Value::as_str).unwrap_or("").to_string());
-    let folder = Some(std::path::PathBuf::from(&chosen)).filter(|folder| folder.is_absolute() && folder.is_dir()).or_else(util::downloads_dir)?;
-    let name = util::safe_file_name(suggested);
-    let path = util::free_path(&folder, &name);
-    // Held, so a second download of the same name in the meantime gets the next one.
-    let _ = std::fs::write(&path, b"");
-    let pointer = download as *const WKDownload;
-    app(|app| {
-        if let Some(each) = app.downloads.iter_mut().find(|each| each.task.as_ref().is_some_and(|task| std::ptr::eq(Retained::as_ptr(task), pointer))) {
-            each.name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            each.path = Some(path.clone());
-        }
-    });
-    // WebKit won't write over a file, even an empty one Drift made.
-    let _ = std::fs::remove_file(&path);
-    Some(path)
-}
-
-fn download_ended(download: &WKDownload, error: Option<isize>) {
-    let pointer = download as *const WKDownload;
-    let tab = app(|app| {
-        let each = app.downloads.iter_mut().find(|each| each.task.as_ref().is_some_and(|task| std::ptr::eq(Retained::as_ptr(task), pointer)))?;
-        each.done = error.is_none();
-        each.failed = error.is_some();
-        if let Some(task) = each.task.take() {
-            let progress = task.progress();
-            each.bytes = progress.completedUnitCount();
-            each.total = progress.totalUnitCount();
-        }
-        let tab = each.tab.take();
-        log!("download {} ended: {:?}", each.number, error);
-        let tab = tab?;
-        let still = app.downloads.iter().any(|other| other.tab.as_deref() == Some(tab.as_str()));
-        (!still).then_some(tab)
-    });
-    if let Some(tab) = tab {
-        emit(json!({ "e": "view", "id": tab, "downloading": false }));
-    }
-    crate::menu::report_downloads();
 }
 
 // ---------- Right-click menus ----------

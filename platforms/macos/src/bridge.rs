@@ -35,6 +35,13 @@ pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'stat
     if path.contains("..") || path.contains('\\') || (pages_only && path.starts_with("chrome/")) {
         return None;
     }
+    // The picture last taken and the translator's files are the interface's alone.
+    if let Some(name) = path.strip_prefix("shot/") {
+        return if pages_only { None } else { crate::page::shot(name).map(|picture| ("image/png", Cow::Owned(picture))) };
+    }
+    if let Some(name) = path.strip_prefix("language/") {
+        return if pages_only { None } else { crate::page::language_file(name).map(|file| ("application/octet-stream", Cow::Owned(file))) };
+    }
     let kind = match path.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -61,12 +68,23 @@ pub fn stored(key: &str) -> Value {
     store_path(key).and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
 }
 
-/// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
+/// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one. A private
+/// window writes nothing down.
 pub fn save(key: &str, value: &Value) {
+    if crate::private::is() {
+        return;
+    }
     let Some(path) = store_path(key) else { return };
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
+    }
+}
+
+/// Does away with one of the files Drift keeps.
+pub fn discard(key: &str) {
+    if let Some(path) = store_path(key).filter(|_| !crate::private::is()) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -106,13 +124,17 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset",
+    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
 /// The files a page of Drift's own may read.
-const PAGE_STORES: &[&str] = &["history", "settings"];
+const PAGE_STORES: &[&str] = &["settings"];
 
-/// What people often search for that starts with `typed`, from the search engine.
-fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
-    let address = format!("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={}", util::encoded(&typed));
+/// What people often search for that starts with what's typed, from the search engine at `address`.
+/// Every engine Drift knows answers `[typed, [ideas]]`.
+fn suggest(address: String, answer: impl FnOnce(Value) + 'static) {
+    if !address.starts_with("https://") {
+        return answer(json!([]));
+    }
     crate::net::get(&address, 64 * 1024, move |body| {
         let ideas = body.and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
         answer(ideas);
@@ -161,7 +183,7 @@ fn permissions() -> Value {
 
 /// Clears what the engine has kept: `kinds` names what, `since` is how many seconds back, 0 for
 /// everything. Answers true once it's done.
-fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
+pub fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return answer(json!(false)) };
     let kinds: Vec<String> = message.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
     let mut types: Vec<Retained<NSString>> = Vec::new();
@@ -176,9 +198,9 @@ fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
                     types.push(ns(name));
                 }
             }
-            "downloads" => app(|app| app.downloads.retain(|each| !each.done && !each.failed)),
             "permissions" => save("permissions", &json!([])),
-            // History is the interface's own, which it clears itself; autofill isn't kept.
+            // History and the list of downloads are the interface's own, which it clears itself;
+            // autofill isn't kept.
             _ => {}
         }
     }
@@ -188,14 +210,21 @@ fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let set = NSSet::from_retained_slice(&types);
     let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
     let date = if since > 0.0 { NSDate::dateWithTimeIntervalSinceNow(-since) } else { NSDate::distantPast() };
+    // The workspaces with sign-ins of their own are cleared with the rest.
+    let stores = [vec![web::data_store(mtm)], crate::jars::all(mtm)].concat();
+    let left = std::cell::Cell::new(stores.len());
     let answer = std::cell::RefCell::new(Some(answer));
     let done = RcBlock::new(move || {
-        if let Some(answer) = answer.borrow_mut().take() {
+        left.set(left.get().saturating_sub(1));
+        if left.get() == 0
+            && let Some(answer) = answer.borrow_mut().take()
+        {
             answer(json!(true));
         }
     });
-    let store = web::data_store(mtm);
-    unsafe { store.removeDataOfTypes_modifiedSince_completionHandler(&set, &date, &done) };
+    for store in stores {
+        unsafe { store.removeDataOfTypes_modifiedSince_completionHandler(&set, &date, &done) };
+    }
 }
 
 /// Asks macOS to make Drift the browser for links. macOS asks the person to confirm. A test run
@@ -219,6 +248,32 @@ fn make_default(answer: impl FnOnce(Value) + 'static) {
         }
     });
     workspace.setDefaultApplicationAtURL_toOpenURLsWithScheme_completionHandler(&url, &ns("http"), Some(&done));
+}
+
+/// Whether Drift is the browser links open in, and whether macOS could be asked to make it so.
+fn default_state() -> Value {
+    let bundle = objc2_foundation::NSBundle::mainBundle();
+    let is_app = bundle.bundlePath().to_string().ends_with(".app");
+    let is = util::url("https://example.com/").and_then(|url| objc2_app_kit::NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)).and_then(|at| at.path()).is_some_and(|at| at.to_string().trim_end_matches('/') == bundle.bundlePath().to_string());
+    json!({ "can": is_app && !util::own_profile() && !util::quiet(), "is": is })
+}
+
+/// Runs something slow away from the window, then answers with what it found.
+fn elsewhere(work: impl FnOnce() -> Value + Send + 'static, answer: impl FnOnce(Value) + 'static) {
+    let answer = app::Parcel::new(answer);
+    std::thread::spawn(move || {
+        let found = work();
+        app::from_worker(move || answer.open()(found));
+    });
+}
+
+fn words(message: &Value, name: &str) -> Vec<String> {
+    message.get(name).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+/// How updates stand. Drift for the Mac doesn't fetch its own yet, so there's never one to offer.
+fn updates() -> Value {
+    json!({ "version": env!("CARGO_PKG_VERSION"), "kind": null, "offer": null, "ready": false })
 }
 
 /// What the engine is, for the settings page: WebKit and Safari's version.
@@ -253,6 +308,7 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             if !app(|app| app.views.contains_key(&id)) {
                 let address = message.get("url").and_then(Value::as_str).map(str::to_string);
+                crate::jars::put(&id, word(&message, "jar"));
                 web::create_page(&id, address.as_deref(), None);
             }
         }
@@ -267,6 +323,7 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(free));
         }
         "view.nav" => web::navigate(&id, word(&message, "url")),
+        "view.back" if crate::secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" => {
             if let Some(web) = web::web(&id) {
                 // After a crash the page loads again from where it was.
@@ -283,7 +340,10 @@ pub fn command(from: &Target, message: Value) {
                         "view.reload" => match error {
                             // Drift's page for a failed load stands in for it: try the load again.
                             Some((address, _)) => web::navigate(&id, &address),
-                            None => drop(web.reload()),
+                            None => match util::url_text(web.URL().as_deref()) {
+                                source if source.starts_with("view-source:") => web::navigate(&id, &source),
+                                _ => drop(web.reload()),
+                            },
                         },
                         _ => web.stopLoading(),
                     }
@@ -305,6 +365,9 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "view.zoom" => web::set_zoom(&id, message.get("factor").and_then(Value::as_f64).unwrap_or(1.0)),
+        "view.zoom.step" => web::step_zoom(&id, message.get("by").and_then(Value::as_i64).unwrap_or(1)),
+        // The box that finds in a page is the interface's here. A command may name the words.
+        "view.find" if message.get("words").is_some() || message.get("text").is_none() => emit(json!({ "e": "mac", "do": "find", "id": id, "words": word(&message, "words") })),
         "view.find" => web::find(&id, word(&message, "text"), flag(&message, "back", false), answer),
         "view.find.clear" => {
             if let Some(web) = web::web(&id) {
@@ -336,10 +399,11 @@ pub fn command(from: &Target, message: Value) {
         "theme" => {
             window::set_dark(flag(&message, "dark", true));
             // Websites may be set to follow it.
-            let pages: Vec<_> = app(|app| app.views.values().map(|view| view.web.clone()).collect());
-            for page in &pages {
-                web::apply_theme(page);
+            let pages: Vec<_> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.web.clone())).collect());
+            for (id, page) in &pages {
+                web::apply_theme(id, page);
             }
+            crate::mini::set_dark(flag(&message, "dark", true));
         }
         "theme.get" => answer(json!(app(|app| app.dark))),
         "settings.apply" => {
@@ -347,6 +411,7 @@ pub fn command(from: &Target, message: Value) {
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             web::apply_everywhere();
             web::apply_keys(was);
+            crate::leave::changed();
         }
         "view.key" => web::keys_press(&id, word(&message, "key")),
         "view.volume" => web::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), flag(&message, "settled", true)),
@@ -369,11 +434,66 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(changed));
         }
         "context.pick" => {}
+        "link.under" => crate::links::under(&id, answer),
+        "tabs.kept" => crate::links::keep(words(&message, "ids").into_iter().collect()),
+        "media.read" => crate::media::read(&id, &message, answer),
+        "media.act" => crate::media::act(&id, &message, answer),
+        "media.known" => crate::media::known(&message),
+        "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
+        "update.state" | "update.check" | "update.fetch" => answer(updates()),
+        "update.said" | "update.install" => {}
+        "import.sources" => elsewhere(crate::import::sources, answer),
+        "import.read" => elsewhere(move || crate::import::read(&id), answer),
+        "default.state" => answer(default_state()),
+        "live.ask" => crate::live::ask(&message, answer),
+        "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
+        "shot.take" => {
+            let clip = message.get("clip").filter(|clip| clip.is_object()).map(|clip| ["x", "y", "w", "h"].map(|name| clip.get(name).and_then(Value::as_f64).unwrap_or(0.0)));
+            crate::page::shoot(&id, clip, answer);
+        }
+        "shot.copy" => crate::page::copy_shot(answer),
+        "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
+        "shot.drop" => crate::page::forget_shot(),
+        "language.list" => crate::page::catalogue(answer),
+        "language.of" => answer(crate::page::language_of(word(&message, "text"))),
+        "language.fetch" => crate::page::fetch(&message, answer),
+        "language.files" => answer(crate::page::language_files()),
+        "language.forget" => {
+            crate::page::forget_languages(message.get("hashes").unwrap_or(&Value::Null));
+            answer(json!(true));
+        }
+        "private.open" => crate::private::open(words(&message, "urls")),
+        "main.open" => crate::private::open_outside(vec![word(&message, "url").to_string()]),
+        "win.front" => crate::host::bring_back(),
+        "secure.back" => {
+            if let Target::Page(page) = from {
+                crate::secure::back(page);
+            }
+        }
+        "secure.allow" => answer(json!(crate::secure::allow(word(&message, "url")))),
+        "keys.bound" => {
+            app(|app| (app.taken, app.freed) = (words(&message, "take"), words(&message, "leave")));
+            crate::menu::rebind();
+        }
+        "keys.record" => app(|app| app.recording = flag(&message, "on", false)),
+        "jar.remove" => crate::jars::remove(word(&message, "jar").to_string(), answer),
+        "lock.state" => crate::lock::state(answer),
+        "lock.set" => crate::lock::set(word(&message, "pin").to_string(), answer),
+        "lock.try" => crate::lock::attempt(word(&message, "pin").to_string(), answer),
+        "lock.hello" => crate::lock::hello(word(&message, "why").to_string(), answer),
+        "lock.clear" => crate::lock::clear(),
+        "lock.watch" => crate::lock::watch(flag(&message, "on", false), message.get("minutes").and_then(Value::as_f64).unwrap_or(5.0)),
+        // The interface has drawn the lock. The Mac shows the window as it is, so nothing waits.
+        "lock.shut" => {}
+        _ if name.starts_with("mini.") => answer(crate::mini::command(&name, &id, &message)),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
             let key = word(&message, "key");
-            answer(if *from == Target::Ui || PAGE_STORES.contains(&key) { stored(key) } else { Value::Null });
+            // A private window knows the settings, and nothing of where the ordinary one has been.
+            let kept = !crate::private::is() || key == "settings";
+            answer(if kept && (*from == Target::Ui || PAGE_STORES.contains(&key)) { stored(key) } else { Value::Null });
         }
         // A page of Drift's own with something for the interface, which owns tabs and settings.
         "ui" => {
@@ -392,16 +512,8 @@ pub fn command(from: &Target, message: Value) {
             "started": {},
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
-        "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
+        "suggest" => suggest(word(&message, "url").chars().take(2000).collect(), answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
-        "view.downloads" => crate::menu::show_downloads(),
-        "download.show" => crate::menu::show_download(message.get("n").and_then(Value::as_u64).unwrap_or(0) as u32),
-        "download.open" => crate::menu::open_download(message.get("n").and_then(Value::as_u64).unwrap_or(0) as u32),
-        "download.cancel" => crate::menu::cancel_download(message.get("n").and_then(Value::as_u64).unwrap_or(0) as u32),
-        "download.clear" => {
-            app(|app| app.downloads.retain(|each| !each.done && !each.failed));
-            crate::menu::report_downloads();
-        }
         // The interface has written down its tabs: Drift can go now.
         "quit" => crate::host::interface_done(),
         "keys" => {
@@ -424,8 +536,13 @@ pub fn command(from: &Target, message: Value) {
     }
 }
 
-/// The interface has loaded: it's told how things are, and what's waiting for it.
+/// The interface has loaded: once anything an earlier run left to be wiped has gone, it's told
+/// how things are, and what's waiting for it.
 fn ready() {
+    crate::leave::settle(begin);
+}
+
+fn begin() {
     let (waiting, open) = app(|app| {
         app.ui_ready = true;
         app.flushing = false;
@@ -438,12 +555,15 @@ fn ready() {
             app.settings = settings.clone();
         }
     });
+    let private = crate::private::is();
     emit(json!({
         "e": "init",
+        "private": private,
+        "welcome": !private && (!util::quiet() || std::env::var_os("DRIFT_WELCOME").is_some()),
         "version": env!("CARGO_PKG_VERSION"),
         "platform": "mac",
         "dev": util::dev(),
-        "session": stored("session"),
+        "session": if private { Value::Null } else { stored("session") },
         "settings": settings,
         "systemDark": mtm.is_some_and(window::system_dark),
         "open": open,
@@ -452,6 +572,7 @@ fn ready() {
     app(|app| app.outbox.extend(waiting));
     app::flush_outbox();
     ext::tell_list();
+    crate::mini::tell();
     crate::host::interface_ready();
 }
 

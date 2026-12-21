@@ -1,0 +1,102 @@
+/* ---------- The library, open over the page (library.js) ---------- */
+
+#library { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(24px, 12vh, 120px); background: var(--scrim); animation: dim 0.18s var(--ease); }
+#library .box {
+  width: min(720px, calc(100vw - 48px));
+  height: min(620px, calc(100vh - 2 * clamp(24px, 12vh, 120px)));
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  animation: rise 0.16s var(--ease);
+}
+#library .entry { display: flex; align-items: center; gap: 12px; height: 52px; flex: none; padding: 0 16px; }
+#library .entry .lead { color: var(--faint); display: grid; flex: none; }
+#library .entry input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; font-size: 15px; user-select: text; }
+#library .entry input::placeholder { color: var(--faint); }
+#library .entry input::selection { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* What it's narrowed to: the ground slides from one word to the next. */
+#library .kinds { position: relative; display: flex; align-items: center; gap: 2px; flex: none; padding: 0 10px 8px; border-bottom: 1px solid var(--line); }
+#library .kinds::before { content: ""; position: absolute; left: 0; top: 0; height: 28px; width: var(--w, 0); translate: var(--x, 0) 0; border-radius: 7px; background: var(--selected); transition: translate 0.19s var(--glide), width 0.19s var(--glide); }
+#library .kinds button { position: relative; height: 28px; padding: 0 10px; border-radius: 7px; color: var(--muted); white-space: nowrap; transition: color 0.12s, background 0.12s; }
+#library .kinds button:hover, #library .kinds button.on { color: var(--text); }
+#library .kinds .clear:hover { background: var(--hover); }
+#library .kinds button:disabled { opacity: 0.45; pointer-events: none; }
+
+#library .scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+#library .rows { position: relative; padding: 0 6px 6px; }
+#library .rows::after { content: ""; position: absolute; left: 6px; right: 6px; top: 0; height: var(--lit-h, 0); translate: 0 var(--lit-y, 0); border-radius: var(--radius); background: var(--selected); opacity: 0; pointer-events: none; }
+#library .rows.lit::after { opacity: 1; }
+#library .rows.gliding::after { transition: translate 0.1s var(--ease), height 0.1s var(--ease); }
+#library .day { padding: 12px 10px 6px; font-size: 11.5px; font-weight: 500; color: var(--faint); }
+#library .none { padding: 56px 16px; text-align: center; color: var(--faint); }
+
+#library .entry-row { position: relative; z-index: 1; height: 38px; display: flex; align-items: center; gap: 12px; padding: 0 10px; border-radius: var(--radius); color: var(--muted); transition: color 0.1s; }
+#library .entry-row.on { color: var(--text); }
+#library .entry-row .glyph { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--faint); }
+#library .entry-row .title { flex: 0 1 auto; min-width: 0; max-width: 70%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#library .entry-row .sub { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-variant-numeric: tabular-nums; }
+#library .entry-row .mark, #library .entry-row .time { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+#library .entry-row .tools { display: flex; flex: none; margin: 0 -6px 0 0; }
+#library .entry-row .tools:empty { display: none; }
+#library .entry-row .mini { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); transition: background 0.12s, color 0.12s; }
+#library .entry-row .mini:hover { background: var(--press); color: var(--text); }
+#library .entry-row.lost .title { color: var(--faint); }
+#library .entry-row .bar { position: absolute; left: 38px; right: 10px; bottom: 2px; height: 2px; border-radius: 1px; background: var(--line-strong); overflow: hidden; }
+#library .entry-row .bar::after { content: ""; position: absolute; inset: 0; background: var(--muted); transform-origin: left; transform: scaleX(var(--far, 0)); transition: transform 0.3s linear; }
+
+/* ---------- Its button, and how far the files on their way have got ---------- */
+
+#open-library { position: relative; }
+#open-library::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: conic-gradient(var(--text) calc(var(--far, 0) * 1turn), var(--line-strong) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  opacity: 0;
+  transition: opacity 0.2s var(--ease);
+  pointer-events: none;
+}
+#open-library svg { transition: scale 0.2s var(--ease); }
+#open-library.busy::after { opacity: 1; }
+#open-library.busy svg { scale: 0.8; }
+
+/* ---------- In the sidebar, in place of the tabs ---------- */
+
+#app.library #address, #app.library #essentials-head, #app.library #essentials, #app.library #lists, #app.library #sidebar #playing { display: none; }
+#library.aside { position: static; flex: 1; min-height: 0; padding: 0; background: none; animation: none; }
+#library.aside[hidden] { display: none; }
+#library.aside .box { width: 100%; height: 100%; min-height: 0; background: none; border: 0; border-radius: 0; box-shadow: none; animation: none; }
+#library.aside .entry { height: 36px; gap: 8px; padding: 0 5px 0 10px; border-radius: var(--round); background: var(--field); }
+#library.aside .entry input { font-size: inherit; text-overflow: ellipsis; }
+#library.aside .clear { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 6px; color: var(--faint); transition: background 0.12s, color 0.12s; }
+#library.aside .clear:hover { background: var(--hover); color: var(--text); }
+#library.aside .clear:disabled { opacity: 0.45; pointer-events: none; }
+#library.aside .kinds { gap: 0; margin-top: 6px; padding: 0 0 6px; overflow: auto hidden; scrollbar-width: none; justify-content: space-between; }
+#library.aside .kinds .grow { display: none; }
+#library.aside .kinds button { height: 26px; padding: 0 7px; font-size: 12.5px; }
+#library.aside .kinds::before { height: 26px; }
+#library.aside .scroll { scrollbar-width: none; mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent); transition: --fade-above 0.16s, --fade-below 0.16s; }
+#library.aside .scroll.above { --fade-above: 22px; }
+#library.aside .scroll.below { --fade-below: 22px; }
+#library.aside .rows { padding: 0 0 4px; }
+#library.aside .rows::after { left: 0; right: 0; border-radius: var(--round); }
+#library.aside .day { padding: 10px 10px 5px; }
+/* A name has the width to itself, with where it's from under it. */
+#library.aside .entry-row { height: 46px; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-rows: 17px 15px; align-content: center; gap: 0 10px; border-radius: var(--round); }
+#library.aside .entry-row .glyph { grid-area: 1 / 1 / 3 / 2; align-self: center; }
+#library.aside .entry-row .title { grid-area: 1 / 2; max-width: none; }
+#library.aside .entry-row .sub { grid-area: 2 / 2; font-size: 11.5px; }
+#library.aside .entry-row .mark { display: none; }
+#library.aside .entry-row .time, #library.aside .entry-row .tools { grid-area: 1 / 3 / 3 / 4; align-self: center; }
+#library.aside .entry-row .time { font-size: 11.5px; }
+#library.aside .entry-row.on .time { display: none; }
+#library.aside .entry-row .bar { left: 36px; }
+#open-library.on { color: var(--text); background: var(--selected); }

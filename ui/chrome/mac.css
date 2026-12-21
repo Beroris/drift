@@ -8,6 +8,10 @@
 :root[data-platform="mac"] #app.native-full #lights { display: none; }
 :root[data-platform="mac"] .row.caption > #toggle { margin-left: 0; }
 
+/* The welcome has the window to itself: its top row makes room for the buttons too. */
+:root[data-platform="mac"] #welcome .controls { display: none; }
+:root[data-platform="mac"] #welcome .top { padding-left: 88px; }
+
 /* Finding in the page. */
 #find {
   position: fixed;

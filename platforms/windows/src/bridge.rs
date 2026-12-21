@@ -5,7 +5,7 @@
 
 use crate::app::{self, Pane, Target, app, emit};
 use crate::util::{self, wide};
-use crate::{ext, log, view};
+use crate::{ext, import, jars, leave, lock, log, mini, private, secure, update, view};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -36,6 +36,13 @@ pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'stat
     if path.contains("..") || (pages_only && path.starts_with("chrome/")) {
         return None;
     }
+    // A picture of a page, and the translator's files, are the interface's alone.
+    if !pages_only && let Some(name) = path.strip_prefix("shot/") {
+        return crate::page::shot(name).map(|content| ("image/png", Cow::Owned(content)));
+    }
+    if !pages_only && let Some(name) = path.strip_prefix("language/") {
+        return crate::page::language_file(name).map(|content| ("application/octet-stream", Cow::Owned(content)));
+    }
     let kind = match path.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -55,6 +62,17 @@ pub fn asset(address: &str, pages_only: bool) -> Option<(&'static str, Cow<'stat
 /// A keyboard shortcut of Drift's, pressed while a page had the keyboard: its name, and whether
 /// the page should be kept from seeing the key.
 pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String, bool)> {
+    // Keys the owner has changed come before the ones below, which are what Drift begins with.
+    if app(|app| app.recording || !app.taken.is_empty() || !app.freed.is_empty())
+        && let Some(combo) = key_name(key, ctrl, shift, alt)
+    {
+        if app(|app| app.recording || app.taken.contains(&combo)) {
+            return Some((combo, true));
+        }
+        if app(|app| app.freed.contains(&combo) && !app.keys.contains(&combo)) {
+            return None;
+        }
+    }
     let key = VIRTUAL_KEY(key);
     let name = match key {
         VK_ESCAPE if !ctrl && !alt => return Some(("escape".to_string(), false)),
@@ -78,7 +96,9 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
             const OURS: &[&str] = &[
                 "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
-                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e",
+                "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
+                "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
+                "alt+p", "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -86,6 +106,48 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
     let combo = format!("{}{}{}{name}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" });
     Some((combo, true))
 }
+
+/// Whether a key is one the owner has let go of. The engine has uses of its own for some, and
+/// mustn't fall back on them: the key is the page's.
+pub fn freed(key: u16, ctrl: bool, shift: bool, alt: bool) -> bool {
+    app(|app| !app.freed.is_empty()) && key_name(key, ctrl, shift, alt).is_some_and(|combo| app(|app| app.freed.contains(&combo)))
+}
+
+/// What a key is called, with what's held: "ctrl+shift+x". The interface has the same names, in
+/// `comboOf`. Only keys something could be given to have one: with Ctrl or Alt, or F1 and on, and
+/// Esc, which stops the Shortcuts page waiting.
+fn key_name(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
+    let code = VIRTUAL_KEY(key);
+    let name = match code {
+        VK_ESCAPE => "escape".to_string(),
+        VK_TAB => "tab".to_string(),
+        VK_RETURN => "enter".to_string(),
+        VK_SPACE => "space".to_string(),
+        VK_BACK => "backspace".to_string(),
+        VK_INSERT => "insert".to_string(),
+        VK_DELETE => "delete".to_string(),
+        VK_HOME => "home".to_string(),
+        VK_END => "end".to_string(),
+        VK_PRIOR => "pageup".to_string(),
+        VK_NEXT => "pagedown".to_string(),
+        VK_LEFT => "left".to_string(),
+        VK_RIGHT => "right".to_string(),
+        VK_UP => "up".to_string(),
+        VK_DOWN => "down".to_string(),
+        VK_ADD => "=".to_string(),
+        VK_SUBTRACT => "-".to_string(),
+        _ if (VK_F1.0..=VK_F24.0).contains(&key) => format!("f{}", key - VK_F1.0 + 1),
+        _ if (0x30..=0x39).contains(&key) || (0x41..=0x5a).contains(&key) => (key as u8 as char).to_ascii_lowercase().to_string(),
+        // Marks are where the keyboard's layout puts them. Those run from VK_OEM_1 to VK_OEM_102.
+        _ if (VK_OEM_1.0..=VK_OEM_102.0).contains(&key) => char::from_u32(unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_CHAR) } & 0xffff).filter(|mark| !mark.is_control())?.to_lowercase().to_string(),
+        _ => return None,
+    };
+    let alone = code == VK_ESCAPE || (VK_F1.0..=VK_F24.0).contains(&key);
+    (ctrl || alt || alone).then(|| format!("{}{}{}{name}", if ctrl { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }))
+}
+
+/// The sizes a page can be zoomed to, a step at a time, as the engine's own keys have them.
+const ZOOMS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 fn store_path(key: &str) -> Option<PathBuf> {
     let plain = !key.is_empty() && key.len() <= 40 && key.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
@@ -102,11 +164,29 @@ fn load(key: &str) -> Value {
 }
 
 /// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
-fn save(key: &str, value: &Value) {
+pub fn save(key: &str, value: &Value) {
+    // A private window leaves nothing behind.
+    if private::is() {
+        return;
+    }
     let Some(path) = store_path(key) else { return };
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
+    }
+}
+
+/// Writes one of the files Drift keeps.
+pub fn keep(key: &str, value: &Value) {
+    save(key, value);
+}
+
+/// Removes one of them.
+pub fn discard(key: &str) {
+    if !private::is()
+        && let Some(path) = store_path(key)
+    {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -153,33 +233,70 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
 /// The files a page of Drift's own may read.
-const PAGE_STORES: &[&str] = &["history", "settings"];
+const PAGE_STORES: &[&str] = &["settings"];
 
 /// Text made safe to put in an address's query.
-fn encoded(text: &str) -> String {
+pub fn encoded(text: &str) -> String {
     text.bytes().map(|byte| if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect()
 }
 
-/// What people often search for that starts with `typed`, from the search engine. Answers with a
-/// list of phrases, empty if it can't be had.
-fn suggest(typed: String, answer: impl FnOnce(Value) + 'static) {
+/// What people often search for, from the search engine's `address` for it. Answers with a list of
+/// phrases, empty if it can't be had.
+fn suggest(address: String, answer: impl FnOnce(Value) + 'static) {
     let answer = app::Parcel::new(answer);
     std::thread::spawn(move || {
-        let address = format!("https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q={}", encoded(&typed));
         let ideas = crate::net::get(&address, 64 * 1024).ok().and_then(|body| serde_json::from_slice::<Value>(&body).ok()).and_then(|body| body.get(1).cloned()).unwrap_or_else(|| json!([]));
         app::from_worker(move || answer.open()(ideas));
     });
 }
 
+/// Does `work` on a worker thread, and hands what it comes to back to `answer` on this one.
+fn elsewhere(work: impl FnOnce() -> Value + Send + 'static, answer: impl FnOnce(Value) + 'static) {
+    let answer = app::Parcel::new(answer);
+    std::thread::spawn(move || {
+        let value = work();
+        app::from_worker(move || answer.open()(value));
+    });
+}
+
+/// Whether links open in Drift, and whether Windows would offer it: only an installed copy has
+/// told Windows that it's a browser. Asks, and changes nothing.
+fn default_state() -> Value {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::Win32::UI::Shell::{AL_EFFECTIVE, AT_URLPROTOCOL, ApplicationAssociationRegistration, IApplicationAssociationRegistration};
+    unsafe {
+        let mut path = [0u16; 1024];
+        let mut size = size_of_val(&path) as u32;
+        let known = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Drift\\shell\\open\\command"), None, RRF_RT_REG_SZ, None, Some(path.as_mut_ptr() as _), Some(&mut size)).is_ok();
+        let command = String::from_utf16_lossy(&path[..(size as usize / 2).min(path.len())]).to_lowercase();
+        let here = std::env::current_exe().map(|exe| exe.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let can = known && !here.is_empty() && command.contains(&here);
+        let chosen = CoCreateInstance::<_, IApplicationAssociationRegistration>(&ApplicationAssociationRegistration, None, CLSCTX_INPROC_SERVER).and_then(|asked| asked.QueryCurrentDefault(w!("https"), AT_URLPROTOCOL, AL_EFFECTIVE)).ok();
+        let name = chosen.map(|name| {
+            let text = name.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(name.0 as _));
+            text
+        });
+        json!({ "can": can, "is": can && name.as_deref() == Some("DriftHTML") })
+    }
+}
+
 /// Puts text on the clipboard. The interface can't do it itself while a page has the keyboard:
 /// the engine lets only the focused document write there.
 fn copy_text(hwnd: HWND, text: &str) -> bool {
+    const CF_UNICODETEXT: u32 = 13;
+    let bytes: Vec<u8> = wide(text).iter().flat_map(|unit| unit.to_le_bytes()).collect();
+    put_on_clipboard(hwnd, &[(CF_UNICODETEXT, &bytes)])
+}
+
+/// Replaces what's on the clipboard with one thing, in each of the formats given. True if any of
+/// them made it there.
+pub fn put_on_clipboard(hwnd: HWND, formats: &[(u32, &[u8])]) -> bool {
     use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    const CF_UNICODETEXT: u32 = 13;
-    let text = wide(text);
     unsafe {
         // Another program may hold the clipboard for a moment.
         let mut open = false;
@@ -193,23 +310,26 @@ fn copy_text(hwnd: HWND, text: &str) -> bool {
         if !open {
             return false;
         }
-        let mut done = false;
-        if EmptyClipboard().is_ok()
-            && let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2)
-        {
-            let to = GlobalLock(block) as *mut u16;
-            if !to.is_null() {
-                std::ptr::copy_nonoverlapping(text.as_ptr(), to, text.len());
-                let _ = GlobalUnlock(block);
-                // Once it's handed over, the clipboard owns the block.
-                done = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(block.0))).is_ok();
-            }
-            if !done {
-                let _ = GlobalFree(Some(block));
+        let mut any = false;
+        if EmptyClipboard().is_ok() {
+            for (format, bytes) in formats {
+                let Ok(block) = GlobalAlloc(GMEM_MOVEABLE, bytes.len()) else { continue };
+                let mut done = false;
+                let to = GlobalLock(block) as *mut u8;
+                if !to.is_null() {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+                    let _ = GlobalUnlock(block);
+                    // Once it's handed over, the clipboard owns the block.
+                    done = SetClipboardData(*format, Some(HANDLE(block.0))).is_ok();
+                }
+                if !done {
+                    let _ = GlobalFree(Some(block));
+                }
+                any |= done;
             }
         }
         let _ = CloseClipboard();
-        done
+        any
     }
 }
 
@@ -246,8 +366,9 @@ const PERMISSIONS: &[(COREWEBVIEW2_PERMISSION_KIND, &str)] = &[
 ];
 
 /// Lists what websites have been allowed or refused: `[{ kind, name, origin, allowed }]`.
-fn permissions(answer: impl FnOnce(Value) + 'static) {
-    let Some(profile) = view::profile::<ICoreWebView2Profile4>() else { return answer(json!([])) };
+/// They're those of whoever asks: a page in a workspace with sign-ins of its own has its own.
+fn permissions(from: &Target, answer: impl FnOnce(Value) + 'static) {
+    let Some(profile) = jars::profile::<ICoreWebView2Profile4>(from) else { return answer(json!([])) };
     let listed = webview2_com::GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, list| {
         let mut found = Vec::new();
         if let Some(list) = list.filter(|_| result.is_ok()) {
@@ -273,8 +394,8 @@ fn permissions(answer: impl FnOnce(Value) + 'static) {
 }
 
 /// Clears what the engine has kept: `kinds` names what, `since` is how many seconds back, 0 for
-/// everything. Answers true once it's done.
-fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
+/// everything. Answers true once it's done, in every workspace's sign-ins.
+pub fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let Some(profile) = view::profile::<ICoreWebView2Profile2>() else { return answer(json!(false)) };
     let mut kinds = 0;
     for kind in message.get("kinds").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
@@ -292,11 +413,31 @@ fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
         return answer(json!(false));
     }
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
+    let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
+    clear_one(&profile, kinds, since, move |cleared| {
+        let each = std::rc::Rc::new(move |profile: &ICoreWebView2Profile, done: Box<dyn FnOnce(bool)>| match profile.cast::<ICoreWebView2Profile2>() {
+            Ok(profile) => clear_one(&profile, kinds, since, done),
+            Err(_) => done(false),
+        });
+        jars::everywhere(each, Box::new(move |rest| answer(json!(cleared && rest))));
+    });
+}
+
+/// Clears what sites have kept in every workspace that has sign-ins of its own, and in none of
+/// the ones that share theirs.
+pub fn clear_sites_apart(done: impl FnOnce(bool) + 'static) {
+    let each = std::rc::Rc::new(move |profile: &ICoreWebView2Profile, done: Box<dyn FnOnce(bool)>| match profile.cast::<ICoreWebView2Profile2>() {
+        Ok(profile) => clear_one(&profile, COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE, 0.0, done),
+        Err(_) => done(false),
+    });
+    jars::everywhere(each, Box::new(done));
+}
+
+fn clear_one(profile: &ICoreWebView2Profile2, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, since: f64, done: impl FnOnce(bool) + 'static) {
     let done = webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
-        answer(json!(result.is_ok()));
+        done(result.is_ok());
         Ok(())
     }));
-    let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
     unsafe {
         let asked = if since > 0.0 {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs_f64()).unwrap_or(0.0);
@@ -339,16 +480,25 @@ pub fn command(from: &Target, message: Value) {
                 app.ui_ready = true;
                 std::mem::take(&mut app.outbox)
             });
-            emit(json!({
-                "e": "init",
-                "version": env!("CARGO_PKG_VERSION"),
-                "dev": util::dev(),
-                "session": load("session"),
-                "settings": load("settings"),
-                "systemDark": crate::system_dark(),
-                "open": crate::startup_addresses(),
-            }));
-            app::report_window();
+            // What an earlier run was cut short of wiping goes before any tab loads.
+            leave::settle(|| {
+                let own = |key: &str| if private::is() { Value::Null } else { load(key) };
+                emit(json!({
+                    "e": "init",
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "dev": util::dev(),
+                    "private": private::is(),
+                    "session": own("session"),
+                    "settings": load("settings"),
+                    "systemDark": crate::system_dark(),
+                    "open": crate::startup_addresses(),
+                    // A test run only shows the welcome when it's the welcome being tested, and a
+                    // private window never does.
+                    "welcome": !private::is() && (!util::quiet() || std::env::var_os("DRIFT_WELCOME").is_some()),
+                }));
+                app::report_window();
+                mini::tell();
+            });
             let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()));
             if let Some(webview) = webview {
                 for text in waiting {
@@ -367,7 +517,7 @@ pub fn command(from: &Target, message: Value) {
                         .iter()
                         .map(|pane| {
                             let (x, y) = (number(pane, "x"), number(pane, "y"));
-                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r") }
+                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))) }
                         })
                         .collect()
                 })
@@ -401,6 +551,7 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             let address = message.get("url").and_then(Value::as_str).map(str::to_string);
             if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
+                jars::put(&id, word(&message, "jar"));
                 view::create(Target::Page(id), address, None);
             }
         }
@@ -415,6 +566,7 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(free));
         }
         "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
             if let Some(webview) = view::webview(&id) {
                 unsafe {
@@ -444,6 +596,20 @@ pub fn command(from: &Target, message: Value) {
                 }
             }
         }
+        "view.zoom.step" => {
+            let controller = app(|app| app.views.get(&id).map(|view| view.controller.clone()));
+            if let Some(controller) = controller {
+                unsafe {
+                    let mut now = 1.0;
+                    let _ = controller.ZoomFactor(&mut now);
+                    let next = if number(&message, "by") > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
+                    if let Some(next) = next {
+                        let _ = controller.SetZoomFactor(*next);
+                    }
+                }
+            }
+        }
+        "view.find" => view::find(&id, word(&message, "words")),
         "view.focus" => {
             // A page still being made gets the keyboard when it's ready.
             if app(|app| app.views.contains_key(&id)) {
@@ -490,9 +656,34 @@ pub fn command(from: &Target, message: Value) {
             view::apply_everywhere();
             view::apply_keys();
             crate::away::check();
+            leave::changed();
         }
+        "link.under" => crate::links::under(&id, answer),
+        "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
         "view.key" => view::keys_press(&id, word(&message, "key")),
         "view.volume" => view::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), message.get("settled").and_then(Value::as_bool).unwrap_or(true)),
+        "media.read" => crate::media::read(&id, &message, answer),
+        "media.act" => crate::media::act(&id, &message, answer),
+        "media.known" => crate::media::known(&message),
+        "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
+        "update.state" => answer(update::state()),
+        "update.said" => update::said(),
+        // Looks for a newer version: now, or with `due`, only if it's been a day.
+        "update.check" => {
+            if message.get("due").and_then(Value::as_bool).unwrap_or(false) && !update::due() {
+                answer(update::state());
+            } else {
+                elsewhere(update::check, answer);
+            }
+        }
+        "update.fetch" => elsewhere(update::fetch, answer),
+        "update.install" => {
+            app(|app| (app.update, app.restart) = (true, true));
+            quit();
+        }
+        "import.sources" => elsewhere(import::sources, answer),
+        "import.read" => elsewhere(move || import::read(&id), answer),
+        "default.state" => answer(default_state()),
         "restart" => {
             app(|app| app.restart = true);
             quit();
@@ -500,11 +691,11 @@ pub fn command(from: &Target, message: Value) {
         "data.clear" => clear_data(&message, answer),
         "copy" => answer(json!(copy_text(hwnd, word(&message, "text")))),
         "folder.pick" => answer(pick_folder(hwnd).map_or(Value::Null, Value::String)),
-        "perm.list" => permissions(answer),
+        "perm.list" => permissions(from, answer),
         "perm.reset" => {
             let kind = COREWEBVIEW2_PERMISSION_KIND(number(&message, "kind"));
             let origin = wide(word(&message, "origin"));
-            match view::profile::<ICoreWebView2Profile4>() {
+            match jars::profile::<ICoreWebView2Profile4>(from) {
                 Some(profile) => unsafe {
                     let done = webview2_com::SetPermissionStateCompletedHandler::create(Box::new(move |result| {
                         answer(json!(result.is_ok()));
@@ -522,7 +713,9 @@ pub fn command(from: &Target, message: Value) {
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
             let key = word(&message, "key");
-            answer(if *from == Target::Ui || PAGE_STORES.contains(&key) { load(key) } else { Value::Null });
+            // A private window knows the settings, and nothing of where the ordinary one has been.
+            let kept = !private::is() || key == "settings";
+            answer(if kept && (*from == Target::Ui || PAGE_STORES.contains(&key)) { load(key) } else { Value::Null });
         }
         // A page of Drift's own with something for the interface, which owns tabs and settings.
         "ui" => {
@@ -543,7 +736,8 @@ pub fn command(from: &Target, message: Value) {
             "started": app(|app| app.started.clone()),
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
-        "suggest" => suggest(word(&message, "q").chars().take(200).collect(), answer),
+        "suggest" => suggest(word(&message, "url").chars().take(2000).collect(), answer),
+        "live.ask" => crate::live::ask(&message, answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "view.downloads" => {
             if let Some(webview) = view::webview(&id).and_then(|webview| webview.cast::<ICoreWebView2_9>().ok()) {
@@ -552,14 +746,46 @@ pub fn command(from: &Target, message: Value) {
                 }
             }
         }
-        "quit" => unsafe {
-            save_window(hwnd);
-            let _ = DestroyWindow(hwnd);
-        },
+        "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
+        "shot.take" => {
+            let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
+            let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
+            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), answer);
+        }
+        "shot.copy" => crate::page::copy_shot(hwnd, answer),
+        "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
+        "shot.drop" => crate::page::forget_shot(),
+        "language.list" => crate::page::catalogue(answer),
+        "language.of" => crate::page::language_of(word(&message, "text"), answer),
+        "language.fetch" => crate::page::fetch(&message, answer),
+        "language.files" => answer(crate::page::language_files()),
+        "language.forget" => {
+            crate::page::forget_languages(message.get("hashes").unwrap_or(&Value::Null));
+            answer(Value::Null);
+        }
+        "quit" => finish(hwnd),
+        "private.open" => private::open(message.get("urls").and_then(Value::as_array).map(|urls| urls.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()),
+        "main.open" => private::open_outside(word(&message, "url").to_string()),
+        "win.front" => mini::front(),
+        "secure.back" => {
+            if let Target::Page(page) = from {
+                secure::back(page);
+            }
+        }
+        "secure.allow" => answer(json!(secure::allow(word(&message, "url")))),
+        _ if name.starts_with("mini.") => answer(mini::command(&name, &id, &message)),
         "keys" => {
             let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
             app(|app| app.keys = keys);
         }
+        // The keys the owner has changed: ones to take from a page, and ones to leave it.
+        "keys.bound" => {
+            let list = |name: &str| message.get(name).and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>()).unwrap_or_default();
+            let (taken, freed) = (list("take"), list("leave"));
+            app(|app| (app.taken, app.freed) = (taken, freed));
+        }
+        "keys.record" => app(|app| app.recording = message.get("on").and_then(Value::as_bool).unwrap_or(false)),
         "front" => ext::set_front(message.get("id").and_then(Value::as_str).map(str::to_string)),
         "ext.list" => ext::list(answer),
         "ext.install" => ext::install(id, ext::Store::named(word(&message, "store")), answer),
@@ -567,6 +793,14 @@ pub fn command(from: &Target, message: Value) {
         "ext.remove" => ext::change(id, None, answer),
         "ext.popup" => ext::popup(&id, answer),
         "ext.popup.close" => ext::close_popup(),
+        "jar.remove" => jars::remove(word(&message, "jar").to_string(), answer),
+        "lock.state" => lock::state(answer),
+        "lock.set" => lock::set(word(&message, "pin").to_string(), answer),
+        "lock.try" => lock::attempt(word(&message, "pin").to_string(), answer),
+        "lock.hello" => lock::hello(word(&message, "why").to_string(), answer),
+        "lock.clear" => lock::clear(),
+        "lock.watch" => lock::watch(message.get("on").and_then(Value::as_bool).unwrap_or(false), message.get("minutes").and_then(Value::as_f64).unwrap_or(5.0)),
+        "lock.shut" => lock::shut(),
         "log" => log!("ui: {}", word(&message, "text")),
         _ => {
             log!("unknown command {name}");
@@ -585,18 +819,24 @@ pub fn quit() {
             emit(json!({ "e": "quit" }));
             SetTimer(Some(hwnd), 1, 800, Some(give_up));
         } else {
-            save_window(hwnd);
-            let _ = DestroyWindow(hwnd);
+            finish(hwnd);
         }
     }
 }
 
 extern "system" fn give_up(hwnd: HWND, _: u32, _: usize, _: u32) {
+    finish(hwnd);
+}
+
+/// Closes the window, and Drift with it, once what's to be wiped on the way out has been.
+fn finish(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), 1);
-        save_window(hwnd);
-        let _ = DestroyWindow(hwnd);
     }
+    save_window(hwnd);
+    leave::finish(hwnd, move || unsafe {
+        let _ = DestroyWindow(hwnd);
+    });
 }
 
 /// Remembers where the window is, for next time.
@@ -647,13 +887,7 @@ pub fn show_window(hwnd: HWND) {
 /// come to the front.
 pub fn open_from_outside(text: &str) {
     let addresses: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
-    let hwnd = app(|app| app.hwnd);
-    unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(hwnd);
-    }
+    mini::front();
     emit(json!({ "e": "open", "urls": addresses }));
 }
 
@@ -663,5 +897,31 @@ pub fn fatal(text: &str) {
     unsafe {
         MessageBoxW(Some(hwnd), PCWSTR(wide(text).as_ptr()), w!("Drift"), MB_OK | MB_ICONERROR);
         let _ = DestroyWindow(hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names have to match the interface's (`comboOf` in ui/shared/actions.js), or a key
+    /// given to something would never be taken from a page.
+    #[test]
+    fn keys_are_named_as_the_interface_names_them() {
+        let name = |key: VIRTUAL_KEY, ctrl, shift, alt| key_name(key.0, ctrl, shift, alt);
+        assert_eq!(name(VK_X, true, true, false).as_deref(), Some("ctrl+shift+x"));
+        assert_eq!(name(VK_3, true, false, true).as_deref(), Some("ctrl+alt+3"));
+        assert_eq!(name(VK_F8, false, false, false).as_deref(), Some("f8"));
+        assert_eq!(name(VK_F12, false, true, false).as_deref(), Some("shift+f12"));
+        assert_eq!(name(VK_NEXT, true, true, false).as_deref(), Some("ctrl+shift+pagedown"));
+        assert_eq!(name(VK_LEFT, false, false, true).as_deref(), Some("alt+left"));
+        assert_eq!(name(VK_OEM_COMMA, true, false, false).as_deref(), Some("ctrl+,"));
+        assert_eq!(name(VK_OEM_PLUS, true, false, false).as_deref(), Some("ctrl+="));
+        assert_eq!(name(VK_ESCAPE, false, false, false).as_deref(), Some("escape"));
+        // Ordinary typing, and a Ctrl by itself, are nobody's shortcut.
+        assert_eq!(name(VK_X, false, false, false), None);
+        assert_eq!(name(VK_X, false, true, false), None);
+        assert_eq!(name(VK_TAB, false, false, false), None);
+        assert_eq!(name(VK_CONTROL, true, false, false), None);
     }
 }

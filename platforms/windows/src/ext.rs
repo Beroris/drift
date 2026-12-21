@@ -13,7 +13,7 @@
 use crate::app::{self, Target, app, emit, from_worker};
 use crate::util::{self, wide};
 use crate::view::{self, flag, text};
-use crate::{bridge, log, net};
+use crate::{bridge, jars, log, net};
 use serde_json::{Map, Value, json};
 use std::ffi::c_void;
 use std::io::Read;
@@ -71,7 +71,7 @@ pub fn folder() -> PathBuf {
     util::profile_dir().with_file_name("extensions")
 }
 
-fn valid(id: &str) -> bool {
+pub fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
 }
 
@@ -122,7 +122,7 @@ fn field<'a>(fields: &[(u64, &'a [u8])], number: u64) -> Option<&'a [u8]> {
     fields.iter().find(|(found, _)| *found == number).map(|(_, data)| *data)
 }
 
-fn sha256(parts: &[&[u8]]) -> Option<[u8; 32]> {
+pub fn sha256(parts: &[&[u8]]) -> Option<[u8; 32]> {
     let mut hash = [0u8; 32];
     let all = parts.concat();
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &all, &mut hash).is_ok().then_some(hash) }
@@ -212,7 +212,7 @@ fn unpack(archive: &[u8], into: &Path) -> Result<()> {
     Ok(())
 }
 
-fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
+pub fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(folder.join("manifest.json")).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     match serde_json::from_str(text) {
@@ -346,7 +346,7 @@ fn write_record(id: &str, store: Store) {
 
 /// Text from a manifest, which may be a pointer (`__MSG_name__`) into the extension's
 /// translations.
-fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
+pub fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
     let Some(key) = text.strip_prefix("__MSG_").and_then(|rest| rest.strip_suffix("__")) else { return text.to_string() };
     let locale = manifest.get("default_locale").and_then(Value::as_str).unwrap_or("en");
     let Some(Value::Object(messages)) = std::fs::read_to_string(folder.join("_locales").join(locale).join("messages.json")).ok().and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
@@ -436,6 +436,11 @@ fn describe(extension: &ICoreWebView2BrowserExtension) -> Option<Value> {
 /// Every extension the profile holds, handed to `then`.
 pub fn each(then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
     let Some(profile) = profile() else { return then(Vec::new()) };
+    each_in(&profile, then);
+}
+
+/// The same, for one profile.
+pub fn each_in(profile: &ICoreWebView2Profile7, then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
     let mut then = Some(then);
     let got = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
         let mut found = Vec::new();
@@ -464,6 +469,10 @@ pub fn each(then: impl FnOnce(Vec<ICoreWebView2BrowserExtension>) + 'static) {
 
 /// The extensions installed, for the interface to list.
 pub fn list(then: impl FnOnce(Value) + 'static) {
+    // None of them runs in a private window.
+    if crate::private::is() {
+        return then(json!([]));
+    }
     each(move |found| then(Value::Array(found.iter().filter_map(describe).collect())));
 }
 
@@ -519,7 +528,10 @@ pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
             write_record(&id, store);
             load(&place, move |loaded| {
                 match loaded {
-                    Ok(extension) => then(describe(&extension).unwrap_or(Value::Null)),
+                    Ok(extension) => {
+                        then(describe(&extension).unwrap_or(Value::Null));
+                        jars::restock(Some(id));
+                    }
                     Err(error) => then(json!({ "error": error })),
                 }
                 changed();
@@ -541,6 +553,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
+                        jars::restock(None);
                         Ok(())
                     }));
                     extension.Enable(on, &done)
@@ -556,6 +569,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
+                        jars::restock(None);
                         Ok(())
                     }));
                     extension.Remove(&done)
@@ -628,7 +642,7 @@ pub fn start() {
 }
 
 /// Compares two versions, each numbers with dots between.
-fn newer(offered: &str, have: &str) -> bool {
+pub fn newer(offered: &str, have: &str) -> bool {
     let parts = |version: &str| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(offered) > parts(have)
 }
@@ -677,10 +691,21 @@ pub fn tell_front() {
         let hidden: Vec<String> = unseen.chain(app.ui.as_ref()).map(|view| view.engine_id.clone()).filter(|id| !id.is_empty()).collect();
         (bridge, front, hidden)
     });
-    let Some(bridge) = bridge else { return };
     let message = json!({ "drift": "front", "front": front, "hidden": hidden }).to_string();
-    unsafe {
-        let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+    for bridge in bridge.into_iter().chain(jars::bridges()) {
+        unsafe {
+            let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message).as_ptr()));
+        }
+    }
+}
+
+/// Says something to the helper's page, if it's listening.
+pub fn say(message: &Value) {
+    let bridge = app(|app| app.bridge_ready.then(|| app.views.get(BRIDGE).map(|view| view.webview.clone())).flatten());
+    if let Some(bridge) = bridge {
+        unsafe {
+            let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message.to_string()).as_ptr()));
+        }
     }
 }
 
@@ -697,11 +722,15 @@ pub fn heard(view: &str, message: &Value) {
         Some("bridge") if view == BRIDGE => {
             app(|app| app.bridge_ready = true);
             tell_front();
+            crate::leave::ask();
         }
-        Some("size") if view != BRIDGE => {
+        Some("bridge") if view.starts_with(BRIDGE) => jars::bridge_up(view),
+        Some("cleared") if view == BRIDGE => crate::leave::answered(message.get("ok").and_then(Value::as_bool).unwrap_or(false)),
+        Some("size") if !view.starts_with(BRIDGE) => {
             let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
             emit(json!({ "e": "popup", "id": view, "w": size("w"), "h": size("h") }));
         }
+        Some("language") if view == BRIDGE => crate::page::language_heard(message),
         _ => {}
     }
 }
@@ -717,7 +746,16 @@ pub fn popup(id: &str, then: impl FnOnce(Value)) {
         app.popup = Some(name.clone());
         name
     });
-    view::create(Target::Page(name.clone()), Some(address), None);
+    // The pop-up of the extension as the page in front has it, with that page's sign-ins.
+    let jar = app(|app| app.front.clone()).map(|front| jars::of(&front)).unwrap_or_default();
+    let made = name.clone();
+    jars::helped(&jar.clone(), move || {
+        // Put away again before it was made.
+        if app(|app| app.popup.as_ref() == Some(&made)) {
+            jars::put(&made, &jar);
+            view::create(Target::Page(made), Some(address), None);
+        }
+    });
     then(json!(name));
 }
 

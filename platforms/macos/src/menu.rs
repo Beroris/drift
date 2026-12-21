@@ -1,18 +1,19 @@
-//! The menu bar, what Drift's items in right-click menus do, and the list of downloads.
+//! The menu bar, and what Drift's items in right-click menus do.
 
-use crate::app::{after, app, emit};
+use crate::app::{app, emit};
 use crate::util::ns;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuItem};
-use objc2_foundation::{NSObject, NSProgressReporting, NSString, NSURL};
+use objc2_foundation::{NSObject, NSString};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
 thread_local! {
     static ACTIONS: RefCell<Option<Retained<Actions>>> = const { RefCell::new(None) };
-    static WATCHING: RefCell<bool> = const { RefCell::new(false) };
+    /// Drift's own items with the keys they began with, for when the person lets go of one.
+    static ITEMS: RefCell<Vec<(String, String, Retained<NSMenuItem>)>> = const { RefCell::new(Vec::new()) };
 }
 
 define_class!(
@@ -29,6 +30,11 @@ define_class!(
         #[unsafe(method(key:))]
         fn key(&self, item: &NSMenuItem) {
             let Some(name) = item.representedObject().and_then(|object| object.downcast::<NSString>().ok()).map(|text| text.to_string()) else { return };
+            // With a mini window in front, it's about the page there.
+            let mini = MainThreadMarker::new().and_then(|mtm| NSApplication::sharedApplication(mtm).keyWindow()).and_then(|window| crate::mini::page_in(&window));
+            if let Some(id) = mini {
+                return crate::mini::key(&id, &name);
+            }
             let front = app(|app| match &app.focus {
                 crate::layout::Target::Page(id) => Some(id.clone()),
                 _ => app.front.clone(),
@@ -71,12 +77,27 @@ fn system(title: &str, action: Sel, key: &str, mods: NSEventModifierFlags, mtm: 
 
 /// An item of Drift's own: it passes the interface `shortcut`, as the keys it shows would.
 fn drift(title: &str, shortcut: &str, key: &str, mods: NSEventModifierFlags, mtm: MainThreadMarker) -> Retained<NSMenuItem> {
-    let item = system(title, sel!(key:), key, mods, mtm);
+    // With Shift, by the letter Shift types: AppKit gives Command+S to an item with a small "s",
+    // Shift or not, when no other item has it.
+    let key = if mods.contains(NSEventModifierFlags::Shift) { key.to_uppercase() } else { key.to_string() };
+    let item = system(title, sel!(key:), &key, mods, mtm);
     unsafe {
         item.setTarget(Some(&actions(mtm)));
         item.setRepresentedObject(Some(&ns(shortcut)));
     }
+    ITEMS.with(|items| items.borrow_mut().push((shortcut.to_string(), key, item.clone())));
     item
+}
+
+/// Takes the keys the person has let go of, or given to something else, off the items that began
+/// with them.
+pub fn rebind() {
+    let (taken, freed) = app(|app| (app.taken.clone(), app.freed.clone()));
+    let items = ITEMS.with(|items| items.borrow().clone());
+    for (shortcut, key, item) in items {
+        let lost = freed.contains(&shortcut) || taken.contains(&shortcut);
+        item.setKeyEquivalent(&ns(if lost { "" } else { &key }));
+    }
 }
 
 fn submenu(title: &str, items: Vec<Retained<NSMenuItem>>, mtm: MainThreadMarker) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
@@ -135,6 +156,7 @@ pub fn build(mtm: MainThreadMarker) {
         "File",
         vec![
             drift("New Tab", "ctrl+t", "t", cmd, mtm),
+            drift("New Private Window", "ctrl+shift+n", "n", cmd | shift, mtm),
             drift("Open Location\u{2026}", "ctrl+l", "l", cmd, mtm),
             drift("Reopen Closed Tab", "ctrl+shift+t", "t", cmd | shift, mtm),
             line(mtm),
@@ -162,6 +184,7 @@ pub fn build(mtm: MainThreadMarker) {
             line(mtm),
             drift("Copy Page Address", "ctrl+shift+c", "c", cmd | shift, mtm),
             line(mtm),
+            drift("Copy Address as Markdown", "ctrl+alt+shift+c", "c", cmd | alt | shift, mtm),
             drift("Find\u{2026}", "ctrl+f", "f", cmd, mtm),
             drift("Find Next", "ctrl+g", "g", cmd, mtm),
             drift("Find Previous", "ctrl+shift+g", "g", cmd | shift, mtm),
@@ -182,8 +205,12 @@ pub fn build(mtm: MainThreadMarker) {
             drift("Zoom Out", "ctrl+-", "-", cmd, mtm),
             line(mtm),
             drift("Split with Next Tab", "ctrl+alt+v", "v", cmd | alt, mtm),
+            drift("Split Stacked with Next Tab", "ctrl+alt+h", "s", cmd | alt, mtm),
+            drift("Split in a Grid with Next Tab", "ctrl+alt+g", "g", cmd | alt, mtm),
             drift("Close Split", "ctrl+alt+u", "u", cmd | alt, mtm),
             line(mtm),
+            drift("Take a Screenshot", "ctrl+shift+s", "s", cmd | shift, mtm),
+            drift("Page Source", "ctrl+u", "u", cmd, mtm),
             drift("Inspect Page", "ctrl+alt+i", "i", cmd | alt, mtm),
             line(mtm),
             system("Enter Full Screen", sel!(toggleFullScreen:), "f", cmd | ctrl, mtm),
@@ -198,7 +225,7 @@ pub fn build(mtm: MainThreadMarker) {
             drift("Back", "alt+left", "[", cmd, mtm),
             drift("Forward", "alt+right", "]", cmd, mtm),
             line(mtm),
-            drift("Show All History", "ctrl+h", "y", cmd, mtm),
+            drift("Library", "ctrl+h", "y", cmd, mtm),
             drift("Downloads", "ctrl+j", "j", cmd, mtm),
         ],
         mtm,
@@ -215,8 +242,11 @@ pub fn build(mtm: MainThreadMarker) {
             drift("Make Essential", "ctrl+shift+d", "d", cmd | shift, mtm),
             drift("Mute Tab", "ctrl+shift+m", "m", cmd | shift, mtm),
             line(mtm),
-            drift("Next Space", "ctrl+alt+right", "\u{f703}", cmd | alt, mtm),
-            drift("Previous Space", "ctrl+alt+left", "\u{f702}", cmd | alt, mtm),
+            drift("Pop Video Out", "alt+p", "p", cmd | alt, mtm),
+            line(mtm),
+            drift("Lock Workspaces", "ctrl+alt+l", "l", cmd | alt, mtm),
+            drift("Next Workspace", "ctrl+alt+right", "\u{f703}", cmd | alt, mtm),
+            drift("Previous Workspace", "ctrl+alt+left", "\u{f702}", cmd | alt, mtm),
         ],
         mtm,
     );
@@ -255,92 +285,5 @@ pub fn picked(act: Value) {
         "glance" => emit(json!({ "e": "glance", "url": url, "id": id })),
         "split" => emit(json!({ "e": "mac", "do": "split", "url": url, "id": id })),
         _ => {}
-    }
-}
-
-// ---------- Downloads ----------
-
-fn list() -> Value {
-    app(|app| {
-        Value::Array(
-            app.downloads
-                .iter()
-                .rev()
-                .map(|each| {
-                    json!({
-                        "n": each.number, "name": each.name, "source": each.source,
-                        "path": each.path.as_ref().map(|path| path.to_string_lossy().into_owned()),
-                        "done": each.done, "failed": each.failed, "running": each.task.is_some(),
-                        "bytes": each.bytes, "total": each.total,
-                    })
-                })
-                .collect(),
-        )
-    })
-}
-
-/// Tells the interface where the downloads are.
-pub fn report_downloads() {
-    emit(json!({ "e": "downloads", "list": list() }));
-}
-
-/// Shows the list of downloads: the interface was asked for it.
-pub fn show_downloads() {
-    emit(json!({ "e": "downloads", "list": list(), "asked": true }));
-}
-
-/// Keeps the interface told how downloads are going, every half second while any runs.
-pub fn watch_downloads() {
-    report_downloads();
-    if WATCHING.with(|watching| watching.replace(true)) {
-        return;
-    }
-    after(500, tick);
-}
-
-fn tick() {
-    let running = app(|app| {
-        let mut running = false;
-        for each in app.downloads.iter_mut() {
-            if let Some(task) = &each.task {
-                let progress = task.progress();
-                each.bytes = progress.completedUnitCount();
-                each.total = progress.totalUnitCount();
-                running = true;
-            }
-        }
-        running
-    });
-    report_downloads();
-    if running {
-        after(500, tick);
-    } else {
-        WATCHING.with(|watching| *watching.borrow_mut() = false);
-    }
-}
-
-fn path_of(number: u32) -> Option<std::path::PathBuf> {
-    app(|app| app.downloads.iter().find(|each| each.number == number).and_then(|each| each.path.clone()))
-}
-
-/// Shows a downloaded file in the Finder.
-pub fn show_download(number: u32) {
-    let Some(path) = path_of(number) else { return };
-    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
-    let list = objc2_foundation::NSArray::from_retained_slice(&[url]);
-    objc2_app_kit::NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&list);
-}
-
-/// Opens a downloaded file with the app that opens it.
-pub fn open_download(number: u32) {
-    let Some(path) = path_of(number).filter(|path| path.exists()) else { return };
-    let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
-    objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
-}
-
-pub fn cancel_download(number: u32) {
-    let task = app(|app| app.downloads.iter().find(|each| each.number == number).and_then(|each| each.task.clone()));
-    if let Some(task) = task {
-        unsafe { task.cancel(None) };
     }
 }

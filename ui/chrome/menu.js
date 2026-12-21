@@ -6,6 +6,7 @@ import { icons } from './icons.js';
 import { leave } from './motion.js';
 import { S } from './model.js';
 import { keys } from '../shared/platform.js';
+import { shownKey } from './keys.js';
 
 const layer = $('menus');
 let closing = null;
@@ -45,7 +46,7 @@ function unfold(box, row) {
   fold(box);
   if (!row?.items) return null;
   const from = row.getBoundingClientRect();
-  const inner = build(row.items);
+  const inner = build(typeof row.items === 'function' ? row.items() : row.items);
   put(inner, from.right - 2, from.top - 6, from.left + 2);
   return inner;
 }
@@ -54,7 +55,8 @@ function unfold(box, row) {
 function put(box, x, y, flip = null) {
   layer.append(box);
   open.push(box);
-  const { width, height } = box.getBoundingClientRect();
+  // Its size at rest: it's a little smaller while it opens.
+  const { offsetWidth: width, offsetHeight: height } = box;
   const left = flip !== null && x + width > window.innerWidth - 6 ? flip - width : x;
   box.style.left = `${Math.max(6, Math.min(left, window.innerWidth - width - 6))}px`;
   box.style.top = `${Math.max(6, Math.min(y, window.innerHeight - height - 6))}px`;
@@ -141,21 +143,32 @@ function build(items) {
     }
     if (rule) box.append(make('div', 'sep'));
     rule = false;
-    if (item.tools) {
+    if (item.node) {
+      box.append(item.node);
+    } else if (item.tools) {
       const tools = make('div', 'tools');
       for (const each of item.tools) tools.append(tool(each));
       box.append(tools);
     } else if (item.range !== undefined) {
       box.append(slider(item));
+    } else if (item.make) {
+      const made = item.make();
+      made.addEventListener('pointerenter', () => {
+        light(box, null);
+        fold(box);
+      });
+      box.append(made);
+    } else if (item.note !== undefined && item.title === undefined) {
+      box.append(make('div', 'said-below', item.note));
     } else if (item.heading) {
       box.append(make('div', 'heading', item.heading));
     } else if (item.title !== undefined) {
-      const about = make('div', 'about');
+      const about = make('div', item.long ? 'about long' : 'about');
       const words = make('div', 'words');
       words.append(make('div', 'title', item.title));
       if (item.note) words.append(make('div', 'note', item.note));
       about.append(words);
-      if (item.tool) about.append(tool(item.tool));
+      for (const each of [item.tool ?? []].flat()) about.append(tool(each));
       box.append(about);
     } else if (item.input !== undefined) {
       const field = Object.assign(make('input', 'rename'), { value: item.value ?? '', placeholder: item.input, spellcheck: false });
@@ -163,7 +176,7 @@ function build(items) {
         if (event.key === 'Enter') {
           const text = field.value.trim();
           closeMenu();
-          if (text) item.done(text);
+          if (text || item.empty) item.done(text);
         }
         event.stopPropagation();
         if (event.key === 'Escape') closeMenu();
@@ -185,7 +198,7 @@ function build(items) {
         row.append(glyph);
       }
       row.append(make('span', 'name', item.label));
-      if (item.keys) row.append(make('span', 'keys', keys(item.keys)));
+      if (item.keys) row.append(make('span', 'keys', keys(shownKey(item.keys))));
       if (item.items) {
         row.items = item.items;
         const more = make('span', 'more');
@@ -197,7 +210,8 @@ function build(items) {
         unfold(box, row);
       });
       row.addEventListener('click', () => {
-        if (item.items) return unfold(box, row);
+        // One that does something itself does it, and what's beside it opens under the mouse.
+        if (item.items && !item.run) return unfold(box, row);
         closeMenu(item);
         item.run?.();
       });
@@ -226,10 +240,13 @@ function build(items) {
  * Opens a menu at a place in the window. An item is `{ label, icon, keys, run, danger, disabled,
  * checked }`, with `items` in place of `run` for one that opens a menu of its own. Or it's
  * `{ tools: [{ icon, label, run, disabled, on }] }` for a row of buttons, `{ heading }`,
- * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`,
- * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in, or
- * null for a rule. An item may have an `image` to show in place of its icon, and `more`, which
- * gives the items of a menu a right click on it opens.
+ * `{ title, note, tool }` for what the menu is about, with a button beside it if it has a `tool`
+ * (or several, for a list of them), `{ node }` for something made elsewhere,
+ * `{ range, ... }` for a slider (see `slider`), `{ input, value, done }` for a line to type in (one that may be left `empty` says so),
+ * `{ make }` for a row built elsewhere, `{ note }` for small print at the foot, or null for a rule.
+ * `items` may be a function, called as that menu opens; with a `run` too, a click runs it. An item
+ * may have an `image` to show in place of its icon, and `more`, which gives the items of a menu a
+ * right click on it opens.
  *
  * `onClose` is told the item that was picked, or null. `above` opens the menu upwards from `y`.
  * `keyboard` takes the keyboard from the page, for a menu opened over one. `width` is the least
@@ -246,7 +263,7 @@ export function menu(x, y, items, { onClose, above = false, keyboard = false, wi
   overlay('menu', true);
   put(box, x, y);
   if (above) {
-    box.style.top = `${Math.max(6, y - box.getBoundingClientRect().height)}px`;
+    box.style.top = `${Math.max(6, y - box.offsetHeight)}px`;
     grow(box, x, y);
   }
   if (from) grow(box, from.x, from.y);

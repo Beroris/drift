@@ -33,7 +33,7 @@ pub fn start() {
     };
     let port = listener.local_addr().map(|address| address.port()).unwrap_or(0);
     let token = web::random_word();
-    let path = util::data_dir().join("door.json");
+    let path = util::data_dir().join(if crate::private::is() { "door-private.json" } else { "door.json" });
     let written = std::fs::write(&path, json!({ "port": port, "token": token, "pid": std::process::id() }).to_string());
     {
         use std::os::unix::fs::PermissionsExt;
@@ -92,7 +92,20 @@ impl Reply {
 
 fn target_web(asked: &Value) -> Option<Retained<web::WebView>> {
     let target = asked.get("target").and_then(Value::as_str).unwrap_or("ui");
+    if let Some(id) = target.strip_prefix("mini:") {
+        return crate::mini::frame_of(id);
+    }
     app(|app| if target == "ui" { app.ui.as_ref().map(|ui| ui.web.clone()) } else { app.views.get(target).map(|view| view.web.clone()) })
+}
+
+/// The window something is done in: Drift's own, or with `window`, the mini one with that page.
+fn place(asked: &Value) -> Option<(Retained<objc2_app_kit::NSWindow>, Retained<objc2_app_kit::NSView>)> {
+    let window = match asked.get("window").and_then(Value::as_str) {
+        Some(id) => crate::mini::window_of(id)?,
+        None => app(|app| app.window.clone())?,
+    };
+    let content = window.contentView()?;
+    Some((window, content))
 }
 
 fn run(asked: &Value, reply: Reply) {
@@ -158,16 +171,14 @@ fn run(asked: &Value, reply: Reply) {
         // moving the real mouse or bringing Drift forward.
         "click" => {
             let (x, y) = (number("x"), number("y"));
-            let Some(view) = window::hit_view(x, y) else { return reply.send(json!({ "error": "nothing there" })) };
-            let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
-            let Some(content) = window::content_view() else { return reply.send(json!({ "error": "no window" })) };
+            let Some((window, content)) = place(asked) else { return reply.send(json!({ "error": "no window" })) };
+            let Some(view) = window::hit_in(&content, x, y) else { return reply.send(json!({ "error": "nothing there" })) };
             let at = content.convertPoint_toView(NSPoint::new(x, y), None);
             let mut flags = objc2_app_kit::NSEventModifierFlags::empty();
-            if asked.get("alt").and_then(Value::as_bool).unwrap_or(false) {
-                flags |= objc2_app_kit::NSEventModifierFlags::Option;
-            }
-            if asked.get("cmd").and_then(Value::as_bool).unwrap_or(false) {
-                flags |= objc2_app_kit::NSEventModifierFlags::Command;
+            for (name, flag) in [("command", objc2_app_kit::NSEventModifierFlags::Command), ("shift", objc2_app_kit::NSEventModifierFlags::Shift), ("alt", objc2_app_kit::NSEventModifierFlags::Option)] {
+                if asked.get(name).and_then(Value::as_bool).unwrap_or(false) {
+                    flags |= flag;
+                }
             }
             let count = asked.get("count").and_then(Value::as_i64).unwrap_or(1) as isize;
             let right = word("button") == "right";
@@ -230,7 +241,7 @@ fn run(asked: &Value, reply: Reply) {
         // A key press given to the window, as the keyboard would: through Drift's shortcut
         // handling first.
         "press" => {
-            let Some(window) = app(|app| app.window.clone()) else { return reply.send(json!({ "error": "no window" })) };
+            let Some((window, _)) = place(asked) else { return reply.send(json!({ "error": "no window" })) };
             let mut flags = objc2_app_kit::NSEventModifierFlags::empty();
             for (name, flag) in [("command", objc2_app_kit::NSEventModifierFlags::Command), ("shift", objc2_app_kit::NSEventModifierFlags::Shift), ("alt", objc2_app_kit::NSEventModifierFlags::Option), ("ctrl", objc2_app_kit::NSEventModifierFlags::Control)] {
                 if asked.get(name).and_then(Value::as_bool).unwrap_or(false) {
@@ -370,7 +381,8 @@ fn state() -> Value {
         "lightsAt": layout.lights.map(|(x, y)| json!({ "x": x, "y": y })),
         "lights": lights,
         "views": views,
-        "downloads": app(|app| app.downloads.iter().map(|each| json!({ "n": each.number, "name": each.name, "done": each.done, "failed": each.failed, "bytes": each.bytes })).collect::<Vec<_>>()),
+        "minis": crate::mini::pages(),
+        "downloads": crate::downloads::state(),
         "subviews": window::content_view().map(|content| content.subviews().iter().map(|view| window::which(&view)).collect::<Vec<_>>()),
     })
 }

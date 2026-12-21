@@ -1,9 +1,13 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, titleOf, host, shown, keeps, isEssential, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, INTERNAL } from './model.js';
+import { rowsOf } from './tree.js';
+import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
-import { GLIDE, slide, arrive, depart, still } from './motion.js';
+import { titled, shownKey } from './keys.js';
+import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
+import { dress, tone } from '../shared/looks.js';
 import { lights } from '../shared/platform.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -34,15 +38,19 @@ function sync(container, items, make, update, pool = null, fresh = null) {
   if (!pool) for (const element of have.values()) element.remove();
 }
 
-/** A tab's picture: its favicon, a spinner while it loads, or the first letter of its site. */
+/** A tab's picture: the one it was given, its favicon, or the first letter of its site, and a
+ *  spinner while it loads. */
 export function face(slot, tab) {
   const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
-  const key = tab.loading && tab.loaded ? 'spin' : icon ? `img:${icon}` : `letter:${letter}`;
+  const mark = tab.mark ? markup(tab.mark) : '';
+  const key = tab.loading && tab.loaded ? 'spin' : mark ? `mark:${tab.mark}` : icon ? `img:${icon}` : `letter:${letter}`;
   if (slot.dataset.face === key) return;
   slot.dataset.face = key;
   if (key === 'spin') {
     slot.innerHTML = '<span class="spinner"></span>';
+  } else if (mark) {
+    slot.innerHTML = `<span class="favicon mark">${mark}</span>`;
   } else if (icon) {
     const image = document.createElement('img');
     image.className = 'favicon';
@@ -62,11 +70,14 @@ export function face(slot, tab) {
   }
 }
 
+/** Whether a tab's own tooltip is kept away, because it has a card instead: see card.js. */
+export const hush = { title: () => false };
+
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
   return row;
 }
 
@@ -76,11 +87,13 @@ function updateRow(row, tab) {
   row.classList.toggle('active', tab.id === here.active);
   row.classList.toggle('shown', on.includes(tab.id) && tab.id !== here.active);
   row.classList.toggle('asleep', !tab.loaded);
+  row.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
+  row.classList.toggle('paired', !!splitOf(tab.id));
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   const title = titleOf(tab);
   if (label.textContent !== title) label.textContent = title;
-  row.title = `${title}\n${shown(tab.url)}`;
+  row.title = hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`;
   const sound = row.querySelector('.sound');
   const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
   if (sound.dataset.state !== noisy) {
@@ -89,26 +102,99 @@ function updateRow(row, tab) {
     sound.innerHTML = noisy ? icons[noisy] : '';
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
-  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : 'Close tab (Ctrl+W)';
+  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
+  wayBack(row, tab);
+}
+
+/** The button that takes a pinned tab back to its own address: there once it has left it. */
+function wayBack(element, tab) {
+  const button = element.querySelector('.back');
+  button.hidden = !isAway(tab);
+  if (!button.hidden) button.title = `Back to ${shown(tab.home).replace(/^https?:\/\/(www\.)?/, '')}\nWith Ctrl, keep this page in a tab of its own`;
+}
+
+function makeFolder() {
+  const row = document.createElement('div');
+  row.className = 'tab folder';
+  row.setAttribute('role', 'button');
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="turn">${icons.chevron}</span>`;
+  return row;
+}
+
+function updateFolder(row, folder) {
+  row.classList.toggle('open', !!folder.open);
+  row.setAttribute('aria-expanded', String(!!folder.open));
+  const slot = row.querySelector('.face');
+  const mark = folder.icon ? markup(folder.icon) : '';
+  const key = mark ? folder.icon : 'folder';
+  if (slot.dataset.face !== key) {
+    slot.dataset.face = key;
+    slot.innerHTML = mark ? `<span class="favicon mark">${mark}</span>` : `<span class="glyph">${icons.folder}</span>`;
+  }
+  const label = row.querySelector('.label');
+  if (label.textContent !== folder.name) label.textContent = folder.name;
+  row.title = folder.name;
+}
+
+const makeListed = (item) => (item.folder ? makeFolder() : makeRow());
+function updateListed(row, item) {
+  // How far in it stands: by how many folders it's in, up to where it would get too narrow.
+  row.style.setProperty('--depth', Math.min(item.depth, 5));
+  row.dataset.depth = item.depth;
+  if (item.folder) updateFolder(row, item.folder);
+  else updateRow(row, item.tab);
 }
 
 function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = '<span class="face"></span>';
+  tile.innerHTML = `<span class="face"></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 
 function updateTile(tile, tab) {
   tile.classList.toggle('active', tab.id === space().active);
   tile.classList.toggle('asleep', !tab.loaded);
+  tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
+  wayBack(tile, tab);
   face(tile.querySelector('.face'), tab);
-  tile.title = `${titleOf(tab)}\n${shown(tab.url)}`;
+  tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
 const tabsOf = (ids) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab && !tab.held);
+
+/** The rows of a tree, folders among them: { id, depth } and a `tab` or a `folder`. */
+const listed = (tree) => rowsOf(tree, showing()).map((row) => ({ ...row, tab: S.tabs.get(row.id) })).filter((row) => row.folder || (row.tab && !row.tab.held && !inFolder(row.tab)));
+
+/** A picture of a workspace's lists, for seeing it before it's there: see swipe.js. A locked
+ *  one keeps its tabs to itself. */
+export function pictureOf(each) {
+  const box = document.createElement('div');
+  const rows = (tree) => {
+    const list = Object.assign(document.createElement('div'), { className: 'list' });
+    for (const item of shut(each) ? [] : listed(tree ?? [])) {
+      const row = makeListed(item);
+      updateListed(row, item);
+      row.classList.toggle('active', item.id === each.active);
+      row.classList.remove('shown');
+      list.append(row);
+    }
+    return list;
+  };
+  const pinned = rows(each.tree);
+  const head = $('space-head').cloneNode(true);
+  head.querySelector('#space-name').textContent = each.name;
+  tone(head, each.hue);
+  const lock = $('unlock').cloneNode(true);
+  lock.hidden = !shut(each);
+  const add = $('new-tab').cloneNode(true);
+  add.hidden = shut(each) || add.dataset.at === 'off';
+  const last = rows(each.tabTree);
+  box.append(...(pinned.children.length ? [pinned] : []), head, lock, ...(add.dataset.at === 'bottom' ? [last, add] : [add, last]));
+  return box;
+}
 
 const scroller = $('lists');
 
@@ -128,8 +214,10 @@ let arranged = null;
  *  one fades out, and the rest slide to their new places. `fixed` draws it with nothing moving. */
 function drawLists(here, fixed) {
   const at = ['top', 'bottom', 'off'].includes(S.settings.newTabRow) ? S.settings.newTabRow : 'top';
-  const lists = { essentials: tabsOf(S.essentials), pinned: tabsOf(here.pinned), tabs: tabsOf(here.tabs) };
-  const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => tab.id).join(','))].join('|');
+  // A locked workspace keeps its tabs to itself.
+  const closed = shut(here);
+  const lists = { essentials: tabsOf(S.essentials), pinned: closed ? [] : listed(here.tree), tabs: closed ? [] : listed(here.tabTree) };
+  const shape = [S.space, at, ...Object.values(lists).map((tabs) => tabs.map((tab) => `${tab.id}${tab.depth ? `:${tab.depth}` : ''}`).join(','))].join('|');
   const was = arranged;
   arranged = shape;
   const tiles = [...$('essentials').children];
@@ -141,14 +229,15 @@ function drawLists(here, fixed) {
     // A row keeps its element when it moves between the pinned tabs and the rest, so it can
     // slide from one to the other.
     const pool = new Map(rows.map((row) => [row.dataset.id, row]));
-    sync($('pinned'), lists.pinned, makeRow, updateRow, pool, fresh);
-    sync($('tabs'), lists.tabs, makeRow, updateRow, pool, fresh);
+    sync($('pinned'), lists.pinned, makeListed, updateListed, pool, fresh);
+    sync($('tabs'), lists.tabs, makeListed, updateListed, pool, fresh);
     for (const row of pool.values()) row.remove();
     // The row that opens a new tab: above the tabs, below them, or not there.
     const add = $('new-tab');
+    $('unlock').hidden = !shut(here);
+    add.hidden = at === 'off' || shut(here);
     if (add.dataset.at !== at) {
       add.dataset.at = at;
-      add.hidden = at === 'off';
       if (at === 'bottom') $('tabs').after(add);
       else $('tabs').before(add);
     }
@@ -176,17 +265,36 @@ function drawLists(here, fixed) {
   const gone = [...tiles.filter((tile) => !tiled.has(tile.dataset.id)), ...rows.filter((row) => !kept.has(row.dataset.id))]
     .map((element) => ({ element, box: element.getBoundingClientRect() }))
     .filter(({ element, box }) => element.classList.contains('tile') || (box.top >= inSight.top - 1 && box.bottom <= inSight.bottom + 1));
+  // A folder that has just been opened or shut: what's in it is uncovered or covered in place.
+  const turned = [...lists.pinned, ...lists.tabs].filter(({ id, folder }) => folder && rows.some((row) => row.dataset.id === id && row.classList.contains('folder') && row.classList.contains('open') !== !!folder.open));
+  const folded = turned.length === 1 && !(fresh.length && gone.length);
   slide([...tiles, ...rows, ...scroller.children].filter((each) => !each.classList.contains('list')), lay);
-  for (const element of fresh) arrive(element);
-  for (const { element, box } of gone) depart(element, box, app);
+  if (folded && fresh.length) curtain(fresh.map((element) => ({ element, box: element.getBoundingClientRect() })), inSight, app, true);
+  else for (const element of fresh) arrive(element);
+  if (folded && gone.length) curtain(gone, inSight, app, false);
+  else for (const { element, box } of gone) depart(element, box, app);
 }
+
+/** Lists the tabs again in the middle of a drag, when a folder has opened under it. */
+export const relist = () => drawLists(space(), true);
 
 function drawSidebar(fixed = false) {
   const here = space();
   if (!here) return;
   drawLists(here, fixed);
   edges();
-  $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  if (S.private) {
+    if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
+  } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  tone($('space-head'), here.hue);
+  // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
+  if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
+    app.classList.add('toning');
+    clearTimeout(tone.timer);
+    tone.timer = setTimeout(() => app.classList.remove('toning'), 280);
+  }
+  tone.last = here.hue ?? '';
+  tone(app, here.hue);
 
   sync(
     $('spaces'),
@@ -198,10 +306,19 @@ function drawSidebar(fixed = false) {
     },
     (chip, each) => {
       chip.classList.toggle('active', each.id === S.space);
-      chip.textContent = each.name.trim().slice(0, 2) || '·';
-      chip.title = each.name;
+      dress(chip, each);
+      chip.title = shut(each) ? `${each.name} (locked)` : each.name;
     },
   );
+
+  // More than the sidebar has room for at their full size: they close up, and the one you're in
+  // is always in sight.
+  const row = $('spaces');
+  row.classList.toggle('crowded', S.spaces.length * 32 > S.side.width - 84);
+  if (row.dataset.front !== S.space) {
+    row.dataset.front = S.space;
+    row.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 
   const tab = current();
   $('back').disabled = !tab?.back;
@@ -211,11 +328,11 @@ function drawSidebar(fixed = false) {
   if (reload.dataset.busy !== String(busy)) {
     reload.dataset.busy = String(busy);
     reload.innerHTML = busy ? icons.close : icons.reload;
-    reload.title = busy ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
+    reload.title = busy ? 'Stop (Esc)' : titled('Reload (Ctrl+R)');
   }
   reload.disabled = !tab;
 
-  const url = tab?.url ?? '';
+  const url = warned(tab?.url) || (tab?.url ?? '');
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);
@@ -236,42 +353,11 @@ function drawSidebar(fixed = false) {
   }
 }
 
-let staged = null;
+/** The stage is drawn by panes.js, which puts its own functions here. */
+export const stage = { draw() {}, size: () => ({}), dock() {} };
 
 function drawStage() {
-  const here = space();
-  const ids = showing();
-  const ratio = here?.split?.ratio ?? 0.5;
-  const key = ids.join(',');
-  const panes = $('panes');
-  if (key !== staged) {
-    staged = key;
-    panes.replaceChildren();
-    if (!ids.length) {
-      const cell = document.createElement('div');
-      cell.className = 'cell';
-      cell.innerHTML = '<div class="pane empty"><div class="blank">No tab open<br><kbd>Ctrl</kbd> <kbd>T</kbd> to open one</div></div>';
-      panes.append(cell);
-    }
-    ids.forEach((id, index) => {
-      if (index) {
-        const divider = document.createElement('div');
-        divider.className = 'divider';
-        panes.append(divider);
-      }
-      const cell = document.createElement('div');
-      cell.className = 'cell';
-      cell.dataset.cell = id;
-      cell.innerHTML = `<div class="pane" data-view="${id}"></div>`;
-      panes.append(cell);
-    });
-  }
-  const cells = [...panes.querySelectorAll('.cell[data-cell]')];
-  cells.forEach((cell, index) => {
-    cell.classList.toggle('focused', cell.dataset.cell === here.active);
-    cell.style.flex = cells.length === 2 ? `${index ? 1 - ratio : ratio} 1 0` : '';
-  });
-
+  stage.draw();
   const glance = $('glance');
   if (S.glance) {
     if (glance.dataset.id !== S.glance.id) {
@@ -313,7 +399,7 @@ export function report() {
     return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
   };
   const message = {
-    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale) })),
+    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
@@ -343,31 +429,33 @@ export const hold = { on: false };
 /** Redraws everything. `fixed` is for when what moved has already been seen to its place. */
 export function draw(fixed = false) {
   app.style.setProperty('--side', `${S.side.width}px`);
+  const tucked = app.classList.contains('compact');
+  const peeking = app.classList.contains('peek');
   app.classList.toggle('compact', S.side.compact);
   app.classList.toggle('fullscreen', S.window.fullscreen);
   app.classList.toggle('maximised', S.window.maximised);
   app.classList.toggle('inactive', !S.window.active);
   $('sidebar').toggleAttribute('data-cover', S.side.compact);
-  $('toggle').title = S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)';
+  $('toggle').title = titled(S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)');
   $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
   $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
   $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
+  if (tucked !== S.side.compact) stage.dock(S.side.compact, peeking);
   if (!hold.on) drawSidebar(fixed === true);
   drawStage();
   report();
 }
 
-new ResizeObserver(() => report()).observe($('panes'));
-window.addEventListener('resize', report);
 
 /** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
 export function toast(text, time = 2200, icon = 'check') {
   const box = $('toast');
   box.querySelector('.text').textContent = text;
   box.querySelector('.glyph').innerHTML = icons[icon] ?? '';
-  // At the top right, under the offer to add an extension when that's showing.
-  const offer = $('offer');
-  box.style.top = `${offer.hidden ? 18 : Math.round(offer.getBoundingClientRect().bottom) + 8}px`;
+  // At the top right, under whatever else is showing there: the offer to add an extension, the
+  // page tools' card, or word of an update.
+  const over = [$('offer'), $('toolcard'), $('update')].filter((each) => each && !each.hidden && !each.classList.contains('leaving'));
+  box.style.top = `${Math.max(18, ...over.map((each) => Math.round(each.getBoundingClientRect().bottom) + 8))}px`;
   clearTimeout(toast.timer);
   clearTimeout(toast.gone);
   if (box.hidden) {

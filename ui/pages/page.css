@@ -23,7 +23,7 @@ a:hover { text-decoration-color: currentColor; }
 
 .group { background: var(--raised); border: 1px solid var(--line); border-radius: 12px; }
 .row { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 10px 14px 10px 16px; }
-.row + .row { border-top: 1px solid var(--line); }
+.row + .row, #calendars:not(:empty) + .row, #translate-always:not(:empty) + .row { border-top: 1px solid var(--line); }
 .row .text { flex: 1; min-width: 0; }
 .row .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .name small { font-size: 12px; font-weight: 400; color: var(--faint); margin-left: 6px; }
@@ -146,6 +146,15 @@ label.row input[type="checkbox"]:checked::after {
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.25 8.5 2.5 2.5 5-6'/%3E%3C/svg%3E") center / 16px no-repeat;
 }
 
+/* Rows that only matter while the one above them is on: they open out under it, and fold away. */
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.22s var(--glide), opacity 0.18s var(--ease); }
+.fold.open { grid-template-rows: 1fr; opacity: 1; }
+.fold > div { min-height: 0; overflow: hidden; }
+.fold .row { border-top: 1px solid var(--line); }
+#keep-add .field { width: 180px; flex: none; font-family: inherit; font-size: 13px; }
+.row.kept { min-height: 42px; padding-top: 6px; padding-bottom: 6px; }
+.row.kept .name { font-weight: 400; }
+
 /* What only a restart will bring in. */
 #restart {
   position: sticky;
@@ -165,6 +174,68 @@ label.row input[type="checkbox"]:checked::after {
 .keys-list .row { min-height: 40px; padding-top: 6px; padding-bottom: 6px; }
 .keys-list .combo { display: flex; align-items: center; gap: 5px; flex: none; color: var(--faint); font-size: 12px; }
 kbd { font: inherit; font-size: 12px; color: var(--muted); background: var(--field); padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+
+/* ---------- Settings: shortcuts and commands, which can be changed ---------- */
+
+.combo { display: flex; align-items: center; gap: 5px; flex: none; color: var(--faint); font-size: 12px; }
+.button.small { height: 24px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+#keys { margin-top: 24px; }
+#keys .how { margin: 20px 4px 12px; line-height: 1.75; color: var(--muted); }
+.actions .row { min-height: 42px; padding: 5px 8px 5px 16px; gap: 8px; }
+.actions .keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 250px; }
+.actions .keys:empty { display: none; }
+.key {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--field);
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+.key:hover { background: var(--press); color: var(--text); }
+.key.clashing { color: var(--danger); }
+.key.recording, .key.recording:focus-visible { color: var(--text); background: none; box-shadow: inset 0 0 0 1px var(--muted); outline: 0; }
+.asking { display: inline-flex; gap: 4px; }
+.names { display: flex; flex-direction: column; gap: 2px; flex: none; }
+.command { display: flex; align-items: center; width: 78px; height: 24px; flex: none; padding: 0 6px 0 8px; border-radius: 6px; font-size: 12px; color: var(--faint); cursor: text; transition: background 0.12s; }
+.command:hover { background: var(--hover); }
+.command:focus-within { background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.command input { width: 100%; min-width: 0; padding: 0 0 0 1px; border: 0; background: none; outline: 0; color: var(--muted); }
+.command:focus-within input { color: var(--text); }
+.command.none:not(:hover, :focus-within) span { opacity: 0; }
+/* Adding a name shows with the rest, in a place kept for it. */
+.actions .another { flex: none; opacity: 0; }
+.actions .row:hover .another, .actions .another:focus-visible { opacity: 1; }
+.actions .another:disabled { visibility: hidden; }
+.letters .letter { width: 34px; height: 28px; flex: none; padding: 0; border: 0; border-radius: 6px; text-align: center; font-size: 13px; color: var(--text); background: var(--field); outline: 0; transition: background 0.12s; }
+.letters .letter:hover { background: var(--press); }
+.letters .letter::selection { background: none; }
+.letters .letter:focus { box-shadow: inset 0 0 0 1px var(--muted); }
+/* Adding a key and putting one back show under the pointer, or when reached with the keyboard. */
+.actions .tools { display: flex; gap: 2px; flex: none; opacity: 0; transition: opacity 0.12s; }
+.actions .row:hover .tools, .actions .tools:focus-within { opacity: 1; }
+.tools .glyph, .actions .another { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--faint); transition: background 0.12s, color 0.12s, opacity 0.12s; }
+.tools .glyph:hover, .actions .another:hover { background: var(--hover); color: var(--text); }
+.hint.clash { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0; color: var(--text); animation: enter 0.18s var(--glide); }
+.put-back { margin-top: 24px; }
+
+/* ---------- Settings: the owner's own bangs ---------- */
+
+.frame section > h3.with-button { display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-right: 0; }
+#bang-found .row { min-height: 40px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid var(--line); }
+.row.own .buttons { opacity: 0; transition: opacity 0.12s; }
+.row.own:hover .buttons, .row.own .buttons:focus-within { opacity: 1; }
+.own-form { padding: 14px 16px; animation: enter 0.18s var(--glide); }
+.row.own-form { gap: 12px; }
+.own-form label { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
+.own-form .field { color: var(--text); font-family: inherit; font-size: 13px; }
+.own-form .pair { display: flex; gap: 10px; }
+.own-form .pair label:first-child { flex: 0 0 120px; }
+.own-form .foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.own-form .foot .hint { flex: 1; margin: 0; }
 
 @media (max-width: 760px) {
   .frame { flex-direction: column; gap: 20px; }

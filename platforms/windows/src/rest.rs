@@ -135,7 +135,8 @@ pub fn sync() {
             state.pages.retain(|id, _| app.views.contains_key(id));
             for (id, view) in &app.views {
                 // The helper's page and pop-ups are never tabs: they stay as they are.
-                if id.starts_with('~') {
+                // Nor is a mini window's page, which is in sight for as long as it's there.
+                if id.starts_with('~') || view.mini {
                     continue;
                 }
                 let page = state.pages.entry(id.clone()).or_default();
@@ -523,6 +524,7 @@ pub fn forget(id: &str) {
 /// it would cut off.
 pub fn busy(id: &str) -> bool {
     app(|app| app.pending.contains_key(id) || app.views.get(id).is_some_and(|view| view.shown))
+        || crate::mini::opened_by(id)
         || state(|state| state.pages.get(id).is_some_and(|page| page.downloads > 0 || page.going.is_some()))
         || crate::view::webview(id).is_some_and(|webview| audible(&webview))
 }

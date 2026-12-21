@@ -5,6 +5,7 @@
 <title>Settings</title>
 <link rel="stylesheet" href="../shared/tokens.css">
 <link rel="stylesheet" href="page.css">
+<link rel="stylesheet" href="spaces.css">
 </head>
 <body class="settings">
 <div class="frame">
@@ -12,14 +13,17 @@
     <h1>Settings</h1>
     <a href="#general">General</a>
     <a href="#tabs">Tabs</a>
+    <a href="#spaces">Workspaces</a>
+    <a href="#links">Split view and Glance</a>
+    <a href="#live">Live</a>
     <a href="#search">Search</a>
     <a href="#privacy">Privacy</a>
+    <a href="#translation">Translation</a>
     <a href="#media">Media and downloads</a>
     <a href="#engine">Engine</a>
     <a href="#shortcuts">Shortcuts</a>
     <div class="rule"></div>
     <a href="extensions.html">Extensions</a>
-    <a href="history.html">History</a>
   </nav>
 
   <main>
@@ -52,7 +56,32 @@
           <button class="button" id="default">Open settings</button>
         </div>
       </div>
-      <p class="note" id="about"></p>
+      <h3>Setting up</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Bring things over</div><div class="hint">Pinned tabs, open tabs, history and more, from Zen, Firefox, Chrome or Edge.</div></div>
+          <button class="button" id="bring">Choose a browser</button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Welcome</div><div class="hint">The short tour from the first time Drift ran.</div></div>
+          <button class="button" id="welcome">Show it</button>
+        </div>
+      </div>
+      <h3>Updates</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name" id="about">Drift</div><div class="hint" id="update-note"></div></div>
+          <button class="button" id="update-go" hidden></button>
+        </div>
+        <div class="row" id="update-mode" hidden>
+          <div class="text"><div class="name">New versions</div><div class="hint" id="update-how"></div></div>
+          <select data-key="updates" id="updates">
+            <option value="auto">Put in when Drift closes</option>
+            <option value="ask">Ask me first</option>
+            <option value="off">Don’t look for them</option>
+          </select>
+        </div>
+      </div>
     </section>
 
     <section id="tabs" hidden>
@@ -75,6 +104,10 @@
           </select>
         </div>
         <div class="row">
+          <div class="text"><div class="name">Library opens over the page</div><div class="hint">In a wide panel in the middle of the window. Off, it opens in the sidebar, in place of your tabs.</div></div>
+          <button class="switch" data-key="libraryPanel" role="switch" aria-label="Library opens over the page"></button>
+        </div>
+        <div class="row">
           <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
           <select data-key="unload" data-number>
             <option value="0">Never</option>
@@ -91,19 +124,150 @@
       </div>
     </section>
 
+    <section id="spaces" hidden>
+      <h2>Workspaces</h2>
+      <p class="lede">What a workspace keeps to itself, and what opens in it. Right-click one in the sidebar for its name, icon and colour.</p>
+      <h3>Own sign-ins</h3>
+      <div class="group" id="spaces-own"></div>
+      <p class="note">A workspace with its own sign-ins has its own cookies, and the same extensions as the rest, set up afresh. It uses some more memory while its tabs are open.</p>
+      <h3>Lock</h3>
+      <div class="group" id="spaces-lock"></div>
+      <p class="note">Locked, a workspace hides its tabs, its pages and where they’ve been. It keeps others at this PC out of them. It doesn’t encrypt the files Drift keeps.</p>
+      <h3>Sites</h3>
+      <div class="group" id="spaces-routes"></div>
+      <p class="note">New tabs and links to a site, its subdomains included, open in its workspace. A link on one of the site’s own pages opens beside that page.</p>
+    </section>
+
+    <section id="links" hidden>
+      <h2>Split view and Glance</h2>
+      <p class="lede">Links that open beside the page or over it.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Glance at a link</div><div class="hint">Opens it over the page, to look at without leaving.</div></div>
+          <select data-key="glanceKey" data-click>
+            <option value="alt">Alt and click</option>
+            <option value="ctrl">Ctrl and click</option>
+            <option value="shift">Shift and click</option>
+            <option value="ctrl+alt">Ctrl, Alt and click</option>
+            <option value="off">No click</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Open a link in split view</div><div class="hint">Beside the page, up to four at once.</div></div>
+          <select data-key="splitKey" data-click>
+            <option value="alt">Alt and click</option>
+            <option value="ctrl">Ctrl and click</option>
+            <option value="shift">Shift and click</option>
+            <option value="ctrl+alt">Ctrl, Alt and click</option>
+            <option value="off">No click</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">When a site uses the same click</div><div class="hint">Some sites have their own use for a click with a key held. Drift can always take it, or step aside when the site does something with it.</div></div>
+          <select data-key="clickFirst">
+            <option value="drift">Drift goes first</option>
+            <option value="site">The site goes first</option>
+          </select>
+        </div>
+      </div>
+      <h3>Pinned tabs and essentials</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Glance at links that leave the site</div><div class="hint">A link to another site opens over the tab, so the tab stays where it is. Signing in still happens in the tab.</div></div>
+          <button class="switch" data-key="glanceLeaving" role="switch" aria-label="Glance at links that leave the site"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="live" hidden>
+      <h2>Live</h2>
+      <p class="lede">What pinned tabs and live folders can show without being opened. To add a live folder, right-click the sidebar.</p>
+      <h3>Sources</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Gmail</div><div class="hint">Unread mail. Uses the sign-in Drift already has, and asks only Gmail.</div></div>
+          <button class="switch" data-live="gmail" role="switch" aria-label="Gmail"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">GitHub</div><div class="hint">Pull requests, review requests and issues. Uses the sign-in Drift already has, and asks only GitHub.</div></div>
+          <button class="switch" data-live="github" role="switch" aria-label="GitHub"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Calendar</div><div class="hint">The day ahead, from the addresses below.</div></div>
+          <button class="switch" data-live="calendar" role="switch" aria-label="Calendar"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Feeds</div><div class="hint">The latest posts from sites you follow in a live folder.</div></div>
+          <button class="switch" data-live="feeds" role="switch" aria-label="Feeds"></button>
+        </div>
+      </div>
+      <p class="note">A source that’s off is never asked for anything. Mail, events and posts are never saved to disk.</p>
+      <h3>Calendars</h3>
+      <div class="group">
+        <div id="calendars"></div>
+        <div class="row stack">
+          <div class="text"><div class="name">Add a calendar</div><div class="hint">Paste its private iCal address. In Google Calendar it’s in Settings, under the calendar’s name, as “Secret address in iCal format”. Anyone with the address can read the calendar, so Drift keeps it on this PC.</div></div>
+          <input class="field" id="calendar-add" type="text" spellcheck="false" autocomplete="off" placeholder="https://">
+          <div class="hint" id="calendar-note" hidden></div>
+        </div>
+      </div>
+      <h3>Cards and folders</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Cards beside pinned tabs</div><div class="hint">Rest the mouse on a pinned tab or an essential to see what’s new there.</div></div>
+          <button class="switch" data-live="cards" data-usual="on" role="switch" aria-label="Cards beside pinned tabs"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Clicking something on a card</div></div>
+          <select data-live="opens">
+            <option value="glance">Opens it over the page</option>
+            <option value="tab">Opens it in its tab</option>
+            <option value="new">Opens a new tab</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Live folders look for news</div><div class="hint">Only in the workspace you’re in, and not while Drift is out of sight.</div></div>
+          <select data-live="every">
+            <option value="5">Every 5 minutes</option>
+            <option value="15">Every 15 minutes</option>
+            <option value="30">Every 30 minutes</option>
+            <option value="60">Every hour</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
     <section id="search" hidden>
       <h2>Search</h2>
       <p class="lede">What the address bar does with words that aren't an address.</p>
       <div class="group">
         <div class="row">
           <div class="text"><div class="name">Search engine</div></div>
-          <select data-key="search" id="search-engine"></select>
+          <select id="search-engine" aria-label="Search engine"></select>
         </div>
         <div class="row">
-          <div class="text"><div class="name">Suggestions as you type</div><div class="hint">What you type in the address bar is sent to Google to get them.</div></div>
+          <div class="text"><div class="name">Suggestions as you type</div><div class="hint" id="suggest-hint"></div></div>
           <button class="switch" data-key="suggest" role="switch" aria-label="Suggestions as you type"></button>
         </div>
       </div>
+      <h3>Search one site</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">With Tab</div><div class="hint">Type the start of a site’s name or address, press Tab, then what to look for.</div></div>
+          <div class="combo"><kbd>git</kbd><kbd>Tab</kbd></div>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">With a bang</div><div class="hint">Put one anywhere in what you type and the search goes straight to that site. On its own, it opens the site.</div></div>
+          <div class="combo"><kbd>!yt lo-fi</kbd></div>
+        </div>
+        <div class="row stack">
+          <input class="search" id="bang-find" type="text" spellcheck="false" autocomplete="off" placeholder="Find a site’s bang" aria-label="Find a site’s bang">
+        </div>
+        <div id="bang-found"></div>
+      </div>
+      <h3 class="with-button">Your own <button class="button quiet small" id="own-add">Add</button></h3>
+      <div class="group" id="own"></div>
+      <p class="note">Yours work as <kbd>!word</kbd>, and as the first word of what you type.</p>
     </section>
 
     <section id="privacy" hidden>
@@ -119,6 +283,10 @@
             <option value="balanced">Balanced</option>
             <option value="strict">Strict</option>
           </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Secure connections only</div><div class="hint">Asks every site for its secure version (https), which nobody between you and the site can read or change, and warns you before opening one that has none. Things on your own network open as they always did.</div></div>
+          <button class="switch" data-key="httpsOnly" role="switch" aria-label="Secure connections only"></button>
         </div>
         <div class="row">
           <div class="text"><div class="name">Microsoft Defender SmartScreen</div><div class="hint">Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.</div></div>
@@ -163,8 +331,53 @@
           <button class="button danger" id="clear-go">Clear data</button>
         </div>
       </div>
+      <h3>When Drift closes</h3>
+      <div class="group" id="leaving">
+        <div class="row">
+          <div class="text"><div class="name">Clear data every time Drift closes</div><div class="hint">You pick what goes. Your tabs, pins, settings and extensions always stay.</div></div>
+          <button class="switch" data-key="clearOnExit" role="switch" aria-label="Clear data every time Drift closes"></button>
+        </div>
+        <div class="fold" id="leaving-more"><div>
+          <label class="row"><input type="checkbox" value="history"><div class="text"><div class="name">History</div><div class="hint">The pages you've been to, and what the address bar offers from them.</div></div></label>
+          <label class="row"><input type="checkbox" value="cookies"><div class="text"><div class="name">Cookies and site data</div><div class="hint">What sites use to remember you. Clearing it signs you out everywhere except the sites listed below.</div></div></label>
+          <label class="row"><input type="checkbox" value="cache"><div class="text"><div class="name">Cached pictures and files</div><div class="hint">Copies kept to load pages faster. Sites load a little slower the next day.</div></div></label>
+          <label class="row"><input type="checkbox" value="downloads"><div class="text"><div class="name">Download list</div><div class="hint">The files themselves stay.</div></div></label>
+          <label class="row"><input type="checkbox" value="autofill"><div class="text"><div class="name">Saved form details and passwords</div><div class="hint">Only what Drift itself saved. A password manager extension keeps its own.</div></div></label>
+          <div class="fold" id="keep-more"><div>
+            <form class="row" id="keep-add">
+              <div class="text"><div class="name">Stay signed in to</div><div class="hint">Sites whose cookies and data are left alone, such as your email.</div></div>
+              <input class="field" id="keep-site" type="text" spellcheck="false" autocomplete="off" placeholder="example.com" aria-label="A site to stay signed in to">
+              <button class="button">Add</button>
+            </form>
+            <div id="keep-list"></div>
+          </div></div>
+        </div></div>
+      </div>
       <h3>Site permissions</h3>
       <div class="group" id="permissions"></div>
+    </section>
+
+    <section id="translation" hidden>
+      <h2>Translation</h2>
+      <p class="lede">Pages are translated on this PC, by Mozilla's translator. What's on them is never sent anywhere. Only the languages themselves are downloaded, from Mozilla.</p>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">Translate to</div></div>
+          <select id="translate-to"></select>
+        </div>
+      </div>
+      <h3>Always translate</h3>
+      <div class="group">
+        <div id="translate-always"></div>
+        <div class="row">
+          <div class="text"><div class="hint">Pages in these languages are translated as they open. With none here, Drift doesn't check what language pages are in.</div></div>
+          <select id="translate-add" aria-label="Add a language"></select>
+        </div>
+      </div>
+      <h3>Never translate these sites</h3>
+      <div class="group" id="translate-never"></div>
+      <h3>Languages on this PC</h3>
+      <div class="group" id="translate-kept"></div>
     </section>
 
     <section id="media" hidden>
@@ -178,6 +391,10 @@
         <div class="row">
           <div class="text"><div class="name">Videos start on their own</div><div class="hint">Off, a video with sound waits for you to press play when its page opens. Silent videos still play, and so does anything on a page you've clicked in.</div></div>
           <button class="switch" data-key="autoplay" role="switch" aria-label="Videos start on their own"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Videos come with you</div><div class="hint">Leave a tab while its video plays and the video moves to a small window over everything, until you go back.</div></div>
+          <button class="switch" data-key="popOut" role="switch" aria-label="Videos come with you"></button>
         </div>
       </div>
       <h3>Downloads</h3>
@@ -228,7 +445,7 @@
 
     <section id="shortcuts" hidden>
       <h2>Shortcuts</h2>
-      <p class="lede">What the keyboard does. The usual ones for copying, finding on the page and zooming work as they do in any browser.</p>
+      <p class="lede">What the keyboard does, and what can be typed in the address bar after a <kbd>/</kbd>.</p>
       <div class="group">
         <div class="row">
           <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys, listed at the foot of this page. A website's own single-key shortcuts give way to them.</div></div>
@@ -247,20 +464,21 @@
 <script type="module" src="mac.js"></script>
 <script type="module">
 import { ask, tell, on, settings, send, el } from './page.js';
+import { showSpaces } from './spaces.js';
+import { translation } from './translation.js';
+import { shortcuts } from './shortcuts.js';
+import { searching } from './engines.js';
 
-const ENGINES = [
-  ['Google', 'https://www.google.com/search?q=%s'],
-  ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
-  ['Bing', 'https://www.bing.com/search?q=%s'],
-  ['Brave Search', 'https://search.brave.com/search?q=%s'],
-  ['Startpage', 'https://www.startpage.com/sp/search?query=%s'],
-  ['Kagi', 'https://kagi.com/search?q=%s'],
-];
+// Keys that can be changed are in shared/actions.js, and the rows here of the same names are left
+// out of the page: see LISTED in shortcuts.js.
+const kept = await settings();
+const CLICKS = { alt: 'Alt+Click', ctrl: 'Ctrl+Click', shift: 'Shift+Click', 'ctrl+alt': 'Ctrl+Alt+Click', off: 'Off' };
 const SHORTCUTS = [
   ['Tabs', [
     ['New tab', 'Ctrl+T'],
     ['Close tab', 'Ctrl+W'],
     ['Reopen closed tab', 'Ctrl+Shift+T'],
+    ['New private window', 'Ctrl+Shift+P'],
     ['Go through tabs', 'Ctrl+Tab', 'Ctrl+Shift+Tab'],
     ['Next or previous tab in the list', 'Ctrl+PgDn', 'Ctrl+PgUp'],
     ['Move tab down or up', 'Ctrl+Shift+PgDn', 'Ctrl+Shift+PgUp'],
@@ -269,12 +487,17 @@ const SHORTCUTS = [
     ['Pin or unpin', 'Ctrl+D'],
     ['Add to or remove from essentials', 'Ctrl+Shift+D'],
     ['Mute or unmute', 'Ctrl+M'],
+    ['Select several tabs', 'Ctrl+Click'],
+    ['Select a run of tabs', 'Shift+Click'],
+    ['Pop the page\u2019s video out, or put it back', 'Alt+P'],
   ]],
   ['Pages', [
     ['Address bar', 'Ctrl+L'],
     ['Down or up the address bar\u2019s list', 'Ctrl+J', 'Ctrl+K'],
     ['The same, with Alt', 'Alt+J', 'Alt+K'],
     ['Copy the page\u2019s address', 'Ctrl+Shift+C'],
+    ['The same, as a Markdown link', 'Ctrl+Alt+Shift+C'],
+    ['Take a screenshot', 'Ctrl+Shift+S'],
     ['Back or forward', 'Alt+Left', 'Alt+Right'],
     ['Reload', 'Ctrl+R'],
     ['Find on the page', 'Ctrl+F'],
@@ -282,21 +505,33 @@ const SHORTCUTS = [
     ['Print', 'Ctrl+P'],
     ['Full screen', 'F11'],
     ['Open a link in a new tab', 'Ctrl+Click'],
-    ['Glance at a link', 'Alt+Click'],
+    ['Open a link in a mini window', 'Shift+Click'],
+    ['Glance at a link', CLICKS[kept.glanceKey]],
+    ['Glance at the link under the pointer', 'Ctrl+Alt+K'],
+    ['Glance from the address bar', 'Shift+Enter'],
+    ['Keep the glance as a tab', 'Ctrl+Alt+O'],
+    ['Open a link in split view', CLICKS[kept.splitKey]],
   ]],
   ['Workspaces and layout', [
     ['Next or previous workspace', 'Ctrl+Alt+Right', 'Ctrl+Alt+Left'],
-    ['Split with the next tab', 'Ctrl+Alt+V'],
+    ['Go to one of the first nine workspaces', 'Alt+1', 'Alt+9'],
+    ['Lock the workspaces that lock', 'Ctrl+Alt+L'],
+    ['Split with the next tab, side by side', 'Ctrl+Alt+V'],
+    ['The same, stacked or in a grid', 'Ctrl+Alt+H', 'Ctrl+Alt+G'],
+    ['Split with a tab in the sidebar', 'Alt+Click'],
     ['Leave split view', 'Ctrl+Alt+U'],
     ['Hide or show the sidebar', 'Ctrl+B'],
   ]],
   ['Drift', [
-    ['History', 'Ctrl+H'],
+    ['Library: pages, downloads, closed tabs', 'Ctrl+H', 'Alt+Shift+L'],
     ['Downloads', 'Ctrl+J'],
     ['Extensions', 'Ctrl+Shift+A'],
     ['Settings', 'Ctrl+,'],
     ['Clear browsing data', 'Ctrl+Shift+Del'],
     ['Developer tools', 'F12'],
+  ]],
+  ['Mini windows', [
+    ['Make a mini window\u2019s page a tab', 'Ctrl+O'],
   ]],
   ['Vim keys, when they\u2019re on', [
     ['Scroll down or up', 'j', 'k'],
@@ -325,7 +560,6 @@ const SHORTCUTS = [
 const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns'];
 
 const $ = (id) => document.getElementById(id);
-const kept = await settings();
 const about = (await ask('about')) ?? {};
 
 // ---------- Sections ----------
@@ -338,13 +572,20 @@ function show() {
   document.title = `Settings: ${wanted.querySelector('h2').textContent}`;
   window.scrollTo(0, 0);
   if (wanted.id === 'privacy') listPermissions();
+  if (wanted.id === 'spaces') showSpaces();
+  if (wanted.id === 'translation') loadTranslation();
 }
 window.addEventListener('hashchange', show);
 
 // ---------- Controls ----------
 
+/** How many changes to each setting have yet to be told back to this page. Until the last of them
+ *  is, what comes back is older than what's here. */
+const onTheWay = {};
+
 function set(key, value) {
   kept[key] = value;
+  onTheWay[key] = (onTheWay[key] ?? 0) + 1;
   tell('settings.set', { key, value });
   checkRestart();
 }
@@ -354,8 +595,7 @@ function checkRestart() {
   $('restart').hidden = !AT_START.some((key) => key in started && String(started[key]) !== String(kept[key] ?? ''));
 }
 
-$('search-engine').append(...ENGINES.map(([name, url]) => new Option(name, url)));
-if (!ENGINES.some(([, url]) => url === kept.search)) $('search-engine').append(new Option('Custom', kept.search));
+searching({ kept, set });
 
 for (const control of document.querySelectorAll('[data-key]')) {
   const key = control.dataset.key;
@@ -375,9 +615,63 @@ for (const control of document.querySelectorAll('[data-key]')) {
   }
 }
 
+// One click can't do both: what either has chosen, the other can't.
+function clicks() {
+  const both = [...document.querySelectorAll('[data-click]')];
+  for (const control of both) {
+    const other = both.find((each) => each !== control).value;
+    for (const option of control.options) option.disabled = option.value !== 'off' && option.value === other;
+  }
+}
+for (const control of document.querySelectorAll('[data-click]')) control.addEventListener('change', clicks);
+clicks();
+
 $('default').addEventListener('click', () => send('default.open'));
 for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => tell('open', { url: button.dataset.open }));
+$('bring').addEventListener('click', () => tell('welcome', { part: 'bring' }));
+$('welcome').addEventListener('click', () => tell('welcome'));
 $('restart-go').addEventListener('click', () => tell('restart'));
+
+// ---------- Updates ----------
+
+let update = null;
+
+function showUpdate(note = '') {
+  const { offer, ready, failed, kind, checked } = update ?? {};
+  const how = { auto: 'Drift looks once a day, fetches a new version quietly, and puts it in when you close it.', ask: 'Drift looks once a day, and says when there\u2019s one. Nothing is fetched until you say so.', off: 'Drift only looks when you press Check now.' };
+  $('update-how').textContent = how[kept.updates] ?? how.auto;
+  const at = checked ? new Date(checked) : null;
+  const when = at && (at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString([], { day: 'numeric', month: 'long' }));
+  $('update-note').textContent = note || (
+    !kind ? 'This copy wasn\u2019t installed, so it doesn\u2019t update itself.'
+    : offer && failed ? `Drift ${offer.version} couldn\u2019t be put in. It can be fetched by hand.`
+    : offer && ready ? `Drift ${offer.version} is ready. Your tabs come back as they are.`
+    : offer ? `Drift ${offer.version} is out.`
+    : when ? `Up to date. Last looked ${at.toDateString() === new Date().toDateString() ? 'at' : 'on'} ${when}.` : '');
+  const go = $('update-go');
+  go.hidden = !kind;
+  $('update-mode').hidden = !kind;
+  go.disabled = false;
+  go.textContent = !offer ? 'Check now' : failed ? 'Get it' : ready ? 'Restart Drift' : 'Update and restart';
+}
+
+$('update-go').addEventListener('click', async () => {
+  if (update?.offer) return tell('update.run');
+  $('update-go').disabled = true;
+  $('update-note').textContent = 'Looking\u2026';
+  update = (await ask('update.check')) ?? update;
+  showUpdate(update?.error);
+  tell('update.changed');
+});
+$('updates').addEventListener('change', () => showUpdate());
+on('updates', async () => {
+  update = await ask('update.state');
+  showUpdate();
+});
+ask('update.state').then((state) => {
+  update = state;
+  showUpdate();
+});
 
 // ---------- Downloads ----------
 
@@ -398,6 +692,63 @@ $('folder-reset').addEventListener('click', () => {
 });
 showFolder();
 
+// ---------- Live ----------
+
+/** Cards and folders keep what's chosen here together, under one setting. */
+const USUAL = { opens: 'glance', every: '15' };
+const setLive = (change) => set('live', { ...kept.live, ...change });
+
+function showLive() {
+  const live = kept.live ?? {};
+  for (const control of document.querySelectorAll('[data-live]')) {
+    const key = control.dataset.live;
+    if (control.matches('select')) control.value = String(live[key] ?? USUAL[key]);
+    else control.setAttribute('aria-checked', String(control.dataset.usual ? live[key] !== false : live[key] === true));
+  }
+  $('calendars').replaceChildren(
+    ...(live.calendars ?? []).map((address) => {
+      const remove = el('button.button.quiet', {}, 'Remove');
+      remove.addEventListener('click', () => {
+        const calendars = kept.live.calendars.filter((each) => each !== address);
+        // With none left there's nothing to ask.
+        setLive({ calendars, ...(calendars.length ? {} : { calendar: false }) });
+        showLive();
+      });
+      // The address is as good as a password: only whose it is, or where, is shown.
+      const { host, pathname } = new URL(address);
+      const owner = /\/ical\/([^/]+)\//.exec(pathname)?.[1];
+      return el('div.row', {}, el('div.text', {}, el('div.name', {}, owner ? decodeURIComponent(owner) : host), el('div.hint', {}, owner ? host : 'Private address')), remove);
+    }),
+  );
+}
+for (const control of document.querySelectorAll('[data-live]')) {
+  const key = control.dataset.live;
+  if (control.matches('select')) control.addEventListener('change', () => setLive({ [key]: key === 'every' ? Number(control.value) : control.value }));
+  else {
+    control.addEventListener('click', () => {
+      const on = control.getAttribute('aria-checked') !== 'true';
+      setLive({ [key]: on });
+      showLive();
+      if (key === 'calendar' && on && !kept.live.calendars?.length) $('calendar-add').focus();
+    });
+  }
+}
+$('calendar-add').addEventListener('change', () => {
+  const text = $('calendar-add').value.trim().replace(/^webcals?:/i, 'https:');
+  const say = (words) => {
+    $('calendar-note').textContent = words;
+    $('calendar-note').hidden = !words;
+  };
+  if (!text) return say('');
+  if (!/^https:\/\/\S+$/i.test(text) || !URL.canParse(text)) return say('That isn\u2019t a calendar\u2019s address. It starts with https:// and usually ends in .ics.');
+  const { href } = new URL(text);
+  $('calendar-add').value = '';
+  say('');
+  setLive({ calendars: [...new Set([...(kept.live.calendars ?? []), href])], calendar: true });
+  showLive();
+});
+showLive();
+
 // ---------- Clearing ----------
 
 $('clear-go').addEventListener('click', async () => {
@@ -407,11 +758,65 @@ $('clear-go').addEventListener('click', async () => {
   $('clear-go').disabled = true;
   $('clear-note').textContent = 'Clearing\u2026';
   if (kinds.includes('history')) tell('history.clear', { since });
+  if (kinds.includes('downloads')) tell('downloads.clear', { since });
   const done = await ask('data.clear', { kinds, since });
   $('clear-go').disabled = false;
   $('clear-note').textContent = done ? 'Cleared.' : 'That couldn\u2019t be cleared.';
   if (kinds.includes('permissions')) listPermissions();
 });
+
+// ---------- Clearing as Drift closes ----------
+
+const leaving = [...document.querySelectorAll('#leaving input[type="checkbox"]')];
+
+function showLeaving() {
+  for (const box of leaving) box.checked = kept.clearKinds.includes(box.value);
+  $('leaving-more').classList.toggle('open', !!kept.clearOnExit);
+  $('leaving-more').inert = !kept.clearOnExit;
+  const cookies = kept.clearKinds.includes('cookies');
+  $('keep-more').classList.toggle('open', cookies);
+  $('keep-more').inert = !cookies;
+}
+document.querySelector('[data-key="clearOnExit"]').addEventListener('click', showLeaving);
+for (const box of leaving) {
+  box.addEventListener('change', () => {
+    set('clearKinds', leaving.filter((each) => each.checked).map((each) => each.value));
+    showLeaving();
+  });
+}
+
+/** The site in what was typed: `https://www.Example.com/in` is `example.com`. '' if there's none. */
+function siteOf(typed) {
+  try {
+    const name = new URL(typed.includes('://') ? typed : `https://${typed}`).hostname.replace(/^www\./, '');
+    return /^[a-z0-9.-]+$/.test(name) && (name.includes('.') || name === 'localhost') ? name : '';
+  } catch {
+    return '';
+  }
+}
+
+function listKept() {
+  $('keep-list').replaceChildren(
+    ...kept.keepSites.map((site) => {
+      const remove = el('button.button.quiet', {}, 'Remove');
+      remove.addEventListener('click', () => {
+        set('keepSites', kept.keepSites.filter((each) => each !== site));
+        listKept();
+      });
+      return el('div.row.kept', {}, el('div.text', {}, el('div.name', {}, site)), remove);
+    }),
+  );
+}
+$('keep-add').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const site = siteOf($('keep-site').value.trim());
+  if (!site) return $('keep-site').select();
+  $('keep-site').value = '';
+  if (!kept.keepSites.includes(site)) set('keepSites', [...kept.keepSites, site].sort());
+  listKept();
+});
+showLeaving();
+listKept();
 
 // ---------- Site permissions ----------
 
@@ -435,12 +840,7 @@ async function listPermissions() {
 
 // ---------- Shortcuts ----------
 
-$('keys').replaceChildren(
-  ...SHORTCUTS.flatMap(([heading, rows]) => [
-    el('h3', {}, heading),
-    el('div.group.keys-list', {}, ...rows.map(([name, ...combos]) => el('div.row', {}, el('div.text', {}, el('div.name', {}, name)), el('div.combo', {}, ...combos.map((combo) => el('kbd', {}, combo)))))),
-  ]),
-);
+shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
 
 // ---------- About ----------
 
@@ -449,7 +849,12 @@ if (about.version) {
   $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
-on('settings', (message) => Object.assign(kept, message.settings ?? {}));
+on('settings', (message) => {
+  if (onTheWay[message.key]) onTheWay[message.key]--;
+  for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
+  showLive();
+});
+const loadTranslation = translation(kept, set);
 checkRestart();
 show();
 </script>

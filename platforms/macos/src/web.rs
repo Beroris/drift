@@ -28,6 +28,7 @@ const UI_PORT: &str = include_str!("js/ui-port.js");
 const PAGE_PORT: &str = include_str!("js/drift-page-port.js");
 const PAGE_SCRIPT: &str = include_str!("js/page.js");
 const POPUP_SCRIPT: &str = include_str!("js/popup.js");
+const MINI_SCRIPT: &str = include_str!("js/mini.js");
 const CONSENT_SCRIPT: &str = include_str!("js/consent.js");
 const VOLUME: &str = include_str!("../../windows/src/volume.js");
 const VIM: &str = include_str!("../../windows/src/vim.js");
@@ -68,11 +69,15 @@ define_class!(
             let took: Bool = unsafe { msg_send![super(self), becomeFirstResponder] };
             if took.as_bool() {
                 let pointer = (self as *const WebView).cast::<WKWebView>();
-                let target = app(|app| if app.is_ui(pointer) { Some(Target::Ui) } else { app.id_of(pointer).map(Target::Page) });
+                // One in a mini window has the keyboard of that window, not of the main one.
+                let target = app(|app| if app.is_ui(pointer) { Some(Target::Ui) } else { app.id_of(pointer).filter(|id| !app.views[id].mini).map(Target::Page) });
                 if let Some(target) = target {
                     let changed = app(|app| std::mem::replace(&mut app.focus, target.clone()) != target);
                     if changed {
-                        emit(json!({ "e": "focus", "ui": target == Target::Ui }));
+                        emit(match &target {
+                            Target::Ui => json!({ "e": "focus", "ui": true }),
+                            Target::Page(id) => json!({ "e": "focus", "ui": false, "id": id }),
+                        });
                     }
                 }
             }
@@ -120,7 +125,10 @@ pub fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
     if let Some(store) = STORE.with(|store| store.borrow().clone()) {
         return store;
     }
-    let store = if util::own_profile() {
+    let store = if crate::private::is() {
+        log!("website data kept in memory only");
+        unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
+    } else if util::own_profile() {
         let uuid = profile_uuid();
         let id = objc2_foundation::NSUUID::initWithUUIDString(objc2_foundation::NSUUID::alloc(), &ns(&uuid)).unwrap_or_default();
         log!("own website data store {uuid}");
@@ -134,7 +142,12 @@ pub fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
 
 /// A UUID that stands for the data folder: the same folder, the same store.
 pub fn profile_uuid() -> String {
-    let digest = crate::crx::sha256(&[util::data_dir().to_string_lossy().as_bytes()]);
+    uuid_of(&util::data_dir().to_string_lossy())
+}
+
+/// A UUID that stands for a name.
+pub fn uuid_of(name: &str) -> String {
+    let digest = crate::crx::sha256(&[name.as_bytes()]);
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&digest[..16]);
     bytes[6] = (bytes[6] & 0x0f) | 0x50;
@@ -194,14 +207,31 @@ pub fn create_ui(mtm: MainThreadMarker) -> Retained<WebView> {
         config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &ns(SCHEME));
         let content = WKUserContentController::new(mtm);
         content.addUserScript(&script(UI_PORT, true, true, mtm));
+        content.addUserScript(&script(MINI_SCRIPT, true, true, mtm));
         content.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*pages::delegate(mtm)), &WKContentWorld::pageWorld(mtm), &ns("drift"));
         config.setUserContentController(&content);
         config.setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::All);
+        // It opens the frames of the mini windows.
+        config.preferences().setJavaScriptCanOpenWindowsAutomatically(true);
     }
-    let web = WebView::make(mtm, &config, true);
+    let web = create_frame(&config, mtm);
+    // See-through wherever the interface draws nothing.
     unsafe {
-        // See-through wherever the interface draws nothing.
         let _: () = msg_send![&*web, setValue: &*NSNumber::new_bool(false), forKey: &*ns("drawsBackground")];
+    }
+    let view: &NSView = &web;
+    view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
+    if let Some(address) = util::url(&format!("{SITE}chrome/index.html")) {
+        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&address)) };
+    }
+    web
+}
+
+/// A web view for one of the interface's own pages: the interface itself, or the frame of a mini
+/// window, which WebKit loads by itself.
+pub fn create_frame(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> Retained<WebView> {
+    let web = WebView::make(mtm, config, true);
+    unsafe {
         web.setInspectable(util::dev() || cfg!(debug_assertions));
         web.setAllowsMagnification(false);
         // A test run sits behind other windows: the interface must still draw.
@@ -212,24 +242,27 @@ pub fn create_ui(mtm: MainThreadMarker) -> Retained<WebView> {
         web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*delegate)));
         web.setUIDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     }
-    let view: &NSView = &web;
-    view.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::empty());
-    if let Some(address) = util::url(&format!("{SITE}chrome/index.html")) {
-        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&address)) };
-    }
     web
 }
 
 /// The scripts a page has, from what Drift knows of it now: the port for Drift's own pages,
 /// Drift's page script, and the volume and Vim keys scripts if they're wanted.
 fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMarker) {
-    let (level, vim) = app(|app| (app.volumes.get(id).copied(), app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false)));
+    let (level, vim, address) = app(|app| (app.volumes.get(id).copied(), app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false), app.views.get(id).map(|view| view.suited.clone()).unwrap_or_default()));
+    let clicks = if id.starts_with('~') { json!({}) } else { crate::links::clicks() };
     unsafe {
         content.removeAllUserScripts();
         content.addUserScript(&script(PAGE_PORT, true, true, mtm));
-        content.addUserScript(&script(PAGE_SCRIPT, false, false, mtm));
+        content.addUserScript(&script(&PAGE_SCRIPT.replace("__CLICKS__", &clicks.to_string()), false, false, mtm));
         if !id.starts_with('~') {
             content.addUserScript(&script(CONSENT_SCRIPT, true, false, mtm));
+            let own = crate::page::script_for(&address);
+            if !own.is_empty() {
+                content.addUserScript(&script(&own, false, true, mtm));
+            }
+            if crate::media::plays(&address) {
+                content.addUserScript(&script(&crate::media::offers(), true, false, mtm));
+            }
         }
         if let Some(level) = level.filter(|level| *level < 1.0) {
             content.addUserScript(&script(&sound_script(level), true, false, mtm));
@@ -243,6 +276,19 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
     }
 }
 
+/// A tab is on its way to `address`: it's given the scripts a page there starts with, if they're
+/// not the ones it has.
+pub fn rescript(id: &str, address: &str) {
+    let apart = |address: &str| (crate::page::script_for(address), crate::media::plays(address));
+    let Some((web, was)) = app(|app| app.views.get_mut(id).map(|view| (view.web.clone(), std::mem::replace(&mut view.suited, address.to_string())))) else { return };
+    let (Some(mtm), true) = (MainThreadMarker::new(), was.is_empty() || apart(&was) != apart(address)) else { return };
+    if was.is_empty() && apart(address) == (String::new(), false) {
+        return;
+    }
+    let scripts = unsafe { web.configuration().userContentController() };
+    give_scripts(id, &scripts, mtm);
+}
+
 /// Sets up a configuration for a page: WebKit's own, for a page a website opened, or a new one.
 fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
     let config = match given {
@@ -250,7 +296,7 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
         None => {
             let config = unsafe { WKWebViewConfiguration::new(mtm) };
             unsafe {
-                config.setWebsiteDataStore(&data_store(mtm));
+                config.setWebsiteDataStore(&crate::jars::store_of(id, mtm));
                 config.setApplicationNameForUserAgent(Some(&ns(&agent_name())));
                 let scheme = pages::scheme_handler(mtm);
                 config.setURLSchemeHandler_forURLScheme(Some(ProtocolObject::from_ref(&*scheme)), &ns(SCHEME));
@@ -266,12 +312,16 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
         give_scripts(id, &content, mtm);
         content.addScriptMessageHandler_contentWorld_name(ProtocolObject::from_ref(&*pages::delegate(mtm)), &drift_world(mtm), &ns("drift"));
         config.setUserContentController(&content);
-        let autoplay = settings().get("autoplay").and_then(Value::as_str).unwrap_or("").to_string();
-        config.setMediaTypesRequiringUserActionForPlayback(if autoplay == "block" { WKAudiovisualMediaTypes::Audio } else { WKAudiovisualMediaTypes::None });
+        config.setMediaTypesRequiringUserActionForPlayback(if setting_bool("autoplay", false) { WKAudiovisualMediaTypes::None } else { WKAudiovisualMediaTypes::Audio });
         let preferences = config.preferences();
         preferences.setElementFullscreenEnabled(true);
         preferences.setJavaScriptCanOpenWindowsAutomatically(false);
         preferences.setFraudulentWebsiteWarningEnabled(setting_bool("smartScreen", false));
+        // A video may be shown in a small window over everything. WebKit has this off for apps,
+        // and only a setting it keeps to itself turns it on.
+        if responds(&preferences, sel!(_setAllowsPictureInPictureMediaPlayback:)) {
+            let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: true];
+        }
         preferences.setTabFocusesLinks(false);
     }
     config
@@ -297,7 +347,7 @@ pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConf
         }
     }
     web.ivars().watched.set(true);
-    apply_theme(&web);
+    apply_theme(id, &web);
     set_occlusion(&web, setting_bool("restCovered", true));
     let view: &NSView = &web;
     view.setHidden(true);
@@ -331,6 +381,9 @@ pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConf
 
 /// Sends a page somewhere.
 pub fn navigate(id: &str, address: &str) {
+    if let Some(of) = address.strip_prefix("view-source:") {
+        return show_source(id, of);
+    }
     let Some(web) = app(|app| {
         let view = app.views.get_mut(id)?;
         if address.starts_with(&format!("{SCHEME}:")) {
@@ -358,6 +411,74 @@ pub fn load(web: &WKWebView, address: &str) {
             web.loadRequest(&NSURLRequest::requestWithURL(&url));
         }
     }
+}
+
+/// Shows the source of the page at `of`: what an open tab got from there, or else what the site
+/// answers now.
+fn show_source(id: &str, of: &str) {
+    let (id, of) = (id.to_string(), of.to_string());
+    let open: Vec<Retained<WebView>> = app(|app| app.views.values().map(|view| view.web.clone()).collect());
+    let from = open.into_iter().find(|web| util::url_text(unsafe { web.URL() }.as_deref()) == of && responds(web, sel!(_getMainResourceDataWithCompletionHandler:)));
+    let show = {
+        let of = of.clone();
+        move |body: Option<Vec<u8>>| {
+            let Some((web, url)) = web(&id).zip(util::url(&format!("view-source:{of}"))) else { return };
+            app(|app| if let Some(view) = app.views.get_mut(&id) { view.ours = true });
+            let text = body.map_or_else(|| "The page's source couldn't be had.".to_string(), |body| String::from_utf8_lossy(&body).into_owned());
+            let lines: String = text.lines().map(|line| format!("<li>{}</li>", util::escape_html(line))).collect();
+            let page = format!(
+                "<!doctype html><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\"><title>Source of {}</title><style>\
+                 body {{ margin: 0; padding: 10px 0; font: 12px/1.5 ui-monospace, Menlo, monospace; }} ol {{ margin: 0; padding-left: 5em; }}\
+                 li {{ white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 1em; }} li::marker {{ color: GrayText; }}</style><ol>{lines}</ol>",
+                util::escape_html(&of)
+            );
+            unsafe { web.loadSimulatedRequest_responseHTMLString(&NSURLRequest::requestWithURL(&url), &ns(&page)) };
+        }
+    };
+    let Some(from) = from else { return crate::net::get(&of, 32 * 1024 * 1024, show) };
+    let show = RefCell::new(Some(show));
+    let got = block2::RcBlock::new(move |data: *mut objc2_foundation::NSData, _error: *mut objc2_foundation::NSError| {
+        if let Some(show) = show.borrow_mut().take() {
+            show(unsafe { data.as_ref() }.map(|data| data.to_vec()));
+        }
+    });
+    unsafe {
+        let _: () = msg_send![&*from, _getMainResourceDataWithCompletionHandler: &*got];
+    }
+}
+
+/// Which of a page's script worlds something runs in: the page's own, or Drift's.
+#[derive(Clone, Copy, PartialEq)]
+pub enum World {
+    Page,
+    Drift,
+}
+
+/// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
+/// that over. WebKit takes it for something the person did, so it may start sound.
+pub fn ask_frame(web: &WKWebView, frame: Option<&objc2_web_kit::WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let Some(mtm) = MainThreadMarker::new() else { return then(Err("not now".into())) };
+    let body = format!("const it = await (\n{}\n);\nreturn it === undefined ? null : JSON.stringify(it);", code.trim_end().trim_end_matches(';'));
+    let then = RefCell::new(Some(then));
+    let done = block2::RcBlock::new(move |value: *mut AnyObject, error: *mut objc2_foundation::NSError| {
+        let Some(then) = then.borrow_mut().take() else { return };
+        if let Some(error) = unsafe { error.as_ref() } {
+            let thrown = error.userInfo().objectForKey(&ns("WKJavaScriptExceptionMessage")).and_then(|said| said.downcast::<NSString>().ok()).map(|said| said.to_string());
+            return then(Err(thrown.unwrap_or_else(|| util::error_text(error))));
+        }
+        let text = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<NSString>()).map(|text| text.to_string());
+        then(Ok(text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)));
+    });
+    let world = match world {
+        World::Page => unsafe { WKContentWorld::pageWorld(mtm) },
+        World::Drift => drift_world(mtm),
+    };
+    unsafe { web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done)) };
+}
+
+/// The same in Drift's own world in the main frame, with null for whatever goes wrong.
+pub fn ask(web: &WKWebView, code: &str, then: impl FnOnce(Value) + 'static) {
+    ask_frame(web, None, World::Drift, code, move |answer| then(answer.unwrap_or(Value::Null)));
 }
 
 /// Runs a script in a web view's main frame, in the page's world, and forgets it.
@@ -395,6 +516,7 @@ pub fn close(id: &str) {
         app.volumes.remove(id);
         app.muted.remove(id);
         app.clicked.remove(id);
+        app.jars.remove(id);
         app.order.retain(|other| other != id);
         app.layout.panes.retain(|pane| pane.id != id);
         if app.front.as_deref() == Some(id) {
@@ -407,6 +529,10 @@ pub fn close(id: &str) {
     });
     if let Some(view) = view {
         crate::ext::closed(id);
+        crate::secure::forget(id);
+        crate::links::forget(id);
+        crate::page::closed(id);
+        crate::mini::closed(id);
         retire(&view.web);
     }
 }
@@ -435,6 +561,7 @@ pub fn retire(web: &WebView) {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    crate::mini::close_all();
     let (views, ui) = app(|app| {
         app.ui_ready = false;
         app.order.clear();
@@ -462,6 +589,10 @@ pub fn web(id: &str) -> Option<Retained<WebView>> {
 
 /// Gives the keyboard to a page, or to the interface.
 pub fn focus(target: Target) {
+    // A page in a mini window has that window's keyboard already.
+    if matches!(&target, Target::Page(id) if app(|app| app.views.get(id).is_some_and(|view| view.mini))) {
+        return;
+    }
     let (window, web) = app(|app| (app.window.clone(), app.view(&target).map(|view| view.web.clone())));
     if let (Some(window), Some(web)) = (window, web) {
         let view: &NSView = &web;
@@ -470,14 +601,14 @@ pub fn focus(target: Target) {
     app(|app| app.focus = target);
 }
 
-/// Websites that follow the system's colours follow Drift's, or what the settings choose.
-pub fn apply_theme(web: &WebView) {
+/// Websites that follow the system's colours follow Drift's, or what the settings choose. A site that has been made dark or light keeps its own side.
+pub fn apply_theme(id: &str, web: &WebView) {
     let (theme, dark) = app(|app| (app.settings.get("siteTheme").and_then(Value::as_str).unwrap_or("").to_string(), app.dark));
-    let dark = match theme.as_str() {
+    let dark = crate::page::side(id).unwrap_or(match theme.as_str() {
         "dark" => true,
         "light" => false,
         _ => dark,
-    };
+    });
     let name = unsafe { if dark { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } };
     let view: &NSView = web;
     view.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
@@ -490,15 +621,13 @@ pub fn apply_everywhere() {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let swipe = setting_bool("swipe", true);
     let warn = setting_bool("smartScreen", false);
-    let autoplay = settings().get("autoplay").and_then(Value::as_str).unwrap_or("").to_string();
     let rest = setting_bool("restCovered", true);
     for (id, web) in &pages {
-        apply_theme(web);
+        apply_theme(id, web);
         unsafe {
             web.setAllowsBackForwardNavigationGestures(swipe);
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
-            let _ = &autoplay;
             set_occlusion(web, rest);
         }
         if !id.starts_with('~') {
@@ -506,6 +635,7 @@ pub fn apply_everywhere() {
             give_scripts(id, &content, mtm);
         }
     }
+    crate::links::tell(&pages.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, web)| web.clone()).collect::<Vec<_>>());
 }
 
 /// Whether a page that's covered by other windows is treated as hidden, and so rests.
@@ -658,6 +788,19 @@ pub fn set_zoom(id: &str, factor: f64) {
         return;
     };
     unsafe { web.setPageZoom(factor) };
+    emit(json!({ "e": "mac", "do": "zoomed", "id": id, "factor": factor }));
+}
+
+/// The sizes zooming goes through, one step at a time.
+const ZOOMS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+
+/// Zooms a page in or out by one step.
+pub fn step_zoom(id: &str, by: i64) {
+    let Some(now) = app(|app| app.views.get(id).map(|view| view.zoom)) else { return };
+    let next = if by > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
+    if let Some(next) = next {
+        set_zoom(id, *next);
+    }
 }
 
 /// Looks for `text` in a page, forwards or back from the last match, and answers with whether it
@@ -711,9 +854,14 @@ pub fn clear_find(web: &WKWebView) {
     run_in_drift(web, "getSelection()?.removeAllRanges()");
 }
 
+/// The window a page is in: the main one, or a mini window of its own.
+pub fn window_of(id: &str) -> Option<Retained<objc2_app_kit::NSWindow>> {
+    crate::mini::window_of(id).or_else(|| app(|app| app.window.clone()))
+}
+
 /// Prints a page, in the Mac's own print sheet.
 pub fn print(id: &str) {
-    let (Some(web), Some(window)) = (web(id), app(|app| app.window.clone())) else { return };
+    let (Some(web), Some(window)) = (web(id), window_of(id)) else { return };
     let info = objc2_app_kit::NSPrintInfo::sharedPrintInfo();
     let operation = unsafe { web.printOperationWithPrintInfo(&info) };
     operation.setShowsPrintPanel(true);
@@ -740,9 +888,12 @@ pub fn inspect(web: &WKWebView) {
 }
 
 /// A page that is busy shouldn't be put to rest: one playing sound, in full screen, or using the
-/// camera or microphone.
+/// camera or microphone, with a file on its way, or with a mini window it opened.
 pub fn busy(id: &str) -> bool {
     let Some(web) = web(id) else { return false };
+    if crate::downloads::busy(id) || crate::mini::opened_by(id) {
+        return true;
+    }
     unsafe {
         is_playing(&web)
             || web.fullscreenState() != objc2_web_kit::WKFullscreenState::NotInFullscreen

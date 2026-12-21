@@ -46,27 +46,18 @@ pub struct View {
     pub trust: Option<String>,
     /// The page's zoom, as the interface set it.
     pub zoom: f64,
+    /// It's in a mini window of its own, not among the tabs.
+    pub mini: bool,
+    /// The address its scripts were last set up for, if a site has some of its own.
+    pub suited: String,
+    /// The size it's held at while its pane slides, if that isn't the pane's.
+    pub held: Option<(f64, f64)>,
 }
 
 impl View {
     pub fn new(web: Retained<WebView>) -> View {
-        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0 }
+        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None }
     }
-}
-
-/// A file being downloaded, or downloaded.
-pub struct Download {
-    pub number: u32,
-    pub name: String,
-    pub path: Option<std::path::PathBuf>,
-    pub source: String,
-    /// The tab that started it, while it runs.
-    pub tab: Option<String>,
-    pub done: bool,
-    pub failed: bool,
-    pub task: Option<Retained<objc2_web_kit::WKDownload>>,
-    pub bytes: i64,
-    pub total: i64,
 }
 
 pub struct App {
@@ -93,6 +84,14 @@ pub struct App {
     pub front: Option<String>,
     /// The view an extension's pop-up is open in.
     pub popup: Option<String>,
+    /// The keys the person has given to something, which are taken from a page too, and the ones
+    /// they've let go of, which aren't.
+    pub taken: Vec<String>,
+    pub freed: Vec<String>,
+    /// The Shortcuts page is waiting for a key: every one goes to the interface.
+    pub recording: bool,
+    /// The workspace with sign-ins of its own each tab belongs to, if it's in one: see `jars.rs`.
+    pub jars: HashMap<String, String>,
     /// Shortcuts that belong to extensions, which Drift takes from a page as it does its own.
     pub keys: Vec<String>,
     /// The settings as the interface last gave them, or as they were on disk at the start.
@@ -107,7 +106,6 @@ pub struct App {
     pub clicked: HashMap<String, Value>,
     /// The last time the left button went down on the interface: what a window drag starts from.
     pub pressed: Option<Retained<NSEvent>>,
-    pub downloads: Vec<Download>,
     /// Closing: the window, or the whole app.
     pub closing: Option<Closing>,
     /// Start again once Drift has quit.
@@ -142,13 +140,16 @@ thread_local! {
         front: None,
         popup: None,
         keys: Vec::new(),
+        taken: Vec::new(),
+        freed: Vec::new(),
+        recording: false,
+        jars: HashMap::new(),
         settings: Value::Null,
         volumes: HashMap::new(),
         muted: HashMap::new(),
         switching: false,
         clicked: HashMap::new(),
         pressed: None,
-        downloads: Vec::new(),
         closing: None,
         restart: false,
         waiting: Vec::new(),

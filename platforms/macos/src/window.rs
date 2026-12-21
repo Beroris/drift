@@ -5,6 +5,7 @@ use crate::app::{App, app, emit, report_window};
 use crate::layout::{Rect, Target};
 use crate::util;
 use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAppearanceCustomization, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility};
 use objc2_foundation::{NSComparisonResult, NSPoint, NSRect, NSSize};
@@ -88,7 +89,7 @@ pub fn create(mtm: MainThreadMarker, dark: bool) -> Retained<NSWindow> {
     let frame = initial_frame(mtm);
     let window = unsafe { NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), frame, style, NSBackingStoreType::Buffered, false) };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&util::ns("Drift"));
+    window.setTitle(&util::ns(crate::private::title()));
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setTabbingMode(NSWindowTabbingMode::Disallowed);
@@ -162,6 +163,34 @@ pub fn system_dark(mtm: MainThreadMarker) -> bool {
     appearance.bestMatchFromAppearancesWithNames(&names).is_some_and(|name| &*name == unsafe { NSAppearanceNameDarkAqua })
 }
 
+/// Puts a window's three buttons at `x` from its left, centred on `middle` from its top.
+pub fn place_buttons(window: &NSWindow, x: f64, middle: f64) {
+    // Making the bar taller has AppKit put the buttons back where it likes them, during the first
+    // pass, so there's a second.
+    move_buttons(window, x, middle);
+    move_buttons(window, x, middle);
+}
+
+fn move_buttons(window: &NSWindow, x: f64, middle: f64) {
+    let buttons: Vec<_> = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton].into_iter().filter_map(|kind| window.standardWindowButton(kind)).collect();
+    if buttons.len() < 3 || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+        return;
+    }
+    // The buttons sit in a bar of their own, which is made tall enough for them to be centred.
+    let Some(container) = (unsafe { buttons[0].superview().and_then(|bar| bar.superview()) }) else { return };
+    let size = buttons[0].frame().size;
+    let height = (middle * 2.0).max(size.height);
+    let mut frame = container.frame();
+    frame.size.height = height;
+    frame.origin.y = window.frame().size.height - height;
+    container.setFrame(frame);
+    let gap = (buttons[1].frame().origin.x - buttons[0].frame().origin.x).max(size.width + 4.0);
+    for (index, button) in buttons.iter().enumerate() {
+        button.setHidden(false);
+        button.setFrameOrigin(NSPoint::new(x + gap * index as f64, ((height - size.height) / 2.0).round()));
+    }
+}
+
 /// Puts the window's three buttons in the interface's top row: at its left end, centred on its
 /// middle. None hides them, as when the sidebar is tucked away.
 pub fn place_lights() {
@@ -181,23 +210,7 @@ pub fn place_lights() {
         }
         return;
     };
-    // The buttons sit in a bar of their own, which is made tall enough for them to be centred.
-    let Some(container) = (unsafe { buttons[0].superview().and_then(|bar| bar.superview()) }) else { return };
-    let size = buttons[0].frame().size;
-    let height = (middle * 2.0).max(size.height);
-    let mut frame = container.frame();
-    let window_height = window.frame().size.height;
-    frame.size.height = height;
-    frame.origin.y = window_height - height;
-    container.setFrame(frame);
-    let gap = (buttons[1].frame().origin.x - buttons[0].frame().origin.x).max(size.width + 4.0);
-    for (index, button) in buttons.iter().enumerate() {
-        button.setHidden(false);
-        let mut place = button.frame();
-        place.origin.x = x + gap * index as f64;
-        place.origin.y = ((height - size.height) / 2.0).round();
-        button.setFrameOrigin(place.origin);
-    }
+    place_buttons(&window, x, middle);
 }
 
 /// The order the views go in, from the back: pages that don't float, the pages in front last,
@@ -207,7 +220,7 @@ fn wanted_order(app: &App) -> Vec<usize> {
     let mut order: Vec<usize> = app.order.iter().filter_map(|id| app.views.get(id)).filter(|view| !view.floating).map(pointer).collect();
     // Views that aren't tabs (extension pop-ups) and haven't a place in the order go just under
     // the interface, unless they float.
-    for (id, view) in &app.views {
+    for (id, view) in app.views.iter().filter(|(_, view)| !view.mini) {
         if !app.order.contains(id) && !view.floating {
             order.push(pointer(view));
         }
@@ -239,6 +252,8 @@ pub fn arrange() {
         bounds: Option<Rect>,
         show: Option<bool>,
         round: Option<f64>,
+        /// What of it shows, when it's held at a size other than its pane's. None shows it all.
+        clip: Option<Option<(f64, f64)>>,
         reload: bool,
     }
     let Some(window) = app(|app| app.window.clone()) else { return };
@@ -253,18 +268,25 @@ pub fn arrange() {
             ui.bounds = whole;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { web: ui.web.clone(), bounds, show, round: None, reload: false });
+                moves.push(Move { web: ui.web.clone(), bounds, show, round: None, clip: None, reload: false });
             }
         }
         let panes = app.layout.panes.clone();
         let stage = app.stage;
-        for (id, view) in app.views.iter_mut() {
+        for (id, view) in app.views.iter_mut().filter(|(_, view)| !view.mini) {
             let pane = panes.iter().find(|pane| &pane.id == id);
             let shown = pane.is_some();
             // A tab's page that has never had a place is the size of the page in front, so it's
             // laid out once, for the size it will be shown at.
             let unplaced = pane.is_none() && view.bounds == Rect::default() && !stage.is_empty() && !id.starts_with('~');
-            let bounds = pane.map(|pane| pane.rect).or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
+            // While a pane slides, its page keeps the size it's going to have, with what doesn't
+            // fit cut off, so the page is laid out once.
+            let held = pane.and_then(|pane| pane.held);
+            let place = pane.map(|pane| held.map_or(pane.rect, |(w, h)| Rect { w, h, ..pane.rect }));
+            let shows = pane.filter(|_| held.is_some()).map(|pane| (pane.rect.w, pane.rect.h));
+            let clip = (view.held != shows).then_some(shows);
+            view.held = shows;
+            let bounds = place.or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
             let show = (shown != view.shown).then_some(shown);
             if let Some(bounds) = bounds {
                 view.bounds = bounds;
@@ -279,8 +301,8 @@ pub fn arrange() {
             if reload {
                 view.dead = false;
             }
-            if bounds.is_some() || show.is_some() || changed_round.is_some() || reload {
-                moves.push(Move { web: view.web.clone(), bounds, show, round: changed_round, reload });
+            if bounds.is_some() || show.is_some() || changed_round.is_some() || clip.is_some() || reload {
+                moves.push(Move { web: view.web.clone(), bounds, show, round: changed_round, clip, reload });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
@@ -297,6 +319,12 @@ pub fn arrange() {
         let view: &NSView = &change.web;
         if let Some(bounds) = change.bounds {
             view.setFrame(NSRect::new(NSPoint::new(bounds.x, bounds.y), NSSize::new(bounds.w.max(0.0), bounds.h.max(0.0))));
+        }
+        if let Some(clip) = change.clip {
+            view.setWantsLayer(true);
+            if let Some(layer) = view.layer() {
+                clip_to(&layer, clip);
+            }
         }
         if let Some(round) = change.round {
             view.setWantsLayer(true);
@@ -325,6 +353,47 @@ pub fn arrange() {
             crate::web::reload_dead(&change.web);
         }
     }
+}
+
+/// Core Graphics' colour, which is only passed on.
+#[repr(C)]
+struct Color {
+    _inside: [u8; 0],
+}
+
+unsafe impl objc2::encode::RefEncode for Color {
+    const ENCODING_REF: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("CGColor", &[]));
+}
+
+/// Shows only the top left `size` of a layer, or all of it.
+fn clip_to(layer: &AnyObject, size: Option<(f64, f64)>) {
+    unsafe {
+        let mask: Option<Retained<AnyObject>> = match (size, AnyClass::get(c"CALayer")) {
+            (Some((w, h)), Some(class)) => {
+                let mask: Retained<AnyObject> = msg_send![class, layer];
+                // The layer counts from the top if its view does.
+                let flipped: bool = msg_send![layer, isGeometryFlipped];
+                let whole: NSRect = msg_send![layer, bounds];
+                let y = if flipped { 0.0 } else { whole.size.height - h };
+                let black = NSColor::blackColor();
+                let black: *mut Color = msg_send![&*black, CGColor];
+                let _: () = msg_send![&*mask, setBackgroundColor: black];
+                let _: () = msg_send![&*mask, setFrame: NSRect::new(NSPoint::new(0.0, y), NSSize::new(w, h))];
+                Some(mask)
+            }
+            _ => None,
+        };
+        let _: () = msg_send![layer, setMask: mask.as_deref()];
+    }
+}
+
+/// What the mouse is over in the main window.
+pub fn mouse_target() -> Option<Target> {
+    let window = app(|app| app.window.clone())?;
+    let content = window.contentView()?;
+    let at = content.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+    let size = content.bounds().size;
+    (at.x >= 0.0 && at.y >= 0.0 && at.x < size.width && at.y < size.height).then(|| app(|app| app.at(at.x, at.y)))
 }
 
 /// The window's size changed, or the screen it's on.
@@ -384,6 +453,11 @@ pub fn content_view() -> Option<Retained<NSView>> {
 /// as a click there would.
 pub fn hit_view(x: f64, y: f64) -> Option<Retained<NSView>> {
     let content = content_view()?;
+    hit_in(&content, x, y)
+}
+
+/// The same, in the window that has `content`.
+pub fn hit_in(content: &NSView, x: f64, y: f64) -> Option<Retained<NSView>> {
     let superview = unsafe { content.superview() }?;
     // From the window's frame, as a real click: the window's own buttons are there, over the
     // content.

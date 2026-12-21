@@ -12,15 +12,72 @@
   };
   const top = window.top === window;
 
-  // A link clicked with Option held is opened over the page, to glance at.
-  if (top) {
+  // The link an element belongs to, through any shadow roots it's inside. One that stays where it
+  // is (`#`, or a script) isn't a link anyone could open elsewhere.
+  const linkOf = (node) => {
+    for (; node; node = node.assignedSlot || node.parentNode || node.host) {
+      const name = node.localName;
+      if (name !== 'a' && name !== 'area') continue;
+      const said = node.getAttribute('href') ?? node.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+      if (said === null || /^\s*(#!?)?\s*$/.test(said)) continue;
+      try {
+        const url = new URL(said, node.baseURI);
+        if (/^(https?|file):$/.test(url.protocol)) return url.href;
+      } catch {}
+      return '';
+    }
+    return '';
+  };
+  const targetOf = (event) => event.composedPath()[0] ?? event.target;
+
+  // Clicks with one of Drift's keys held: over the page (glance) or beside it (split).
+  let clicks = __CLICKS__;
+  Object.defineProperty(window, '__driftClicks', { value: (next) => void (clicks = next) });
+  Object.defineProperty(window, '__driftFocused', { value: () => {
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return linkOf(at);
+  } });
+  const actOf = (event) => {
+    // The settings' "ctrl" is the Mac's Command key. Control-click is a right click here.
+    if (!event.isTrusted || event.button !== 0 || event.ctrlKey) return '';
+    const held = [event.metaKey && 'ctrl', event.altKey && 'alt', event.shiftKey && 'shift'].filter(Boolean).join('+');
+    return !held ? '' : held === clicks.glance ? 'glance' : held === clicks.split ? 'split' : '';
+  };
+  const stop = (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  let decide = null;
+  if (!window.name.startsWith('~')) {
+    // With Drift first, the page sees nothing of a click that's Drift's.
+    for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+      addEventListener(name, (event) => {
+        if (clicks.first !== 'site' && actOf(event) && linkOf(targetOf(event))) stop(event);
+      }, true);
+    }
     addEventListener('click', (event) => {
-      if (!event.isTrusted || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
-      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-      if (!link || !/^https?:/.test(link.href)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      post({ k: 'glance', url: link.href });
+      const act = actOf(event);
+      if (!act) return;
+      const url = linkOf(targetOf(event));
+      if (url && clicks.first !== 'site') {
+        stop(event);
+        post({ k: 'click', act, url });
+        return;
+      }
+      // Either there's no link here that Drift can see, or the site goes first. Where it goes
+      // next, if it goes anywhere, is taken for the link.
+      if (!url && clicks.first === 'site') return;
+      post({ k: 'armed', act, url, history: top ? history.length : 0 });
+      if (!url) return;
+      if (decide) removeEventListener('click', decide);
+      decide = (last) => {
+        decide = null;
+        if (last.defaultPrevented) return post({ k: 'disarm' });
+        last.preventDefault();
+        post({ k: 'click', act, url });
+      };
+      addEventListener('click', decide, { once: true });
     }, true);
   }
 

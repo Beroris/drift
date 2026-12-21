@@ -162,6 +162,10 @@ svg { display: block; }
 }
 .head .rule { flex: 1; height: 1px; background: var(--line); }
 .space-head #space-name:empty { display: none; }
+/* A private window says so over its tabs, where the eye already is. */
+:root[data-private] #space-name { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; letter-spacing: 0; }
+:root[data-private] #space-name svg { width: 16px; height: 16px; }
+:root[data-private] .space-head { height: 34px; }
 
 .tab {
   position: relative;
@@ -209,6 +213,10 @@ svg { display: block; }
 
 /* A tab that has just been closed: a copy of it, fading out where it was. */
 .ghost { position: fixed; margin: 0; z-index: 7; pointer-events: none; }
+/* What's in a folder while it opens or shuts. */
+.curtain { position: fixed; overflow: hidden; z-index: 6; pointer-events: none; }
+.curtain > div { position: absolute; left: 0; right: 0; }
+.curtain .tab { position: absolute; margin: 0; }
 /* A panel on its way out takes no clicks. */
 .leaving { pointer-events: none !important; }
 /* ---------- A tab being dragged ---------- */
@@ -260,7 +268,6 @@ svg { display: block; }
 body.dragging * { cursor: grabbing !important; }
 body.dragging .tab:not(.active):not(.lifted):hover { background: none; color: var(--muted); }
 body.dragging .tile:not(.active):hover { background: var(--field); }
-.split-mark { width: 12px; height: 12px; color: var(--faint); flex: none; }
 
 .favicon { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }
 /* A tab's picture fades in when it changes: the site's own icon arriving, say. */
@@ -319,21 +326,22 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 #stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-#panes { flex: 1; min-height: 0; display: flex; }
-.cell { position: relative; min-width: 0; overflow: hidden; flex: 1 1 0; }
-/* The hole a page shows through. Its shadow paints the rest of the cell, which rounds the page's
-   corners without the page knowing. */
+/* Every place in here is worked out in panes.js, in the window's own coordinates. Fixed, so it
+   fills #app whether or not the stage is positioned, as the welcome makes it. */
+#panes { position: fixed; inset: 0; }
+/* The window's colour over the whole stage, with a hole for each page. */
+#ground { position: absolute; inset: 0; width: 100%; height: 100%; }
+#ground .cover { fill: var(--bg); }
 .pane {
   position: absolute;
-  inset: var(--gap) calc(var(--gap) / 2) var(--gap) calc(var(--gap) / 2);
   border-radius: var(--round);
-  box-shadow: 0 0 0 200vmax var(--bg);
   outline: 1px solid var(--line);
   transition: outline-color 0.16s;
 }
-.cell:first-child .pane { left: 0; }
-.cell:last-child .pane { right: var(--gap); }
-.cell.focused:not(:only-child) .pane { outline-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+/* Drawn just inside, or the sidebar would cover one side of it. */
+.pane.focused { outline-color: color-mix(in srgb, var(--accent) 70%, transparent); outline-offset: -1px; }
+/* The place a tab carried over the page would land in. */
+.landing { position: absolute; border-radius: var(--round); background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); animation: slot 0.2s var(--ease); }
 .pane.empty {
   background: var(--bg);
   outline-color: transparent;
@@ -343,8 +351,46 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 }
 .pane.empty .blank { text-align: center; line-height: 1.9; }
 .pane.empty kbd { font: inherit; color: var(--muted); background: var(--field); padding: 2px 6px; border-radius: 5px; }
-.divider { width: 0; position: relative; z-index: 1; flex: none; }
-.divider::after { content: ""; position: absolute; top: 0; bottom: var(--gap); left: -5px; width: 10px; cursor: ew-resize; }
+.pane.empty .about-private { max-width: 340px; padding: 0 24px 8vh; line-height: 1.55; color: var(--muted); animation: appear 0.3s var(--ease); }
+.about-private h1 { margin: 0 0 10px; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+.about-private p { margin: 0 0 10px; }
+.about-private .keys { margin-top: 22px; color: var(--faint); }
+/* The line between two panes: nothing but the gap until the pointer is on it. */
+.divider { position: absolute; display: grid; place-items: center; cursor: ew-resize; }
+.divider.col { cursor: ns-resize; }
+.divider::after { content: ""; width: 3px; height: 36px; border-radius: 2px; background: var(--faint); opacity: 0; transition: opacity 0.14s var(--ease), background 0.14s var(--ease); }
+.divider.col::after { width: 36px; height: 3px; }
+.divider:hover::after { opacity: 0.7; }
+.divider.held::after { opacity: 1; background: var(--muted); }
+
+/* The bar at the top of a pane in a split: a short line, until the pointer is on it. */
+.grip { position: absolute; top: 0; left: 50%; width: 72px; height: 16px; translate: -50% 0; max-width: 100%; display: flex; justify-content: center; transition: width 0.2s var(--ease), height 0.2s var(--ease); }
+.grip:hover, .grip.open { width: 268px; height: 46px; }
+.grip .strip {
+  position: absolute;
+  top: 6px;
+  width: 30px;
+  height: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(140, 140, 140, 0.75);
+  box-shadow: 0 0 0 1px transparent;
+  transition: width 0.2s var(--ease), height 0.2s var(--ease), border-radius 0.2s var(--ease), background 0.2s var(--ease), box-shadow 0.2s var(--ease), padding 0.2s var(--ease);
+}
+.grip:hover .strip, .grip.open .strip { width: calc(100% - 12px); height: 34px; padding: 0 4px 0 10px; border-radius: 9px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong), 0 6px 20px rgba(0, 0, 0, 0.22); }
+.grip .strip > * { flex: none; opacity: 0; transition: opacity 0.14s var(--ease), background 0.12s, color 0.12s, scale 0.12s var(--ease); }
+.grip:hover .strip > *, .grip.open .strip > * { opacity: 1; }
+.grip .label { flex: 1; min-width: 0; margin: 0 4px 0 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grip .icon { width: 26px; height: 26px; border-radius: 6px; }
+.grip:not(:hover):not(.open) .icon { pointer-events: none; }
+#drag .lifted.carried { width: 210px; height: 36px; translate: -50% -50%; }
+
+/* A tab that's in a split, in the list. */
+.tab.paired .side::before { content: ""; width: 12px; height: 10px; margin-right: 4px; border-radius: 3px; border: 1.3px solid var(--faint); background: linear-gradient(var(--faint), var(--faint)) center / 1.3px 100% no-repeat; opacity: 0.8; }
+.tab.paired:hover .side::before { display: none; }
 
 /* The sidebar tucked away: it slides in over the page when the mouse reaches the edge. */
 #app.compact #sidebar {
@@ -356,22 +402,23 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   border-radius: var(--radius-lg);
   background: var(--raised);
   box-shadow: var(--shadow), 0 0 0 1px var(--line);
-  transform: translateX(calc(-100% - 12px));
+  transform: translateX(calc(-100% - 64px));
   transition: transform 0.2s var(--ease);
   z-index: 6;
 }
 #app.compact.peek #sidebar { transform: none; }
-#app.compact .cell:first-child .pane { left: var(--gap); }
+/* On its way out it's still the one it was, against the window's edge. */
+#app.compact.stowing #sidebar { top: 0; bottom: 0; left: 0; border-radius: 0; background: var(--bg); box-shadow: none; transition: none; }
 #edge { position: absolute; left: 0; top: 0; bottom: 0; width: 6px; z-index: 5; }
 
 /* A page that has taken the whole screen. */
 #app.fullscreen #sidebar { display: none; }
-#app.fullscreen .pane { inset: 0 !important; border-radius: 0; outline: 0; }
+#app.fullscreen .pane { border-radius: 0; outline: 0; }
 
 /* ---------- The floating address bar ---------- */
 
 /* A little above the middle, and higher in a window too short for its list to fit below. */
-#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 38vh, calc(100vh - 440px)); background: var(--scrim); animation: dim 0.18s var(--ease); }
+#bar { position: fixed; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: clamp(48px, 38vh, calc(100vh - 460px)); background: var(--scrim); animation: dim 0.18s var(--ease); }
 @keyframes dim { from { background-color: transparent; } }
 #bar .box {
   width: min(680px, calc(100vw - 48px));
@@ -419,6 +466,24 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .result .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); flex: 1 1 0; }
 .result .action { font-size: 11.5px; color: var(--faint); flex: none; opacity: 0; }
 .result.on .action { opacity: 1; }
+
+/* A command's row ends in what's typed for it, and before that its key, while it's the one lit. */
+.result .word { flex: none; font-size: 12px; color: var(--muted); background: var(--field); padding: 1px 7px; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.result .keys { flex: none; font-size: 12px; color: var(--faint); opacity: 0; }
+.result.on .keys { opacity: 1; }
+/* One that can't be done as it stands says why, and stays quiet. */
+.result.stuck .title, .result.stuck .glyph { opacity: 0.6; }
+/* More than nine rows scroll under the line, with the tenth showing that there's more. */
+#bar-results { max-height: 396px; overflow-y: auto; scrollbar-width: none; scroll-padding: 7px 0 6px; }
+#bar-results::before { position: sticky; top: 0; z-index: 2; flex: none; }
+.result { flex: none; }
+
+/* The site being searched, and what Tab would do. */
+#bar-site { flex: none; padding: 3px 9px; margin-right: -4px; border-radius: 6px; background: var(--selected); font-size: 13px; animation: chip 0.16s var(--ease); }
+@keyframes chip { from { opacity: 0; transform: translateX(-6px); } }
+#bar-tab { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); animation: appear 0.16s var(--ease); }
+#bar-tab kbd { font: inherit; color: var(--muted); background: var(--field); padding: 2px 6px; border-radius: 5px; }
+#bar-site[hidden], #bar-tab[hidden] { display: none; }
 
 /* ---------- Menus ---------- */
 
@@ -621,3 +686,60 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 #toast .glyph:empty { display: none; }
 #toast .glyph svg { width: 16px; height: 16px; }
 #toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Folders, selected tabs and icons of your own ---------- */
+
+/* What's in a folder stands a little further in than the folder. */
+#lists > .list > * { margin-left: calc(var(--depth, 0) * 14px); width: auto; }
+.tab.folder .label { font-weight: 500; }
+.tab.folder .glyph { color: var(--muted); transition: color 0.12s; }
+.tab.folder:hover .glyph { color: var(--text); }
+/* Its front is let down while it's open. */
+.folder-front { transition: d 0.19s var(--glide); }
+.tab.folder.open .folder-front { d: path("M4.9 7.75 L15 7.75 L13.5 12 C13.3 12.6 12.75 13 12.1 13 L4 13 C3.2 13 2.5 12.3 2.75 11.5 Z"); }
+.tab.folder .turn { display: grid; width: 22px; place-items: center; color: var(--faint); opacity: 0; transition: opacity 0.12s, rotate 0.19s var(--glide); }
+.tab.folder:hover .turn { opacity: 1; }
+.tab.folder.open .turn { rotate: 90deg; }
+/* The folder a dragged tab would go into. */
+.tab.folder.aimed { background: var(--selected) !important; color: var(--text) !important; box-shadow: var(--rest); }
+.tab.folder.aimed .glyph { color: var(--text); }
+.slot { transition: opacity 0.14s var(--ease); }
+.slot.shut { opacity: 0; }
+#drag .lifted.over { width: 34px !important; height: 34px !important; translate: 12px -8px !important; padding: 0; gap: 0; justify-content: center; scale: 1; }
+#drag .lifted.over .label, #drag .lifted.over .count { display: none; }
+#drag .lifted.over.down.in { translate: -17px -17px !important; scale: 0.3; opacity: 0; background: var(--raised); }
+/* Several tabs carried as one: the one that was taken hold of, with the rest behind it. */
+#drag .lifted.several::after { content: ""; position: absolute; inset: 6px 5px -4px; z-index: -1; border-radius: inherit; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong); transition: inset 0.18s var(--ease); }
+#drag .lifted.several.down::after { inset: 0; }
+#drag .lifted .count { flex: none; padding-right: 4px; color: var(--faint); font-size: 11.5px; }
+#drag .lifted.tile .count { display: none; }
+
+.tab.picked:not(.active) { background: var(--press); color: var(--text); }
+.tile.picked:not(.active) { background: var(--selected); }
+.picked { box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0 1px transparent, 0 0 0 0 transparent, 0 0 0 0 transparent !important; }
+
+/* Back to the address it was pinned at: under the mouse, once the tab has left it. */
+.tab .back:not([hidden]) { display: none; opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s, display 0.12s allow-discrete; }
+.tab:hover .back:not([hidden]) { display: grid; opacity: 1; }
+@starting-style { .tab:hover .back:not([hidden]) { opacity: 0; } }
+.tile .back { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; color: var(--faint); opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s; }
+.tile .back svg { width: 12px; height: 12px; }
+.tile:hover .back { opacity: 1; }
+.tile .back:hover { background: var(--press); color: var(--text); }
+
+.favicon.mark { display: grid; place-items: center; border-radius: 0; font-size: 14px; line-height: 1; overflow: visible; }
+.favicon.mark svg { width: 100%; height: 100%; }
+.tile .favicon.mark { font-size: 16px; }
+
+/* A name being typed over, right where it stands. */
+.tab.naming { background: var(--field); color: var(--text); }
+.tab.naming .label, .tab.naming .side, .tab.naming .turn { display: none; }
+.tab input.naming { flex: 1; min-width: 0; height: 24px; margin: 0 4px 0 0; padding: 0; background: none; border: 0; outline: 0; font-weight: inherit; user-select: text; }
+.tab input.naming::placeholder { color: var(--faint); }
+.tab input.naming::selection { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Icons to choose from. */
+.menu .marks { padding: 2px 5px 5px; width: 254px; }
+.menu .marks .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 7px; }
+.menu .marks .icon { width: auto; height: 32px; }
+.menu .marks .icon svg { width: 16px; height: 16px; }

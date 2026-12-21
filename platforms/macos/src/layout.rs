@@ -34,6 +34,8 @@ pub struct Pane {
     pub id: String,
     pub rect: Rect,
     pub round: f64,
+    /// The size the page itself keeps while the pane changes, so it's laid out once.
+    pub held: Option<(f64, f64)>,
 }
 
 /// Which view something is meant for.
@@ -76,7 +78,7 @@ impl Layout {
         let list = |name: &str| message.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
         let panes = list("panes")
             .iter()
-            .map(|pane| Pane { id: pane.get("id").and_then(Value::as_str).unwrap_or("").to_string(), rect: rect(pane, scale), round: number(pane, "r") / scale })
+            .map(|pane| Pane { id: pane.get("id").and_then(Value::as_str).unwrap_or("").to_string(), rect: rect(pane, scale), round: number(pane, "r") / scale, held: pane.get("sw").map(|_| (number(pane, "sw") / scale, number(pane, "sh") / scale)).filter(|(w, h)| *w > 0.0 && *h > 0.0) })
             .collect();
         let covers = list("covers").iter().map(|cover| rect(cover, scale)).collect();
         let lights = message.get("lights").filter(|lights| lights.is_object()).map(|lights| (number(lights, "x") / scale, number(lights, "y") / scale));

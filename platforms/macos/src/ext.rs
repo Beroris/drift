@@ -137,7 +137,7 @@ fn installed() -> Vec<String> {
     found.into_iter().map(|(_, id)| id).collect()
 }
 
-fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
+pub fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(folder.join("manifest.json")).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     match serde_json::from_str(text) {
@@ -155,7 +155,7 @@ fn read_manifest(folder: &Path) -> Option<Map<String, Value>> {
 
 /// Text from a manifest, which may be a pointer (`__MSG_name__`) into the extension's
 /// translations.
-fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
+pub fn worded(folder: &Path, manifest: &Map<String, Value>, text: &str) -> String {
     let Some(key) = text.strip_prefix("__MSG_").and_then(|rest| rest.strip_suffix("__")) else { return text.to_string() };
     let locale = manifest.get("default_locale").and_then(Value::as_str).unwrap_or("en");
     let Some(Value::Object(messages)) = std::fs::read_to_string(folder.join("_locales").join(locale).join("messages.json")).ok().and_then(|text| serde_json::from_str(text.trim_start_matches('\u{feff}')).ok())
@@ -377,6 +377,10 @@ pub fn config_for(address: &str) -> Option<Retained<WKWebViewConfiguration>> {
 
 /// The extensions installed, for the interface to list.
 pub fn list(answer: impl FnOnce(Value) + 'static) {
+    // A private window runs none.
+    if crate::private::is() {
+        return answer(json!([]));
+    }
     answer(Value::Array(installed().iter().filter_map(|id| describe(id)).collect()));
 }
 
@@ -393,6 +397,9 @@ const STARTING_MS: u64 = 1500;
 pub fn install(id: String, store: String, answer: impl FnOnce(Value) + 'static) {
     if !available() {
         return answer(json!({ "error": "Extensions need macOS 15.4 or later." }));
+    }
+    if crate::private::is() {
+        return answer(json!({ "error": "Add it from the ordinary window. Private windows run without extensions." }));
     }
     if !crx::valid(&id) {
         return answer(json!({ "error": "That isn't an extension's address." }));

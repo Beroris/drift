@@ -13,7 +13,7 @@
 //! handlers before it returns, and they borrow it too. Take what's needed out, then call.
 
 use crate::util::{contains, wide};
-use crate::{bridge, log, view};
+use crate::{bridge, log, mini, private, view};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -25,6 +25,7 @@ use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -40,10 +41,22 @@ pub const WM_APP_QUIT: u32 = WM_APP + 2;
 pub const COPY_OPEN: usize = 0x4452_4654;
 
 /// The colour of the window before the interface has drawn, and behind it after.
-const WM_MOUSELEAVE: u32 = 0x02A3;
+pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
-pub const DARK: u32 = 0x1b1b1b;
-pub const LIGHT: u32 = 0xf3f3f3;
+const DARK: u32 = 0x1b1b1b;
+const LIGHT: u32 = 0xf3f3f3;
+/// A private window's, which is always dark.
+const PRIVATE: u32 = 0x090909;
+
+pub fn ground(dark: bool) -> u32 {
+    if private::is() {
+        PRIVATE
+    } else if dark {
+        DARK
+    } else {
+        LIGHT
+    }
+}
 
 /// Which WebView2 something is meant for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -62,6 +75,10 @@ pub struct View {
     pub visual: IDCompositionVisual2,
     /// Where it is in the window, in pixels.
     pub bounds: RECT,
+    /// Where the engine was last told it is. While a pane is sliding only its picture is moved.
+    pub placed: RECT,
+    /// Its picture is cut to the pane it's seen through.
+    pub cut: bool,
     pub shown: bool,
     /// The pointer it wants shown while the mouse is over it.
     pub cursor: HCURSOR,
@@ -76,6 +93,8 @@ pub struct View {
     pub sound: String,
     /// The frames inside the page, which are told its volume too.
     pub frames: Vec<ICoreWebView2Frame2>,
+    /// In a mini window, which places it: see `mini.rs`.
+    pub mini: bool,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -85,6 +104,9 @@ pub struct Pane {
     pub rect: RECT,
     /// How far its corners are rounded off, for a page that floats over the rest.
     pub round: i32,
+    /// How large the page itself is, when that isn't the size of the pane: while the pane slides
+    /// to a new size, the page keeps one size and is laid out once.
+    pub size: Option<(i32, i32)>,
 }
 
 pub struct App {
@@ -134,6 +156,11 @@ pub struct App {
     pub bridge_ready: bool,
     /// Shortcuts that belong to extensions, which Drift takes from a page as it does its own.
     pub keys: Vec<String>,
+    /// Shortcuts the owner has given something to, and ones Drift knows that they've let go of.
+    pub taken: Vec<String>,
+    pub freed: Vec<String>,
+    /// The Shortcuts page is waiting for a key, so the interface gets them all.
+    pub recording: bool,
     /// The settings as the interface last gave them, or as they were on disk at the start.
     pub settings: Value,
     /// The settings the browser engine was started with, which only a restart changes.
@@ -152,6 +179,10 @@ pub struct App {
     pub right_click: Option<(Target, POINT, std::time::Instant)>,
     /// Start again once the window has closed.
     pub restart: bool,
+    /// Put the new version in once the window has closed, because somebody asked for it.
+    pub update: bool,
+    /// The installer is closing this copy to replace it.
+    pub replacing: bool,
     tasks: Vec<Box<dyn FnOnce()>>,
 }
 
@@ -210,6 +241,9 @@ thread_local! {
         popup: None,
         bridge_ready: false,
         keys: Vec::new(),
+        taken: Vec::new(),
+        freed: Vec::new(),
+        recording: false,
         settings: Value::Null,
         started: Value::Null,
         vim: false,
@@ -219,6 +253,8 @@ thread_local! {
         menus: 0,
         right_click: None,
         restart: false,
+        update: false,
+        replacing: false,
         tasks: Vec::new(),
     });
 }
@@ -312,7 +348,7 @@ pub fn emit(message: Value) {
 pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let colour = if dark { DARK } else { LIGHT };
+        let colour = ground(dark);
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             style: CS_DBLCLKS,
@@ -321,14 +357,14 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
             hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: CreateSolidBrush(colorref(colour)),
-            lpszClassName: CLASS,
+            lpszClassName: private::class(),
             ..Default::default()
         };
         RegisterClassExW(&class);
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
-            CLASS,
-            w!("Drift"),
+            private::class(),
+            PCWSTR(private::title().as_ptr()),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -344,6 +380,7 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
             app.dark = dark;
         });
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        private::marked(hwnd);
         tint_frame(hwnd, dark);
         // One pixel of frame, so Windows still draws the window's shadow and rounds its corners.
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 1, cyBottomHeight: 0 });
@@ -367,7 +404,7 @@ pub fn create_window(dark: bool) -> windows::core::Result<HWND> {
     }
 }
 
-fn colorref(rgb: u32) -> COLORREF {
+pub fn colorref(rgb: u32) -> COLORREF {
     COLORREF(((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16))
 }
 
@@ -389,7 +426,7 @@ pub fn set_dark(dark: bool) {
         app.hwnd
     });
     unsafe {
-        let brush = CreateSolidBrush(colorref(if dark { DARK } else { LIGHT }));
+        let brush = CreateSolidBrush(colorref(ground(dark)));
         let old = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush.0 as isize);
         if old != 0 {
             let _ = DeleteObject(HGDIOBJ(old as _));
@@ -397,6 +434,7 @@ pub fn set_dark(dark: bool) {
         tint_frame(hwnd, dark);
         let _ = InvalidateRect(Some(hwnd), None, true);
     }
+    mini::set_dark(dark);
 }
 
 pub fn client(hwnd: HWND) -> RECT {
@@ -412,7 +450,7 @@ pub fn client(hwnd: HWND) -> RECT {
 pub fn set_away(away: bool) {
     let controllers: Vec<_> = app(|app| {
         app.away = away;
-        app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect()
+        app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect()
     });
     for controller in controllers {
         unsafe {
@@ -428,14 +466,18 @@ pub fn arrange() {
         controller: ICoreWebView2Controller,
         visual: IDCompositionVisual2,
         bounds: Option<RECT>,
+        /// Where the engine is to be told it is, when that has changed.
+        place: Option<RECT>,
         show: Option<bool>,
         round: i32,
+        /// Whether a larger page is cut to its pane, and whether that has changed.
+        cut: (bool, bool),
         /// Whether to lift it over the interface, or put it back under.
         float: Option<bool>,
         /// Where it is now, moved or not.
         rect: RECT,
     }
-    let (moves, raise, device, pages, root, ui, top) = app(|app| {
+    let (moves, raise, device, pages, root, ui) = app(|app| {
         let window = client(app.hwnd);
         let mut moves = Vec::new();
         if let Some(ui) = app.ui.as_mut() {
@@ -444,12 +486,12 @@ pub fn arrange() {
             ui.bounds = window;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, show, round: 0, float: None, rect: window });
+                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), float: None, rect: window });
             }
         }
         let panes = app.panes.clone();
         let stage = app.stage;
-        for (id, view) in app.views.iter_mut() {
+        for (id, view) in app.views.iter_mut().filter(|(_, view)| !view.mini) {
             let pane = panes.iter().find(|pane| &pane.id == id);
             let shown = pane.is_some();
             // A tab's page that has never had a place is the size of the page in front. Left
@@ -461,14 +503,28 @@ pub fn arrange() {
             if let Some(bounds) = bounds {
                 view.bounds = bounds;
             }
+            // The page's own place: the pane's, or a larger one that the pane shows part of.
+            let sized = |rect: &RECT| (rect.right - rect.left, rect.bottom - rect.top);
+            let size = pane.and_then(|pane| pane.size);
+            let place = pane.map(|pane| match size {
+                Some((w, h)) => RECT { left: pane.rect.left, top: pane.rect.top, right: pane.rect.left + w, bottom: pane.rect.top + h },
+                None => pane.rect,
+            });
+            let place = place.filter(|place| if size.is_some() { sized(place) != sized(&view.placed) } else { *place != view.placed });
+            if let Some(place) = place {
+                view.placed = place;
+            }
+            let cut = size.is_some_and(|size| sized(&view.bounds) != size);
+            let recut = (cut && bounds.is_some()) || cut != view.cut;
+            view.cut = cut;
             view.shown = shown;
             let round = pane.map_or(0, |pane| pane.round);
             let float = (shown && (round > 0) != view.floating).then_some(round > 0);
             if let Some(float) = float {
                 view.floating = float;
             }
-            if bounds.is_some() || show.is_some() || float.is_some() {
-                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, show, round, float, rect: view.bounds });
+            if bounds.is_some() || place.is_some() || show.is_some() || float.is_some() || recut {
+                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), float, rect: view.bounds });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
@@ -480,15 +536,13 @@ pub fn arrange() {
                 app.order.retain(|other| other != id);
             }
             for id in wanted {
-                let below = app.order.last().and_then(|top| app.views.get(top)).map(|view| view.visual.clone());
                 if let Some(view) = app.views.get(&id) {
-                    raise.push((view.visual.clone(), below));
+                    raise.push(view.visual.clone());
                 }
                 app.order.push(id);
             }
         }
-        let top = app.order.last().and_then(|id| app.views.get(id)).filter(|view| !view.floating).map(|view| view.visual.clone());
-        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()), top)
+        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()))
     });
     let away = app(|app| app.away);
     unsafe {
@@ -503,41 +557,40 @@ pub fn arrange() {
                     Some(false) => {
                         let _ = root.RemoveVisual(&change.visual);
                         let _ = change.visual.SetClip(None::<&IDCompositionClip>);
-                        let _ = match top.as_ref().filter(|top| **top != change.visual) {
-                            Some(top) => pages.AddVisual(&change.visual, true, top),
-                            None => pages.AddVisual(&change.visual, false, None::<&IDCompositionVisual>),
-                        };
+                        // Below no other, which puts it in front of them all.
+                        let _ = pages.AddVisual(&change.visual, false, None::<&IDCompositionVisual>);
                     }
                     None => {}
                 }
             }
         }
         for change in &moves {
+            if let Some(place) = change.place {
+                let _ = change.controller.SetBounds(place);
+            }
             if let Some(bounds) = change.bounds {
-                let _ = change.controller.SetBounds(bounds);
                 let _ = change.visual.SetOffsetX2(bounds.left as f32);
                 let _ = change.visual.SetOffsetY2(bounds.top as f32);
+            }
+            if change.cut.1 {
+                match device.as_ref().filter(|_| change.cut.0).and_then(|device| device.CreateRectangleClip().ok()) {
+                    Some(clip) => {
+                        let _ = clip.SetLeft2(0.0);
+                        let _ = clip.SetTop2(0.0);
+                        let _ = clip.SetRight2((change.rect.right - change.rect.left) as f32);
+                        let _ = clip.SetBottom2((change.rect.bottom - change.rect.top) as f32);
+                        let _ = change.visual.SetClip(&clip);
+                    }
+                    None => {
+                        let _ = change.visual.SetClip(None::<&IDCompositionClip>);
+                    }
+                }
             }
             // A floating page has its corners cut round, since nothing is drawn over them.
             if change.bounds.is_some() || change.float.is_some() {
                 let bounds = change.rect;
-                if change.round > 0 {
-                    if let Some(clip) = device.as_ref().and_then(|device| device.CreateRectangleClip().ok()) {
-                        let round = change.round as f32;
-                        let _ = clip.SetLeft2(0.0);
-                        let _ = clip.SetTop2(0.0);
-                        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
-                        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
-                        let _ = clip.SetTopLeftRadiusX2(round);
-                        let _ = clip.SetTopLeftRadiusY2(round);
-                        let _ = clip.SetTopRightRadiusX2(round);
-                        let _ = clip.SetTopRightRadiusY2(round);
-                        let _ = clip.SetBottomLeftRadiusX2(round);
-                        let _ = clip.SetBottomLeftRadiusY2(round);
-                        let _ = clip.SetBottomRightRadiusX2(round);
-                        let _ = clip.SetBottomRightRadiusY2(round);
-                        let _ = change.visual.SetClip(&clip);
-                    }
+                if let Some(device) = device.as_ref().filter(|_| change.round > 0) {
+                    round_off(device, &change.visual, bounds, change.round);
                 }
             }
         }
@@ -549,12 +602,12 @@ pub fn arrange() {
             }
         }
         if let Some(pages) = &pages {
-            for (visual, below) in &raise {
+            // Each goes in front of all the others in turn. None is placed against another by
+            // name: a page lifted over the interface isn't among these, and asking for a place
+            // beside it fails, which used to lose the visual and every page made after it.
+            for visual in &raise {
                 let _ = pages.RemoveVisual(visual);
-                let _ = match below {
-                    Some(below) => pages.AddVisual(visual, true, below),
-                    None => pages.AddVisual(visual, false, None::<&IDCompositionVisual>),
-                };
+                let _ = pages.AddVisual(visual, false, None::<&IDCompositionVisual>);
             }
         }
         if let Some(device) = device {
@@ -562,6 +615,27 @@ pub fn arrange() {
         }
     }
     crate::rest::sync();
+}
+
+/// Cuts the corners of a view round. With `round` at 0 it's cut square.
+pub fn round_off(device: &IDCompositionDesktopDevice, visual: &IDCompositionVisual2, bounds: RECT, round: i32) {
+    unsafe {
+        let Ok(clip) = device.CreateRectangleClip() else { return };
+        let round = round as f32;
+        let _ = clip.SetLeft2(0.0);
+        let _ = clip.SetTop2(0.0);
+        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
+        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
+        let _ = clip.SetTopLeftRadiusX2(round);
+        let _ = clip.SetTopLeftRadiusY2(round);
+        let _ = clip.SetTopRightRadiusX2(round);
+        let _ = clip.SetTopRightRadiusY2(round);
+        let _ = clip.SetBottomLeftRadiusX2(round);
+        let _ = clip.SetBottomLeftRadiusY2(round);
+        let _ = clip.SetBottomRightRadiusX2(round);
+        let _ = clip.SetBottomRightRadiusY2(round);
+        let _ = visual.SetClip(&clip);
+    }
 }
 
 /// Gives a WebView2 the keyboard.
@@ -587,8 +661,7 @@ pub fn focus(target: Target) {
 
 /// A test run's window that finds itself in front steps back at once: the window that was in
 /// front gets the keyboard again, and this one goes behind every other.
-fn step_back() {
-    let hwnd = app(|app| app.hwnd);
+pub fn step_back(hwnd: HWND) {
     unsafe {
         if GetForegroundWindow() != hwnd {
             return;
@@ -611,6 +684,7 @@ fn step_back() {
                 && cloaked == 0
                 && (style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED)).0 == 0
                 && size.right > size.left
+                && GetWindowThreadProcessId(window, None) != GetCurrentThreadId()
                 && GetWindow(window, GW_OWNER).map_or(true, |owner| owner != hwnd);
             if ordinary {
                 let _ = SetForegroundWindow(window);
@@ -659,7 +733,7 @@ pub fn set_fullscreen(on: bool) {
     report_window();
 }
 
-fn point(lparam: LPARAM) -> POINT {
+pub fn point(lparam: LPARAM) -> POINT {
     POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
 }
 
@@ -667,7 +741,10 @@ fn point(lparam: LPARAM) -> POINT {
 ///
 /// That's the one under the mouse, or while a button is held, the one it went down on. A
 /// WebView2 the mouse has left is told so, or it would keep showing what was under the mouse.
-fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
+    if crate::links::mouse(hwnd, message, wparam, lparam) {
+        return;
+    }
     if message == WM_MOUSELEAVE {
         let left = app(|app| {
             app.tracking = false;
@@ -723,6 +800,9 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         }
         if refocus {
             focus(target.clone());
+            if let Target::Page(id) = &target {
+                emit(json!({ "e": "focus", "ui": false, "id": id }));
+            }
         }
         let Some(comp) = comp else { return };
         let data = match message {
@@ -745,6 +825,47 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
     }
 }
 
+/// The part of the top edge a place is on, which the window is sized by: Windows only keeps the
+/// other three once the title bar has gone.
+pub fn top_edge(hwnd: HWND, at: POINT) -> Option<LRESULT> {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    let edge = unsafe { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) };
+    if at.y >= edge {
+        return None;
+    }
+    let width = client(hwnd).right;
+    let corner = edge * 2;
+    let part = if at.x < corner {
+        HTTOPLEFT
+    } else if at.x >= width - corner {
+        HTTOPRIGHT
+    } else {
+        HTTOP
+    };
+    Some(LRESULT(part as isize))
+}
+
+/// Answers `WM_NCCALCSIZE` for a window with no title bar: the client area is the whole window,
+/// bar the edges it's sized by.
+pub fn no_title_bar(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        let sizes = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+        let top = sizes.rgrc[0].top;
+        let result = DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+        if result.0 != 0 {
+            return result;
+        }
+        sizes.rgrc[0].top = top;
+        // A maximised window hangs over the screen's edge by the width of its frame. In full
+        // screen the main window is still maximised but has no frame, and sits right on the edge.
+        if IsZoomed(hwnd).as_bool() && !app(|app| app.hwnd == hwnd && app.restore.is_some()) {
+            let dpi = GetDpiForWindow(hwnd);
+            sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        }
+        LRESULT(0)
+    }
+}
+
 /// What part of the window a place is: an edge to size it by, the strip to drag it by, or
 /// something to click.
 fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -758,18 +879,8 @@ fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         let _ = ScreenToClient(hwnd, &mut at);
         let full = app(|app| app.restore.is_some());
         if !IsZoomed(hwnd).as_bool() && !full {
-            let dpi = GetDpiForWindow(hwnd);
-            let edge = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-            if at.y < edge {
-                let width = client(hwnd).right;
-                let corner = edge * 2;
-                return LRESULT(if at.x < corner {
-                    HTTOPLEFT
-                } else if at.x >= width - corner {
-                    HTTOPRIGHT
-                } else {
-                    HTTOP
-                } as isize);
+            if let Some(edge) = top_edge(hwnd, at) {
+                return edge;
             }
         }
         // The interface marks what the window is dragged by, in its style sheet.
@@ -787,23 +898,7 @@ fn hit_test(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
 extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match message {
-            // No title bar: the client area is the whole window, bar the edges it's sized by.
-            WM_NCCALCSIZE if wparam.0 != 0 => {
-                let sizes = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
-                let top = sizes.rgrc[0].top;
-                let result = DefWindowProcW(hwnd, message, wparam, lparam);
-                if result.0 != 0 {
-                    return result;
-                }
-                sizes.rgrc[0].top = top;
-                // A maximised window hangs over the screen's edge by the width of its frame. In
-                // full screen it's still maximised but has no frame, and sits right on the edge.
-                if IsZoomed(hwnd).as_bool() && !app(|app| app.restore.is_some()) {
-                    let dpi = GetDpiForWindow(hwnd);
-                    sizes.rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
-                }
-                LRESULT(0)
-            }
+            WM_NCCALCSIZE if wparam.0 != 0 => no_title_bar(hwnd, wparam, lparam),
             WM_NCHITTEST => hit_test(hwnd, wparam, lparam),
             WM_SIZE => {
                 arrange();
@@ -820,15 +915,17 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_WTSSESSION_CHANGE => {
                 crate::away::session(wparam);
+                crate::lock::session(wparam);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_POWERBROADCAST => {
                 crate::away::power(wparam, lparam);
+                crate::lock::power(wparam);
                 DefWindowProcW(hwnd, message, wparam, lparam)
             }
             WM_MOVE | WM_MOVING => {
                 // So a page's own pop-ups (a list, a tooltip) follow the window.
-                let controllers: Vec<_> = app(|app| app.ui.iter().chain(app.views.values()).filter(|view| view.shown).map(|view| view.controller.clone()).collect());
+                let controllers: Vec<_> = app(|app| app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect());
                 for controller in controllers {
                     let _ = controller.NotifyParentWindowPositionChanged();
                 }
@@ -866,7 +963,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_ACTIVATE => {
                 if crate::util::quiet() && (wparam.0 & 0xffff) != 0 {
-                    later(step_back);
+                    later(move || step_back(hwnd));
                 }
                 crate::away::activated((wparam.0 & 0xffff) != 0);
                 if (wparam.0 & 0xffff) != 0 {
@@ -905,6 +1002,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                 LRESULT(1)
             }
             WM_APP_QUIT => {
+                app(|app| app.replacing = true);
                 later(|| bridge::quit());
                 LRESULT(1)
             }
@@ -914,6 +1012,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_DESTROY => {
                 log!("window destroyed");
+                mini::close_all();
                 view::close_all();
                 PostQuitMessage(0);
                 LRESULT(0)

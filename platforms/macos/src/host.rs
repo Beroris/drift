@@ -67,6 +67,7 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
             window::save_frame();
+            crate::private::leave();
             if app(|app| app.restart) {
                 restart();
             }
@@ -166,7 +167,11 @@ fn started(mtm: MainThreadMarker) {
     let application = NSApplication::sharedApplication(mtm);
     unsafe { application.addObserver_forKeyPath_options_context(&host, &ns("effectiveAppearance"), objc2_foundation::NSKeyValueObservingOptions::New, std::ptr::null_mut()) };
     watch_keys();
-    crate::ext::start(mtm);
+    // A private window has no extensions: what they keep would outlive it.
+    if !crate::private::is() {
+        crate::ext::start(mtm);
+    }
+    crate::private::listen();
     open_interface(mtm);
     if util::quiet() || util::dev() {
         crate::door::start();
@@ -284,7 +289,7 @@ fn should_terminate() -> NSApplicationTerminateReply {
     if QUITTING.with(|quitting| *quitting.borrow()) {
         return NSApplicationTerminateReply::TerminateCancel;
     }
-    let (ready, running) = app(|app| (app.ui_ready, app.downloads.iter().filter(|each| each.task.is_some()).count()));
+    let (ready, running) = (app(|app| app.ui_ready), crate::downloads::running());
     if running > 0 && !util::quiet()
         && let Some(mtm) = MainThreadMarker::new() {
             let alert = NSAlert::new(mtm);
@@ -320,14 +325,22 @@ pub fn interface_done() {
     let closing = app(|app| app.closing.take());
     log!("interface done, closing {closing:?}");
     window::save_frame();
-    web::close_all();
     match closing {
-        Some(Closing::App) => {
+        // What's to be wiped on the way out is wiped first.
+        Some(Closing::App) => crate::leave::finish(|| {
+            web::close_all();
             QUITTING.with(|quitting| *quitting.borrow_mut() = false);
+            FINISHED.with(|finished| *finished.borrow_mut() = true);
+            quit_app();
+        }),
+        // A private window is all there is to its run of Drift.
+        _ if crate::private::is() => {
+            web::close_all();
             FINISHED.with(|finished| *finished.borrow_mut() = true);
             quit_app();
         }
         _ => {
+            web::close_all();
             if let Some(window) = app(|app| app.window.clone()) {
                 window.orderOut(None);
             }
@@ -371,8 +384,9 @@ pub fn handle_key(event: &NSEvent) -> bool {
     let Some(window) = window else { return false };
     // Only keys for Drift's window, and not while a sheet (a dialog, a panel) is over it.
     let Some(mtm) = MainThreadMarker::new() else { return false };
-    let ours = event.window(mtm).is_some_and(|other| std::ptr::eq(&*other, &*window));
-    if !ours || window.attachedSheet().is_some() {
+    let Some(over) = event.window(mtm).filter(|over| over.attachedSheet().is_none()) else { return false };
+    let mini = crate::mini::page_in(&over);
+    if mini.is_none() && !std::ptr::eq(&*over, &*window) {
         return false;
     }
     if event.r#type() == NSEventType::FlagsChanged {
@@ -391,9 +405,17 @@ pub fn handle_key(event: &NSEvent) -> bool {
         alt: flags.contains(NSEventModifierFlags::Option),
         shift: flags.contains(NSEventModifierFlags::Shift),
     };
-    let (focus, switching, extensions) = app(|app| (app.focus.clone(), app.switching, app.keys.clone()));
+    if let Some(id) = mini {
+        // A site's own dialogs and text come first: only what Drift does there is taken.
+        let open = press.cmd && !press.ctrl && !press.alt && !press.shift && chars.eq_ignore_ascii_case("o");
+        let name = if open { Some("ctrl+o".to_string()) } else { keys::shortcut(press, State::default()).filter(|(_, swallow)| *swallow).map(|(name, _)| name) };
+        let Some(name) = name else { return false };
+        crate::mini::key(&id, &name);
+        return true;
+    }
+    let (focus, switching, extensions, taken, freed, recording) = app(|app| (app.focus.clone(), app.switching, app.keys.clone(), app.taken.clone(), app.freed.clone(), app.recording));
     let page = matches!(focus, Target::Page(_));
-    let state = State { page, switching, extensions: &extensions };
+    let state = State { page, switching, extensions: &extensions, taken: &taken, freed: &freed, recording };
     let Some((name, swallow)) = keys::shortcut(press, state) else { return false };
     let id = match focus {
         Target::Page(id) => Some(id),

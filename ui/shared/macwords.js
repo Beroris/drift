@@ -1,0 +1,80 @@
+// What a Mac says in place of Windows' words, by the text as it's written in the interface and in
+// Drift's own pages. Whole texts only, so a tab or a page called the same is left as it is.
+
+import { keys } from './platform.js';
+
+const WORDS = new Map([
+  // Settings.
+  ['Match Windows', 'Match macOS'],
+  ['Windows', 'macOS'],
+  ['Open settings', 'Make default'],
+  ["Opens Windows' settings, where Drift can be chosen for links.", 'Asks macOS to make Drift the browser that opens links. macOS asks you to confirm.'],
+  ['Minimised, or wholly behind other windows, Drift stops drawing its pages. Sound keeps playing.', 'Minimized, or wholly behind other windows, Drift stops drawing its pages. Sound keeps playing.'],
+  ['Ctrl+Tab goes through tabs', 'Control+Tab goes through tabs'],
+  ['By most recent, one press flips back to the tab you were on last. Hold Ctrl and keep pressing Tab to reach older ones.', 'By most recent, one press flips back to the tab you were on last. Hold Control and keep pressing Tab to reach older ones.'],
+  ['Alt and click', 'Option and click'],
+  ['Ctrl and click', 'Command and click'],
+  ['Ctrl, Alt and click', 'Command, Option and click'],
+  ['Locked, a workspace hides its tabs, its pages and where they\u2019ve been. It keeps others at this PC out of them. It doesn\u2019t encrypt the files Drift keeps.', 'Locked, a workspace hides its tabs, its pages and where they\u2019ve been. It keeps others at this Mac out of them. It doesn\u2019t encrypt the files Drift keeps.'],
+  ['Paste its private iCal address. In Google Calendar it\u2019s in Settings, under the calendar\u2019s name, as \u201cSecret address in iCal format\u201d. Anyone with the address can read the calendar, so Drift keeps it on this PC.', 'Paste its private iCal address. In Google Calendar it\u2019s in Settings, under the calendar\u2019s name, as \u201cSecret address in iCal format\u201d. Anyone with the address can read the calendar, so Drift keeps it on this Mac.'],
+  ['What sites can learn, and what Drift keeps on this PC.', 'What sites can learn, and what Drift keeps on this Mac.'],
+  ['Microsoft Defender SmartScreen', 'Fraudulent website warning'],
+  ["Checks sites and downloads against Microsoft's list of harmful ones. Addresses you visit are sent to Microsoft to do it.", 'Warns before a site on Safe Browsing\u2019s list of harmful ones opens, as Safari does. Only a short, scrambled part of each address leaves this Mac.'],
+  ["Pages are translated on this PC, by Mozilla's translator. What's on them is never sent anywhere. Only the languages themselves are downloaded, from Mozilla.", "Pages are translated on this Mac, by Mozilla's translator. What's on them is never sent anywhere. Only the languages themselves are downloaded, from Mozilla."],
+  ['Languages on this PC', 'Languages on this Mac'],
+  ["The keyboard's media keys, videos that start themselves, and where files go.", 'Videos that start themselves, and where files go.'],
+  ['With two fingers on a touchpad, or one on a touch screen.', 'With two fingers on the trackpad.'],
+  ['This copy wasn\u2019t installed, so it doesn\u2019t update itself.', 'Drift doesn\u2019t update itself on a Mac yet. A new version goes in by hand, over the old one.'],
+  ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or use a function key.'],
+  ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command: it stands for them all.'],
+  // Locked workspaces.
+  ['Windows Hello', 'Touch ID or password'],
+  ['Your face, your fingerprint or your Windows PIN', 'Your fingerprint, or your Mac\u2019s password'],
+  ['Windows Hello didn\u2019t confirm it was you', 'macOS didn\u2019t confirm it was you'],
+  ['Windows Hello isn\u2019t set up on this PC', 'This Mac has no password to ask for'],
+  ['Windows Hello unlocks them now', 'Touch ID or your password unlocks them now'],
+  ['It keeps others at this PC out of your tabs. It doesn\u2019t encrypt the files Drift keeps.', 'It keeps others at this Mac out of your tabs. It doesn\u2019t encrypt the files Drift keeps.'],
+  ['After this long without the mouse or keyboard. It also locks when Windows does, when the PC sleeps and when Drift closes.', 'After this long without the mouse or keyboard. It also locks when the screen does, when the Mac sleeps and when Drift closes.'],
+  // Translating.
+  ['Translated on this PC', 'Translated on this Mac'],
+  ['Pages are translated on this PC and never sent anywhere. Each language is fetched once, from Mozilla.', 'Pages are translated on this Mac and never sent anywhere. Each language is fetched once, from Mozilla.'],
+  // The welcome.
+  ['Ctrl+Tab goes', 'Control+Tab goes'],
+  ['It\u2019s this PC\u2019s default browser.', 'It\u2019s this Mac\u2019s default browser.'],
+  ['Windows asks you to choose this yourself. In its settings, press Set default at the top of Drift\u2019s page, then come back.', 'macOS asks you to confirm it.'],
+  ['Open Windows settings', 'Make default'],
+]);
+
+/** Texts with something in them that changes. */
+const PATTERNS = [
+  [/^(.+), like Windows$/, (_, name) => `${name}, like this Mac`],
+  [/^Windows keeps (.+) for itself\.$/, (_, key) => `macOS keeps ${keys(key)} for itself.`],
+  [/^(.+) is for editing text\.$/, (_, key) => `${keys(key)} is for editing text.`],
+  [/^(.+) locks with (\S+), or when you\u2019re away$/, (_, name, key) => `${name} locks with ${keys(key)}, or when you\u2019re away`],
+  [/^(Ctrl\S+) does it from anywhere in Drift\.$/, (_, key) => `${keys(key)} does it from anywhere in Drift.`],
+  [/^Enter or (Ctrl\S+)$/, (_, key) => `\u21a9 or ${keys(key)}`],
+  [/^Drift shows pages with Chromium, through Microsoft Edge WebView2(?: .*?Safari ([\d.]+).*)?\.$/, (_, safari) => `Drift shows pages with WebKit, the engine in Safari${safari ? ` ${safari}` : ''}.`],
+];
+
+/** A text as a Mac says it, or the same text if it has nothing of Windows in it. */
+export function say(text) {
+  const plain = text.trim();
+  if (!plain) return text;
+  const whole = WORDS.get(plain);
+  if (whole) return text.replace(plain, () => whole);
+  for (const [pattern, words] of PATTERNS) {
+    const found = pattern.exec(plain);
+    if (found) return text.replace(plain, () => words(...found));
+  }
+  return text;
+}
+
+/** Puts right every text under `root`, but for what's inside anything `leave` picks out. */
+export function sayAll(root, leave = '') {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    const said = say(node.data);
+    if (said !== node.data && !(leave && node.parentElement?.closest(leave))) node.data = said;
+  }
+}

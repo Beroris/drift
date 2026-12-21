@@ -32,6 +32,11 @@ pub struct State<'a> {
     pub switching: bool,
     /// Shortcuts that open an extension's pop-up, in the interface's names.
     pub extensions: &'a [String],
+    /// Keys the person has given to something, and keys they've let go of.
+    pub taken: &'a [String],
+    pub freed: &'a [String],
+    /// The Shortcuts page is waiting for a key.
+    pub recording: bool,
 }
 
 // Key codes that don't depend on the keyboard's layout.
@@ -67,6 +72,20 @@ const COMMAND: &[(&str, &str)] = &[
     ("alt+c", "ctrl+alt+c"),
     ("alt+v", "ctrl+alt+v"),
     ("alt+u", "ctrl+alt+u"),
+    // Split with the next tab, stacked: Option+Command+H is the system's, for hiding the others.
+    ("alt+s", "ctrl+alt+h"),
+    ("alt+g", "ctrl+alt+g"),
+    ("alt+l", "ctrl+alt+l"),
+    ("alt+o", "ctrl+alt+o"),
+    ("alt+k", "ctrl+alt+k"),
+    ("alt+shift+c", "ctrl+alt+shift+c"),
+    // Pop the video out: Option+P types a letter.
+    ("alt+p", "alt+p"),
+    ("shift+l", "alt+shift+l"),
+    ("shift+s", "ctrl+shift+s"),
+    ("shift+n", "ctrl+shift+n"),
+    ("shift+p", "ctrl+shift+p"),
+    ("u", "ctrl+u"),
     ("shift+a", "ctrl+shift+a"),
     // Mute: Command+M is the system's, for minimising.
     ("shift+m", "ctrl+shift+m"),
@@ -93,9 +112,87 @@ const COMMAND: &[(&str, &str)] = &[
     ("9", "ctrl+9"),
 ];
 
+/// Command with these is macOS's, whatever the Shortcuts page is told.
+const SYSTEM: &[&str] = &["ctrl+q", "ctrl+h", "ctrl+m", "ctrl+e", "ctrl+alt+h", "ctrl+`", "ctrl+shift+q"];
+
 /// The shortcut a key press stands for, if it's one of Drift's: its name, and whether the view
 /// that has the keyboard should be kept from seeing the key.
+///
+/// Keys the person has changed come first: one they've given to something is Drift's whatever it
+/// was before, and one they've let go of is nobody's.
 pub fn shortcut(press: Press, state: State) -> Option<(String, bool)> {
+    let began = ours(press, state);
+    if !state.recording && state.taken.is_empty() && state.freed.is_empty() {
+        return began;
+    }
+    let plain = plain_name(press).filter(|name| !SYSTEM.contains(&name.as_str()));
+    if state.recording {
+        return match began {
+            Some((name, _)) => Some((name, true)),
+            None => plain.map(|name| (name, true)),
+        };
+    }
+    match began {
+        Some((name, swallow)) if !state.freed.contains(&name) || state.taken.contains(&name) || state.extensions.contains(&name) => Some((name, swallow)),
+        _ => plain.filter(|name| state.taken.contains(name)).map(|name| (name, true)),
+    }
+}
+
+/// The function keys, F1 to F12, by their codes.
+const FUNCTION: &[u16] = &[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
+
+/// What a key is called with what's held, in the interface's names (`comboOf` in
+/// ui/shared/actions.js) with Command for Ctrl: "ctrl+shift+x". Only keys something could be given
+/// to have one: with Command, or F1 and on, and Escape, which stops the Shortcuts page waiting.
+/// Option alone types letters and Control belongs to text fields, so neither counts by itself.
+fn plain_name(press: Press) -> Option<String> {
+    let Press { code, chars, cmd, ctrl, alt, shift } = press;
+    if code == ESCAPE && !cmd && !ctrl && !alt {
+        return Some("escape".to_string());
+    }
+    let function = FUNCTION.iter().position(|each| *each == code).map(|at| format!("f{}", at + 1));
+    if ctrl || !(cmd || function.is_some()) {
+        return None;
+    }
+    let first = chars.chars().next()?.to_ascii_lowercase();
+    let name = match code {
+        _ if function.is_some() => function?,
+        LEFT => "left".into(),
+        RIGHT => "right".into(),
+        125 => "down".into(),
+        126 => "up".into(),
+        PAGE_UP => "pageup".into(),
+        PAGE_DOWN => "pagedown".into(),
+        115 => "home".into(),
+        119 => "end".into(),
+        DELETE => "backspace".into(),
+        FORWARD_DELETE => "delete".into(),
+        36 | 76 => "enter".into(),
+        TAB => "tab".into(),
+        49 => "space".into(),
+        EQUALS | KEYPAD_PLUS => "=".into(),
+        MINUS | KEYPAD_MINUS => "-".into(),
+        COMMA => ",".into(),
+        47 => ".".into(),
+        44 => "/".into(),
+        41 => ";".into(),
+        39 => "'".into(),
+        42 => "\\".into(),
+        LEFT_BRACKET => "[".into(),
+        RIGHT_BRACKET => "]".into(),
+        50 => "`".into(),
+        _ if first.is_ascii_alphanumeric() => first.to_string(),
+        // Shift with a digit types something else: the key says which it was.
+        _ => {
+            let digit = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25].iter().position(|each| *each == code)?;
+            digit.to_string()
+        },
+    };
+    Some(format!("{}{}{}{name}", if cmd { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }))
+}
+
+/// The shortcut a key press stands for as Drift begins, before anyone has changed any.
+fn ours(press: Press, state: State) -> Option<(String, bool)> {
     let Press { code, chars, cmd, ctrl, alt, shift } = press;
     let first = chars.chars().next().map(|letter| letter.to_ascii_lowercase());
     // Escape is told to the interface and still reaches the page, as on Windows. In the
@@ -116,6 +213,10 @@ pub fn shortcut(press: Press, state: State) -> Option<(String, bool)> {
         // other time Control+K is the text field's: it cuts to the end of the line.
         if state.switching && !alt && !shift && matches!(first, Some('j' | 'k')) {
             return Some((format!("ctrl+{}", first.unwrap_or('j')), true));
+        }
+        // Control and a digit goes to a workspace, as Alt and a digit does on Windows.
+        if !alt && !shift && let Some(digit) = first.filter(|digit| ('1'..='9').contains(digit)) {
+            return Some((format!("alt+{digit}"), true));
         }
         return None;
     }
@@ -235,7 +336,7 @@ mod tests {
         assert_eq!(name(Press { code: PAGE_DOWN, ..ctrl("") }).as_deref(), Some("ctrl+pagedown"));
         assert_eq!(name(Press { code: PAGE_UP, shift: true, ..ctrl("") }).as_deref(), Some("ctrl+shift+pageup"));
         // J and K walk the list while Control+Tab is held.
-        let walking = State { page: true, switching: true, extensions: &[] };
+        let walking = State { page: true, switching: true, ..Default::default() };
         assert_eq!(shortcut(ctrl("j"), walking).map(|(name, _)| name).as_deref(), Some("ctrl+j"));
         assert_eq!(shortcut(ctrl("k"), walking).map(|(name, _)| name).as_deref(), Some("ctrl+k"));
     }
@@ -257,9 +358,36 @@ mod tests {
     }
 
     #[test]
+    fn changed_keys() {
+        let (taken, freed) = (vec!["ctrl+shift+x".to_string(), "f8".to_string()], vec!["ctrl+t".to_string(), "ctrl+h".to_string()]);
+        let state = State { page: true, taken: &taken, freed: &freed, ..Default::default() };
+        let named = |press| shortcut(press, state).map(|(name, _)| name);
+        assert_eq!(named(Press { code: 7, shift: true, ..cmd("X") }).as_deref(), Some("ctrl+shift+x"));
+        assert_eq!(named(Press { code: 100, chars: "\u{f70b}", ..Default::default() }).as_deref(), Some("f8"));
+        assert_eq!(named(cmd("t")), None);
+        assert_eq!(named(cmd("y")), None, "the library's key, by the name it goes under");
+        assert_eq!(named(cmd("w")).as_deref(), Some("ctrl+w"));
+        // While the Shortcuts page waits, every key is told, by the name it already has if any.
+        let waiting = State { page: true, recording: true, ..Default::default() };
+        let told = |press| shortcut(press, waiting).map(|(name, _)| name);
+        assert_eq!(told(Press { code: 38, alt: true, ..cmd("j") }).as_deref(), Some("ctrl+alt+j"));
+        assert_eq!(told(cmd("y")).as_deref(), Some("ctrl+h"));
+        assert_eq!(told(Press { code: 20, shift: true, ..cmd("#") }).as_deref(), Some("ctrl+shift+3"));
+        assert_eq!(told(cmd("q")), None);
+        assert_eq!(told(Press { chars: "x", ..Default::default() }), None);
+    }
+
+    #[test]
+    fn workspaces() {
+        let ctrl = Press { code: 19, chars: "2", ctrl: true, ..Default::default() };
+        assert_eq!(name(ctrl).as_deref(), Some("alt+2"));
+        assert_eq!(name(Press { alt: true, ..cmd("s") }).as_deref(), Some("ctrl+alt+h"));
+    }
+
+    #[test]
     fn extension_shortcuts() {
         let keys = vec!["ctrl+shift+u".to_string()];
-        let state = State { page: true, switching: false, extensions: &keys };
+        let state = State { page: true, extensions: &keys, ..Default::default() };
         assert_eq!(shortcut(Press { shift: true, ..cmd("U") }, state).map(|(name, _)| name).as_deref(), Some("ctrl+shift+u"));
         assert_eq!(extension_keys("Command+Shift+U").as_deref(), Some("Ctrl+Shift+U"));
         assert_eq!(extension_keys("Ctrl+Shift+L").as_deref(), Some("Ctrl+Shift+L"));
