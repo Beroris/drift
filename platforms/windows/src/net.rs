@@ -97,9 +97,9 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
-/// GETs `url` once, with `headers` of the caller's own. Redirects are handed back rather than
+/// Asks for `url` once, with `headers` of the caller's own: a GET or, with a `body`, a POST. Redirects are handed back rather than
 /// followed, and no cookies are kept: what's sent is what's in `headers`.
-pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limit: usize) -> Result<Reply, String> {
+pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize) -> Result<Reply, String> {
     let (secure, rest) = match url.strip_prefix("https://") {
         Some(rest) => (true, rest),
         None => (false, url.strip_prefix("http://").ok_or("Not a web address.")?),
@@ -126,7 +126,7 @@ pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limi
         if connection.0.is_null() {
             return Err(offline());
         }
-        let (verb, path) = (wide("GET"), wide(&path));
+        let (verb, path) = (wide(if body.is_some() { "POST" } else { "GET" }), wide(&path));
         let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let request = Net(WinHttpOpenRequest(connection.0, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
         if request.0.is_null() {
@@ -141,7 +141,8 @@ pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limi
             let line: Vec<u16> = format!("{name}: {value}").encode_utf16().collect();
             WinHttpAddRequestHeaders(request.0, &line, WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE).map_err(|_| offline())?;
         }
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|_| offline())?;
+        let size = body.map_or(0, |body| body.len() as u32);
+        WinHttpSendRequest(request.0, None, body.map(|body| body.as_ptr() as *const c_void), size, size, 0).map_err(|_| offline())?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|_| offline())?;
         let (mut status, mut size) = (0u32, 4u32);
         WinHttpQueryHeaders(request.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut c_void), &mut size, std::ptr::null_mut()).map_err(|_| offline())?;

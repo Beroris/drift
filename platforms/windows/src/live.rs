@@ -5,6 +5,8 @@
 //! and nothing runs anywhere else. The cookies go to the service that set them and to nobody
 //! else: they're never handed to the interface, and a redirect to another site isn't followed.
 //!
+//! Outlook can't be asked that way, and has a file of its own: see outlook.rs.
+//!
 //! A source the settings don't have turned on is never asked, whatever the interface says.
 
 use crate::app::{self, Parcel, app};
@@ -36,12 +38,20 @@ struct Ask {
     hops: u32,
 }
 
+/// Whether the settings have a source turned on.
+pub fn is_on(source: &str) -> bool {
+    app(|app| app.settings.get("live").and_then(|live| live.get(source)).and_then(Value::as_bool).unwrap_or(false))
+}
+
 /// Asks for `url` on behalf of `source`. Answers `{ status, url, text, etag, modified, cookies }`,
 /// with `cookies` the names of those that were sent, or `{ error }`.
 pub fn ask(message: &Value, answer: impl FnOnce(Value) + 'static) {
     let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
     let (source, url) = (word("source"), word("url"));
-    let on = app(|app| app.settings.get("live").and_then(|live| live.get(&source)).and_then(Value::as_bool).unwrap_or(false));
+    let on = is_on(&source);
+    if on && source == "outlook" {
+        return crate::outlook::ask(message, answer);
+    }
     let home = SIGNED_IN.iter().find(|(name, _)| *name == source).map(|(_, home)| *home);
     let allowed = match home {
         Some(home) => url.starts_with(home),
@@ -56,22 +66,41 @@ pub fn ask(message: &Value, answer: impl FnOnce(Value) + 'static) {
 
 /// In a test run, where a service's stand-in is: `DRIFT_LIVE_BASE`, an address on this PC that
 /// answers for `https://<host>/<path>` at `<base>/<host>/<path>`.
-fn real(url: &str) -> String {
-    let base = std::env::var("DRIFT_LIVE_BASE").ok().filter(|base| util::dev() && base.starts_with("http://127.0.0.1:"));
-    match (base, url.strip_prefix("https://")) {
+pub fn real(url: &str) -> String {
+    match (stand_in(), url.strip_prefix("https://")) {
         (Some(base), Some(rest)) => format!("{}/{rest}", base.trim_end_matches('/')),
         _ => url.to_string(),
     }
+}
+
+/// The address a stand-in answers for, given the stand-in's own.
+pub fn unreal(url: &str) -> String {
+    match stand_in().and_then(|base| url.strip_prefix(base.trim_end_matches('/')).and_then(|rest| rest.strip_prefix('/')).map(str::to_string)) {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_string(),
+    }
+}
+
+fn stand_in() -> Option<String> {
+    std::env::var("DRIFT_LIVE_BASE").ok().filter(|base| util::dev() && base.starts_with("http://127.0.0.1:"))
 }
 
 fn go(ask: Ask, answer: Answer) {
     if ask.home.is_none() {
         return send(ask, Vec::new(), answer);
     }
+    cookies(&ask.url.clone(), move |found| match found {
+        Some(cookies) => send(ask, cookies, answer),
+        None => answer(json!({ "error": "failed" })),
+    });
+}
+
+/// The cookies the browser would send to an address, as names and values.
+pub fn cookies(url: &str, then: impl FnOnce(Option<Vec<(String, String)>>) + 'static) {
     let manager = view::profile::<ICoreWebView2Profile5>().and_then(|profile| unsafe { profile.CookieManager().ok() });
-    let Some(manager) = manager else { return answer(json!({ "error": "failed" })) };
-    let address = wide(&real(&ask.url));
-    let waiting = std::rc::Rc::new(std::cell::Cell::new(Some((ask, answer))));
+    let Some(manager) = manager else { return then(None) };
+    let address = wide(&real(url));
+    let waiting = std::rc::Rc::new(std::cell::Cell::new(Some(then)));
     let inside = waiting.clone();
     let got = GetCookiesCompletedHandler::create(Box::new(move |_, list| {
         let mut cookies = Vec::new();
@@ -85,21 +114,26 @@ fn go(ask: Ask, answer: Answer) {
                 }
             }
         }
-        if let Some((ask, answer)) = inside.take() {
-            send(ask, cookies, answer);
+        if let Some(then) = inside.take() {
+            then(Some(cookies));
         }
         Ok(())
     }));
     if unsafe { manager.GetCookies(PCWSTR(address.as_ptr()), &got) }.is_err()
-        && let Some((_, answer)) = waiting.take()
+        && let Some(then) = waiting.take()
     {
-        answer(json!({ "error": "failed" }));
+        then(None);
     }
+}
+
+/// Cookies as they're sent.
+pub fn joined_cookies(cookies: &[(String, String)]) -> String {
+    cookies.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ")
 }
 
 /// What the engine calls itself to websites. A service that's shown a sign-in's cookies by some
 /// other browser may take them for stolen.
-fn agent() -> Option<String> {
+pub fn agent() -> Option<String> {
     let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()))?;
     let agent = unsafe { webview.Settings().ok()?.cast::<ICoreWebView2Settings2>().ok().map(|settings| view::text(|value| settings.UserAgent(value)))? };
     (!agent.is_empty()).then_some(agent)
@@ -118,7 +152,7 @@ fn send(ask: Ask, cookies: Vec<(String, String)>, answer: Answer) {
         headers.push(("If-Modified-Since", ask.modified.clone()));
     }
     if !cookies.is_empty() {
-        headers.push(("Cookie", cookies.iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ")));
+        headers.push(("Cookie", joined_cookies(&cookies)));
     }
     // A header with a line break in it would be two.
     headers.retain(|(_, value)| !value.contains(['\r', '\n']));
@@ -126,7 +160,7 @@ fn send(ask: Ask, cookies: Vec<(String, String)>, answer: Answer) {
     let address = real(&ask.url);
     let carried = Parcel::new((ask, answer));
     std::thread::spawn(move || {
-        let got = net::exchange(&address, agent.as_deref(), &headers, LIMIT);
+        let got = net::exchange(&address, agent.as_deref(), &headers, None, LIMIT);
         app::from_worker(move || {
             let (ask, answer) = carried.open();
             finish(ask, names, got, answer);

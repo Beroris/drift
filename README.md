@@ -89,12 +89,12 @@ the start.
   buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
   itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
   first when both want the same click.
-- **See what's new without opening it.** Rest the mouse on a pinned Gmail, GitHub or calendar tab
-  and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
+- **See what's new without opening it.** Rest the mouse on a pinned Gmail, Outlook, GitHub or
+  calendar tab and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
   button to join the next call. Click one to open it over the page you're on. It's off until you
   say yes, for each of them, and Drift asks only the service itself.
 - **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
-  issues from GitHub, unread mail from Gmail, or the latest posts from any site with a feed. What
+  issues from GitHub, unread mail from Gmail or Outlook, or the latest posts from any site with a feed. What
   has come since you last looked stands out.
 - **Small windows for pop-ups.** When a website asks for a window of its own, as a sign-in or a
   popped-out player does, it gets a small one with just the page and its address. `Ctrl+O` makes

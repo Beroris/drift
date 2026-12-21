@@ -306,7 +306,10 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             }
             Target::Page(id) => {
                 if id.starts_with('~') {
-                    setup_unseen(id, &webview, address.take())?;
+                    // Outlook's goes to its address as a tab does, once it's listened to.
+                    if !crate::outlook::dress(id, &controller, &webview)? {
+                        setup_unseen(id, &webview, address.take())?;
+                    }
                 } else {
                     setup_page(id, &controller, &webview)?;
                 }
@@ -563,6 +566,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 files.coming.set(address.starts_with(bridge::SITE).then_some(number));
                 if let Some(webview) = webview.as_ref() {
                     crate::page::going(&name, webview, &address);
+                    crate::outlook::going(&name, webview, &address);
                 }
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
@@ -1377,6 +1381,7 @@ pub fn close(id: &str) {
     crate::rest::forget(id);
     crate::media::forget(id);
     crate::page::closed(id);
+    crate::outlook::closed(id);
     secure::forget(id);
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);

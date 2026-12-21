@@ -12,7 +12,7 @@ import { $, face, hold, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { slide, arrive, depart, still, placeOf } from './motion.js';
 import { menu } from './menu.js';
-import { SOURCES, choices, choose, isOn, list, refresh, rename, onNews, ago } from './live.js';
+import { SOURCES, choices, choose, isOn, signIn, list, refresh, rename, onNews, ago } from './live.js';
 
 const box = Object.assign(document.createElement('div'), { id: 'live' });
 $('pinned').after(box);
@@ -118,6 +118,14 @@ export function newFolderItems(x, y) {
   });
   // A second Google account is /u/1/, and shows up as a tab of its own.
   const accounts = [...new Set(['0', ...[...S.tabs.values()].map((tab) => SOURCES.gmail.match(tab.home ?? tab.url ?? '')).filter(Boolean)])].sort();
+  // Outlook's accounts are the ones that have a tab. With none, either kind may be wanted.
+  const boxes = [...new Set([...S.tabs.values()].map((tab) => SOURCES.outlook.match(tab.home ?? tab.url ?? '')).filter(Boolean).map((scope) => scope.replace(/\/calendar$/, '')))].sort();
+  if (!boxes.length) boxes.push('personal/0', 'work');
+  const outlook = (scope) => {
+    if (boxes.length === 1) return 'Unread in Outlook';
+    const slot = Number(scope.split('/')[1]);
+    return scope === 'work' ? 'Unread in Outlook for work or school' : slot ? `Unread in Outlook.com, account ${slot + 1}` : 'Unread in Outlook.com';
+  };
   return [
     { heading: 'GitHub' },
     { label: 'Pull requests to review', icon: 'pull', run: () => create('github', 'reviews', 'To review') },
@@ -127,6 +135,7 @@ export function newFolderItems(x, y) {
     repo('repo-issues', 'issues'),
     { heading: 'Mail' },
     ...accounts.map((slot) => ({ label: accounts.length > 1 ? `Unread in Gmail, account ${/^\d+$/.test(slot) ? Number(slot) + 1 : decodeURIComponent(slot)}` : 'Unread in Gmail', icon: 'mail', run: () => create('gmail', slot, 'Unread') })),
+    ...boxes.map((scope) => ({ label: outlook(scope), icon: 'mail', run: () => create('outlook', scope, 'Outlook') })),
     { heading: 'News' },
     {
       label: 'A site\u2019s feed\u2026',
@@ -274,14 +283,15 @@ function updateRow(row, item) {
  *  click on it does. */
 function noteFor(folder, rows) {
   const news = list(folder.source, folder.scope);
-  const { name, sign } = SOURCES[folder.source];
+  const { name } = SOURCES[folder.source];
   if (!isOn(folder.source)) return folder.open && { text: 'Turned off in Settings', run: () => newTab(`${INTERNAL}settings.html#live`) };
-  if (news.error === 'signin') return { text: `Sign in to ${name}`, run: () => newTab(sign) };
+  if (news.error === 'signin') return { text: `Sign in to ${name}`, run: () => newTab(signIn(folder.source, folder.scope)) };
   if (news.error === 'nofeed') return { text: 'No feed at that address', run: (x, y) => folderMenu(folder, x, y) };
   if (rows || !folder.open) return null;
+  if (news.error === 'odd' && !news.loading) return { text: 'Couldn\u2019t read the answer. Try again', run: () => refresh(folder.source, folder.scope) };
   if (news.error) return { text: news.loading ? 'Trying again\u2026' : 'No answer. Try again', run: () => refresh(folder.source, folder.scope) };
   if (!news.at) return { text: 'Looking\u2026' };
-  return { text: { gmail: 'No unread mail', feeds: 'No posts' }[folder.source] ?? 'Nothing open' };
+  return { text: { gmail: 'No unread mail', outlook: 'No unread mail', feeds: 'No posts' }[folder.source] ?? 'Nothing open' };
 }
 
 function makeNote() {
@@ -356,7 +366,7 @@ function look() {
   for (const folder of foldersHere()) {
     if (!isOn(folder.source)) continue;
     const news = list(folder.source, folder.scope);
-    if (!news.loading && Date.now() - news.tried >= every) refresh(folder.source, folder.scope);
+    if (!news.loading && Date.now() - news.tried >= every) refresh(folder.source, folder.scope, 0, news.tried ? 'timer' : 'look');
     next = Math.min(next, news.tried + every);
   }
   if (next < Infinity) timer = setTimeout(look, Math.max(1_000, next - Date.now()));
