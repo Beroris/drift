@@ -8,7 +8,7 @@
 
 import { ask, on } from './host.js';
 import { S, space, shut, changed, watch, newTab, activate, closeTab, openGlance, current, titleOf, saveFolders, INTERNAL } from './model.js';
-import { $, face, hold, toast, copy } from './view.js';
+import { $, face, hold, toast, copy, sayGlance } from './view.js';
 import { icons } from './icons.js';
 import { slide, arrive, depart, still, placeOf } from './motion.js';
 import { menu } from './menu.js';
@@ -225,7 +225,7 @@ function updateHead(row, { folder }) {
 function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab live';
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><span class="age"></span><button class="mini close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><span class="age"></span><button class="mini close">${icons.close}</button><span class="glanced" data-do="glance" hidden>${icons.glanced}</span></span>`;
   row.addEventListener('click', (event) => {
     const { folder, entry, tab } = row.item;
     if (event.target.closest('.close')) return dismiss(folder, entry, tab);
@@ -276,6 +276,7 @@ function updateRow(row, item) {
     label.replaceChildren(...(from ? [Object.assign(document.createElement('span'), { className: 'from', textContent: from }), ' '] : []), title);
   }
   row.querySelector('.age').textContent = ago(entry.time);
+  sayGlance(row, tab ? [tab.id] : []);
   row.querySelector('.close').title = tab ? 'Close tab (Ctrl+W)' : 'Hide from this folder';
 }
 

@@ -1,7 +1,7 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
 import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, clearable, INTERNAL } from './model.js';
-import { rowsOf } from './tree.js';
+import { flat, rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
@@ -78,7 +78,7 @@ function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button><span class="glanced" data-do="glance" hidden>${icons.glanced}</span></span>`;
   return row;
 }
 
@@ -104,8 +104,24 @@ function updateRow(row, tab) {
     sound.innerHTML = noisy ? icons[noisy] : '';
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
+  sayGlance(row, [tab.id]);
   row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
   wayBack(row, tab);
+}
+
+/** The mark on a tab with a glance open over it, or on a shut folder for the tabs out of sight in
+ *  it. Pressed, it goes to that tab, and so to the glance. */
+export function sayGlance(element, ids) {
+  const mark = element.querySelector('.glanced');
+  const id = ids.find((each) => S.glances.has(each));
+  const came = mark.hidden && !!id;
+  mark.hidden = !id;
+  if (!id) return;
+  mark.dataset.on = id;
+  // A tab that has a card instead of a tooltip has none here either.
+  mark.title = hush.title(S.tabs.get(id)) ? '' : `Glance: ${titleOf(S.tabs.get(S.glances.get(id).id))}`;
+  // Not on a row that's only now being made, as when the workspace changes.
+  if (came && element.isConnected && !still()) mark.animate([{ opacity: 0 }, {}], { duration: 160, easing: 'ease-out' });
 }
 
 /** The button that takes a pinned tab back to its own address: there once it has left it. */
@@ -119,7 +135,7 @@ function makeFolder() {
   const row = document.createElement('div');
   row.className = 'tab folder';
   row.setAttribute('role', 'button');
-  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="turn">${icons.chevron}</span>`;
+  row.innerHTML = `<span class="face"></span><span class="label"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><span class="turn">${icons.chevron}</span>`;
   return row;
 }
 
@@ -136,6 +152,8 @@ function updateFolder(row, folder) {
   const label = row.querySelector('.label');
   if (label.textContent !== folder.name) label.textContent = folder.name;
   row.title = folder.name;
+  const on = showing();
+  sayGlance(row, folder.open ? [] : flat(folder.items).filter((id) => !on.includes(id)));
 }
 
 const makeListed = (item) => (item.folder ? makeFolder() : makeRow());
@@ -151,7 +169,7 @@ function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = `<span class="face"></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
+  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden>${icons.glanced}</span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 
@@ -161,6 +179,7 @@ function updateTile(tile, tab) {
   tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   tile.classList.toggle('news', tells.news(tab));
   wayBack(tile, tab);
+  sayGlance(tile, [tab.id]);
   face(tile.querySelector('.face'), tab);
   tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
 }

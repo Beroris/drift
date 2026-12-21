@@ -493,6 +493,8 @@ sidebar.addEventListener('click', (event) => {
   if (item && item.closest('#spaces')) return model.switchSpace(item.dataset.id);
   if (item) {
     if (action === 'close') return model.closeTab(item.dataset.id);
+    // A shut folder's mark is for a tab that's out of sight in it.
+    if (action === 'glance') return model.activate(event.target.closest('[data-do]').dataset.on);
     if (action === 'mute') return model.toggleMute(item.dataset.id);
     if (action === 'home') {
       // With Ctrl, the page it had got to is kept, in a tab behind.
