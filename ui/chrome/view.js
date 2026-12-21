@@ -5,6 +5,7 @@ import { flat, rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
 import { icons } from './icons.js';
+import { cut, mend } from './cut.js';
 import { titled, shownKey } from './keys.js';
 import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
 import { dress, tone } from '../shared/looks.js';
@@ -38,8 +39,8 @@ function sync(container, items, make, update, pool = null, fresh = null) {
 }
 
 /** A tab's picture: the one it was given, its favicon, or the first letter of its site, and a
- *  spinner while it loads. */
-export function face(slot, tab) {
+ *  spinner while it loads. `failed` is told if the favicon won't load and gives way to the letter. */
+export function face(slot, tab, failed = null) {
   const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
   const mark = tab.mark ? markup(tab.mark) : '';
@@ -60,6 +61,7 @@ export function face(slot, tab) {
       broken.add(icon);
       slot.dataset.face = '';
       face(slot, tab);
+      failed?.();
     };
     slot.replaceChildren(image);
   } else if (letter) {
@@ -118,10 +120,11 @@ export function sayGlance(element, ids) {
   const came = mark.hidden && !!id;
   mark.hidden = !id;
   element.classList.toggle('glancing', !!id);
-  if (!id) return;
+  if (!id) return mend(element);
   mark.dataset.on = id;
   // It's too small to turn while its page loads.
-  face(mark, { ...S.tabs.get(S.glances.get(id).id), loading: false });
+  face(mark, { ...S.tabs.get(S.glances.get(id).id), loading: false }, () => !mark.hidden && cut(element, mark));
+  cut(element, mark);
   // A tab that has a card instead of a tooltip has none here either.
   mark.title = hush.title(S.tabs.get(id)) ? '' : `Glance: ${titleOf(S.tabs.get(S.glances.get(id).id))}`;
   // Not on a row that's only now being made, as when the workspace changes.
