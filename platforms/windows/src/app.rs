@@ -280,7 +280,7 @@ pub fn app<T>(act: impl FnOnce(&mut App) -> T) -> T {
 /// For tests: a wheel turned over a page, at a place inside it: a touchpad's, or with `pad` unset
 /// whatever its steps make it. Returns whether the page was told.
 pub fn turn_wheel(id: &str, sideways: bool, turned: i32, ctrl: bool, at: POINT, pad: bool) -> bool {
-    let pass = crate::touchpad::wheel(id, sideways, turned, ctrl, at, pad);
+    let pass = crate::touchpad::wheel(id, sideways, turned, ctrl, at, Some(pad));
     if pass && let Some(comp) = app(|app| app.view(&Target::Page(id.to_string())).map(|view| view.comp.clone())) {
         let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(if sideways { WM_MOUSEHWHEEL } else { WM_MOUSEWHEEL } as i32);
         let keys = if ctrl { COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL } else { COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE };
@@ -873,7 +873,7 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         if wheel && let Target::Page(id) = &target {
             const MK_CONTROL: usize = 0x0008;
             let turned = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
-            if !crate::touchpad::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, inside, false) {
+            if !crate::touchpad::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, inside, None) {
                 return;
             }
         }

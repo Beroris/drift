@@ -6,6 +6,10 @@
 //! over a page comes through here first: a pinch goes to pinch.rs, fingers going sideways are
 //! offered to swipe.rs, and the rest is the page's.
 //!
+//! Windows doesn't always say a turn is a touchpad's, and a touchpad's maker may have Windows told
+//! of a pinch in its own way. So a turn with Ctrl is taken for a pinch unless it's plainly a
+//! person holding Ctrl and turning a mouse's wheel: see `pinched`.
+//!
 //! The last few hundred turns are kept, with what was made of each, so that a touchpad that isn't
 //! doing what it should can be asked about. The `/touchpad` command copies them.
 
@@ -16,7 +20,7 @@ use std::fmt::Write;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_CONTROL};
-use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMDT_KEYBOARD, IMDT_MOUSE, IMDT_PEN, IMDT_TOUCH, IMDT_TOUCHPAD, IMO_HARDWARE, IMO_INJECTED, IMO_SYSTEM, INPUT_MESSAGE_SOURCE};
+use windows::Win32::UI::Input::{GetCurrentInputMessageSource, IMDT_KEYBOARD, IMDT_MOUSE, IMDT_PEN, IMDT_TOUCH, IMDT_TOUCHPAD, IMDT_UNAVAILABLE, IMO_HARDWARE, IMO_INJECTED, IMO_SYSTEM, INPUT_MESSAGE_SOURCE};
 
 /// A wheel's click, in its own units. A mouse's wheel turns by whole clicks.
 pub const CLICK: i32 = 120;
@@ -34,6 +38,8 @@ struct State {
     heard: VecDeque<Heard>,
     /// When a touchpad was last heard from.
     pad: Option<Instant>,
+    /// Windows has said what a turn of the wheel came from, at least once since Drift started.
+    told: bool,
 }
 
 thread_local! {
@@ -61,28 +67,77 @@ fn pad(source: INPUT_MESSAGE_SOURCE, delta: i32) -> bool {
     source.deviceType == IMDT_TOUCHPAD || delta % CLICK != 0
 }
 
+/// Whether a turn of the wheel with Ctrl is fingers pinching, and not a person holding Ctrl and
+/// turning a mouse's wheel. `pad` is set when the turn is known to be a touchpad's, `held` when
+/// the Ctrl key is down, and `told` when Windows has named what other turns came from.
+fn pinched(source: INPUT_MESSAGE_SOURCE, pad: bool, held: bool, told: bool) -> bool {
+    // With nobody holding Ctrl, it was Windows that put it there, which is what it does for a pinch.
+    if pad || !held {
+        return true;
+    }
+    match (source.deviceType, source.originId) {
+        (IMDT_MOUSE, IMO_HARDWARE) => false,
+        // Put in by a program: a touchpad's own software, which presses Ctrl itself as well.
+        (_, IMO_INJECTED) => true,
+        // Not said. Where Windows does say, a mouse would have been named.
+        (IMDT_UNAVAILABLE, _) => told,
+        _ => true,
+    }
+}
+
 /// A wheel has turned over the page `id`, at a place inside it in pixels: sideways or not, how
-/// far, and whether Windows says Ctrl is down. `known` says it's a touchpad without asking
-/// Windows, for tests. Returns whether the page is to be told.
-pub fn wheel(id: &str, sideways: bool, delta: i32, ctrl: bool, at: POINT, known: bool) -> bool {
+/// far, and whether Windows says Ctrl is down. `known` says whether it's a touchpad's without
+/// asking Windows, for tests. Returns whether the page is to be told.
+pub fn wheel(id: &str, sideways: bool, delta: i32, ctrl: bool, at: POINT, known: Option<bool>) -> bool {
     let mut source = INPUT_MESSAGE_SOURCE::default();
     let _ = unsafe { GetCurrentInputMessageSource(&mut source) };
     let now = Instant::now();
-    let pad = STATE.with(|state| {
+    let (pad, told) = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let pad = known || pad(source, delta) || state.pad.is_some_and(|last| now.duration_since(last) < SAME);
+        let pad = known == Some(true) || pad(source, delta) || state.pad.is_some_and(|last| now.duration_since(last) < SAME);
         state.pad = pad.then_some(now);
-        pad
+        let told = state.told;
+        state.told |= source.deviceType != IMDT_UNAVAILABLE;
+        (pad, told)
     });
-    let (pass, did) = if ctrl && !sideways && pad {
+    // Ctrl as the turn says it, as it was when the turn was made, and as it is now.
+    let keys = unsafe { [ctrl, GetKeyState(VK_CONTROL.0.into()) < 0, GetAsyncKeyState(VK_CONTROL.0.into()) < 0] };
+    // A test's mouse is a mouse with Ctrl held.
+    let pinch = !sideways && (ctrl || keys[1]) && if known == Some(false) { pad } else { pinched(source, pad, keys[1] || keys[2], told) };
+    let (pass, did) = if pinch {
         pinch::turn(id, delta, at);
         (false, "pinch")
     } else {
         swipe::wheel(id, sideways, delta, ctrl, pad, at)
     };
-    let held = unsafe { [ctrl, GetKeyState(VK_CONTROL.0.into()) < 0, GetAsyncKeyState(VK_CONTROL.0.into()) < 0] };
-    keep(Heard::Wheel { at: now, sideways, delta, source, ctrl: held, did });
+    keep(Heard::Wheel { at: now, sideways, delta, source, ctrl: keys, did });
     pass
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::IMO_UNAVAILABLE;
+
+    fn from(device: windows::Win32::UI::Input::INPUT_MESSAGE_DEVICE_TYPE, origin: windows::Win32::UI::Input::INPUT_MESSAGE_ORIGIN_ID) -> INPUT_MESSAGE_SOURCE {
+        INPUT_MESSAGE_SOURCE { deviceType: device, originId: origin }
+    }
+
+    #[test]
+    fn only_a_held_ctrl_and_a_mouse_is_not_a_pinch() {
+        // A person holding Ctrl and turning a mouse's wheel.
+        assert!(!pinched(from(IMDT_MOUSE, IMO_HARDWARE), false, true, true));
+        // The same turn with nobody holding Ctrl: Windows made it up, for a pinch.
+        assert!(pinched(from(IMDT_MOUSE, IMO_HARDWARE), false, false, true));
+        // A touchpad Windows names, or one known by its steps.
+        assert!(pinched(from(IMDT_TOUCHPAD, IMO_HARDWARE), false, true, true));
+        assert!(pinched(from(IMDT_MOUSE, IMO_HARDWARE), true, true, true));
+        // A touchpad's software pressing Ctrl and turning the wheel itself.
+        assert!(pinched(from(IMDT_MOUSE, IMO_INJECTED), false, true, true));
+        // Nothing said: a pinch only where Windows does say what a mouse's turns are from.
+        assert!(pinched(from(IMDT_UNAVAILABLE, IMO_UNAVAILABLE), false, true, true));
+        assert!(!pinched(from(IMDT_UNAVAILABLE, IMO_UNAVAILABLE), false, true, false));
+    }
 }
 
 /// What has been heard lately, a line for each turn of the wheel, for somebody to read.
