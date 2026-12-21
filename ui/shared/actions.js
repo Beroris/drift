@@ -48,6 +48,7 @@ export const ACTIONS = [
   { id: 'tab.unloadothers', group: 'Tabs', name: 'Unload every tab not showing', icon: 'sleep', command: 'ulo', also: 'sleep memory free others all' },
   { id: 'tab.closeothers', group: 'Tabs', name: 'Close other tabs', icon: 'close', command: 'xo', takes: { t: true, lone: 't' } },
   { id: 'tab.closebelow', group: 'Tabs', name: 'Close tabs below', icon: 'close', command: 'xb', takes: { t: true, lone: 't' } },
+  { id: 'tab.clear', group: 'Tabs', name: 'Clear the tabs that aren’t pinned', icon: 'close', command: 'xa', also: 'close all clean' },
   { id: 'tab.pop', group: 'Tabs', name: 'Pop video out', icon: 'pip', keys: ['alt+p'], command: 'pop', also: 'picture pip back' },
   { id: 'tab.move', group: 'Tabs', name: 'Move tab to a workspace', icon: 'move', command: 'mv', takes: { t: true, w: true, many: true, lone: 'w', needs: 'w' }, also: 'send' },
 

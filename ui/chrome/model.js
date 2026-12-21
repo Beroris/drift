@@ -508,7 +508,7 @@ export function closeTab(id, { forget = false } = {}) {
     unload(id);
   } else {
     if (!forget) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
-    if (S.closed.length > 25) S.closed.shift();
+    if (S.closed.length > 50) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
     send('view.close', { id });
@@ -694,12 +694,8 @@ export function describe(id, more) {
   changed();
 }
 
-/** Closes the ordinary tabs of the workspace `id` is in: all but it, or only those listed under it. */
-export function closeOthers(id, { below = false } = {}) {
-  const here = spaceOf(id);
-  const at = here.tabs.indexOf(id);
-  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
-  if (S.tabs.has(id) && going.length) activate(id);
+/** Closes some of a workspace's ordinary tabs at once. */
+function closeThese(here, going) {
   // A folder left with nothing in it by this goes too.
   const held = (tree) => new Set(foldersIn(tree).filter(({ folder }) => flat(folder.items).length).map(({ folder }) => folder.id));
   inStep(here);
@@ -709,6 +705,31 @@ export function closeOthers(id, { below = false } = {}) {
   const now = held(here.tabTree);
   for (const folder of was) if (!now.has(folder)) take(here.tabTree, folder);
   changed();
+}
+
+/** Closes the ordinary tabs of the workspace `id` is in: all but it, or only those listed under it. */
+export function closeOthers(id, { below = false } = {}) {
+  const here = spaceOf(id);
+  const at = here.tabs.indexOf(id);
+  const going = here.tabs.filter((other, index) => other !== id && !inFolder(S.tabs.get(other)) && (!below || (at >= 0 && index > at)));
+  if (S.tabs.has(id) && going.length) activate(id);
+  closeThese(here, going);
+}
+
+/** The tabs "Clear" would close: a workspace's ordinary tabs, in folders or not, but for the ones
+ *  being looked at and the ones a live folder shows. Pinned tabs and essentials aren't ordinary
+ *  tabs. */
+export function clearable(here = space()) {
+  if (!here || shut(here)) return [];
+  const kept = here === space() ? showing() : [];
+  return here.tabs.filter((id) => !kept.includes(id) && !inFolder(S.tabs.get(id)));
+}
+
+/** Closes them, and says how many went. */
+export function clearTabs(here = space()) {
+  const going = clearable(here);
+  closeThese(here, going);
+  return going.length;
 }
 
 export const pin = (id) => place(id, 'pinned', Infinity);

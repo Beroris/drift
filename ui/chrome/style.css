@@ -166,6 +166,10 @@ svg { display: block; }
 }
 .head .rule { flex: 1; height: 1px; background: var(--line); }
 .space-head #space-name:empty { display: none; }
+/* On the line under the pinned tabs: closes the tabs below it. Quiet until it's wanted. */
+.head .clear { flex: none; height: 20px; padding: 0 6px; margin-right: -6px; border-radius: 5px; font: inherit; letter-spacing: inherit; color: var(--faint); transition: color 0.12s, background 0.12s; }
+.head .clear:hover { color: var(--text); background: var(--hover); }
+body.dragging .head .clear { visibility: hidden; }
 /* A private window says so over its tabs, where the eye already is. */
 :root[data-private] #space-name { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; letter-spacing: 0; }
 :root[data-private] #space-name svg { width: 16px; height: 16px; }

@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, clearable, INTERNAL } from './model.js';
 import { rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
@@ -185,6 +185,7 @@ export function pictureOf(each) {
   const pinned = rows(each.tree);
   const head = $('space-head').cloneNode(true);
   head.querySelector('#space-name').textContent = each.name;
+  head.querySelector('#clear').hidden = !clearable(each).length;
   tone(head, each.hue);
   const lock = $('unlock').cloneNode(true);
   lock.hidden = !shut(each);
@@ -285,6 +286,7 @@ function drawSidebar(fixed = false) {
   if (S.private) {
     if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
   } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
+  $('clear').hidden = !clearable(here).length;
   tone($('space-head'), here.hue);
   // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
   if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {

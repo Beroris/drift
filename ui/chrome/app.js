@@ -590,12 +590,19 @@ sidebar.addEventListener('contextmenu', (event) => {
   ]);
 });
 
+/** Closes the tabs under the line: the ones that aren't pinned, and aren't being looked at. */
+function clearTabs() {
+  const gone = model.clearTabs();
+  if (gone) toast(gone === 1 ? 'Closed 1 tab' : `Closed ${gone} tabs`, 2400, 'close');
+}
+
 function newSpace() {
   const from = $('add-space').getBoundingClientRect();
   menu(from.left, from.top - 8, newSpaceItems(), { above: true, keyboard: true });
 }
 
 $('new-tab').addEventListener('click', () => openBar('new'));
+$('clear').addEventListener('click', clearTabs);
 $('address').addEventListener('click', (event) => {
   if (!event.target.closest('#site, #zoom')) openBar('edit');
 });

@@ -159,6 +159,16 @@ export const DO = {
     run: () => unload(others()),
   },
   'tab.closeothers': { say: ({ ids }) => besides(ids[0], false), run: ({ ids }) => model.closeOthers(ids[0]) },
+  'tab.clear': {
+    say: () => {
+      const going = model.clearable();
+      return going.length ? (going.length === 1 ? `Close ${these(going)}` : `Close the ${going.length} tabs that aren’t pinned`) : no('Nothing to clear');
+    },
+    run: () => {
+      const gone = model.clearTabs();
+      if (gone) toast(gone === 1 ? 'Closed 1 tab' : `Closed ${gone} tabs`, 2400, 'close');
+    },
+  },
   'tab.closebelow': { say: ({ ids }) => besides(ids[0], true), run: ({ ids }) => model.closeOthers(ids[0], { below: true }) },
   'tab.move': {
     say: ({ ids, space: to }) => (all(ids, isEssential) ? no('Essentials show in every workspace') : to.id === S.space ? no(`Already in ${quoted(to.name)}`) : `Move ${these(ids)} to ${quoted(to.name)}`),
