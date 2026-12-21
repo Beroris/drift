@@ -640,11 +640,16 @@ let update = null;
 function showUpdate(note = '') {
   const { offer, ready, failed, kind, checked } = update ?? {};
   const how = { auto: 'Drift looks once a day, fetches a new version quietly, and puts it in when you close it.', ask: 'Drift looks once a day, and says when there\u2019s one. Nothing is fetched until you say so.', off: 'Drift only looks when you press Check now.' };
+  // A copy the system put in takes the administrator's password to replace.
+  if (kind === 'deb') {
+    how.auto = 'Drift looks once a day and fetches a new version quietly. Putting it in takes your password, so it waits for you to press Restart.';
+    $('updates').querySelector('[value="auto"]').textContent = 'Fetch them for me';
+  }
   $('update-how').textContent = how[kept.updates] ?? how.auto;
   const at = checked ? new Date(checked) : null;
   const when = at && (at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString([], { day: 'numeric', month: 'long' }));
   $('update-note').textContent = note || (
-    !kind ? (linux ? 'Drift doesn\u2019t update itself on Linux. Install a newer package over this one.' : 'This copy wasn\u2019t installed, so it doesn\u2019t update itself.')
+    !kind ? 'This copy wasn\u2019t installed, so it doesn\u2019t update itself.'
     : offer && failed ? `Drift ${offer.version} couldn\u2019t be put in. It can be fetched by hand.`
     : offer && ready ? `Drift ${offer.version} is ready. Your tabs come back as they are.`
     : offer ? `Drift ${offer.version} is out.`

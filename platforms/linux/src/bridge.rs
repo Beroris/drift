@@ -6,7 +6,7 @@
 use crate::app::{self, Pane, Target, app, elsewhere, emit};
 use crate::stage::Sheet;
 use crate::util::{self, Rect};
-use crate::{import, jars, leave, lock, log, look, mini, permit, private, secure, view};
+use crate::{import, jars, leave, lock, log, look, mini, permit, private, secure, update, view};
 use gtk::gio;
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
@@ -182,7 +182,7 @@ const OPENS: &[&str] = &["x-scheme-handler/https", "x-scheme-handler/http", "tex
 /// every program, as the list by type is a cache that nobody brings up to date after Drift is
 /// unpacked into a home folder.
 fn installed() -> Option<gio::AppInfo> {
-    let here = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let here = util::exe();
     let name = format!("{}.desktop", crate::ID);
     gio::AppInfo::all().into_iter().find(|entry| {
         let same = || entry.executable().and_then(gtk::glib::find_program_in_path).and_then(|path| path.canonicalize().ok()).is_some_and(|path| path == here);
@@ -390,8 +390,21 @@ pub fn command(from: &Target, message: Value) {
         "media.act" => crate::media::act(&id, &message, answer),
         "media.known" => crate::media::known(&message),
         "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
-        // New versions come the way Drift itself did, so it neither looks for them nor puts them in.
-        "update.state" | "update.said" | "update.check" | "update.fetch" | "update.install" => answer(Value::Null),
+        "update.state" => answer(update::state()),
+        "update.said" => update::said(),
+        // Looks for a newer version: now, or with `due`, only if it's been a day.
+        "update.check" if on(&message, "due", false) && !update::due() => answer(update::state()),
+        "update.check" => elsewhere(update::check, answer),
+        "update.fetch" => elsewhere(update::fetch, answer),
+        // Goes in while the window is open, since the system may ask for a password. It answers
+        // only if it didn't go in; otherwise Drift starts again.
+        "update.install" => elsewhere(update::put_in, |left| match left {
+            Some(state) => answer(state),
+            None => {
+                app(|app| app.restart = true);
+                quit();
+            }
+        }),
         "import.sources" => elsewhere(import::sources, answer),
         "import.read" => elsewhere(move || import::read(&id), answer),
         "default.state" => answer(default_state()),

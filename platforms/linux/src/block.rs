@@ -163,8 +163,7 @@ fn start() {
         // It takes over a minute of work and most of a gigabyte, which a program of its own hands
         // back when it's done. Nothing on the computer has to wait for it.
         let made = gio::spawn_blocking(|| {
-            let exe = std::env::current_exe()?;
-            std::process::Command::new("nice").args(["-n", "15"]).arg(exe).arg(MAKE).stdin(std::process::Stdio::null()).status()
+            std::process::Command::new("nice").args(["-n", "15"]).arg(util::exe()).arg(MAKE).stdin(std::process::Stdio::null()).status()
         });
         if !matches!(made.await, Ok(Ok(status)) if status.success()) {
             log!("ads: the rules couldn't be made");

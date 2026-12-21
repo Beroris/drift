@@ -25,6 +25,13 @@ pub fn quiet() -> bool {
     *QUIET.get_or_init(|| std::env::var_os("DRIFT_TEST").is_some())
 }
 
+/// Where Drift's own program is. It's asked for once, as Drift starts: after an update the system
+/// would name the file that was replaced, which is gone.
+pub fn exe() -> PathBuf {
+    static EXE: OnceLock<PathBuf> = OnceLock::new();
+    EXE.get_or_init(|| std::env::current_exe().and_then(|exe| exe.canonicalize()).unwrap_or_default()).clone()
+}
+
 /// Whether this copy keeps its files where `DRIFT_DATA_DIR` says, apart from the real ones.
 pub fn apart() -> bool {
     std::env::var_os("DRIFT_DATA_DIR").is_some()

@@ -43,6 +43,8 @@ desktop-file-validate "$res/$id.desktop"
 root=$work/deb
 umask 022
 fill "$root/usr"
+# What the password dialog says when this copy updates itself.
+install -Dm644 "$res/$id.policy" "$root/usr/share/polkit-1/actions/$id.policy"
 cat > "$root/usr/share/doc/drift/copyright" <<'EOF'
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Drift
@@ -70,7 +72,7 @@ Architecture: $arch
 Maintainer: Beroris <118312675+Beroris@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $needs
-Recommends: gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, xdg-desktop-portal
+Recommends: pkexec, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, xdg-desktop-portal
 Provides: www-browser
 Section: web
 Priority: optional

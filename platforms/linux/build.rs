@@ -4,6 +4,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 fn main() {
+    // Which files of a release are for this processor: see `update.rs`.
+    println!("cargo:rustc-env=DRIFT_ARCH={}", std::env::var("CARGO_CFG_TARGET_ARCH").unwrap());
     // Every file of the interface, by its path under `ui/`, and the font it's set in.
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let ui = root.join("ui");

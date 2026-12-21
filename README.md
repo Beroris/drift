@@ -170,7 +170,9 @@ The interface is the same page, and nearly everything above works the same way. 
 - **The lock takes a PIN only.** It locks when the screen does.
 - **No popping a video out** into a window of its own, and no saved passwords or form details.
 - **Media keys** act on the page that's playing through the desktop's own media controls.
-- **It doesn't update itself.** Install a newer package over the old one.
+- **Updates** go in as Drift closes if you unpacked it into your home folder. The `.deb` belongs to the
+  system, so Drift fetches the new one and waits for you to press Restart, and the system asks for
+  your password.
 - Drift follows the desktop's dark or light setting, and asks for files and folders with the
   desktop's own dialogs.
 
@@ -257,7 +259,8 @@ pwsh scripts/package-windows.ps1
 
 Copies of Drift learn of a new version from one small file, `update.json`, at the address in
 `platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
-it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
+it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with. If the Linux files from
+`scripts/package-linux.sh` are in `dist/` too, the same file tells copies on Linux about them.
 
 ### For Linux
 

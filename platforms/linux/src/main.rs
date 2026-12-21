@@ -31,6 +31,7 @@ mod private;
 mod rest;
 mod secure;
 mod stage;
+mod update;
 mod util;
 mod view;
 
@@ -95,12 +96,31 @@ fn held() -> gtk::Application {
 }
 
 fn main() -> glib::ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    match words.first().map(String::as_str) {
+        Some("--version") => {
+            println!("Drift {}", env!("CARGO_PKG_VERSION"));
+            return glib::ExitCode::SUCCESS;
+        }
+        // Run as the administrator, so it comes before anything that reads or writes elsewhere.
+        Some(update::PUT_IN) => {
+            return match update::put_in_package(&words[1..]) {
+                Ok(()) => glib::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("drift: {error}");
+                    glib::ExitCode::FAILURE
+                }
+            };
+        }
+        _ => {}
+    }
+    util::exe();
     std::panic::set_hook(Box::new(|panic| {
         let _ = util::write(&util::data_dir().join("crash.txt"), panic.to_string().as_bytes());
         util::log(&format!("PANIC {panic}"));
         eprintln!("{panic}");
     }));
-    if std::env::args().nth(1).as_deref() == Some(block::MAKE) {
+    if words.first().map(String::as_str) == Some(block::MAKE) {
         return if block::make() { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
     }
     fonts::start();
@@ -135,16 +155,23 @@ fn main() -> glib::ExitCode {
             view::start();
             door::open();
             bridge::show_window();
+            if !private::is() {
+                update::tidy();
+            }
         }
         glib::ExitCode::SUCCESS
     });
     let code = application.run();
-    // Some settings only take hold when the engine starts, so Drift starts again for them.
-    if app::app(|app| app.restart)
-        && let Ok(exe) = std::env::current_exe()
-    {
+    // A new version goes in now that the window has closed, if it needs nobody to say so.
+    let settings = app::app(|app| std::mem::take(&mut app.settings));
+    if !private::is() && app::app(|app| app.leaving) && update::wanted(&settings) {
+        update::put_in();
+    }
+    // Some settings only take hold when the engine starts, so Drift starts again for them, and for
+    // a new version.
+    if app::app(|app| app.restart) {
         use std::os::unix::process::CommandExt;
-        let mut again = std::process::Command::new(exe);
+        let mut again = std::process::Command::new(util::exe());
         again.args(private::is().then_some("--private"));
         fonts::leave_out(&mut again);
         let error = again.exec();

@@ -21,8 +21,7 @@ pub fn is() -> bool {
 /// Starts another run. If there's one of that kind already, it gets the addresses and the new
 /// one goes away again: see `main.rs`.
 fn run(arguments: &[String]) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let mut command = std::process::Command::new(exe);
+    let mut command = std::process::Command::new(crate::util::exe());
     crate::fonts::leave_out(&mut command);
     command.args(arguments);
     // The new window is meant to come to the front, which the one in front has to allow.
