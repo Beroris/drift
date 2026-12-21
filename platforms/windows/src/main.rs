@@ -34,6 +34,7 @@ mod touchpad;
 mod update;
 mod util;
 mod view;
+mod work;
 
 use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM};

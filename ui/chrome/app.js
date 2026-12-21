@@ -91,7 +91,7 @@ on('init', (message) => {
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
   if (!tab) return;
-  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading']) {
+  for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading', 'rest']) {
     if (key in message) tab[key] = message[key];
   }
   // A sound or a download that starts or stops is use, whenever the timer below next looks.
@@ -216,6 +216,7 @@ setInterval(() => {
   const now = Date.now();
   const showing = new Set(model.showing());
   const wait = Number(S.settings.unload ?? 60) * 60_000;
+  const sleep = Number(S.settings.sleep ?? 0) * 60_000;
   for (const tab of S.tabs.values()) {
     if (!tab.loaded) continue;
     const busy = showing.has(tab.id) || tab.id === S.glance?.id || tab.audible || tab.loading || tab.downloading;
@@ -224,10 +225,15 @@ setInterval(() => {
     // The host has the last word: it knows of a download or a sound the moment it starts. When
     // it says yes, the page has already gone; if the tab has been given another since, the
     // answer isn't about that one.
+    // It also watches the page for a while first, so the answer can take minutes, and a page in
+    // the middle of something is left as it is.
+    else if (model.keptAwake(tab)) continue;
     else if (wait && now - tab.seen > wait) {
       const made = tab.made;
-      ask('view.unload', { id: tab.id }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
+      ask('view.unload', { id: tab.id, look: true }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
     }
+    // Asked every minute, and the host passes over one that's asleep or was busy just now.
+    else if (sleep && now - tab.seen > sleep && /^https?:/.test(tab.url)) send('view.sleep', { id: tab.id });
   }
 }, 60_000);
 
@@ -524,6 +530,12 @@ sidebar.addEventListener('mousedown', (event) => {
   if (event.button === 1) event.preventDefault();
 });
 
+/** How a tab left alone rests, or what kept it from resting, for its menu. */
+const RESTS = {
+  asleep: 'Asleep', sending: 'Awake: sending something', receiving: 'Awake: receiving something', busy: 'Awake: busy working', file: 'Awake: you gave it a file',
+  typed: 'Kept: you left something in it', notify: 'Awake: may have news for you', engine: 'Awake: in use by the page',
+};
+
 function tabMenu(id, x, y) {
   const tab = S.tabs.get(id);
   if (!tab) return;
@@ -553,7 +565,9 @@ function tabMenu(id, x, y) {
     !essential && { label: 'Move to', icon: 'move', items: moveItems([id]) },
     routeItem(tab),
     null,
+    tab.loaded && RESTS[tab.rest] && { heading: RESTS[tab.rest] },
     { label: 'Unload', icon: 'sleep', disabled: !tab.loaded, run: () => unloadAll([id]) },
+    model.siteOf(tab.url) && { label: 'Keep this site awake', checked: model.keptAwake(tab), run: () => model.setAwake(model.siteOf(tab.url), !model.keptAwake(tab)) },
     { label: model.keeps(id) ? 'Close and keep' : 'Close', icon: 'close', keys: 'Ctrl+W', run: () => model.closeTab(id) },
     listed >= 0 && { label: 'Close other tabs', disabled: here.tabs.length < 2, run: () => model.closeOthers(id) },
     listed >= 0 && { label: 'Close tabs below', disabled: listed === here.tabs.length - 1, run: () => model.closeOthers(id, { below: true }) },

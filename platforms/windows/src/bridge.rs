@@ -559,6 +559,9 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "view.close" => view::close(&id),
+        // With `look`, the page is watched for a while first, and the answer waits for that.
+        "view.unload" if message.get("look").and_then(Value::as_bool).unwrap_or(false) => crate::rest::unload(&id, move |gone| answer(json!(gone))),
+        "view.sleep" => crate::rest::sleep(&id),
         // Closing a page that's been left alone, unless it turns out to be in use: answers
         // whether it was closed.
         "view.unload" => {

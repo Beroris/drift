@@ -99,6 +99,7 @@ fn call(webview: &ICoreWebView2, method: &str, parameters: &Value, then: impl Fn
 /// Calls the engine's developer tools protocol on the page `id`. No answer comes for a page that
 /// has gone.
 pub fn tool(id: &str, method: &str, parameters: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
+    crate::rest::wake(id);
     match view::webview(id) {
         Some(webview) => call(&webview, method, parameters, then),
         None => then(Err("gone".to_string())),
@@ -109,6 +110,7 @@ pub fn tool(id: &str, method: &str, parameters: &Value, then: impl FnOnce(Result
 /// once that's known: `{ value }` or `{ error }`. A page that's left meanwhile is an error.
 pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(json!({ "error": "gone" })) };
+    crate::rest::wake(id);
     let page = webview.clone();
     call(&webview, "Page.getFrameTree", &json!({}), move |tree| {
         let Ok(tree) = tree else { return answer(json!({ "error": "no frame" })) };
@@ -330,6 +332,7 @@ const PLAIN: u64 = 60_000_000;
 /// kept. Answers `{ n, w, h }`, or null.
 pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, quick: bool, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(Value::Null) };
+    crate::rest::wake(id);
     let pieces: Vec<Value> = match clip {
         None => vec![json!({ "format": "png", "optimizeForSpeed": quick })],
         Some([x, y, width, height]) => {

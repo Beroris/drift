@@ -142,9 +142,15 @@ the start.
   starts asking it to use less memory, and keeps asking. After about an hour it's unloaded, and
   loads again when you open it; the settings let you change how long, or say never. A tab that is
   playing sound, downloading or in the middle of loading a page is never unloaded on its own.
+  Nor is one that's sending something, or that you typed in or gave a file to. If you like, tabs
+  can sleep first: Settings, Tabs has it, off to begin with. Drift watches a tab for two minutes,
+  leaves it awake if it's at work, and says why in its right-click menu. Keep this site awake,
+  there too, spares a site for good.
   Extensions idling in the background are asked the same, and so is everything else once you've
   turned to another window: the page in front and the engine behind it give back what they aren't
   using until you come back.
+- **Instant back and forward.** Drift can keep a tab's last pages ready, so going back shows them
+  at once. It takes more memory, and is off until you turn it on in Settings, Engine.
 - **Idle when you can't see it.** Minimised, on another desktop, wholly behind other windows, or
   with the screen locked or off, Drift stops drawing its pages, as Chrome does. Sound keeps
   playing. A window you can still see keeps drawing, focused or not.

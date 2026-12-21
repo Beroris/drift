@@ -119,7 +119,16 @@
           <button class="switch" data-key="libraryPanel" role="switch" aria-label="Library opens over the page"></button>
         </div>
         <div class="row">
-          <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it.</div></div>
+          <div class="text"><div class="name">Put tabs left alone to sleep</div><div class="hint">A sleeping tab stops working and carries on where it was when you open it. Drift watches each one for two minutes first, and leaves it awake if it's sending or receiving something, busy, or able to notify you.</div></div>
+          <select data-key="sleep" data-number>
+            <option value="0">Never</option>
+            <option value="5">After 5 minutes</option>
+            <option value="15">After 15 minutes</option>
+            <option value="30">After 30 minutes</option>
+          </select>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">Unload tabs left alone</div><div class="hint">A tab that isn't showing or playing sound frees its memory, and loads again when you open it. One that's sending something, or that you typed in or gave a file to, is kept.</div></div>
           <select data-key="unload" data-number>
             <option value="0">Never</option>
             <option value="30">After 30 minutes</option>
@@ -133,6 +142,8 @@
           <button class="switch" data-key="restCovered" role="switch" aria-label="Rest when Drift can’t be seen"></button>
         </div>
       </div>
+      <h3>Sites kept awake</h3>
+      <div class="group" id="awake"></div>
     </section>
 
     <section id="spaces" hidden>
@@ -461,6 +472,10 @@
           <button class="switch" data-key="gpu" role="switch" aria-label="Graphics acceleration"></button>
         </div>
         <div class="row">
+          <div class="text"><div class="name">Instant back and forward</div><div class="hint">Keeps the last pages of each tab ready, so going back shows them at once. Uses more memory. This one is new: if a page or your password manager misbehaves after going back, turn it off.</div></div>
+          <button class="switch" data-key="keepPages" role="switch" aria-label="Instant back and forward"></button>
+        </div>
+        <div class="row">
           <div class="text"><div class="name">Swipe to go back and forward</div><div class="hint">With two fingers on a touchpad, or one on a touch screen.</div></div>
           <button class="switch" data-key="swipe" role="switch" aria-label="Swipe to go back and forward"></button>
         </div>
@@ -603,7 +618,7 @@ const SHORTCUTS = [
   ]],
 ];
 /** Settings the engine is only told as it starts. */
-const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns'];
+const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns', 'keepPages'];
 
 const $ = (id) => document.getElementById(id);
 const about = (await ask('about')) ?? {};
@@ -677,6 +692,20 @@ for (const button of document.querySelectorAll('[data-open]')) button.addEventLi
 $('bring').addEventListener('click', () => tell('welcome', { part: 'bring' }));
 $('welcome').addEventListener('click', () => tell('welcome'));
 $('restart-go').addEventListener('click', () => tell('restart'));
+
+// ---------- Sites kept awake ----------
+
+function showAwake() {
+  $('awake').replaceChildren(...(kept.awake?.length ? kept.awake.map((site) => {
+    const remove = el('button.button.quiet.small', { type: 'button' }, 'Remove');
+    remove.addEventListener('click', () => {
+      set('awake', kept.awake.filter((each) => each !== site));
+      showAwake();
+    });
+    return el('div.row', {}, el('div.text', {}, el('div.name', {}, site)), remove);
+  }) : [el('div.empty', {}, 'None yet. Right-click a tab and choose Keep this site awake.')]));
+}
+showAwake();
 
 // ---------- Updates ----------
 
@@ -910,6 +939,7 @@ on('settings', (message) => {
   if (onTheWay[message.key]) onTheWay[message.key]--;
   for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
   showLive();
+  showAwake();
 });
 const loadTranslation = translation(kept, set);
 checkRestart();

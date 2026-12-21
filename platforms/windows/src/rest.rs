@@ -27,7 +27,8 @@
 
 use crate::app::{app, emit};
 use crate::log;
-use crate::view::flag;
+use crate::view::{flag, text};
+use crate::work;
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -52,6 +53,8 @@ const LOW_AFTER: Duration = Duration::from_secs(30);
 /// the same moment.
 const AGAIN: Duration = Duration::from_secs(120);
 const AT_ONCE: usize = 2;
+/// A page that was found in the middle of something isn't looked at again for this long.
+const SPARED: Duration = Duration::from_secs(10 * 60);
 /// How often the pages out of sight are looked over.
 const EVERY: u32 = 5_000;
 const TIMER: usize = 0x5245;
@@ -76,6 +79,14 @@ struct Rest {
     downloads: u32,
     /// The navigation it has under way, if there is one.
     going: Option<u64>,
+    /// It has changed its title while out of sight, which is how a page says something has come.
+    titled: bool,
+    /// Something typed in it was still there when it was put to sleep.
+    typed: bool,
+    /// When it was last found to be in the middle of something, and left as it was.
+    spared: Option<Instant>,
+    /// The interface has been told how it rests.
+    said: bool,
 }
 
 /// What's known of one of the engine's processes.
@@ -130,6 +141,7 @@ fn audible(webview: &ICoreWebView2) -> bool {
 /// use what they like again.
 pub fn sync() {
     let mut back = Vec::new();
+    let mut told = Vec::new();
     let (hwnd, start) = app(|app| {
         state(|state| {
             state.pages.retain(|id, _| app.views.contains_key(id));
@@ -147,6 +159,12 @@ pub fn sync() {
                     page.hidden.get_or_insert_with(Instant::now);
                 } else {
                     page.hidden = None;
+                    page.titled = false;
+                    page.typed = false;
+                    page.spared = None;
+                    if std::mem::take(&mut page.said) {
+                        told.push(id.clone());
+                    }
                     if page.asked.is_some() {
                         back.push((id.clone(), view.webview.clone()));
                     }
@@ -155,6 +173,9 @@ pub fn sync() {
             (app.hwnd, !std::mem::replace(&mut state.ticking, true))
         })
     });
+    for id in told {
+        emit(json!({ "e": "view", "id": id, "rest": "" }));
+    }
     for (id, webview) in back {
         // One the engine won't let off is tried again the next time the pages are arranged.
         if set_level(&webview, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL) {
@@ -186,6 +207,10 @@ extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
     for (id, webview, asked) in hidden {
         // One that's playing is in use, sight or no sight: it isn't asked, and one that started
         // playing after it was asked is let off.
+        // One that's asleep has given back what it can, and is left to it.
+        if asleep(&webview) {
+            continue;
+        }
         let playing = audible(&webview);
         match asked {
             None if !playing && turns < AT_ONCE => {
@@ -290,14 +315,14 @@ fn left_alone() -> bool {
     state(|state| state.used.is_some_and(|used| used.elapsed() >= LOW_AFTER))
 }
 
-fn frame_id(webview: &ICoreWebView2) -> Option<u32> {
+pub fn frame_id(webview: &ICoreWebView2) -> Option<u32> {
     let mut id = 0u32;
     unsafe { webview.cast::<ICoreWebView2_20>().ok()?.FrameId(&mut id).ok()? };
     Some(id)
 }
 
 /// The page a frame is part of, as the number of that page's own frame.
-fn page_of(frame: ICoreWebView2FrameInfo) -> Option<u32> {
+pub fn page_of(frame: ICoreWebView2FrameInfo) -> Option<u32> {
     let mut frame = frame.cast::<ICoreWebView2FrameInfo2>().ok()?;
     for _ in 0..64 {
         match unsafe { frame.ParentFrameInfo() }.ok().and_then(|parent| parent.cast::<ICoreWebView2FrameInfo2>().ok()) {
@@ -310,7 +335,7 @@ fn page_of(frame: ICoreWebView2FrameInfo) -> Option<u32> {
     Some(id)
 }
 
-fn ticks(time: FILETIME) -> u64 {
+pub fn ticks(time: FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
@@ -527,6 +552,184 @@ pub fn busy(id: &str) -> bool {
         || crate::mini::opened_by(id)
         || state(|state| state.pages.get(id).is_some_and(|page| page.downloads > 0 || page.going.is_some()))
         || crate::view::webview(id).is_some_and(|webview| audible(&webview))
+}
+
+fn asleep(webview: &ICoreWebView2) -> bool {
+    webview.cast::<ICoreWebView2_3>().is_ok_and(|webview| unsafe { flag(|value| webview.IsSuspended(value)) })
+}
+
+/// Wakes a page that's asleep and still out of sight, since a page that's asleep answers
+/// nothing. One that's shown is woken by the engine.
+pub fn wake(id: &str) {
+    if let Some(webview) = crate::view::webview(id).filter(asleep).and_then(|webview| webview.cast::<ICoreWebView2_3>().ok()) {
+        unsafe {
+            let _ = webview.Resume();
+        }
+        say(id, "");
+    }
+}
+
+/// Notes that a page has changed its title.
+pub fn titled(id: &str) {
+    state(|state| {
+        // Straight after it's left, it may only be finishing what it was doing.
+        if let Some(page) = state.pages.get_mut(id).filter(|page| page.hidden.is_some_and(|since| since.elapsed() >= LOW_AFTER)) {
+            page.titled = true;
+        }
+    });
+}
+
+/// Tells the interface how a page rests: "asleep", what keeps it awake, or nothing.
+fn say(id: &str, how: &str) {
+    state(|state| {
+        if let Some(page) = state.pages.get_mut(id) {
+            page.said = !how.is_empty();
+        }
+    });
+    emit(json!({ "e": "view", "id": id, "rest": how }));
+}
+
+/// Whether there's no use in finding out what a page is doing: it's in use, being looked at
+/// already, or was found busy not long ago.
+fn passed_over(id: &str) -> bool {
+    busy(id) || work::watching(id) || state(|state| state.pages.get(id).is_none_or(|page| page.spared.is_some_and(|spared| spared.elapsed() < SPARED)))
+}
+
+/// Leaves a page as it is for a while, and says why.
+fn spare(id: &str, why: &str) {
+    log!("page {id}: left as it is: {why}");
+    state(|state| {
+        if let Some(page) = state.pages.get_mut(id) {
+            page.spared = Some(Instant::now());
+        }
+    });
+    say(id, why);
+}
+
+/// Unloads a tab that's been left alone, if a good look at it finds nothing that would be lost.
+/// Says whether it's gone.
+pub fn unload(id: &str, then: impl FnOnce(bool) + 'static) {
+    let Some(webview) = crate::view::webview(id) else { return then(false) };
+    // One that's asleep was looked at before it slept, and has done nothing since.
+    if asleep(&webview) {
+        let free = !busy(id) && state(|state| state.pages.get(id).is_some_and(|page| !page.typed));
+        if free {
+            crate::view::close(id);
+        }
+        return then(free);
+    }
+    if passed_over(id) {
+        return then(false);
+    }
+    let name = id.to_string();
+    work::look(id, &webview, move |found| {
+        let Some(found) = found.filter(|_| !busy(&name)) else { return then(false) };
+        if let Some(why) = found.doing.or(found.typed.then_some("typed")) {
+            spare(&name, why);
+            return then(false);
+        }
+        crate::view::close(&name);
+        then(true);
+    });
+}
+
+/// Puts a tab that's been left alone to sleep, which stops its scripts until it's shown, if a
+/// good look at it finds nothing that would be held up. What's typed in a page is safe while it
+/// sleeps, and only remembered, so that it isn't unloaded later. The engine has the last word: it
+/// refuses a page that's using a camera, holding a lock or joined to another page.
+pub fn sleep(id: &str) {
+    let Some(webview) = crate::view::webview(id) else { return };
+    if passed_over(id) || asleep(&webview) {
+        return;
+    }
+    let name = id.to_string();
+    let page = webview.clone();
+    work::look(id, &webview, move |found| {
+        let Some(found) = found else { return };
+        if let Some(why) = found.doing {
+            return spare(&name, why);
+        }
+        notifiers(&page.clone(), move |sites| {
+            let here = site(&unsafe { text(|value| page.Source(value)) });
+            let titled = state(|state| state.pages.get(&name).is_none_or(|page| page.titled));
+            if titled || sites.is_none_or(|sites| sites.contains(&here)) {
+                return spare(&name, "notify");
+            }
+            let same = crate::view::webview(&name).is_some_and(|webview| identity(&webview) == identity(&page));
+            if !same || busy(&name) {
+                return;
+            }
+            let Ok(sleeper) = page.cast::<ICoreWebView2_3>() else { return };
+            let slept = TrySuspendCompletedHandler::create(Box::new(move |result, slept| {
+                log!("page {name}: sleep {result:?} {slept}");
+                if result.is_err() || !slept {
+                    if !busy(&name) {
+                        spare(&name, "engine");
+                    }
+                    return Ok(());
+                }
+                // Shown while it was going to sleep: nothing else would wake it.
+                if app(|app| app.views.get(&name).is_some_and(|view| view.shown)) {
+                    wake(&name);
+                    return Ok(());
+                }
+                state(|state| {
+                    if let Some(page) = state.pages.get_mut(&name) {
+                        page.typed = found.typed;
+                    }
+                });
+                // Sleeping lowers what it may use, so that's there to lift when it's shown.
+                mark(&name, &page, true);
+                say(&name, "asleep");
+                Ok(())
+            }));
+            unsafe {
+                let _ = sleeper.TrySuspend(&slept);
+            }
+        });
+    });
+}
+
+/// The site an address is on: `https://example.com`. The port is left off where it's the usual
+/// one, since the engine names a site either way.
+fn site(address: &str) -> String {
+    let end = address.find("://").and_then(|start| address[start + 3..].find('/').map(|slash| start + 3 + slash)).unwrap_or(address.len());
+    let site = address[..end].to_ascii_lowercase();
+    let usual = if site.starts_with("https:") { ":443" } else { ":80" };
+    site.strip_suffix(usual).map(str::to_string).unwrap_or(site)
+}
+
+/// The sites allowed to show notifications, handed to `then`: a mail or chat tab that's asleep
+/// couldn't say that something has arrived. `None` if the engine won't say.
+fn notifiers(webview: &ICoreWebView2, then: impl FnOnce(Option<Vec<String>>) + 'static) {
+    let profile = webview.cast::<ICoreWebView2_13>().and_then(|webview| unsafe { webview.Profile() }).and_then(|profile| profile.cast::<ICoreWebView2Profile4>());
+    let Ok(profile) = profile else { return then(None) };
+    let listed = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, settings| {
+        let mut sites = None;
+        if let Some(settings) = settings.filter(|_| result.is_ok()) {
+            let sites = sites.insert(Vec::new());
+            unsafe {
+                let mut count = 0u32;
+                let _ = settings.Count(&mut count);
+                for index in 0..count {
+                    let Ok(setting) = settings.GetValueAtIndex(index) else { continue };
+                    let (mut kind, mut allowed) = (COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION, COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
+                    let _ = setting.PermissionKind(&mut kind);
+                    let _ = setting.PermissionState(&mut allowed);
+                    if kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS && allowed == COREWEBVIEW2_PERMISSION_STATE_ALLOW {
+                        sites.push(site(&text(|value| setting.PermissionOrigin(value))));
+                    }
+                }
+            }
+        }
+        then(sites);
+        Ok(())
+    }));
+    unsafe {
+        if profile.GetNonDefaultPermissionSettings(&listed).is_err() {
+            log!("can't list permissions");
+        }
+    }
 }
 
 /// Keeps count of a page's downloads, and tells the interface while there are any: a tab that's
