@@ -117,7 +117,8 @@ pub struct Pane {
     pub fit: bool,
     /// How solid it is, from 0 to 1.
     pub fade: f32,
-    /// Under the interface although its corners are round: a glance another one is opening over.
+    /// Under the interface although its corners are round: a glance at rest, or one another is
+    /// opening over.
     pub under: bool,
 }
 
@@ -324,7 +325,10 @@ impl App {
         // A page shown over everything, such as a pop-up, is over the interface too.
         if let Some(only) = self.only.as_ref() {
             // One on the move isn't there to be clicked yet.
-            let inside = self.panes.iter().any(|pane| pane.id == *only && !pane.fit && contains(&pane.rect, x, y)) && self.views.contains_key(only);
+            let pane = self.panes.iter().find(|pane| pane.id == *only && !pane.fit && contains(&pane.rect, x, y));
+            // A glance at rest is under the interface, as any page is.
+            let covered = pane.is_some_and(|pane| pane.under) && self.covers.iter().any(|cover| contains(cover, x, y));
+            let inside = pane.is_some() && !covered && self.views.contains_key(only);
             return if inside { Target::Page(only.clone()) } else { Target::Ui };
         }
         if self.covers.iter().any(|cover| contains(cover, x, y)) {
@@ -566,7 +570,7 @@ pub fn arrange() {
         }
         // The panes say which page is in front: bring each forward in turn.
         let mut raise = Vec::new();
-        let wanted: Vec<String> = panes.iter().filter(|pane| pane.round == 0 && app.order.contains(&pane.id) && app.views.contains_key(&pane.id)).map(|pane| pane.id.clone()).collect();
+        let wanted: Vec<String> = panes.iter().filter(|pane| (pane.round == 0 || pane.under) && app.order.contains(&pane.id) && app.views.contains_key(&pane.id)).map(|pane| pane.id.clone()).collect();
         let tail: Vec<String> = app.order.iter().rev().take(wanted.len()).rev().cloned().collect();
         if wanted.len() > 1 && tail != wanted {
             for id in &wanted {
@@ -644,7 +648,7 @@ pub fn arrange() {
             }
             // A floating page has its corners cut round, since nothing is drawn over them. The cut
             // is made in the page's own measure, before it's drawn smaller.
-            if (change.bounds.is_some() || change.float.is_some() || change.fit.1)
+            if (change.bounds.is_some() || change.float.is_some() || change.fit.1 || change.cut.1)
                 && let Some(device) = device.as_ref().filter(|_| change.round > 0)
             {
                 round_to(device, &change.visual, (wide / scale, high / scale), change.round as f32 / scale);

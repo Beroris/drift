@@ -110,7 +110,7 @@ on('view', (message) => {
   }
   if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
   if ('icon' in message) tab.icon = message.icon;
-  if (message.done && message.ok && message.id !== S.glance?.id) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
+  if (message.done && message.ok && !model.glanceOf(message.id)) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
   else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
@@ -132,7 +132,7 @@ function release(tab) {
 }
 
 on('opened', (message) => {
-  const opener = S.glance?.id === message.opener ? S.glance.parent : message.opener;
+  const opener = model.under(message.opener);
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.
   const home = model.spaceOf(opener);
@@ -311,7 +311,7 @@ function vim(what, from) {
     case 'prev': step(-1); break;
     case 'first': if (ids.length) model.activate(ids[0]); break;
     case 'last': if (ids.length) model.activate(ids.at(-1)); break;
-    case 'close': if (S.glance?.id === from) model.closeGlance(); else if (S.tabs.has(from)) model.closeTab(from); break;
+    case 'close': if (S.tabs.has(from)) model.closeTab(from); break;
     case 'reopen': model.reopen(); break;
     case 'new': openBar('new'); break;
     case 'edit': openBar('edit'); break;
@@ -325,7 +325,7 @@ function vim(what, from) {
       try {
         url = decodeURIComponent(what.slice(5));
       } catch {}
-      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: S.glance?.id === from ? S.glance.parent : from, behind: true });
+      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: model.under(from), behind: true });
     }
   }
 }

@@ -404,7 +404,7 @@ function subjectOf(tab, element) {
 hush.title = (tab) => !!subjectOf(tab, null);
 
 /** Anything else that's open over the page, or going on, comes first. */
-const busy = () => hold.on || !!S.glance || !!S.popup || menuOpen() || !$('bar').hidden || !$('switcher').hidden || S.window.fullscreen;
+const busy = () => hold.on || !!S.popup || menuOpen() || !$('bar').hidden || !$('switcher').hidden || S.window.fullscreen;
 
 let last = { x: 0, y: 0, at: 0, right: 0, fast: 0 };
 

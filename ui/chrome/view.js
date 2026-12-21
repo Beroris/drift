@@ -365,7 +365,7 @@ function drawSidebar(fixed = false) {
 
 /** The stage is drawn by panes.js, and the glance over it by glance.js. They put their own
  *  functions here. */
-export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}) };
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
 
 function drawStage() {
   stage.draw();
@@ -396,7 +396,7 @@ export function report() {
     panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
-    only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
+    only: (S.popup?.w ? S.popup.view : null) ?? stage.over(),
   };
   const text = JSON.stringify(message);
   if (text === reported) return;
