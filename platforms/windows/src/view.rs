@@ -511,6 +511,19 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             sound_keep(id, webview, level);
         }
         let mut token = 0i64;
+        // Heard when somebody zooms with the engine's own keys or the wheel, and not when Drift
+        // sets it, which says so itself.
+        let name = id.to_string();
+        controller.add_ZoomFactorChanged(
+            &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
+                let Some(controller) = controller else { return Ok(()) };
+                let mut zoom = 1.0;
+                let _ = controller.ZoomFactor(&mut zoom);
+                emit(json!({ "e": "view", "id": name, "zoom": zoom }));
+                Ok(())
+            })),
+            &mut token,
+        )?;
         if let Ok(webview) = webview.cast::<ICoreWebView2_4>() {
             let name = id.to_string();
             webview.add_FrameCreated(
@@ -623,8 +636,12 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     ours.coming.set(None);
                 }
                 ours.settle(&webview);
+                let mut zoom = 1.0;
+                if let Some(controller) = app(|app| app.views.get(&name).map(|view| view.controller.clone())) {
+                    let _ = controller.ZoomFactor(&mut zoom);
+                }
                 emit(json!({
-                    "e": "view", "id": name, "loading": false, "done": true, "ok": ok, "error": status.0,
+                    "e": "view", "id": name, "loading": false, "done": true, "ok": ok, "error": status.0, "zoom": zoom,
                     "url": text(|value| webview.Source(value)), "title": text(|value| webview.DocumentTitle(value)),
                 }));
                 Ok(())

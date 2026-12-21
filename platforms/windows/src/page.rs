@@ -94,6 +94,15 @@ fn call(webview: &ICoreWebView2, method: &str, parameters: &Value, then: impl Fn
     }
 }
 
+/// Calls the engine's developer tools protocol on the page `id`. No answer comes for a page that
+/// has gone.
+pub fn tool(id: &str, method: &str, parameters: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
+    match view::webview(id) {
+        Some(webview) => call(&webview, method, parameters, then),
+        None => then(Err("gone".to_string())),
+    }
+}
+
 /// Runs `code` in Drift's own world in a page's main frame, and answers with what it comes to,
 /// once that's known: `{ value }` or `{ error }`. A page that's left meanwhile is an error.
 pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {

@@ -592,8 +592,14 @@ pub fn command(from: &Target, message: Value) {
             let controller = app(|app| app.views.get(&id).map(|view| view.controller.clone()));
             if let Some(controller) = controller {
                 unsafe {
-                    let _ = controller.SetZoomFactor(message.get("factor").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.25, 5.0));
+                    let factor = message.get("factor").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.25, 5.0);
+                    let _ = controller.SetZoomFactor(factor);
+                    emit(json!({ "e": "view", "id": id, "zoom": factor }));
                 }
+            }
+            // Back to normal is back from a pinch too.
+            if message.get("factor").and_then(Value::as_f64).unwrap_or(1.0) == 1.0 {
+                crate::pinch::undo(&id);
             }
         }
         "view.zoom.step" => {
@@ -605,6 +611,7 @@ pub fn command(from: &Target, message: Value) {
                     let next = if number(&message, "by") > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
                     if let Some(next) = next {
                         let _ = controller.SetZoomFactor(*next);
+                        emit(json!({ "e": "view", "id": id, "zoom": next }));
                     }
                 }
             }
@@ -751,8 +758,11 @@ pub fn command(from: &Target, message: Value) {
         "swipe.try" if util::dev() => {
             let number = |name: &str| message.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;
             let sideways = message.get("down").and_then(Value::as_bool) != Some(true);
-            answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), POINT { x: number("x"), y: number("y") })));
+            let ctrl = message.get("ctrl").and_then(Value::as_bool) == Some(true);
+            let pad = message.get("mouse").and_then(Value::as_bool) != Some(true);
+            answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), ctrl, POINT { x: number("x"), y: number("y") }, pad)));
         }
+        "touchpad.said" => answer(json!(crate::touchpad::report(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } * 100 / 96))),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);

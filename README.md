@@ -51,6 +51,9 @@ the start.
   address, and any you've set yourself, are always Drift's.
 - **Swipe back and forward.** Two fingers sideways on a touchpad go back or forward, with an arrow
   that follows them. A page with a use for the swipe keeps it: a box that scrolls sideways, or a map.
+- **Pinch to look closer.** Pinching on a touchpad enlarges the page where the fingers are, as it
+  would a picture, and nothing on the page moves about. `Ctrl` with `+`, `-` or the wheel still
+  makes the page itself larger, and the address box says by how much. Press that to put it back.
 - **Essentials and pinned tabs.** Drag a tab to the top to pin it, or make it an essential, a tile
   that shows in every workspace. Closing one puts it to sleep instead of losing it. A dragged tab
   comes with the pointer, and the others slide aside to show where it will land. With nothing

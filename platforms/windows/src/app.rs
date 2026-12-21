@@ -264,14 +264,15 @@ pub fn app<T>(act: impl FnOnce(&mut App) -> T) -> T {
     APP.with(|app| act(&mut app.borrow_mut()))
 }
 
-/// For tests: a touchpad's wheel turned over a page, at a place inside it. Returns whether the
-/// page was told.
-pub fn turn_wheel(id: &str, sideways: bool, turned: i32, at: POINT) -> bool {
-    let pass = crate::swipe::wheel(id, sideways, turned, false, true);
+/// For tests: a wheel turned over a page, at a place inside it: a touchpad's, or with `pad` unset
+/// whatever its steps make it. Returns whether the page was told.
+pub fn turn_wheel(id: &str, sideways: bool, turned: i32, ctrl: bool, at: POINT, pad: bool) -> bool {
+    let pass = crate::touchpad::wheel(id, sideways, turned, ctrl, at, pad);
     if pass && let Some(comp) = app(|app| app.view(&Target::Page(id.to_string())).map(|view| view.comp.clone())) {
         let kind = COREWEBVIEW2_MOUSE_EVENT_KIND(if sideways { WM_MOUSEHWHEEL } else { WM_MOUSEWHEEL } as i32);
+        let keys = if ctrl { COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL } else { COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE };
         unsafe {
-            let _ = comp.SendMouseInput(kind, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, turned as u32, at);
+            let _ = comp.SendMouseInput(kind, keys, turned as u32, at);
         }
     }
     pass
@@ -818,11 +819,12 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
             }
         }
         let Some(comp) = comp else { return };
-        // Two fingers going sideways over a page that has no use for it go back or forward.
+        let inside = POINT { x: at.x - origin.x, y: at.y - origin.y };
+        // A touchpad's fingers over a page may be a swipe or a pinch, which the page isn't told of.
         if wheel && let Target::Page(id) = &target {
             const MK_CONTROL: usize = 0x0008;
             let turned = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
-            if !crate::swipe::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, false) {
+            if !crate::touchpad::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, inside, false) {
                 return;
             }
         }
@@ -832,7 +834,6 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
             _ => 0,
         };
         let keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32);
-        let inside = POINT { x: at.x - origin.x, y: at.y - origin.y };
         let _ = comp.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32), keys, data, inside);
         // The last button has come up: the mouse is free again.
         // MK_LBUTTON, MK_RBUTTON, MK_MBUTTON and the two extra buttons.

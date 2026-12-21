@@ -96,6 +96,10 @@ svg { display: block; }
 .address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 .address .where .rest { color: var(--faint); }
 .address .where.empty { color: var(--faint); }
+/* How large the page is, while that isn't its own size. */
+.address .zoom { flex: none; height: 22px; padding: 0 7px; margin: 0 -2px; border-radius: 6px; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); background: color-mix(in srgb, var(--text) 6%, transparent); transition: background 0.12s, color 0.12s; }
+.address .zoom:hover { background: var(--hover); color: var(--text); }
+.address:has(.zoom:hover) { background: var(--field); }
 /* The one button in it: the extensions, and what can be done with the page. */
 .address #site { width: 26px; height: 26px; border-radius: 6px; color: var(--faint); margin-left: -4px; }
 /* Quiet under the pointer: the glyph brightens and the ground barely shows. */
@@ -690,6 +694,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 #toast.out { opacity: 0; transform: translateX(8px); }
 #toast .glyph { display: grid; flex: none; color: var(--accent-text); }
 #toast .glyph:empty { display: none; }
+#toast:has(.glyph:empty) { padding-left: 16px; }
 #toast .glyph svg { width: 16px; height: 16px; }
 #toast .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 

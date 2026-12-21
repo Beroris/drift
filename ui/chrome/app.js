@@ -3,7 +3,7 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, current, changed, watch } from './model.js';
-import { $, draw, report, reportWhileMoving, overlay, toast, copy } from './view.js';
+import { $, draw, report, reportWhileMoving, overlay, toast, copy, percent } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen, goTo } from './bar.js';
 import { pressed, given, lend, sitesFirst } from './keys.js';
@@ -94,6 +94,12 @@ on('view', (message) => {
   }
   // A sound or a download that starts or stops is use, whenever the timer below next looks.
   if ('audible' in message || 'downloading' in message) tab.seen = Date.now();
+  if ('zoom' in message) {
+    const was = tab.zoom ?? 1;
+    tab.zoom = message.zoom;
+    // Said of a page that's showing, since the address box may be out of sight.
+    if (Math.abs(was - tab.zoom) > 0.001 && model.showing().includes(tab.id)) toast(`Zoom ${percent(tab.zoom)}`, 1500, '');
+  }
   if (tab.popup && 'url' in message && message.url && message.url !== 'about:blank') {
     tab.popup = false;
     // The page asked for a website and an ad blocker put its own page there instead: the tab was
@@ -591,8 +597,9 @@ function newSpace() {
 
 $('new-tab').addEventListener('click', () => openBar('new'));
 $('address').addEventListener('click', (event) => {
-  if (!event.target.closest('#site')) openBar('edit');
+  if (!event.target.closest('#site, #zoom')) openBar('edit');
 });
+$('zoom').addEventListener('click', () => current() && send('view.zoom', { id: current().id, factor: 1 }));
 $('back').addEventListener('click', () => current() && send('view.back', { id: current().id }));
 $('forward').addEventListener('click', () => current() && send('view.forward', { id: current().id }));
 $('reload').addEventListener('click', () => {

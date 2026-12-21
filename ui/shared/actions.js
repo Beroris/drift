@@ -98,6 +98,7 @@ export const ACTIONS = [
   { id: 'drift.engine', group: 'Drift', name: 'Change the search engine', icon: 'search', command: 'engine', takes: { words: 'its name', needs: 'words' }, also: 'google duckduckgo' },
   { id: 'drift.vim', group: 'Drift', name: 'Turn Vim keys on or off', icon: 'keys', command: 'vim' },
   { id: 'drift.keys', group: 'Drift', name: 'Shortcuts and commands', icon: 'keys', command: 'help', also: 'keyboard keys' },
+  { id: 'drift.touchpad', group: 'Drift', name: 'Copy what the touchpad has said', icon: 'copy', command: 'touchpad', also: 'swipe pinch gesture report trackpad' },
   { id: 'drift.restart', group: 'Drift', name: 'Restart Drift', icon: 'reload', command: 'restart' },
   { id: 'drift.quit', group: 'Drift', name: 'Close Drift', icon: 'close', command: 'quit', also: 'exit' },
 ];

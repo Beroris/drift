@@ -331,6 +331,15 @@ function drawSidebar(fixed = false) {
   }
   reload.disabled = !tab;
 
+  // How large the page is, while that isn't its own size. Pressed, it puts the page back.
+  const zoom = $('zoom');
+  const zoomed = !!tab?.loaded && Math.abs((tab.zoom ?? 1) - 1) > 0.001;
+  zoom.hidden = !zoomed;
+  if (zoomed && zoom.textContent !== percent(tab.zoom)) {
+    zoom.textContent = percent(tab.zoom);
+    zoom.title = titled('Back to 100% (Ctrl+0)');
+  }
+
   const url = warned(tab?.url) || (tab?.url ?? '');
   const text = $('address-text');
   const lead = $('address-lead');
@@ -444,6 +453,9 @@ export function draw(fixed = false) {
 
 
 /** A short word on what was just done, at the foot of the page. `icon` names one of the icons. */
+/** How large a page is, as it's said: 1.1 is "110%". */
+export const percent = (zoom) => `${Math.round(zoom * 100)}%`;
+
 export function toast(text, time = 2200, icon = 'check') {
   const box = $('toast');
   box.querySelector('.text').textContent = text;
