@@ -99,7 +99,7 @@ const COMMAND: &[(&str, &str)] = &[
     ("g", "ctrl+g"),
     ("shift+g", "ctrl+shift+g"),
     ("p", "ctrl+p"),
-    ("alt+i", "ctrl+alt+i"),
+    ("alt+i", "ctrl+shift+i"),
     ("0", "ctrl+0"),
     ("1", "ctrl+1"),
     ("2", "ctrl+2"),
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(name(Press { code: DELETE, shift: true, ..cmd("") }).as_deref(), Some("ctrl+shift+delete"));
         assert_eq!(name(Press { code: EQUALS, ..cmd("=") }).as_deref(), Some("ctrl+="));
         assert_eq!(name(Press { code: MINUS, ..cmd("-") }).as_deref(), Some("ctrl+-"));
-        assert_eq!(name(Press { alt: true, ..cmd("i") }).as_deref(), Some("ctrl+alt+i"));
+        assert_eq!(name(Press { alt: true, ..cmd("i") }).as_deref(), Some("ctrl+shift+i"));
     }
 
     #[test]
@@ -375,6 +375,17 @@ mod tests {
         assert_eq!(told(Press { code: 20, shift: true, ..cmd("#") }).as_deref(), Some("ctrl+shift+3"));
         assert_eq!(told(cmd("q")), None);
         assert_eq!(told(Press { chars: "x", ..Default::default() }), None);
+    }
+
+    // Option alone types: é, ñ, —. None of it is Drift's.
+    #[test]
+    fn option_types() {
+        for (chars, code) in [("e", 14), ("n", 45), ("-", 27), ("s", 1), ("u", 32), ("i", 34)] {
+            for shift in [false, true] {
+                let press = Press { code, chars, alt: true, shift, ..Default::default() };
+                assert_eq!(shortcut(press, State::default()), None, "{chars}");
+            }
+        }
     }
 
     #[test]

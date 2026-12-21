@@ -383,7 +383,7 @@ pub fn key(id: &str, name: &str) {
             "ctrl+=" => web::step_zoom(id, 1),
             "ctrl+-" => web::step_zoom(id, -1),
             "ctrl+0" => web::set_zoom(id, 1.0),
-            "ctrl+alt+i" => web::inspect(&page),
+            "ctrl+shift+i" => web::inspect(&page),
             _ => {}
         }
     }

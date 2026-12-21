@@ -249,17 +249,22 @@ fn run(asked: &Value, reply: Reply) {
                 }
             }
             let chars = word("chars");
+            // A dead key, such as Option-E, gives no characters of its own; the key it marks
+            // is what it would type without its modifiers.
+            let plain = asked.get("plain").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| chars.clone());
             let code = number("code") as u16;
             let event = {
                 objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                    objc2_app_kit::NSEventType::KeyDown, NSPoint::new(0.0, 0.0), flags, 0.0, window.windowNumber(), None, &ns(&chars), &ns(&chars), false, code,
+                    objc2_app_kit::NSEventType::KeyDown, NSPoint::new(0.0, 0.0), flags, 0.0, window.windowNumber(), None, &ns(&chars), &ns(&plain), false, code,
                 )
             };
             let Some(event) = event else { return reply.send(json!({ "error": "no event" })) };
             // As AppKit would deliver it: Drift's shortcuts first, then whatever has the keyboard
             // in Drift's window. Straight to the window, since in test mode it's never the key
             // window, and AppKit gives keys only to that.
-            if !crate::host::handle_key(&event) {
+            // Menu shortcuts come after Drift's own, as AppKit gives them out.
+            let menu = || objc2_app_kit::NSApplication::sharedApplication(mtm).mainMenu().is_some_and(|menu| menu.performKeyEquivalent(&event));
+            if !crate::host::handle_key(&event) && (flags.is_empty() || !menu()) {
                 window.sendEvent(&event);
             }
             let _ = mtm;
@@ -294,6 +299,31 @@ fn run(asked: &Value, reply: Reply) {
             reply.send(json!({ "ok": true }));
         }
         "menu" => reply.send(menu_titles()),
+        "pdf" => {
+            web::print_to(&word("target"), Some(&word("path")));
+            after(2500, move || reply.send(json!({ "ok": true })));
+        }
+        // The sheet over the window (an alert, the print panel): its words, buttons and fields.
+        // With `fill`, those go in its fields in order; with `press`, its button with that title
+        // is pressed, as a click would.
+        "sheet" => {
+            let Some((window, _)) = place(asked) else { return reply.send(json!({ "error": "no window" })) };
+            let Some(sheet) = window.attachedSheet() else { return reply.send(Value::Null) };
+            let Some(content) = sheet.contentView() else { return reply.send(Value::Null) };
+            let mut found = (Vec::new(), Vec::new(), Vec::new());
+            gather(&content, &mut found);
+            let (words, buttons, fields) = found;
+            if let Some(values) = asked.get("fill").and_then(Value::as_array) {
+                for (field, value) in fields.iter().zip(values) {
+                    field.setStringValue(&ns(value.as_str().unwrap_or("")));
+                }
+            }
+            let titles: Vec<String> = buttons.iter().map(|button| button.title().to_string()).collect();
+            if let Some(button) = buttons.iter().find(|button| button.title().to_string() == word("press")) {
+                unsafe { button.performClick(None) };
+            }
+            reply.send(json!({ "words": words, "buttons": titles, "fields": fields.len() }));
+        }
         // One of the Edit menu's actions (copy:, paste:, selectAll:, undo:), sent where the menu
         // sends it when Drift's window has the keyboard: to what has the keyboard in it.
         "edit" => {
@@ -385,6 +415,27 @@ fn state() -> Value {
         "downloads": crate::downloads::state(),
         "subviews": window::content_view().map(|content| content.subviews().iter().map(|view| window::which(&view)).collect::<Vec<_>>()),
     })
+}
+
+/// The words, buttons and text fields in a view, from the top.
+fn gather(view: &objc2_app_kit::NSView, found: &mut (Vec<String>, Vec<Retained<objc2_app_kit::NSButton>>, Vec<Retained<objc2_app_kit::NSTextField>>)) {
+    for child in view.subviews().iter() {
+        if child.isHidden() {
+            continue;
+        }
+        if let Some(button) = child.downcast_ref::<objc2_app_kit::NSButton>() {
+            if !button.title().is_empty() {
+                found.1.push(button.retain());
+            }
+        } else if let Some(field) = child.downcast_ref::<objc2_app_kit::NSTextField>() {
+            if field.isEditable() {
+                found.2.push(field.retain());
+            } else if !field.stringValue().is_empty() {
+                found.0.push(field.stringValue().to_string());
+            }
+        }
+        gather(&child, found);
+    }
 }
 
 fn menu_titles() -> Value {

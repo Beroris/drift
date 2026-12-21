@@ -271,6 +271,13 @@ define_class!(
             ask_permission(web, &origin_text(origin), Permission::Location, Box::new(move |allowed| decide.call((if allowed { WKPermissionDecision::Grant } else { WKPermissionDecision::Deny },))));
         }
 
+        /// The same, as WebKit asks it before macOS 27. Not tried on those versions here.
+        #[unsafe(method(_webView:requestGeolocationPermissionForOrigin:initiatedByFrame:decisionHandler:))]
+        fn location_before(&self, web: &WKWebView, origin: &WKSecurityOrigin, _frame: &WKFrameInfo, decide: &block2::DynBlock<dyn Fn(Bool)>) {
+            let decide = decide.copy();
+            ask_permission(web, &origin_text(origin), Permission::Location, Box::new(move |allowed| decide.call((Bool::new(allowed),))));
+        }
+
         /// A download started from WebKit's own right-click menu ("Download Linked File").
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_download(&self, web: &WKWebView, download: &WKDownload) {

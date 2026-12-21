@@ -211,7 +211,7 @@ pub fn build(mtm: MainThreadMarker) {
             line(mtm),
             drift("Take a Screenshot", "ctrl+shift+s", "s", cmd | shift, mtm),
             drift("Page Source", "ctrl+u", "u", cmd, mtm),
-            drift("Inspect Page", "ctrl+alt+i", "i", cmd | alt, mtm),
+            drift("Inspect Page", "ctrl+shift+i", "i", cmd | alt, mtm),
             line(mtm),
             system("Enter Full Screen", sel!(toggleFullScreen:), "f", cmd | ctrl, mtm),
         ],

@@ -322,6 +322,11 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
         if responds(&preferences, sel!(_setAllowsPictureInPictureMediaPlayback:)) {
             let _: () = msg_send![&*preferences, _setAllowsPictureInPictureMediaPlayback: true];
         }
+        // Web Inspector inside Drift, for ⌥⌘I: being inspectable only lets Safari's Develop menu
+        // in, and this setting, also WebKit's own, is what lets the inspector open here.
+        if responds(&preferences, sel!(_setDeveloperExtrasEnabled:)) {
+            let _: () = msg_send![&*preferences, _setDeveloperExtrasEnabled: true];
+        }
         preferences.setTabFocusesLinks(false);
     }
     config
@@ -861,11 +866,25 @@ pub fn window_of(id: &str) -> Option<Retained<objc2_app_kit::NSWindow>> {
 
 /// Prints a page, in the Mac's own print sheet.
 pub fn print(id: &str) {
+    print_to(id, None);
+}
+
+/// Prints a page: with the print panel, or straight into a PDF at `file`, for the test door.
+pub fn print_to(id: &str, file: Option<&str>) {
     let (Some(web), Some(window)) = (web(id), window_of(id)) else { return };
     let info = objc2_app_kit::NSPrintInfo::sharedPrintInfo();
+    let info = match file {
+        Some(file) => {
+            let copy: Retained<objc2_app_kit::NSPrintInfo> = unsafe { msg_send![&*info, copy] };
+            copy.setJobDisposition(unsafe { objc2_app_kit::NSPrintSaveJob });
+            unsafe { copy.dictionary().setObject_forKey(&*objc2_foundation::NSURL::fileURLWithPath(&util::ns(file)), objc2::runtime::ProtocolObject::from_ref(objc2_foundation::ns_string!("NSJobSavingURL"))) };
+            copy
+        }
+        None => info,
+    };
     let operation = unsafe { web.printOperationWithPrintInfo(&info) };
-    operation.setShowsPrintPanel(true);
-    operation.setShowsProgressPanel(true);
+    operation.setShowsPrintPanel(file.is_none());
+    operation.setShowsProgressPanel(file.is_none());
     // WebKit's print operation needs a view of the right size to lay the page out in.
     if let Some(view) = operation.view() {
         let frame = web.frame();
@@ -878,11 +897,30 @@ pub fn print(id: &str) {
 pub fn inspect(web: &WKWebView) {
     unsafe {
         web.setInspectable(true);
-        if responds(web, sel!(_inspector)) {
-            let inspector: Option<Retained<AnyObject>> = msg_send![web, _inspector];
-            if let Some(inspector) = inspector {
-                let _: () = msg_send![&*inspector, show];
-            }
+        if !responds(web, sel!(_inspector)) {
+            return;
+        }
+        let inspector: Option<Retained<AnyObject>> = msg_send![web, _inspector];
+        if let Some(inspector) = inspector {
+            let _: () = msg_send![&*inspector, show];
+            detach(inspector, 30);
+        }
+    }
+}
+
+/// Moves Web Inspector into a window of its own once it has docked: there, it would sit in the
+/// pane Drift lays out by itself, and be drawn out of place. Looks every tenth of a second.
+fn detach(inspector: Retained<AnyObject>, tries: u32) {
+    unsafe {
+        if !responds(&inspector, sel!(detach)) || !responds(&inspector, sel!(inspectorWebView)) {
+            return;
+        }
+        let page: Option<Retained<NSView>> = msg_send![&*inspector, inspectorWebView];
+        let docked = page.and_then(|page| page.window()).zip(app(|app| app.window.clone())).is_some_and(|(its, ours)| std::ptr::eq(&*its, &*ours));
+        if docked {
+            let _: () = msg_send![&*inspector, detach];
+        } else if tries > 0 {
+            crate::app::after(100, move || detach(inspector, tries - 1));
         }
     }
 }
