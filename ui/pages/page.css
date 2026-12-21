@@ -113,6 +113,12 @@ body.settings { padding-top: 48px; }
 .frame nav a:hover { background: var(--hover); color: var(--text); }
 .frame nav a.on { background: var(--selected); color: var(--text); font-weight: 500; }
 .frame nav .rule { height: 1px; background: var(--line); margin: 8px 10px; }
+.frame nav .find { position: relative; height: 32px; margin-bottom: 10px; color: var(--faint); }
+.find > svg { position: absolute; left: 10px; top: 9px; pointer-events: none; }
+.find input { width: 100%; height: 100%; padding: 0 30px 0 31px; border: 0; border-radius: 8px; background: var(--field); color: var(--text); outline: 0; }
+.find input::placeholder { color: var(--faint); }
+.find button { position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 6px; background: none; color: var(--faint); transition: background 0.12s, color 0.12s; }
+.find button:hover { background: var(--hover); color: var(--text); }
 .frame section > h2:first-child { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); margin: 0 0 6px; }
 .frame section > .lede { margin: 0 0 22px; color: var(--muted); }
 .frame section > h3 { font-size: 12px; font-weight: 500; color: var(--faint); margin: 24px 4px 8px; }
@@ -237,7 +243,32 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); background: var(--fie
 .own-form .foot { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .own-form .foot .hint { flex: 1; margin: 0; }
 
+/* ---------- Settings: what's been found, from every section at once ---------- */
+
+.unfound { display: none !important; }
+.finding .frame section { animation: none; }
+.finding .frame section > :is(.lede, .note), .finding #keys > :is(.note, .search) { display: none; }
+.finding .frame section > h2:first-child { font-size: 15px; letter-spacing: 0; margin: 36px 4px 12px; }
+.finding .frame section > h2.first-found { margin-top: 0; }
+.finding .frame :is(section, #keys) > h3 { margin: 16px 4px 8px; font-size: 12px; font-weight: 500; color: var(--faint); }
+.finding #keys { margin-top: 0; }
+.finding .row.first-found { border-top: 0; }
+.finding .frame nav a.on:not(:hover) { background: none; color: var(--muted); }
+.finding .frame nav a.on { font-weight: 400; }
+.frame nav a[data-count]::after { content: attr(data-count); margin-left: auto; padding-left: 8px; color: var(--faint); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.frame nav a.none { opacity: 0.45; }
+.frame nav a.none:hover { opacity: 1; }
+::highlight(found) { background-color: var(--press); color: var(--text); }
+
+/* A window too low for the whole list scrolls it on its own. The space around it is for the
+   outline of what the keyboard is on. */
+@media (min-width: 761px) and (max-height: 620px) {
+  .frame nav { box-sizing: content-box; top: 44px; max-height: calc(100vh - 72px); margin: -4px; padding: 4px; overflow-y: auto; scrollbar-width: none; }
+  .frame nav > * { flex-shrink: 0; }
+}
+
 @media (max-width: 760px) {
+  .frame nav .find { width: 100%; margin-bottom: 6px; }
   .frame { flex-direction: column; gap: 20px; }
   .frame nav { position: static; width: 100%; flex-direction: row; flex-wrap: wrap; }
   .frame nav h1 { width: 100%; margin-bottom: 8px; }
