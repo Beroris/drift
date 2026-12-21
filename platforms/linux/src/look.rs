@@ -19,6 +19,8 @@ pub fn paint() {
     let dark = app(|app| app.dark);
     let shade = ground(dark);
     let line = if dark { "rgba(255,255,255,0.10)" } else { "rgba(0,0,0,0.12)" };
+    // Tooltips and a page's drop-down lists are GTK's own, so they get the interface's colours here.
+    let (raised, text, quiet) = if dark { ("#262626", "#ececec", "#3a3a3a") } else { ("#ffffff", "#1c1c1c", "#e8e8e8") };
     let css = format!(
         "window.drift {{ background: rgb({shade},{shade},{shade}); }}
          window.drift.csd:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-bottom):not(.tiled-left):not(.tiled-right),
@@ -26,7 +28,12 @@ pub fn paint() {
          window.drift.csd:not(.maximized):not(.fullscreen) {{ box-shadow: 0 3px 9px 1px rgba(0,0,0,0.36), 0 0 0 1px {line}; }}
          window.drift.csd:not(.maximized):not(.fullscreen):backdrop {{ box-shadow: 0 2px 6px 1px rgba(0,0,0,0.22), 0 0 0 1px {line}; }}
          window.drift.solid-csd {{ padding: 0; border-radius: 0; box-shadow: none; }}
-         window.drift webview {{ background: transparent; outline: none; }}"
+         window.drift webview {{ background: transparent; outline: none; }}
+         window.drift popover > contents {{ background: {raised}; color: {text}; border: 1px solid {line}; border-radius: 10px; padding: 4px; box-shadow: 0 6px 20px rgba(0,0,0,0.22); font-family: Geist, sans-serif; font-size: 13px; }}
+         window.drift popover treeview {{ background: transparent; color: {text}; }}
+         window.drift popover treeview:selected, window.drift popover treeview:hover {{ background: {quiet}; color: {text}; }}
+         tooltip, tooltip.background {{ background: {raised}; color: {text}; border: 1px solid {line}; border-radius: 7px; padding: 0; box-shadow: none; font-family: Geist, sans-serif; font-size: 12px; }}
+         tooltip > box {{ padding: 4px 8px; margin: 0; }}"
     );
     STYLE.with(|style| {
         let mut style = style.borrow_mut();
