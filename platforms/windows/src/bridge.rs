@@ -509,6 +509,7 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "layout" => {
+            let truth = |pane: &Value, name: &str| pane.get(name).and_then(Value::as_bool).unwrap_or(false);
             let panes: Vec<Pane> = message
                 .get("panes")
                 .and_then(Value::as_array)
@@ -517,7 +518,7 @@ pub fn command(from: &Target, message: Value) {
                         .iter()
                         .map(|pane| {
                             let (x, y) = (number(pane, "x"), number(pane, "y"));
-                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))) }
+                            Pane { id: word(pane, "id").to_string(), rect: RECT { left: x, top: y, right: x + number(pane, "w"), bottom: y + number(pane, "h") }, round: number(pane, "r"), size: pane.get("sw").map(|_| (number(pane, "sw"), number(pane, "sh"))), fit: truth(pane, "fit"), fade: pane.get("fade").and_then(Value::as_f64).unwrap_or(1.0) as f32, under: truth(pane, "under") }
                         })
                         .collect()
                 })

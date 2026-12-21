@@ -48,6 +48,8 @@ enum Place {
 #[derive(Default)]
 struct Found {
     link: Option<(String, Place)>,
+    /// Where the link is in the window, if the page could say.
+    spot: Option<RECT>,
     /// How long the page's history was, to tell whether the click made it longer.
     history: i64,
 }
@@ -56,7 +58,7 @@ enum Press {
     /// The page is being asked what's under the click. What the mouse does meanwhile waits.
     Asking { serial: u32, id: String, act: Act, waiting: Vec<Message> },
     /// There's a link, and it opens when the button comes up.
-    Held { id: String, act: Act, url: String, down: POINT },
+    Held { id: String, act: Act, url: String, down: POINT, spot: RECT },
 }
 
 /// A click the site was given first.
@@ -65,6 +67,7 @@ struct Offered {
     act: Act,
     url: String,
     place: Place,
+    spot: RECT,
     tries: u32,
 }
 
@@ -74,6 +77,16 @@ struct Armed {
     act: Act,
     at: Instant,
     history: i64,
+    spot: RECT,
+}
+
+/// An ordinary click in a pinned tab or an essential, and what was under it: if its link leaves
+/// the site, that's where the glance comes from.
+struct Clicked {
+    id: String,
+    serial: u32,
+    at: Instant,
+    spot: RECT,
 }
 
 #[derive(Default)]
@@ -81,6 +94,7 @@ struct State {
     press: Option<Press>,
     offered: Option<Offered>,
     armed: Option<Armed>,
+    clicked: Option<Clicked>,
     serial: u32,
     /// The messages passing now are ones that waited, on their way to the page.
     replaying: bool,
@@ -132,12 +146,23 @@ fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
-fn open(act: Act, id: &str, url: &str) {
+/// Opens a link that's at `spot` in the window, if that's known.
+fn open(act: Act, id: &str, url: &str, spot: Option<RECT>) {
     let name = match act {
         Act::Glance => "glance",
         Act::Split => "split",
     };
-    emit(json!({ "e": name, "url": url, "id": id }));
+    emit(json!({ "e": name, "url": url, "id": id, "at": spot.map(sides) }));
+}
+
+/// A place in the window as the interface is told it: its corner and its size.
+fn sides(spot: RECT) -> [i32; 4] {
+    [spot.left, spot.top, spot.right - spot.left, spot.bottom - spot.top]
+}
+
+/// Where a link is taken to be when all that's known is where the mouse was.
+fn around(at: POINT) -> RECT {
+    RECT { left: at.x - 24, top: at.y - 10, right: at.x + 24, bottom: at.y + 10 }
 }
 
 // ---------- Asking a page about its links ----------
@@ -152,11 +177,21 @@ const LINK_OF: &str = r#"const linkOf = (node) => {
     if (said === null || /^\s*(#!?)?\s*$/.test(said)) continue;
     try {
       const url = new URL(said, node.baseURI);
-      if (/^(https?|file):$/.test(url.protocol)) return url.href;
+      if (/^(https?|file):$/.test(url.protocol)) return (linkOf.at = node, url.href);
     } catch {}
     return '';
   }
   return '';
+};
+// Where the link that was found shows, in the window's pixels from the page's corner. One that
+// runs over several lines is the line it was clicked on, and one around a picture is the picture.
+const spotOf = (hit, x, y) => {
+  const eye = visualViewport, scale = devicePixelRatio * (eye ? eye.scale : 1);
+  if (!linkOf.at) return null;
+  const lines = [...linkOf.at.getClientRects()].filter((each) => each.width > 1 && each.height > 1);
+  const box = x === undefined ? lines[0] : lines.find((each) => x >= each.left && x <= each.right && y >= each.top && y <= each.bottom);
+  const { left, top, width, height } = box ?? hit.getBoundingClientRect();
+  return [(left - (eye ? eye.offsetLeft : 0)) * scale, (top - (eye ? eye.offsetTop : 0)) * scale, width * scale, height * scale];
 };"#;
 
 /// What's at a place in the page, given in the window's pixels.
@@ -172,7 +207,7 @@ fn script_at(x: i32, y: i32) -> String {
     at = inner;
   }}
   const url = linkOf(at), frame = !!at && /^(iframe|frame|object|embed)$/.test(at.localName);
-  if (!frame) return {{ url, history: history.length }};
+  if (!frame) return {{ url, history: history.length, spot: url ? spotOf(at, x, y) : null }};
   // Where that is inside the frame, and the frame's size, which is all it can know itself by.
   const box = at.getBoundingClientRect(), style = getComputedStyle(at), by = box.width / at.offsetWidth || 1;
   const px = (name) => parseFloat(style[name]) || 0;
@@ -217,7 +252,8 @@ fn script_focused() -> String {
         r#"(() => {{ {LINK_OF}
   let at = document.activeElement;
   while (at && at.shadowRoot && at.shadowRoot.activeElement) at = at.shadowRoot.activeElement;
-  return {{ url: linkOf(at), frame: !!at && /^(iframe|frame)$/.test(at.localName) }};
+  const url = linkOf(at);
+  return {{ url, spot: url ? spotOf(at) : null, frame: !!at && /^(iframe|frame)$/.test(at.localName) }};
 }})()"#
     )
 }
@@ -242,6 +278,14 @@ fn link_in(answer: &Value) -> Option<String> {
     answer["url"].as_str().filter(|url| !url.is_empty()).map(str::to_string)
 }
 
+/// Where a page said its link is, in the window: what shows of it in the page's own part of it.
+fn spot_in(answer: &Value, page: RECT) -> Option<RECT> {
+    let side = |at: usize| answer["spot"][at].as_f64().map(|side| side.round() as i32);
+    let (left, top) = (page.left + side(0)?, page.top + side(1)?);
+    let spot = RECT { left: left.max(page.left), top: top.max(page.top), right: (left + side(2)?).min(page.right), bottom: (top + side(3)?).min(page.bottom) };
+    (spot.right > spot.left && spot.bottom > spot.top).then_some(spot)
+}
+
 /// Asks a page for the link at `at` (in the window), or with none, the one the keyboard is on.
 fn ask(id: &str, at: Option<POINT>, then: impl FnOnce(Found) + 'static) {
     let page = app(|app| app.views.get(id).map(|view| (view.webview.clone(), view.frames.clone(), view.bounds)));
@@ -251,11 +295,11 @@ fn ask(id: &str, at: Option<POINT>, then: impl FnOnce(Found) + 'static) {
     run(&place.clone(), &script, move |answer| {
         let history = answer["history"].as_i64().unwrap_or(0);
         if let Some(url) = link_in(&answer) {
-            return then(Found { link: Some((url, place)), history });
+            return then(Found { link: Some((url, place)), spot: spot_in(&answer, bounds), history });
         }
         let frames: Vec<_> = frames.into_iter().filter(|frame| !flag(|value| unsafe { frame.IsDestroyed(value) })).collect();
         if answer["frame"] != json!(true) || frames.is_empty() {
-            return then(Found { link: None, history });
+            return then(Found { link: None, spot: None, history });
         }
         // It's in a frame, and only the frame itself can say what's there. The first with a link
         // answers; the rest are not under the mouse.
@@ -270,7 +314,7 @@ fn ask(id: &str, at: Option<POINT>, then: impl FnOnce(Found) + 'static) {
                 if link.is_some() || left.get() == 0 {
                     let first = then.borrow_mut().take();
                     if let Some(then) = first {
-                        then(Found { link, history });
+                        then(Found { link, spot: None, history });
                     }
                 }
             });
@@ -297,7 +341,10 @@ pub fn mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
             state.offered = None;
             state.armed = None;
         });
-        let Some(act) = wanted(wparam) else { return false };
+        let Some(act) = wanted(wparam) else {
+            note(point(lparam));
+            return false;
+        };
         let at = point(lparam);
         let page = app(|app| if app.capture.is_some() { None } else { Some(app.at(at.x, at.y)) });
         let Some(Target::Page(id)) = page.filter(|page| matches!(page, Target::Page(id) if !id.starts_with('~'))) else { return false };
@@ -323,12 +370,12 @@ pub fn mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
                 waiting.push((message, wparam, lparam));
                 return true;
             }
-            Some(Press::Held { id, act, url, down }) => {
+            Some(Press::Held { id, act, url, down, spot }) => {
                 if up {
                     // Dragged off the link, it isn't a click.
                     let at = point(lparam);
                     if (at.x - down.x).abs() <= 8 && (at.y - down.y).abs() <= 8 {
-                        opened = Some((*act, id.clone(), url.clone()));
+                        opened = Some((*act, id.clone(), url.clone(), *spot));
                     }
                     state.press = None;
                 }
@@ -339,10 +386,13 @@ pub fn mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         if up && let Some(armed) = &mut state.armed {
             armed.at = Instant::now();
         }
+        if up && let Some(clicked) = &mut state.clicked {
+            clicked.at = Instant::now();
+        }
         false
     });
-    if let Some((act, id, url)) = opened {
-        open(act, &id, &url);
+    if let Some((act, id, url, spot)) = opened {
+        open(act, &id, &url, Some(spot));
     }
     if !ours && up {
         listen(hwnd);
@@ -372,10 +422,11 @@ fn answered(serial: u32, found: Found) {
     });
     let Some((id, act, waiting)) = taken else { return };
     let site_first = site_first();
+    let down = point(waiting[0].2);
+    let spot = found.spot.unwrap_or(around(down));
     match found.link {
         Some((url, _)) if !site_first => {
-            let down = point(waiting[0].2);
-            state(|state| state.press = Some(Press::Held { id, act, url, down }));
+            state(|state| state.press = Some(Press::Held { id, act, url, down, spot }));
             let hwnd = app(|app| app.hwnd);
             for (message, wparam, lparam) in waiting.into_iter().skip(1) {
                 mouse(hwnd, message, wparam, lparam);
@@ -385,7 +436,7 @@ fn answered(serial: u32, found: Found) {
             // The click still waits while the listener is put in place.
             state(|state| {
                 state.press = Some(Press::Asking { serial, id: id.clone(), act, waiting });
-                state.offered = Some(Offered { id, act, url, place: place.clone(), tries: 0 });
+                state.offered = Some(Offered { id, act, url, place: place.clone(), spot, tries: 0 });
             });
             run(&place, &offer_script(), move |_| later(move || pass_on(serial)));
         }
@@ -393,7 +444,7 @@ fn answered(serial: u32, found: Found) {
             state(|state| {
                 state.press = Some(Press::Asking { serial, id: id.clone(), act, waiting });
                 if !site_first {
-                    state.armed = Some(Armed { id, act, at: Instant::now(), history: found.history });
+                    state.armed = Some(Armed { id, act, at: Instant::now(), history: found.history, spot });
                 }
             });
             pass_on(serial);
@@ -420,6 +471,36 @@ fn pass_on(serial: u32) {
     if up {
         listen(hwnd);
     }
+}
+
+/// Remembers what an ordinary click in a pinned tab or an essential was on. The page still gets
+/// the click, and is asked meanwhile.
+fn note(at: POINT) {
+    state(|state| state.clicked = None);
+    if state(|state| state.kept.is_empty()) || !leaving() {
+        return;
+    }
+    let Target::Page(id) = app(|app| app.at(at.x, at.y)) else { return };
+    if !state(|state| state.kept.contains(&id)) {
+        return;
+    }
+    let serial = state(|state| {
+        state.serial += 1;
+        state.clicked = Some(Clicked { id: id.clone(), serial: state.serial, at: Instant::now(), spot: around(at) });
+        state.serial
+    });
+    ask(&id, Some(at), move |found| {
+        state(|state| {
+            if let (Some(clicked), Some(spot)) = (state.clicked.as_mut().filter(|clicked| clicked.serial == serial), found.spot) {
+                clicked.spot = spot;
+            }
+        })
+    });
+}
+
+/// Where the click was that's taking the page `id` away, if there just was one.
+fn clicked(id: &str) -> Option<RECT> {
+    state(|state| state.clicked.take()).filter(|clicked| clicked.id == id && clicked.at.elapsed() < SOON).map(|clicked| clicked.spot)
 }
 
 // ---------- A click the site was given first ----------
@@ -489,7 +570,7 @@ extern "system" fn offered(hwnd: HWND, _: u32, timer: usize, _: u32) {
             said => {
                 let taken = state(|state| state.offered.take());
                 if let Some(offered) = taken.filter(|_| said == "take") {
-                    open(offered.act, &offered.id, &offered.url);
+                    open(offered.act, &offered.id, &offered.url, Some(offered.spot));
                 }
             }
         });
@@ -513,7 +594,7 @@ fn caught(id: &str, address: &str) -> bool {
         return false;
     }
     let Some(armed) = armed(id) else { return false };
-    open(armed.act, id, address);
+    open(armed.act, id, address, Some(armed.spot));
     true
 }
 
@@ -547,9 +628,14 @@ fn signs_in(address: &str) -> bool {
     HOSTS.contains(&host.split('.').next().unwrap_or("")) || path.split('/').any(|part| PATHS.contains(&part))
 }
 
+/// Whether links that leave a pinned tab's site open over it.
+fn leaving() -> bool {
+    app(|app| app.settings.get("glanceLeaving").and_then(Value::as_bool).unwrap_or(true))
+}
+
 /// Whether a link followed in a pinned tab or an essential leaves the site it's on.
 fn leaves(id: &str, address: &str) -> bool {
-    if !is_web(address) || !state(|state| state.kept.contains(id)) || !app(|app| app.settings.get("glanceLeaving").and_then(Value::as_bool).unwrap_or(true)) {
+    if !is_web(address) || !state(|state| state.kept.contains(id)) || !leaving() {
         return false;
     }
     let Some(webview) = crate::view::webview(id) else { return false };
@@ -585,7 +671,7 @@ pub fn starting(id: &str, arguments: &ICoreWebView2NavigationStartingEventArgs, 
             return false;
         }
     }
-    open(Act::Glance, id, address);
+    open(Act::Glance, id, address, clicked(id));
     true
 }
 
@@ -600,7 +686,7 @@ pub fn window(id: &str, arguments: &ICoreWebView2NewWindowRequestedEventArgs, ad
     if !by_user || !plain || sized || !leaves(id, address) {
         return false;
     }
-    open(Act::Glance, id, address);
+    open(Act::Glance, id, address, clicked(id));
     true
 }
 
@@ -622,7 +708,7 @@ pub fn swapped(id: &str, webview: &ICoreWebView2) {
             unsafe {
                 let _ = page.GoBack();
             }
-            open(armed.act, &id, &address);
+            open(armed.act, &id, &address, Some(armed.spot));
         });
     });
 }
@@ -635,7 +721,7 @@ pub fn keep(ids: HashSet<String>) {
 }
 
 /// The link under the mouse, or failing that the one the keyboard is on in the page `id`:
-/// `{ url, id }`, or null.
+/// `{ url, id, at }`, or null.
 pub fn under(id: &str, answer: impl FnOnce(Value) + 'static) {
     let hwnd = app(|app| app.hwnd);
     let mut at = POINT::default();
@@ -650,14 +736,14 @@ pub fn under(id: &str, answer: impl FnOnce(Value) + 'static) {
     let id = id.to_string();
     let focused = move |answer: Box<dyn FnOnce(Value)>| {
         let page = id.clone();
-        ask(&id, None, move |found| answer(found.link.map_or(Value::Null, |(url, _)| json!({ "url": url, "id": page }))));
+        ask(&id, None, move |found| answer(found.link.map_or(Value::Null, |(url, _)| json!({ "url": url, "id": page, "at": found.spot.map(sides) }))));
     };
     let answer: Box<dyn FnOnce(Value)> = Box::new(answer);
     match over {
         Some(over) => {
             let page = over.clone();
             ask(&over, Some(at), move |found| match found.link {
-                Some((url, _)) => answer(json!({ "url": url, "id": page })),
+                Some((url, _)) => answer(json!({ "url": url, "id": page, "at": sides(found.spot.unwrap_or(around(at))) })),
                 None => focused(answer),
             });
         }

@@ -363,29 +363,13 @@ function drawSidebar(fixed = false) {
   }
 }
 
-/** The stage is drawn by panes.js, which puts its own functions here. */
-export const stage = { draw() {}, size: () => ({}), dock() {} };
+/** The stage is drawn by panes.js, and the glance over it by glance.js. They put their own
+ *  functions here. */
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}) };
 
 function drawStage() {
   stage.draw();
-  const glance = $('glance');
-  if (S.glance) {
-    if (glance.dataset.id !== S.glance.id) {
-      glance.dataset.id = S.glance.id;
-      glance.innerHTML = `<div class="hole" data-view="${S.glance.id}" data-round="12"></div>
-        <div class="actions">
-          <button class="icon" data-glance="close" title="Close (Esc)">${icons.close}</button>
-          <button class="icon" data-glance="keep" title="Open as a tab">${icons.expand}</button>
-          <button class="icon" data-glance="split" title="Open beside this page">${icons.split}</button>
-        </div>`;
-    }
-    if (glance.hidden) reportWhileMoving(240);
-    glance.hidden = false;
-  } else if (!glance.hidden) {
-    glance.hidden = true;
-    glance.dataset.id = '';
-    glance.replaceChildren();
-  }
+  stage.glance();
 }
 
 /** Reasons the interface needs every click, such as the address bar or a menu being open. */
@@ -409,7 +393,7 @@ export function report() {
     return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
   };
   const message = {
-    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view) })),
+    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,

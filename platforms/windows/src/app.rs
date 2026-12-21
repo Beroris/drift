@@ -31,6 +31,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
+use windows_numerics::Matrix3x2;
 
 pub const CLASS: PCWSTR = w!("DriftWindow");
 /// Posted to the window when [`later`] has queued something to run.
@@ -79,6 +80,10 @@ pub struct View {
     pub placed: RECT,
     /// Its picture is cut to the pane it's seen through.
     pub cut: bool,
+    /// Its picture is drawn smaller, to fit its pane, and how solid it is: 1 when it hides all
+    /// that's under it.
+    pub fitted: bool,
+    pub fade: f32,
     pub shown: bool,
     /// The pointer it wants shown while the mouse is over it.
     pub cursor: HCURSOR,
@@ -107,6 +112,13 @@ pub struct Pane {
     /// How large the page itself is, when that isn't the size of the pane: while the pane slides
     /// to a new size, the page keeps one size and is laid out once.
     pub size: Option<(i32, i32)>,
+    /// A page of another size than its pane is drawn smaller, to the pane's width, rather than cut
+    /// to it: a glance growing to its place, or going back.
+    pub fit: bool,
+    /// How solid it is, from 0 to 1.
+    pub fade: f32,
+    /// Under the interface although its corners are round: a glance another one is opening over.
+    pub under: bool,
 }
 
 pub struct App {
@@ -311,7 +323,8 @@ impl App {
         }
         // A page shown over everything, such as a pop-up, is over the interface too.
         if let Some(only) = self.only.as_ref() {
-            let inside = self.panes.iter().any(|pane| pane.id == *only && contains(&pane.rect, x, y)) && self.views.contains_key(only);
+            // One on the move isn't there to be clicked yet.
+            let inside = self.panes.iter().any(|pane| pane.id == *only && !pane.fit && contains(&pane.rect, x, y)) && self.views.contains_key(only);
             return if inside { Target::Page(only.clone()) } else { Target::Ui };
         }
         if self.covers.iter().any(|cover| contains(cover, x, y)) {
@@ -320,7 +333,7 @@ impl App {
         self.panes
             .iter()
             .rev()
-            .find(|pane| contains(&pane.rect, x, y) && self.views.contains_key(&pane.id) && self.only.as_ref().is_none_or(|only| *only == pane.id))
+            .find(|pane| !pane.fit && contains(&pane.rect, x, y) && self.views.contains_key(&pane.id) && self.only.as_ref().is_none_or(|only| *only == pane.id))
             .map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
     }
 }
@@ -486,12 +499,16 @@ pub fn arrange() {
         round: i32,
         /// Whether a larger page is cut to its pane, and whether that has changed.
         cut: (bool, bool),
+        /// How large a page drawn to fit its pane is, and whether that or the fit has changed.
+        fit: (Option<(i32, i32)>, bool),
+        /// How solid it is, when that has changed.
+        fade: Option<f32>,
         /// Whether to lift it over the interface, or put it back under.
         float: Option<bool>,
         /// Where it is now, moved or not.
         rect: RECT,
     }
-    let (moves, raise, device, pages, root, ui) = app(|app| {
+    let (moves, raise, device, pages, root) = app(|app| {
         let window = client(app.hwnd);
         let mut moves = Vec::new();
         if let Some(ui) = app.ui.as_mut() {
@@ -500,7 +517,7 @@ pub fn arrange() {
             ui.bounds = window;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), float: None, rect: window });
+                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), fit: (None, false), fade: None, float: None, rect: window });
             }
         }
         let panes = app.panes.clone();
@@ -528,17 +545,23 @@ pub fn arrange() {
             if let Some(place) = place {
                 view.placed = place;
             }
-            let cut = size.is_some_and(|size| sized(&view.bounds) != size);
+            let fit = size.filter(|size| pane.is_some_and(|pane| pane.fit) && size.0 > 0 && size.1 > 0);
+            let refit = fit.is_some() != view.fitted || (fit.is_some() && bounds.is_some());
+            view.fitted = fit.is_some();
+            let fade = Some(pane.map_or(1.0, |pane| pane.fade)).filter(|fade| *fade != view.fade);
+            view.fade = fade.unwrap_or(view.fade);
+            let cut = fit.is_none() && size.is_some_and(|size| sized(&view.bounds) != size);
             let recut = (cut && bounds.is_some()) || cut != view.cut;
             view.cut = cut;
             view.shown = shown;
             let round = pane.map_or(0, |pane| pane.round);
-            let float = (shown && (round > 0) != view.floating).then_some(round > 0);
+            let over = round > 0 && !pane.is_some_and(|pane| pane.under);
+            let float = (shown && over != view.floating).then_some(over);
             if let Some(float) = float {
                 view.floating = float;
             }
-            if bounds.is_some() || place.is_some() || show.is_some() || float.is_some() || recut {
-                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), float, rect: view.bounds });
+            if bounds.is_some() || place.is_some() || show.is_some() || float.is_some() || recut || refit || fade.is_some() {
+                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), fit: (fit, refit), fade, float, rect: view.bounds });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
@@ -556,17 +579,18 @@ pub fn arrange() {
                 app.order.push(id);
             }
         }
-        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone(), app.ui.as_ref().map(|ui| ui.visual.clone()))
+        (moves, raise, app.device.clone(), app.pages.clone(), app.root.clone())
     });
     let away = app(|app| app.away);
     unsafe {
         // A page lifted over the interface hangs from the root, above the interface's visual.
-        if let (Some(pages), Some(root), Some(ui)) = (&pages, &root, &ui) {
+        if let (Some(pages), Some(root)) = (&pages, &root) {
             for change in &moves {
                 match change.float {
                     Some(true) => {
                         let _ = pages.RemoveVisual(&change.visual);
-                        let _ = root.AddVisual(&change.visual, true, ui);
+                        // In front of any that float already: a glance opens over another.
+                        let _ = root.AddVisual(&change.visual, false, None::<&IDCompositionVisual>);
                     }
                     Some(false) => {
                         let _ = root.RemoveVisual(&change.visual);
@@ -600,12 +624,30 @@ pub fn arrange() {
                     }
                 }
             }
-            // A floating page has its corners cut round, since nothing is drawn over them.
-            if change.bounds.is_some() || change.float.is_some() {
-                let bounds = change.rect;
-                if let Some(device) = device.as_ref().filter(|_| change.round > 0) {
-                    round_off(device, &change.visual, bounds, change.round);
+            let (wide, high) = ((change.rect.right - change.rect.left) as f32, (change.rect.bottom - change.rect.top) as f32);
+            let scale = change.fit.0.map_or(1.0, |size| (wide / size.0 as f32).max(0.001));
+            if change.fit.1 {
+                let _ = change.visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
+                let _ = change.visual.SetTransform2(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
+            }
+            if let Some(fade) = change.fade {
+                let group = device.as_ref().filter(|_| fade < 1.0).and_then(|device| device.CreateEffectGroup().ok());
+                match group {
+                    Some(group) => {
+                        let _ = group.SetOpacity2(fade.max(0.0));
+                        let _ = change.visual.SetEffect(&group);
+                    }
+                    None => {
+                        let _ = change.visual.SetEffect(None::<&IDCompositionEffect>);
+                    }
                 }
+            }
+            // A floating page has its corners cut round, since nothing is drawn over them. The cut
+            // is made in the page's own measure, before it's drawn smaller.
+            if (change.bounds.is_some() || change.float.is_some() || change.fit.1)
+                && let Some(device) = device.as_ref().filter(|_| change.round > 0)
+            {
+                round_to(device, &change.visual, (wide / scale, high / scale), change.round as f32 / scale);
             }
         }
         // Shown after it has moved, hidden whenever: a page never flashes up in its old place.
@@ -633,13 +675,16 @@ pub fn arrange() {
 
 /// Cuts the corners of a view round. With `round` at 0 it's cut square.
 pub fn round_off(device: &IDCompositionDesktopDevice, visual: &IDCompositionVisual2, bounds: RECT, round: i32) {
+    round_to(device, visual, ((bounds.right - bounds.left) as f32, (bounds.bottom - bounds.top) as f32), round as f32);
+}
+
+fn round_to(device: &IDCompositionDesktopDevice, visual: &IDCompositionVisual2, (wide, high): (f32, f32), round: f32) {
     unsafe {
         let Ok(clip) = device.CreateRectangleClip() else { return };
-        let round = round as f32;
         let _ = clip.SetLeft2(0.0);
         let _ = clip.SetTop2(0.0);
-        let _ = clip.SetRight2((bounds.right - bounds.left) as f32);
-        let _ = clip.SetBottom2((bounds.bottom - bounds.top) as f32);
+        let _ = clip.SetRight2(wide);
+        let _ = clip.SetBottom2(high);
         let _ = clip.SetTopLeftRadiusX2(round);
         let _ = clip.SetTopLeftRadiusY2(round);
         let _ = clip.SetTopRightRadiusX2(round);

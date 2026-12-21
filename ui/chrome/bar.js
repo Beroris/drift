@@ -6,7 +6,7 @@ import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
 import { find, suggestions } from './history.js';
-import { leave, stay, highlight } from './motion.js';
+import { leave, stay, highlight, placeOf } from './motion.js';
 import { commandRows } from './commands.js';
 import * as search from './search.js';
 
@@ -240,12 +240,13 @@ function choose(result, aside, over = false) {
     return result.run();
   }
   const how = mode;
+  const origin = placeOf(list.children[results.indexOf(result)]);
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
   if (elsewhere(result.url)) return;
   const tab = current();
   // With Shift held, over the page in front.
-  if (over && tab) return openGlance(result.url, S.glance?.id ?? tab.id);
+  if (over && tab) return openGlance(result.url, S.glance?.id ?? tab.id, origin);
   if (how === 'edit' && tab && !aside) navigate(tab.id, result.url);
   else newTab(result.url, under && S.tabs.has(under) ? { opener: under } : {});
 }

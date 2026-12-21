@@ -23,6 +23,7 @@ import { pop, playing } from './media.js';
 import * as updates from './update.js';
 import { openWelcome, firstRun } from './welcome.js';
 import { comboOf } from '../shared/actions.js';
+import './glance.js';
 import './drag.js';
 import './swipe.js';
 import './pageswipe.js';
@@ -175,7 +176,10 @@ on('open', (message) => {
   for (const url of message.urls ?? []) model.newTab(model.toAddress(url));
 });
 
-on('glance', (message) => model.openGlance(message.url, message.id));
+/** Where the host says a link is on the page, for a glance to grow out of and go back to. */
+const onPage = (at) => (at ? { x: at[0] / devicePixelRatio, y: at[1] / devicePixelRatio, w: at[2] / devicePixelRatio, h: at[3] / devicePixelRatio, page: true } : null);
+
+on('glance', (message) => model.openGlance(message.url, message.id, onPage(message.at)));
 
 function setSetting(key, value) {
   S.settings[key] = value;
@@ -461,7 +465,7 @@ function splitKey(layout, side) {
 /** Glances at the link under the pointer, or the one the keyboard is on. */
 async function glanceAtLink() {
   const found = await ask('link.under', { id: S.glance?.id ?? current()?.id ?? '' });
-  if (found?.url) model.openGlance(found.url, found.id);
+  if (found?.url) model.openGlance(found.url, found.id, onPage(found.at));
   else toast('No link under the pointer', 2200, 'link');
 }
 
@@ -689,9 +693,11 @@ $('win-close').addEventListener('click', () => send('win.close'));
 
 $('glance').addEventListener('click', (event) => {
   const action = event.target.closest('[data-glance]')?.dataset.glance;
-  if (action === 'keep') model.keepGlance(false);
+  if (action === 'close') model.closeGlance();
+  else if (action === 'keep') model.keepGlance(false);
   else if (action === 'split') model.keepGlance(true) || toast(...FULL);
-  else model.closeGlance();
+  // The second press of a double click on a link isn't meant for what's around the glance.
+  else if (!event.target.closest('.hole') && !model.glancing.arriving()) model.closeGlance();
 });
 
 window.addEventListener('contextmenu', (event) => {
