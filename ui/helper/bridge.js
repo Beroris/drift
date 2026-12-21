@@ -1,7 +1,8 @@
 // Runs in a hidden view of Drift's. The browser engine gives every view a window of its own, so
 // an extension that asks for "the active tab" would be told about whichever view has the
 // keyboard, which may be its own popup. Drift says here which page is really in front, and the
-// shim Drift adds to each extension asks this page instead.
+// shim Drift adds to each extension asks this page instead. It passes on the tabs extensions want
+// opened, too.
 
 const port = chrome.webview;
 /** What Drift calls the pages: its name for the one in front, and for those to keep out of sight. */
@@ -43,6 +44,16 @@ port.addEventListener('message', (event) => {
     return;
   }
   if (message?.drift === 'clear') clear(message.keep ?? []);
+  if (message?.drift === 'opened') {
+    opening.get(message.n)?.(message);
+    opening.delete(message.n);
+    return;
+  }
+  // A setting of Drift's that an extension follows has changed.
+  if (message?.drift === 'settings') {
+    chrome.runtime.sendMessage(message.to, { drift: 'settings' }, () => void chrome.runtime.lastError);
+    return;
+  }
   if (message?.drift !== 'front') return;
   front = message.front ?? null;
   hidden = message.hidden ?? [];
@@ -62,7 +73,33 @@ async function clear(keep) {
   port.postMessage({ drift: 'cleared', ok });
 }
 
+/** The tabs Drift has been asked for and hasn't answered about, by number. */
+const opening = new Map();
+let asked = 0;
+
+/** Has Drift open a tab, and says which one it became, as extensions know tabs. */
+async function open({ url, behind, again }) {
+  const n = ++asked;
+  const answer = await new Promise((resolve) => {
+    opening.set(n, resolve);
+    port.postMessage({ drift: 'open', n, url, behind: !!behind, again: !!again });
+    // Drift opened it, but its page isn't being made: it's behind a lock, say.
+    setTimeout(() => opening.delete(n) && resolve({ opened: true }), 5000);
+  });
+  if (!answer.opened || !answer.target) return { opened: !!answer.opened };
+  try {
+    const found = (await chrome.debugger.getTargets()).find((each) => each.id === answer.target);
+    return { opened: true, tab: await chrome.tabs.get(found.tabId) };
+  } catch {
+    return { opened: true };
+  }
+}
+
 chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
+  if (message?.drift === 'open') {
+    open(message).then(respond);
+    return true;
+  }
   if (message?.drift !== 'active') return false;
   settled.then(() => respond({ active, unlisted }));
   return true;

@@ -682,6 +682,7 @@ pub fn command(from: &Target, message: Value) {
             crate::away::check();
             leave::changed();
             crate::outlook::changed();
+            ext::settled();
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
@@ -841,6 +842,7 @@ pub fn command(from: &Target, message: Value) {
         "ext.remove" => ext::change(id, None, answer),
         "ext.popup" => ext::popup(&id, answer),
         "ext.popup.close" => ext::close_popup(),
+        "ext.opened" => ext::opened(word(&message, "from"), message.get("n").and_then(Value::as_u64).unwrap_or(0), &id),
         "jar.remove" => jars::remove(word(&message, "jar").to_string(), answer),
         "lock.state" => lock::state(answer),
         "lock.set" => lock::set(word(&message, "pin").to_string(), answer),

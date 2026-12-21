@@ -65,6 +65,11 @@ pub fn of(id: &str) -> String {
     state(|state| state.of.get(id).cloned()).unwrap_or_default()
 }
 
+/// A jar's name as the interface has it.
+pub fn plain(jar: &str) -> &str {
+    jar.strip_prefix(PREFIX).unwrap_or(jar)
+}
+
 /// The name of a jar's helper page.
 pub fn bridge(jar: &str) -> String {
     if jar.is_empty() { ext::BRIDGE.to_string() } else { format!("{}:{jar}", ext::BRIDGE) }
@@ -148,7 +153,7 @@ pub fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) 
     view::apply_profile_to(&profile);
     let jar = jar.to_string();
     let started = std::time::Instant::now();
-    stock(&profile, None, move || {
+    stock(&profile, ext::outdated(&jar), move || {
         log!("jar {jar}: ready after {} ms", started.elapsed().as_millis());
         let waiting = state(|state| {
             state.ready.insert(jar.clone());
@@ -220,8 +225,8 @@ impl Drop for Last {
 }
 
 /// Gives a jar the extensions the shared one has: adds what's missing, turns on and off what
-/// differs, takes out what's gone. `again` is one whose files have been replaced.
-fn stock(profile: &ICoreWebView2Profile, again: Option<String>, then: impl FnOnce() + 'static) {
+/// differs, takes out what's gone. `again` are those whose files have been replaced.
+fn stock(profile: &ICoreWebView2Profile, again: Vec<String>, then: impl FnOnce() + 'static) {
     let last = Rc::new(Last(Cell::new(Some(Box::new(then)))));
     let Ok(profile) = profile.cast::<ICoreWebView2Profile7>() else { return };
     ext::each(move |shared| {
@@ -232,7 +237,7 @@ fn stock(profile: &ICoreWebView2Profile, again: Option<String>, then: impl FnOnc
             for (id, on) in &wanted {
                 let found = has.iter().find(|each| unsafe { text(|value| each.Id(value)) } == *id);
                 match found {
-                    Some(each) if again.as_ref() != Some(id) => unsafe {
+                    Some(each) if !again.contains(id) => unsafe {
                         if flag(|value| each.IsEnabled(value)) != *on {
                             turn(each, *on, last.clone());
                         }
@@ -289,7 +294,7 @@ fn turn(extension: &ICoreWebView2BrowserExtension, on: bool, last: Rc<Last>) {
 }
 
 /// The shared jar's extensions have changed: the ones open now follow. The rest do as they open.
-pub fn restock(again: Option<String>) {
+pub fn restock(again: Vec<String>) {
     for (_, profile) in open() {
         stock(&profile, again.clone(), || {});
     }

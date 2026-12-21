@@ -136,7 +136,7 @@ const STEPS = {
       const on = installed(BLOCKER.id);
       show(on ? 'clean' : 'ads');
       return [
-        ...head(on ? 'No ads, then' : 'Block ads and trackers?', on ? 'uBlock Origin Lite is on. It\u2019s behind the button in the address box.' : 'Drift leaves this to uBlock Origin Lite. It\u2019s free, and made by the author of uBlock Origin.'),
+        ...head(on ? 'No ads, then' : 'Block ads and trackers?', on ? 'uBlock Origin Lite is on, and hides cookie banners too. It\u2019s behind the button in the address box.' : 'Drift leaves this to uBlock Origin Lite, which hides cookie banners too. It\u2019s free, and made by the author of uBlock Origin.'),
         el('div.card', {}, el('div.text', {}, el('div.name', {}, BLOCKER.name), el('div.hint', {}, adding.get(BLOCKER.id) === 'failed' ? 'It couldn\u2019t be fetched. Check the connection.' : 'An extension, from the Chrome Web Store')), adder(BLOCKER, 'primary')),
       ];
     },

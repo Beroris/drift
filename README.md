@@ -108,7 +108,7 @@ the start.
   forgets where you went in it and the cookies it was given. Extensions don't run there.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
   offers to add it. One button in the address box lists them. Password managers and ad blockers
-  work, pop-ups and all.
+  work, pop-ups and all, and the pages they open are tabs like any other.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
 - **Pause from the sidebar.** Move the mouse to the sidebar and the picture of each tab that's
@@ -136,7 +136,8 @@ the start.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.
-- **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs.
+- **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs, and has it hide cookie
+  banners too. Settings, Privacy turns that off.
 - **Keeps itself current.** Once a day, while you're using it, Drift looks for a new version. It
   fetches it quietly, checks it's the one that was published, and puts it in when you close Drift.
   Settings can have it ask first, or not look. The portable exe replaces itself and keeps its name.

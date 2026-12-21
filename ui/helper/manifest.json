@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Drift helper",
-  "description": "Part of Drift. Tells other extensions which tab is in front.",
-  "version": "1.1.0",
+  "description": "Part of Drift. Tells other extensions which tab is in front, and opens tabs for them.",
+  "version": "1.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvEdRW8ZxI4ZCsERFOvWPTcoXu4f3QboZ1Yx0MGKfMGZZLzaPXsONA4of/ebAUGN72MJoXSoOay/8dO8qopF88AEl9KdF+FpAa4zFMFrEoBTkF/hjXDUS6NBU4av+LgmSYxobGad4gNVKnIzg90MCSaRkKGf2Z0dNM7bScIkwAHlpndR0XodvMpWazoYENRueHIE0Xd/d0r/GKfqYzUDxFiZG0qt0ftipZe6gOMaoVvjVTLiDRuZziUm8k5BcpEFov5xiMUWsX8FuYEuwhq0mmHUY4TGw63HaiD50U2qsoydPy7bm5nNMmrYhfF+Bb4Vf4d0WT4TGx2UL318hB/1kswIDAQAB",
   "permissions": ["tabs", "debugger", "browsingData"]
 }

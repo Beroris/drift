@@ -2,7 +2,7 @@
 // one that shows on a store's page.
 
 import { send, ask, on } from './host.js';
-import { S, current, changed, newTab, watch, saveSettings, host, toggleMute, setVolume, INTERNAL } from './model.js';
+import { S, activate, current, changed, jarOf, newTab, watch, saveSettings, host, toggleMute, setVolume, INTERNAL } from './model.js';
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -217,6 +217,18 @@ $('popup').addEventListener('pointerdown', (event) => {
   if (event.target === $('popup')) closePopup();
 });
 
+/** An extension wants a page open: a tab, in front unless it says otherwise, with the sign-ins the
+ *  extension has. `again` is for one that's gone back to if it's open already, as its options are. */
+on('ext.open', ({ from, n, url, jar, behind, again }) => {
+  const bare = (address) => address.split('#')[0];
+  const there = again && [...S.tabs.values()].find((tab) => bare(tab.url) === bare(url) && jarOf(tab) === jar);
+  // Its pop-up has done its work.
+  if (!behind) closePopup();
+  if (there) activate(there.id);
+  const tab = there || newTab(url, { behind, jar });
+  send('ext.opened', { from, n, id: tab.id });
+});
+
 // ---------- Adding one from a store's page ----------
 
 /** The extension a store page is about: { id, store, name }, or null on any other page. */
@@ -235,7 +247,7 @@ const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
 /** Asked once, the first time Drift runs: whether to block ads. */
 function blockerOffer() {
   if (!listed || !S.ready || S.settings.offeredBlocker || S.settings.welcome === 'later' || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
-  return { id: BLOCKER, store: 'chrome', name: 'uBlock Origin Lite', text: 'Block ads and trackers with uBlock Origin Lite?', once: true };
+  return { id: BLOCKER, store: 'chrome', name: 'uBlock Origin Lite', text: 'Block ads, trackers and cookie banners with uBlock Origin Lite?', once: true };
 }
 
 const offerNow = () => {

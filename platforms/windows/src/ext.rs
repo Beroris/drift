@@ -8,7 +8,8 @@
 //! an extension asking for "the active tab" would get whichever page has the keyboard, often its
 //! own pop-up. Drift adds a small script to each extension (`ui/helper/shim.js`) that asks Drift's
 //! helper extension instead, and the helper (`ui/helper/bridge.js`, in a view nobody sees) is told
-//! here which page is in front.
+//! here which page is in front. A tab an extension opens would get a window of the engine's own as
+//! well, so the same script asks for it here, and it becomes a tab like any other.
 
 use crate::app::{self, Target, app, emit, from_worker};
 use crate::util::{self, wide};
@@ -30,6 +31,8 @@ type Result<T> = std::result::Result<T, String>;
 
 /// The helper extension's name to the engine, which follows from the key in its manifest.
 pub const HELPER: &str = "megkdkdokhhlocmaohoecaodnjhomkdk";
+/// uBlock Origin Lite, whose list of cookie banners Drift has a setting for.
+const BLOCKER: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
 /// The view the helper's page runs in.
 pub const BRIDGE: &str = "~bridge";
 /// The largest package Drift will fetch, and the most it will unpack to.
@@ -526,11 +529,12 @@ pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
                 return then(json!({ "error": error }));
             }
             write_record(&id, store);
+            tell_blocker();
             load(&place, move |loaded| {
                 match loaded {
                     Ok(extension) => {
                         then(describe(&extension).unwrap_or(Value::Null));
-                        jars::restock(Some(id));
+                        jars::restock(vec![id]);
                     }
                     Err(error) => then(json!({ "error": error })),
                 }
@@ -553,7 +557,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
-                        jars::restock(None);
+                        jars::restock(Vec::new());
                         Ok(())
                     }));
                     extension.Enable(on, &done)
@@ -569,7 +573,7 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
                             then(json!(result.is_ok()));
                         }
                         changed();
-                        jars::restock(None);
+                        jars::restock(Vec::new());
                         Ok(())
                     }));
                     extension.Remove(&done)
@@ -604,6 +608,60 @@ pub fn tidy() {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
+    // Drift's own script in each may be from an older version of Drift.
+    let shim = bridge::asset(&format!("{}helper/shim.js", bridge::SITE), false).map(|(_, shim)| shim);
+    for entry in std::fs::read_dir(folder()).into_iter().flatten().flatten() {
+        let path = entry.path().join("drift-shim.js");
+        if let (Some(shim), Ok(has)) = (&shim, std::fs::read(&path))
+            && has != shim[..]
+        {
+            let _ = std::fs::write(&path, shim);
+        }
+    }
+}
+
+/// Where it's noted which version of Drift's script each jar's extensions were last loaded with.
+fn loaded_path() -> PathBuf {
+    folder().join("loaded.json")
+}
+
+/// The extensions a jar has to load again because Drift's script in them has changed since it did:
+/// the engine goes on running the copy it kept of an extension's worker, whatever the files say.
+/// Noted as done, so this is asked once for each change.
+pub fn outdated(jar: &str) -> Vec<String> {
+    let Some(now) = bridge::asset(&format!("{}helper/shim.js", bridge::SITE), false).and_then(|(_, shim)| sha256(&[&shim[..]])) else { return Vec::new() };
+    let now = now[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let mut noted = std::fs::read(loaded_path()).ok().and_then(|text| serde_json::from_slice::<Map<String, Value>>(&text).ok()).unwrap_or_default();
+    if noted.get(jar).and_then(Value::as_str) == Some(&now) {
+        return Vec::new();
+    }
+    noted.insert(jar.to_string(), json!(now));
+    let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
+    std::fs::read_dir(folder()).into_iter().flatten().flatten().filter(|entry| entry.path().join("drift-shim.js").is_file()).map(|entry| entry.file_name().to_string_lossy().to_string()).filter(|id| valid(id)).collect()
+}
+
+/// Writes down, where the blocker's own script looks, whether cookie banners are to be hidden.
+/// True if that's news. Done once the settings have been read and before the engine starts, too.
+pub fn tell_blocker() -> bool {
+    let place = folder().join(BLOCKER);
+    if !place.is_dir() {
+        return false;
+    }
+    let hide = app(|app| app.settings.get("hideCookies").and_then(Value::as_bool)).unwrap_or(true);
+    let said = json!({ "hideCookies": hide }).to_string();
+    let path = place.join("drift.json");
+    std::fs::read(&path).ok().as_deref() != Some(said.as_bytes()) && std::fs::write(&path, said).is_ok()
+}
+
+/// The settings have changed.
+pub fn settled() {
+    if !crate::private::is() && tell_blocker() {
+        let message = json!({ "drift": "settings", "to": BLOCKER });
+        say(&message);
+        for bridge in jars::bridges() {
+            post(&bridge, &message);
+        }
+    }
 }
 
 /// Once the interface exists: loads Drift's helper extension if it isn't there or has changed,
@@ -630,6 +688,17 @@ pub fn start() {
             });
         } else {
             open_bridge();
+        }
+        let outdated = outdated("");
+        for extension in found.iter().filter(|extension| outdated.contains(&id_in(extension))) {
+            let on = unsafe { flag(|value| extension.IsEnabled(value)) };
+            let id = id_in(extension);
+            load(&folder().join(&id), move |loaded| {
+                log!("extensions: {id} loaded again for Drift's new script: {}", loaded.is_ok());
+                if !on {
+                    change(id, Some(false), |_| {});
+                }
+            });
         }
         let installed: Vec<String> = found.iter().map(id_in).collect();
         std::thread::spawn(move || {
@@ -703,9 +772,60 @@ pub fn tell_front() {
 pub fn say(message: &Value) {
     let bridge = app(|app| app.bridge_ready.then(|| app.views.get(BRIDGE).map(|view| view.webview.clone())).flatten());
     if let Some(bridge) = bridge {
-        unsafe {
-            let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message.to_string()).as_ptr()));
+        post(&bridge, message);
+    }
+}
+
+fn post(bridge: &ICoreWebView2, message: &Value) {
+    unsafe {
+        let _ = bridge.PostWebMessageAsJson(PCWSTR(wide(&message.to_string()).as_ptr()));
+    }
+}
+
+/// Answers one of the helper's pages about a tab it asked for.
+fn answer_open(bridge: &str, n: u64, target: Option<&str>) {
+    if let Some(bridge) = app(|app| app.views.get(bridge).map(|view| view.webview.clone())) {
+        post(&bridge, &json!({ "drift": "opened", "n": n, "opened": target.is_some(), "target": target }));
+    }
+}
+
+/// An extension wants a tab. The interface makes it, and says which one it is with `opened`.
+fn open(bridge: &str, message: &Value) {
+    let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("");
+    let is = |name: &str| message.get(name).and_then(Value::as_bool).unwrap_or(false);
+    let (n, url) = (message.get("n").and_then(Value::as_u64).unwrap_or(0), word("url"));
+    // Anything else is left to the engine, which has its own rules for what an extension may open.
+    if !["https://", "http://", "chrome-extension://"].iter().any(|start| url.starts_with(start)) && url != "about:blank" {
+        return answer_open(bridge, n, None);
+    }
+    emit(json!({ "e": "ext.open", "from": bridge, "n": n, "url": url, "jar": jars::plain(&jars::of(bridge)), "behind": is("behind"), "again": is("again") }));
+}
+
+thread_local! {
+    /// The tabs extensions have been given whose pages the engine hasn't named yet: the helper's
+    /// page that asked, its number for it, and the tab.
+    static OPENED: std::cell::RefCell<Vec<(String, u64, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The tab an extension asked for is there, or will be in a moment.
+pub fn opened(bridge: &str, n: u64, id: &str) {
+    OPENED.with_borrow_mut(|opened| {
+        // Those the helper has given up on.
+        if opened.len() > 20 {
+            opened.remove(0);
         }
+        opened.push((bridge.to_string(), n, id.to_string()));
+    });
+    named();
+}
+
+/// Tells the helper about the tabs whose pages the engine has named by now.
+pub fn named() {
+    let waiting = OPENED.take();
+    let (there, rest): (Vec<_>, Vec<_>) = waiting.into_iter().map(|each| (app(|app| app.views.get(&each.2).map(|view| view.engine_id.clone())).filter(|name| !name.is_empty()), each)).partition(|(name, _)| name.is_some());
+    OPENED.with_borrow_mut(|opened| opened.extend(rest.into_iter().map(|(_, each)| each)));
+    for (name, (bridge, n, _)) in there {
+        answer_open(&bridge, n, name.as_deref());
     }
 }
 
@@ -725,6 +845,7 @@ pub fn heard(view: &str, message: &Value) {
             crate::leave::ask();
         }
         Some("bridge") if view.starts_with(BRIDGE) => jars::bridge_up(view),
+        Some("open") if view.starts_with(BRIDGE) => open(view, message),
         Some("cleared") if view == BRIDGE => crate::leave::answered(message.get("ok").and_then(Value::as_bool).unwrap_or(false)),
         Some("size") if !view.starts_with(BRIDGE) => {
             let size = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);

@@ -95,6 +95,9 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
 pub fn start() {
     let kept = bridge::stored("settings");
     app(|app| app.settings = kept);
+    if !private::is() {
+        ext::tell_blocker();
+    }
     attempt(0, true, private::is());
 }
 
@@ -1447,7 +1450,10 @@ fn learn_engine_id(target: &Target, webview: &ICoreWebView2) {
                     view.engine_id = found;
                 }
             });
-            later(ext::tell_front);
+            later(|| {
+                ext::tell_front();
+                ext::named();
+            });
         }
         Ok(())
     }));

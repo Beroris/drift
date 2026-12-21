@@ -353,6 +353,11 @@
             <option value="strict">Strict</option>
           </select>
         </div>
+        <div class="row" data-also="consent gdpr popups banners notices ublock annoyances">
+          <div class="text"><div class="name">Hide cookie banners</div><div class="hint" id="cookies-hint">Uses uBlock Origin Lite's list. Banners are hidden, not answered. If a site misbehaves, turn uBlock Origin Lite off for it.</div></div>
+          <button class="button" id="cookies-add" hidden>Add</button>
+          <button class="switch" data-key="hideCookies" role="switch" aria-label="Hide cookie banners"></button>
+        </div>
         <div class="row" data-also="http">
           <div class="text"><div class="name">Secure connections only</div><div class="hint">Asks every site for its secure version (https), which nobody between you and the site can read or change, and warns you before opening one that has none. Things on your own network open as they always did.</div></div>
           <button class="switch" data-key="httpsOnly" role="switch" aria-label="Secure connections only"></button>
@@ -668,6 +673,30 @@ function show() {
   if (wanted.id === 'translation') loadTranslation();
 }
 window.addEventListener('hashchange', show);
+
+// ---------- Cookie banners ----------
+
+// The list of them is uBlock Origin Lite's, so without it there's a button that adds it.
+const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
+const cookiesHint = $('cookies-hint').textContent;
+function cookiesRow(list) {
+  const there = (list ?? []).some((extension) => extension.id === BLOCKER && extension.enabled);
+  const off = !there && (list ?? []).some((extension) => extension.id === BLOCKER);
+  document.querySelector('[data-key="hideCookies"]').hidden = !there;
+  $('cookies-add').hidden = there;
+  $('cookies-add').textContent = off ? 'Turn on' : 'Add';
+  $('cookies-add').dataset.off = off ? '1' : '';
+  $('cookies-hint').textContent = there ? cookiesHint : off ? 'Needs uBlock Origin Lite, which is turned off.' : 'Needs uBlock Origin Lite, a free extension that blocks ads and trackers too.';
+}
+$('cookies-add').addEventListener('click', async () => {
+  const button = $('cookies-add');
+  button.disabled = true;
+  const done = button.dataset.off ? await ask('ext.enable', { id: BLOCKER, on: true }) : await ask('ext.install', { id: BLOCKER, store: 'chrome' });
+  button.disabled = false;
+  if (!done || done.error) $('cookies-hint').textContent = done?.error ?? 'It couldn\u2019t be turned on.';
+});
+on('extensions', (message) => cookiesRow(message.list));
+ask('ext.list').then(cookiesRow);
 
 // ---------- Controls ----------
 
