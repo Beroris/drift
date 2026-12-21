@@ -312,7 +312,7 @@ function choose(result, aside, over = false) {
     return result.run();
   }
   const how = mode;
-  const origin = placeOf(list.children[results.indexOf(result)]);
+  const origin = placeOf(rows[results.indexOf(result)]);
   closeBar(false);
   if (result.kind === 'tab') return activate(result.id);
   if (elsewhere(result.url)) return;
