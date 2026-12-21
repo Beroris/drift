@@ -289,7 +289,7 @@ export function shortcuts({ box, kept, set, fixed }) {
   /** Every part of the list: its heading, its box, and for each row the words it's found by. */
   const parts = [...new Set(ACTIONS.map((action) => action.group))].map((group) => {
     const inside = ACTIONS.filter((action) => action.group === group);
-    for (const action of inside) rows.set(action.id, el('div.row', {}));
+    for (const action of inside) rows.set(action.id, el('div.row', { 'data-also': action.also ?? '' }));
     return {
       heading: el('h3', {}, group),
       box: el('div.group.actions', {}, ...inside.map((action) => rows.get(action.id))),
