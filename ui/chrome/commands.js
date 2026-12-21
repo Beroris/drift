@@ -12,6 +12,7 @@ import { ENGINES, engineOf } from '../shared/engines.js';
 import { unloadRest } from './spaces.js';
 import { jobOf, start as translate, stop as stopTranslating } from './translate.js';
 import { zapCurrent } from './boost.js';
+import { linux, system } from '../shared/platform.js';
 
 const MOST = 20;
 
@@ -55,7 +56,7 @@ function clearing(words) {
 const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0]);
 const SECTIONS = { general: 'General', tabs: 'Tabs', spaces: 'Workspaces', links: 'Split view and Glance', live: 'Live', search: 'Search', privacy: 'Privacy', translation: 'Translation', media: 'Media and downloads', engine: 'Engine', shortcuts: 'Shortcuts' };
 const sectionOf = (words) => (words ? Object.entries(SECTIONS).find(([id, name]) => id.startsWith(words.toLowerCase()) || name.toLowerCase().startsWith(words.toLowerCase())) : null);
-const THEMES = { dark: 'dark', light: 'light', windows: 'system', system: 'system' };
+const THEMES = { dark: 'dark', light: 'light', ...(linux ? {} : { windows: 'system' }), system: 'system' };
 const engines = () => [...ENGINES, ...(S.settings.bangs ?? []).filter((bang) => bang.url.includes('%s'))];
 const engineNamed = (words) => engines().find((engine) => engine.name.toLowerCase().startsWith(words.toLowerCase()));
 /** A number within bounds, or null: "40", "40%". */
@@ -266,7 +267,7 @@ export const DO = {
   'drift.theme': {
     say: ({ words }) => {
       const to = starting(Object.keys(THEMES), words || 'none');
-      return !words ? `Change to ${document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'}` : to ? (THEMES[to] === 'system' ? 'Match Windows' : `Change to ${to}`) : no('dark, light or windows');
+      return !words ? `Change to ${document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'}` : to ? (THEMES[to] === 'system' ? `Match ${system}` : `Change to ${to}`) : no(`dark, light or ${linux ? 'system' : 'windows'}`);
     },
     run: ({ words }) => {
       settings({ theme: words ? THEMES[starting(Object.keys(THEMES), words)] : document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' });

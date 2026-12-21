@@ -13,6 +13,7 @@ import { menuOpen } from './menu.js';
 import { GLIDE, still } from './motion.js';
 import { browsers, look, parts, bring, toggleEssential, isKept } from './bring.js';
 import { SITES } from './sites.js';
+import { linux, system } from '../shared/platform.js';
 
 const BLOCKER = { id: 'ddkjiahejlhfcafbddmgiahcphecmpfh', store: 'chrome', name: 'uBlock Origin Lite' };
 
@@ -118,7 +119,7 @@ const STEPS = {
   look: {
     body: () => [
       ...head('Dark or light?', 'Websites follow along, when they have both.'),
-      choice('Theme', 'theme', [['system', 'Match Windows'], ['dark', 'Dark'], ['light', 'Light']], (value) => (value === 'system' ? el('span.art.halves', {}, windowArt('dark'), windowArt('light')) : el('span.art', {}, windowArt(value)))),
+      choice('Theme', 'theme', [['system', `Match ${system}`], ['dark', 'Dark'], ['light', 'Light']], (value) => (value === 'system' ? el('span.art.halves', {}, windowArt('dark'), windowArt('light')) : el('span.art', {}, windowArt(value)))),
     ],
   },
 
@@ -133,6 +134,14 @@ const STEPS = {
 
   ads: {
     body: () => {
+      if (linux) {
+        const blocked = S.settings.blockAds !== false;
+        show(blocked ? 'clean' : 'ads');
+        return [
+          ...head(blocked ? 'No ads, then' : 'Block ads and trackers?', 'Drift does this itself on Linux, with the lists uBlock Origin uses. The button in the address box turns it off for one site.'),
+          el('div.card', {}, el('div.text', {}, el('div.name', {}, 'Block ads and trackers'), el('div.hint', {}, 'Pop-up and redirect ads too')), el('button.switch', { type: 'button', role: 'switch', ariaLabel: 'Block ads and trackers', ariaChecked: String(blocked), onclick: () => choose('blockAds', !blocked) })),
+        ];
+      }
       const on = installed(BLOCKER.id);
       show(on ? 'clean' : 'ads');
       return [
@@ -158,8 +167,8 @@ const STEPS = {
     body: () => (here.standing?.is
       ? head('Links open in Drift', 'It\u2019s this PC\u2019s default browser.')
       : [
-        ...head('Open links in Drift', 'Windows asks you to choose this yourself. In its settings, press Set default at the top of Drift\u2019s page, then come back.'),
-        el('div.card', {}, el('div.text', {}, el('div.name', {}, 'Default browser'), el('div.hint', {}, 'Links from other apps open here')), button('Open Windows settings', () => send('default.open'), 'primary')),
+        ...head('Open links in Drift', linux ? 'Links in other apps come here from then on. The desktop\u2019s settings can change it back.' : 'Windows asks you to choose this yourself. In its settings, press Set default at the top of Drift\u2019s page, then come back.'),
+        el('div.card', {}, el('div.text', {}, el('div.name', {}, 'Default browser'), el('div.hint', {}, 'Links from other apps open here')), linux ? button('Make it the default', () => ask('default.open').then(standingNow), 'primary') : button('Open Windows settings', () => send('default.open'), 'primary')),
       ]),
     key: () => String(here.standing?.is),
   },
@@ -451,13 +460,16 @@ watch(() => {
 on('extensions', () => open && (open.step === 'ads' || over.stage === 'done') && fill());
 
 // Back from Windows' settings, perhaps with Drift chosen.
-on('window', async (message) => {
-  if (!message.active || open?.step !== 'standard') return;
+on('window', (message) => {
+  if (message.active && open?.step === 'standard') standingNow();
+});
+
+async function standingNow() {
   const standing = await ask('default.state');
   if (open?.step !== 'standard' || standing?.is === here.standing?.is) return;
   here.standing = standing;
   turn();
-});
+}
 
 // While it shows what the keys do, they do it there.
 const SHOWN = { t: 'bar', l: 'bar', d: 'kept', v: 'split' };

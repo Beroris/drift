@@ -13,6 +13,7 @@ import { GLIDE, still, leave, stay, highlight } from './motion.js';
 import * as history from './history.js';
 import * as files from './downloads.js';
 import { forgetSites } from './media.js';
+import { linux } from '../shared/platform.js';
 
 /** What it can be narrowed to, and the shorter name for that in the sidebar. */
 const KINDS = [['all', 'Everything', 'All'], ['page', 'Pages', 'Pages'], ['file', 'Downloads', 'Files'], ['played', 'Played', 'Played'], ['closed', 'Closed tabs', 'Closed']];
@@ -285,7 +286,7 @@ const rowAt = (index) => list.querySelector(`.entry-row[data-index="${index}"]`)
 function toolsFor(entry) {
   const tools = [];
   if (entry.kind === 'file') {
-    if (under(entry)) tools.push(entry.it.state === 'paused' ? ['resume', 'play', 'Carry on'] : ['pause', 'pause', 'Pause'], ['forget', 'close', 'Cancel']);
+    if (under(entry)) tools.push(...(linux ? [] : [entry.it.state === 'paused' ? ['resume', 'play', 'Carry on'] : ['pause', 'pause', 'Pause']]), ['forget', 'close', 'Cancel']);
     else {
       if (entry.it.state === 'done' && !entry.it.gone) tools.push(['show', 'folder', 'Show in folder']);
       else tools.push(['again', 'reload', 'Download again']);
@@ -326,7 +327,7 @@ function light({ follow = false } = {}) {
 async function pick(entry, behind = false) {
   if (!entry) return;
   if (entry.kind === 'file') {
-    if (under(entry)) return entry.it.state === 'paused' ? files.resume(entry.it) : files.pause(entry.it);
+    if (under(entry)) return linux ? undefined : entry.it.state === 'paused' ? files.resume(entry.it) : files.pause(entry.it);
     if (entry.it.state !== 'done') return tool(entry, 'again');
     if (await files.openFile(entry.it)) return behind ? undefined : closeLibrary();
     entry.it.gone = true;

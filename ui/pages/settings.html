@@ -462,6 +462,8 @@
   </main>
 </div>
 <script type="module">
+import './linux.js';
+import { linux } from '../shared/platform.js';
 import { ask, tell, on, settings, send, el } from './page.js';
 import { showSpaces } from './spaces.js';
 import { translation } from './translation.js';
@@ -488,7 +490,7 @@ const SHORTCUTS = [
     ['Mute or unmute', 'Ctrl+M'],
     ['Select several tabs', 'Ctrl+Click'],
     ['Select a run of tabs', 'Shift+Click'],
-    ['Pop the page\u2019s video out, or put it back', 'Alt+P'],
+    ...(linux ? [] : [['Pop the page\u2019s video out, or put it back', 'Alt+P']]),
   ]],
   ['Pages', [
     ['Address bar', 'Ctrl+L'],
@@ -524,7 +526,7 @@ const SHORTCUTS = [
   ['Drift', [
     ['Library: pages, downloads, closed tabs', 'Ctrl+H', 'Alt+Shift+L'],
     ['Downloads', 'Ctrl+J'],
-    ['Extensions', 'Ctrl+Shift+A'],
+    ...(linux ? [] : [['Extensions', 'Ctrl+Shift+A']]),
     ['Settings', 'Ctrl+,'],
     ['Clear browsing data', 'Ctrl+Shift+Del'],
     ['Developer tools', 'F12'],
@@ -845,7 +847,7 @@ shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
 
 if (about.version) {
   $('about').textContent = `Drift ${about.version}`;
-  $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
+  $('engine-about').textContent = linux ? `Drift shows pages with WebKitGTK ${about.engine}, which is updated with your system.` : `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
 on('settings', (message) => {

@@ -12,6 +12,7 @@ import { S, space, changed, watch, titleOf, host, showing } from './model.js';
 import { $, face, hold, toast } from './view.js';
 import { icons } from './icons.js';
 import * as history from './history.js';
+import { linux } from '../shared/platform.js';
 
 /** How long one that's paused keeps its button. */
 const LINGER = 10 * 60_000;
@@ -163,7 +164,7 @@ export function playing(id) {
     { label: play.state === 'playing' ? 'Pause' : 'Play', icon: play.state === 'playing' ? 'pause' : 'play', run: () => toggle(id) },
     play.next && { label: 'Next', icon: 'next', run: () => act(id, 'next') },
     play.prev && { label: 'Previous', icon: 'prev', run: () => act(id, 'prev') },
-    play.video && { label: play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
+    !linux && play.video && { label: play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
     null,
   ];
 }
@@ -206,7 +207,7 @@ function dress(row, tab) {
   const side = row.querySelector('.side');
   const next = button(row, 'next', side, play.next);
   if (next) set(next, 'next', 'Next');
-  const out = button(row, 'pop', side, play.video);
+  const out = button(row, 'pop', side, play.video && !linux);
   if (!out) return;
   set(out, 'pip', play.popped ? 'Put video back (Alt+P)' : 'Pop video out (Alt+P)');
   out.classList.toggle('on', !!play.popped);

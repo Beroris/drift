@@ -12,6 +12,8 @@ import { pop } from './media.js';
 import { translateRow } from './translate.js';
 import { boostRow } from './boost.js';
 import { shotRow } from './shot.js';
+import { linux } from '../shared/platform.js';
+import { adsRow } from './linux.js';
 
 /** What a pop-up may be, as in other browsers. */
 const LARGEST = { w: 800, h: 600 };
@@ -90,7 +92,7 @@ function openPanel() {
   const id = tab?.id;
   const all = enabled();
   // Extensions don't run in a private window, so there are none to list.
-  const manage = !S.private && { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  const manage = !S.private && !linux && { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
@@ -115,10 +117,11 @@ function openPanel() {
     },
     ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),
     null,
-    tab?.play?.video && { label: tab.play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
+    !linux && tab?.play?.video && { label: tab.play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
     all.length > 0 && null,
+    adsRow(tab),
     manage,
     !S.private && { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },
   ], { width: box.width, from: { x: button.left + button.width / 2, y: box.bottom }, onClose: () => $('site').classList.remove('open') });
@@ -218,7 +221,8 @@ $('popup').addEventListener('pointerdown', (event) => {
 
 /** The extension a store page is about: { id, store, name }, or null on any other page. */
 function offered(tab) {
-  if (!tab?.url) return null;
+  // WebKit has no way to run them.
+  if (!tab?.url || linux) return null;
   const chrome = /^https:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/.exec(tab.url);
   const edge = /^https:\/\/microsoftedge\.microsoft\.com\/addons\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/.exec(tab.url);
   const found = chrome ?? edge;
@@ -231,7 +235,7 @@ const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
 
 /** Asked once, the first time Drift runs: whether to block ads. */
 function blockerOffer() {
-  if (!listed || !S.ready || S.settings.offeredBlocker || S.settings.welcome === 'later' || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
+  if (linux || !listed || !S.ready || S.settings.offeredBlocker || S.settings.welcome === 'later' || S.extensions.some((extension) => extension.id === BLOCKER)) return null;
   return { id: BLOCKER, store: 'chrome', name: 'uBlock Origin Lite', text: 'Block ads and trackers with uBlock Origin Lite?', once: true };
 }
 

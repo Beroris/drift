@@ -400,6 +400,7 @@ export function report() {
   const message = {
     panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
+    scale,
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? S.glance?.id ?? null,
   };
