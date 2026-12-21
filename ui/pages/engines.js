@@ -1,7 +1,7 @@
 // Settings, Search: the engine in use, looking up the bangs built in, and the owner's own.
 
 import { el } from './page.js';
-import { ENGINES, engineOf, bangTable, findBang, searchBangs } from '../shared/engines.js';
+import { ENGINES, engineOf, bangTable, findBang, searchBangs, bangAddress } from '../shared/engines.js';
 
 export function searching({ kept, set }) {
   const $ = (id) => document.getElementById(id);
@@ -115,13 +115,12 @@ export function searching({ kept, set }) {
       const word = key.value.trim().replace(/^!/, '').toLowerCase();
       if (!word || /\s/.test(word)) return say('The word can\u2019t be empty or have a space in it.', key);
       if (own().some((each, index) => index !== at && each.key === word)) return say(`!${word} is one of yours already.`, key);
-      let to = url.value.trim();
+      const written = url.value.trim();
       // A bang there is already, given a word of the owner's: `!gh`.
-      const built = /^!\S+$/.test(to) ? findBang(await bangTable(), to.slice(1)) : null;
-      if (built) to = built.url;
-      else if (to && !/^[a-z][a-z\d+.-]*:\/\//i.test(to)) to = `https://${to}`;
+      const built = /^!\S+$/.test(written) ? findBang(await bangTable(), written.slice(1)) : null;
+      const to = built?.url ?? bangAddress(written);
+      if (!to) return say('That isn\u2019t an address.', url);
       const tried = to.replaceAll('%s', 'x');
-      if (!to.startsWith('?') && !(!/\s/.test(to) && URL.canParse(tried) && /^(https?|file):/.test(to))) return say('That isn\u2019t an address.', url);
       const next = { key: word, name: name.value.trim() || built?.name || new URL(tried).host.replace(/^www\./, '') || word, url: to };
       const list = [...own()];
       if (bang.url && kept.search === bang.url) set('search', searches(to) && !to.startsWith('?') ? to : ENGINES[0].url);

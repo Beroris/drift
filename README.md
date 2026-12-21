@@ -36,14 +36,17 @@ the start.
   searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
   the arrow keys do.
 - **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
-  narrow it down. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
-  the second tab in the sidebar. The list says what will happen before you press `Enter`. In
-  Settings, Shortcuts you can give a command as many names as you like, and pick the letters that
-  stand for tab, count and workspace.
+  narrow it down; the ones you use come first. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates
+  the second tab in the sidebar. The list says what will happen before you press `Enter`, and
+  `Tab` finishes what you're typing. Full names work too (`/duplicate tab`), and a slip like `/dpu`
+  gets you the one you meant. `/name dp dup` gives a command another name. In Settings, Shortcuts
+  you can change every name, and pick the letters that stand for tab, count and workspace.
 - **Search any site from the address bar.** `!yt lo-fi` searches YouTube, and so on for more than
-  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site. Or
-  type the start of a site's name, press `Tab`, and type what to look for. Add your own in
-  Settings, Search, where you also pick the search engine.
+  ten thousand sites. Drift looks the bang up itself, so the search goes straight to the site, and
+  it suggests bangs as you type one. `@r headphones` looks for Reddit's pages with your own search
+  engine. Or type the start of a site's name, press `Tab`, and type what to look for. To add your
+  own, search a site and type `/bang` and a word, or go to Settings, Search, where you also pick the
+  search engine.
 - **Your own shortcuts.** Click a key in Settings, Shortcuts and press another. If something else
   has it, Drift says what, and any key can be put back.
 - **Sites keep their keys.** A site with its own use for a key, such as `Ctrl+K` for its search or

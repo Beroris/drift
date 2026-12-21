@@ -97,6 +97,8 @@ export const ACTIONS = [
   { id: 'drift.clear', group: 'Drift', name: 'Clear browsing data', icon: 'trash', keys: ['ctrl+shift+delete'], command: 'clear', takes: { words: 'what, and from when: cache cookies day' }, also: 'cookies cache' },
   { id: 'drift.theme', group: 'Drift', name: 'Change the theme', icon: 'image', command: 'theme', takes: { words: 'dark, light or windows' }, also: 'dark light' },
   { id: 'drift.engine', group: 'Drift', name: 'Change the search engine', icon: 'search', command: 'engine', takes: { words: 'its name', needs: 'words' }, also: 'google duckduckgo' },
+  { id: 'drift.bang', group: 'Drift', name: 'Make a bang for this site', icon: 'search', command: 'bang', takes: { words: 'a word, and an address if not this one', needs: 'words' }, also: 'add own keyword' },
+  { id: 'drift.name', group: 'Drift', name: 'Give a command another name', icon: 'text', command: 'name', takes: { words: 'a command, then its new name', needs: 'words' }, also: 'alias own' },
   { id: 'drift.vim', group: 'Drift', name: 'Turn Vim keys on or off', icon: 'keys', command: 'vim' },
   { id: 'drift.keys', group: 'Drift', name: 'Shortcuts and commands', icon: 'keys', command: 'help', also: 'keyboard keys' },
   { id: 'drift.touchpad', group: 'Drift', name: 'Copy what the touchpad has said', icon: 'copy', command: 'touchpad', also: 'swipe pinch gesture report trackpad' },

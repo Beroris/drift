@@ -4,6 +4,7 @@
 import { send, ask, on } from './host.js';
 import { S, INTERNAL } from './model.js';
 import { engineOf, fill } from '../shared/engines.js';
+import { forgetBangs } from './used.js';
 
 /** Visits: { u: address, t: title, i: icon, n: times, at: when last, in ms, s: the workspace it was
  *  last in, when there's more than one }. Newest last. One that played something has `p`:
@@ -90,6 +91,15 @@ export function bring(theirs) {
   tellPages();
 }
 
+/** The picture of a site that's been visited, by its host, or ''. */
+export function iconOf(host) {
+  const at = [`https://${host}/`, `https://www.${host}/`];
+  return visits.findLast((visit) => visit.i && at.some((front) => visit.u.startsWith(front)))?.i ?? '';
+}
+
+/** Whether anywhere on a site has been visited. */
+export const known = (host) => visits.some((visit) => visit.u.startsWith(`https://${host}/`) || visit.u.startsWith(`http://${host}/`));
+
 /** Visits matching every word typed, the most used and most recent first. */
 export function find(typed, limit = 5) {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
@@ -133,6 +143,7 @@ export function forget(url) {
 
 /** Forgets everything, or with `since`, only the visits of that many seconds back. */
 export function clear(since = 0) {
+  forgetBangs(since);
   visits = since ? visits.filter((visit) => visit.at < Date.now() - since * 1000) : [];
   clearTimeout(saving);
   send('store.set', { key: 'history', value: { v: 1, visits } });

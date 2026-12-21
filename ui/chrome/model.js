@@ -317,6 +317,9 @@ export function setRoute(site, into) {
 // ---------- Addresses ----------
 
 /** Turns what was typed into somewhere to go: an address as it is, anything else a search. */
+/** Endings of files that no address has: `package.json` is something to look up, not a site. */
+const FILE = /^[^/:]+\.(js|mjs|cjs|jsx|ts|tsx|json|html?|css|scss|vue|svelte|txt|xml|ya?ml|toml|ini|cfg|conf|log|lock|csv|sql|exe|dll|msi|bat|cmd|psd?1|cpp|hpp|cs|java|kt|go|swift|rb|php|lua|wasm|png|jpe?g|gif|svg|webp|ico|mp3|mp4|wav|pdf|docx?|xlsx?|pptx?|rar|gz|7z|iso)$/i;
+
 export function toAddress(typed) {
   const text = typed.trim();
   if (!text) return null;
@@ -325,7 +328,7 @@ export function toAddress(typed) {
   if (/^(https?|file|about|edge|chrome|chrome-extension|view-source|data|blob):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
   const looksLikeHost = /^([a-z0-9-]+\.)+[a-z]{2,}(:\d+)?(\/.*)?$/i.test(text) || /^(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?(\/.*)?$/i.test(text);
-  if (looksLikeHost && !/\s/.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;
+  if (looksLikeHost && !/\s/.test(text) && !FILE.test(text)) return (/^(localhost|\d)/i.test(text) ? 'http://' : 'https://') + text;
   return S.settings.search.replace('%s', encodeURIComponent(text));
 }
 
