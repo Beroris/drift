@@ -75,7 +75,7 @@ fn said(value: &glib::Variant) -> Option<u32> {
 pub fn system_dark() -> bool {
     PORTAL.with(|portal| {
         let portal = portal.borrow();
-        let Some(portal) = portal.as_ref() else { return None };
+        let portal = portal.as_ref()?;
         let asked = ("org.freedesktop.appearance", "color-scheme").to_variant();
         portal.call_sync("ReadOne", Some(&asked), gio::DBusCallFlags::NONE, 1_000, gio::Cancellable::NONE).ok().and_then(|answer| said(&answer.child_value(0)))
     })

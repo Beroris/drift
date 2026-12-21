@@ -208,11 +208,11 @@ impl Sheet {
     }
 
     pub fn set_spot(&self, spot: Option<Spot>) {
-        if self.imp().spot.replace(spot) != spot {
-            if let Some(stage) = self.parent() {
-                stage.queue_allocate();
-                stage.queue_draw();
-            }
+        if self.imp().spot.replace(spot) != spot
+            && let Some(stage) = self.parent()
+        {
+            stage.queue_allocate();
+            stage.queue_draw();
         }
     }
 

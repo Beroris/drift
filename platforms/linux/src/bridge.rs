@@ -178,11 +178,13 @@ fn suggest(address: String, answer: impl FnOnce(Value) + 'static) {
 /// What a browser is asked to open, by the desktop's names for them.
 const OPENS: &[&str] = &["x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml"];
 
-/// Drift as the desktop knows it, if this copy is the one that's installed.
+/// Drift as the desktop knows it, if this copy is the one that's installed. It's looked for among
+/// every program, as the list by type is a cache that nobody brings up to date after Drift is
+/// unpacked into a home folder.
 fn installed() -> Option<gio::AppInfo> {
     let here = std::env::current_exe().ok()?.canonicalize().ok()?;
     let name = format!("{}.desktop", crate::ID);
-    gio::AppInfo::all_for_type(OPENS[0]).into_iter().find(|entry| {
+    gio::AppInfo::all().into_iter().find(|entry| {
         let same = || entry.executable().and_then(gtk::glib::find_program_in_path).and_then(|path| path.canonicalize().ok()).is_some_and(|path| path == here);
         entry.id().as_deref() == Some(&name) && same()
     })
@@ -494,9 +496,10 @@ fn jar_of(from: &Target) -> String {
     }
 }
 
+/// Opens the inspector, or closes it if it's open, as F12 does in every browser.
 fn inspect(sheet: &Sheet) {
     if let Some(inspector) = sheet.inspector() {
-        inspector.show();
+        if inspector.web_view().is_some() { inspector.close() } else { inspector.show() }
     }
 }
 

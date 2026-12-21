@@ -14,10 +14,10 @@ const OURS: &[&str] = &[
     "f11", "f6", "ctrl+tab", "ctrl+shift+tab", "ctrl+,", "ctrl+alt+left", "ctrl+alt+right", "ctrl+alt+shift+left", "ctrl+alt+shift+right", "ctrl+pagedown", "ctrl+pageup", "ctrl+shift+pagedown",
     "ctrl+shift+pageup", "ctrl+f4", "ctrl+shift+delete", "shift+f11", "shift+f6",
     "ctrl+t", "ctrl+w", "ctrl+shift+t", "ctrl+l", "alt+d", "ctrl+k", "ctrl+b", "ctrl+shift+c", "ctrl+h", "ctrl+j", "ctrl+d", "ctrl+shift+d", "ctrl+alt+c", "ctrl+alt+v", "ctrl+alt+h",
-    "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
+    "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
     "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
     "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
-    "alt+p", "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
+    "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
 ];
 
 /// A shortcut of Drift's, pressed while a page had the keyboard: whether it's one, and whether

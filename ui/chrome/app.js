@@ -410,7 +410,7 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+alt+o': model.keepGlance(); return true;
     case 'ctrl+h': case 'alt+shift+l': openLibrary(); return true;
     case 'ctrl+j': openLibrary('file'); return true;
-    case 'alt+p': if (tab) pop(tab.id); return true;
+    case 'alt+p': if (tab && !linux) pop(tab.id); return true;
     case 'ctrl+shift+a': if (!linux) openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;

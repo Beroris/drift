@@ -138,7 +138,7 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
                 later(move || bridge::command(&Target::Ui, command));
                 return glib::Propagation::Stop;
             }
-            let Some(act) = Some(event.modifier_state()).filter(|_| button == 1).and_then(wanted) else { return glib::Propagation::Proceed };
+            let Some(act) = (button == 1).then_some(event.modifier_state()).and_then(wanted) else { return glib::Propagation::Proceed };
             let link = app(|app| app.views.get(&id).map(|view| view.link.clone())).filter(|link| is_web(link) && !nowhere(link));
             let first = setting("clickFirst", "drift") == "site";
             if let Some(url) = link.clone().filter(|_| !first) {

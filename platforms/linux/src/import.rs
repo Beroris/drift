@@ -136,7 +136,7 @@ fn all() -> Vec<Source> {
             found[at].id = format!("{}#{at}", found[at].id);
         }
     }
-    found.sort_by(|a, b| b.used.cmp(&a.used));
+    found.sort_by_key(|a| std::cmp::Reverse(a.used));
     found
 }
 
@@ -434,6 +434,8 @@ unsafe extern "C" {
 }
 
 impl Sqlite {
+    // The fields say what each function takes and gives.
+    #[allow(clippy::missing_transmute_annotations)]
     fn load() -> Option<Sqlite> {
         const NOW: c_int = 2;
         unsafe {
