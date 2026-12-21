@@ -1,6 +1,10 @@
 /* What's drawn only on Linux: see linux.js. */
 
-#find, #ask {
+/* WebKit only goes by the older name. */
+body { -webkit-user-select: none; }
+input, textarea { -webkit-user-select: text; }
+
+#find, #wants {
   position: fixed;
   z-index: 7;
   display: flex;
@@ -16,14 +20,14 @@
 #find input::placeholder { color: var(--faint); }
 #find .count { padding: 0 8px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 #find.none .count { color: var(--danger); }
-#find .icon, #ask .icon { width: 28px; height: 28px; }
+#find .icon, #wants .icon { width: 28px; height: 28px; }
 
-#ask { gap: 6px; padding: 8px 8px 8px 14px; max-width: min(560px, calc(100vw - 36px)); }
-#ask .text { min-width: 0; margin-right: 10px; }
-#ask .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#ask .hint { color: var(--muted); }
-#ask .plain { height: 28px; padding: 0 12px; flex: none; border-radius: 7px; background: var(--field); }
-#ask .plain:hover { background: var(--selected); }
+#wants { gap: 6px; padding: 8px 8px 8px 14px; max-width: min(560px, calc(100vw - 36px)); }
+#wants .text { min-width: 0; margin-right: 10px; }
+#wants .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#wants .hint { color: var(--muted); }
+#wants .plain { height: 28px; padding: 0 12px; flex: none; border-radius: 7px; background: var(--field); }
+#wants .plain:hover { background: var(--selected); }
 
 #hover {
   position: fixed;

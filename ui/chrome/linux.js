@@ -111,8 +111,10 @@ function finding() {
   // It belongs to the page it was opened on, and goes when that page does.
   on('view', (message) => message.id === id && message.loading && message.url && close(false));
   watch(() => {
-    if (id && inFront() !== id) close(false);
-    else put();
+    if (id && inFront() !== id) return close(false);
+    const was = box.style.cssText;
+    put();
+    if (was !== box.style.cssText) report();
   });
   window.addEventListener('resize', put);
 }
@@ -120,7 +122,7 @@ function finding() {
 // ---------- What a site may use ----------
 
 function asking() {
-  const box = make('div', '', { id: 'ask', hidden: true });
+  const box = make('div', '', { id: 'wants', hidden: true });
   box.dataset.cover = '';
   document.body.append(box);
   /** What's been asked and not answered: { id, serial, name, origin }. */
@@ -135,7 +137,8 @@ function asking() {
 
   function draw() {
     const ask = waiting.find((each) => each.id === inFront()) ?? null;
-    if ((ask?.serial ?? 0) !== shown) {
+    const changed = (ask?.serial ?? 0) !== shown;
+    if (changed) {
       shown = ask?.serial ?? 0;
       box.hidden = !ask;
       if (ask) {
@@ -148,13 +151,15 @@ function asking() {
         };
         box.replaceChildren(say, button('plain', 'Block', false, true), button('plain', 'Just once', true, false), button('primary', 'Allow', true, true), icon('close', 'Not now', () => answer(ask, false, false)));
       }
-      report();
     }
     const page = ask && place(ask.id);
+    const was = box.style.cssText;
     if (page) {
       box.style.top = `${page.top + 10}px`;
       box.style.left = `${page.left + 14}px`;
     }
+    // The host has to know where it is, or a click on it goes to the page.
+    if (changed || was !== box.style.cssText) report();
   }
 
   on('ask', (message) => {

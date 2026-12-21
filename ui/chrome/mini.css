@@ -9,6 +9,7 @@ body {
   flex-direction: column;
   font: 13px/1.35 var(--font);
   color: var(--text);
+  -webkit-user-select: none;
   user-select: none;
   cursor: default;
   -webkit-font-smoothing: antialiased;

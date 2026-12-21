@@ -468,6 +468,8 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
                 (view.failed.as_ref().is_some_and(|failed| failed.coming), !std::mem::take(&mut view.link).is_empty())
             })
             .unzip();
+            // What the last page wanted to use went with it.
+            permit::closed(id);
             if linked == Some(true) {
                 emit(json!({ "e": "hover", "id": id, "url": "" }));
             }
@@ -587,8 +589,12 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
     // The engine doesn't say whether it's the tab or a frame in it that's going. It's the tab if
     // Drift sent it, or a link was clicked. The rest are caught as the tab sets off.
     let tab = with(id, |view| view.going.as_deref() == Some(&address)) == Some(true) || (action.navigation_type() == webkit::NavigationType::LinkClicked && action.is_user_gesture());
-    if tab && secure::deciding(id, &address) {
-        return refuse();
+    if tab {
+        // Before it's asked for: the rules are gone by from the first request.
+        crate::block::going(id, &address);
+        if secure::deciding(id, &address) {
+            return refuse();
+        }
     }
     // With Ctrl, Shift or the middle button, a link opens in a tab of its own.
     let held = gdk::ModifierType::from_bits_truncate(action.modifiers());
@@ -794,6 +800,7 @@ pub fn navigate(id: &str, address: &str) {
     let Some(sheet) = app::sheet(id) else { return };
     // Said first, since the policy asks at once whether Drift sent it there.
     with(id, |view| (view.going, view.sent, view.popup) = (Some(address.to_string()), true, false));
+    crate::block::going(id, address);
     sheet.load_uri(address);
 }
 
