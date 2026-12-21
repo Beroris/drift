@@ -33,7 +33,8 @@ the start.
   room. Menus, the address bar and the tab switcher fade in and out, and all of it is over in a
   fifth of a second.
 - **A floating address bar.** `Ctrl+T` or `Ctrl+L` opens it in the middle of the window. It
-  searches your open tabs and your history as you type. `Ctrl+J` and `Ctrl+K` walk its list, as
+  searches your open tabs and your history as you type. `git` and `Enter` goes to github.com if you're
+  there often, which Settings, Search can turn off. `Ctrl+J` and `Ctrl+K` walk its list, as
   the arrow keys do.
 - **Commands in the address bar.** Type `/` for everything Drift can do, and a few more letters to
   narrow it down; the ones you use come first. `/dp` duplicates the tab, `/dp c3` does it three times and `/dp t2` duplicates

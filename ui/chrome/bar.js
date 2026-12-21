@@ -5,7 +5,7 @@ import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
-import { find, suggestions, iconOf, known } from './history.js';
+import { find, suggestions, iconOf, known, oftenAt } from './history.js';
 import { leave, stay, highlight, placeOf } from './motion.js';
 import { commandRows, actionRows, openSettings } from './commands.js';
 import { note } from './used.js';
@@ -217,7 +217,11 @@ async function lookUp() {
     .filter((tab) => tab.id !== S.glance?.id && !veiled(tab.id) && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
     .slice(0, 3)
     .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(tab.url), icon: tab.icon }));
-  const seen = new Set([first.url]);
+  // One word that starts the address of a site gone to often is most likely that site.
+  const often = first.kind === 'search' && S.settings.oftenFirst !== false ? oftenAt(typed) : '';
+  const place = often && host(often).replace(/^www\./, '');
+  const usual = often ? [{ kind: 'go', title: place, sub: 'Go to a site you visit often', url: often, icon: iconOf(place) }] : [];
+  const seen = new Set([first.url, often]);
   const past = [];
   for (const visit of find(typed, 5)) {
     if (seen.has(visit.url)) continue;
@@ -228,7 +232,7 @@ async function lookUp() {
   // What might be a site might as well be something to look for, unless it's been visited.
   const either = first.kind === 'go' && /^[^\s/:]+$/.test(typed) && !known(typed.toLowerCase()) ? [webSearch(typed)] : [];
   const actions = search.offeredSite(typed) ? [] : actionRows(typed);
-  withIdeas(typed, [first, ...either, ...(turned ? [siteRow(turned.site, turned.words, turned.key)] : []), ...actions, ...open, ...past], (idea) => ({ kind: 'idea', title: idea, url: search.on({ url: search.engine().url }, idea) }), mine);
+  withIdeas(typed, [...usual, first, ...either, ...(turned ? [siteRow(turned.site, turned.words, turned.key)] : []), ...actions, ...open, ...past], (idea) => ({ kind: 'idea', title: idea, url: search.on({ url: search.engine().url }, idea) }), mine);
 }
 
 /** Shows some rows, with what the engine offers for the words under them as soon as it's there. */
