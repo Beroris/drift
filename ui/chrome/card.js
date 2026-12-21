@@ -11,6 +11,7 @@ import { icons } from './icons.js';
 import { GLIDE, leave, stay, still, highlight, placeOf } from './motion.js';
 import { menu, menuOpen } from './menu.js';
 import { SOURCES, choices, choose, isOn, isSetUp, isRefused, isDiary, signIn, standsFor, list, refresh, onNews, ago, until } from './live.js';
+import { saw } from './news.js';
 
 /** How long the pointer rests on a tab before its card comes: with none open, and with one. */
 const SETTLE = 340;
@@ -341,6 +342,7 @@ function put() {
 function show(about) {
   const before = shown && !card.hidden ? card.getBoundingClientRect() : null;
   shown = about;
+  if (about.source && !about.offer) saw(about.source, about.scope);
   clearTimeout(closing);
   closing = 0;
   stay(card);

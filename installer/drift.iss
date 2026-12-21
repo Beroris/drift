@@ -94,6 +94,11 @@ Root: HKCU; Subkey: "Software\Classes\{#Document}"; ValueType: string; ValueData
 Root: HKCU; Subkey: "Software\Classes\{#Document}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\{#Document}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
 Root: HKCU; Subkey: "Software\Classes\{#Document}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+; Who Drift says it is to Windows' notifications, the first time it has one to show: see
+; notify.rs. Uninstalling takes that out again. A test's copy leaves the real one's alone.
+#if AppName == "Drift"
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Beroris.Drift"; Flags: dontcreatekey uninsdeletekey
+#endif
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: postinstall nowait skipifsilent

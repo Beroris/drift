@@ -21,6 +21,7 @@ mod lock;
 mod media;
 mod mini;
 mod net;
+mod notify;
 mod outlook;
 mod page;
 mod pinch;

@@ -226,6 +226,26 @@
           <div class="hint" id="calendar-note" hidden></div>
         </div>
       </div>
+      <h3>News</h3>
+      <div class="group">
+        <div class="row">
+          <div class="text"><div class="name">A dot on the tab</div><div class="hint">On a pinned tab or an essential, when something has come since you last looked there.</div></div>
+          <button class="switch" data-live="dot" data-usual="on" role="switch" aria-label="A dot on the tab"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">A note in Drift</div><div class="hint">At the top right, for a few seconds, while you’re using Drift.</div></div>
+          <button class="switch" data-live="toast" role="switch" aria-label="A note in Drift"></button>
+        </div>
+        <div class="row">
+          <div class="text"><div class="name">A Windows notification</div><div class="hint">When Drift is behind other windows or minimised. Drift keeps looking for news while it’s out of sight.</div></div>
+          <button class="switch" data-live="notify" role="switch" aria-label="A Windows notification"></button>
+        </div>
+        <div class="row" id="notify-off" hidden>
+          <div class="text"><div class="name">Notifications are off in Windows</div><div class="hint">Windows won’t show Drift’s until they’re turned on there, for Windows and for Drift.</div></div>
+          <button class="button" id="notify-open">Open settings</button>
+        </div>
+      </div>
+      <p class="note">News is what has come since Drift last looked, and an event ten minutes before it starts. How often Drift looks is set below.</p>
       <h3>Cards and folders</h3>
       <div class="group">
         <div class="row">
@@ -241,7 +261,7 @@
           </select>
         </div>
         <div class="row">
-          <div class="text"><div class="name">Live folders look for news</div><div class="hint">Only in the workspace you’re in, and not while Drift is out of sight.</div></div>
+          <div class="text"><div class="name">Looking for news</div><div class="hint">Live folders only look in the workspace you’re in. Nothing looks while Drift is out of sight, unless Windows is to tell you.</div></div>
           <select data-live="every">
             <option value="5">Every 5 minutes</option>
             <option value="15">Every 15 minutes</option>
@@ -720,6 +740,16 @@ showFolder();
 
 // ---------- Live ----------
 
+/** Says so when Windows won't show the notifications that are asked for here. */
+async function allowed() {
+  const wanted = kept.live?.notify === true;
+  const off = wanted && (await ask('news.allowed')) === 'off';
+  $('notify-off').hidden = !off || kept.live?.notify !== true;
+}
+$('notify-open').addEventListener('click', () => send('news.settings'));
+// Back from Windows' settings, it may be different.
+addEventListener('focus', allowed);
+
 /** Cards and folders keep what's chosen here together, under one setting. */
 const USUAL = { opens: 'glance', every: '15' };
 const setLive = (change) => set('live', { ...kept.live, ...change });
@@ -731,6 +761,7 @@ function showLive() {
     if (control.matches('select')) control.value = String(live[key] ?? USUAL[key]);
     else control.setAttribute('aria-checked', String(control.dataset.usual ? live[key] !== false : live[key] === true));
   }
+  allowed();
   $('calendars').replaceChildren(
     ...(live.calendars ?? []).map((address) => {
       const remove = el('button.button.quiet', {}, 'Remove');

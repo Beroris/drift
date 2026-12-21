@@ -95,7 +95,8 @@ the start.
 - **See what's new without opening it.** Rest the mouse on a pinned Gmail, Outlook, GitHub or
   calendar tab and a card beside it lists unread mail, what's waiting for your review, or the day ahead with a
   button to join the next call. Click one to open it over the page you're on. It's off until you
-  say yes, for each of them, and Drift asks only the service itself.
+  say yes, for each of them, and Drift asks only the service itself. When something new comes,
+  the tab gets a small dot, and Drift or Windows can tell you if you ask them to.
 - **Live folders.** Right-click the sidebar for a folder that fills itself: pull requests and
   issues from GitHub, unread mail from Gmail or Outlook, or the latest posts from any site with a feed. What
   has come since you last looked stands out.

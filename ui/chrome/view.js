@@ -71,6 +71,8 @@ export function face(slot, tab) {
 
 /** Whether a tab's own tooltip is kept away, because it has a card instead: see card.js. */
 export const hush = { title: () => false };
+/** Whether a tab has the dot that says its source has something new: see news.js. */
+export const tells = { news: () => false };
 
 function makeRow() {
   const row = document.createElement('div');
@@ -88,6 +90,7 @@ function updateRow(row, tab) {
   row.classList.toggle('asleep', !tab.loaded);
   row.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   row.classList.toggle('paired', !!splitOf(tab.id));
+  row.classList.toggle('news', tells.news(tab));
   face(row.querySelector('.face'), tab);
   const label = row.querySelector('.label');
   const title = titleOf(tab);
@@ -156,6 +159,7 @@ function updateTile(tile, tab) {
   tile.classList.toggle('active', tab.id === space().active);
   tile.classList.toggle('asleep', !tab.loaded);
   tile.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
+  tile.classList.toggle('news', tells.news(tab));
   wayBack(tile, tab);
   face(tile.querySelector('.face'), tab);
   tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;

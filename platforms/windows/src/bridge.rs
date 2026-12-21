@@ -233,7 +233,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -779,6 +779,16 @@ pub fn command(from: &Target, message: Value) {
         }
         "grab.try" if util::dev() => answer(json!(crate::grab::tried(message.get("alt").and_then(Value::as_bool)))),
         "touchpad.said" => answer(json!(crate::touchpad::report(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } * 100 / 96))),
+        "news.notify" => {
+            if let Err(error) = crate::notify::show(word(&message, "key"), word(&message, "title"), word(&message, "body")) {
+                crate::log!("notification: {error}");
+            }
+        }
+        "news.allowed" => answer(json!(crate::notify::allowed())),
+        "news.settings" => unsafe {
+            windows::Win32::UI::Shell::ShellExecuteW(Some(hwnd), w!("open"), w!("ms-settings:notifications"), None, None, SW_SHOWNORMAL);
+        },
+        "news.seen" => crate::notify::seen(word(&message, "key")),
         "outlook.said" => answer(json!(crate::outlook::report())),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {
