@@ -2,8 +2,9 @@
 
 # Drift
 
-A light web browser for Windows with its tabs down the side. It runs on the browser engine
-Windows already has, so the download is a few megabytes and your Chrome extensions still work.
+A light web browser for Windows and Linux with its tabs down the side. It runs on a browser engine
+your system already has or can install by itself, so the download is a few megabytes. On Windows
+your Chrome extensions still work. [Linux differs](#what-differs-on-linux) in that and a few other things.
 
 ## Install
 
@@ -22,6 +23,22 @@ Settings, General later on.
 
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
+
+### On Linux
+
+Build a package as [below](#build-it-yourself), then:
+
+```
+sudo apt install ./dist/drift_<version>_amd64.deb
+```
+
+On a system without `.deb` packages, unpack `Drift-<version>-linux-x86_64.tar.gz` and copy its `bin`
+and `share` folders into `~/.local`. Drift needs GTK 4.14 and WebKitGTK 6.0 at version 2.52 or later,
+which Ubuntu 26.04 has. Videos in some formats also need GStreamer's `libav` plugins. It runs on
+Wayland and X11.
+
+Settings, tabs and history are in `~/.config/drift` and `~/.local/share/drift`, and what can be made
+again is in `~/.cache/drift`.
 
 ## What it does
 
@@ -140,6 +157,23 @@ the start.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
   There's a setting if you'd rather they started.
 
+## What differs on Linux
+
+The interface is the same page, and nearly everything above works the same way. These differ:
+
+- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any. Password
+  managers have to be used from their own apps.
+- **Ad blocking is built in.** Drift blocks ads and trackers with the EasyList, EasyPrivacy and
+  uBlock Origin lists, and closes pop-ups that lead to ad sites. Settings, Privacy turns it off, and
+  the button in the address box turns it off for one site. It doesn't touch the ads inside YouTube
+  videos, and some sites notice it that uBlock Origin itself would get past.
+- **The lock takes a PIN only.** It locks when the screen does.
+- **No popping a video out** into a window of its own, and no saved passwords or form details.
+- **Media keys** act on the page that's playing through the desktop's own media controls.
+- **It doesn't update itself.** Install a newer package over the old one.
+- Drift follows the desktop's dark or light setting, and asks for files and folders with the
+  desktop's own dialogs.
+
 ## Keys
 
 | Keys | Does |
@@ -206,6 +240,8 @@ Settings, Shortcuts, where you can change them.
 
 ## Build it yourself
 
+### For Windows
+
 You need [Rust](https://rustup.rs) with the MSVC toolchain.
 
 ```
@@ -223,11 +259,26 @@ Copies of Drift learn of a new version from one small file, `update.json`, at th
 `platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
 it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
 
+### For Linux
+
+You need [Rust](https://rustup.rs) and the headers for GTK and WebKitGTK. On Ubuntu:
+
+```
+sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+cargo run --release -p drift-linux
+```
+
+`scripts/package-linux.sh` builds the `.deb` and the `.tar.gz` into `dist/`. They run on systems with a
+C library at least as new as the one they were built on.
+
+### Working on it
+
 The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
 `DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that
 set, `DRIFT_UPDATE_FROM` is another address to look for updates at, and `DRIFT_IMPORT_FROM` a folder
-with `Roaming` and `Local` in it to look for other browsers in.
+with `Roaming` and `Local` in it to look for other browsers in. On Linux that folder stands in for
+the home folder.
 
 Everything with a key or a command is listed in `ui/shared/actions.js`; its first lines say how to
 add one. `node scripts/sync-bangs.mjs` fetches the latest list of bangs.
@@ -239,4 +290,5 @@ License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot 
 (`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
 under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The site marks in the welcome are from
 [Simple Icons](https://simpleicons.org), under CC0. The list of bangs is made from Kagi's and Unduck's, both under the
-MIT License (`ui/shared/bangs-LICENSE.txt`).
+MIT License (`ui/shared/bangs-LICENSE.txt`). The Linux version carries ad lists by others, under the
+licences in [their folder](platforms/linux/lists/README.md).
