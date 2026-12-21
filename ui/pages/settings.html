@@ -83,6 +83,28 @@
           <button class="button" id="welcome">Show it</button>
         </div>
       </div>
+      <h3 id="sync-head" hidden>Sync</h3>
+      <div class="group" id="sync" hidden>
+        <div class="row" data-also="sync devices laptop other pc server connected status">
+          <div class="text"><div class="name">Sync settings</div><div class="hint" id="sync-note" aria-live="polite">Off. Settings stay on this PC.</div></div>
+          <button class="button" id="sync-now" hidden>Sync now</button>
+        </div>
+        <div class="row stack" data-also="sync server address url">
+          <div class="text"><div class="name">Server</div><div class="hint">The address of your own sync server. Drift contacts nothing until it has one and a token.</div></div>
+          <input class="field" id="sync-server" type="url" spellcheck="false" autocomplete="off" placeholder="https://">
+        </div>
+        <div class="row stack" data-also="sync token password key device">
+          <div class="text"><div class="name">This device’s token</div><div class="hint" id="sync-token-hint">Made on the server for this PC alone. Drift keeps it encrypted for your Windows account, and never shows it again.</div></div>
+          <input class="field" id="sync-token" type="password" spellcheck="false" autocomplete="off" placeholder="Paste the token">
+          <div class="buttons"><button class="button primary" id="sync-go">Turn on sync</button></div>
+          <div class="hint" id="sync-say" hidden></div>
+        </div>
+        <div class="row" id="sync-off-row" data-also="sync disconnect stop turn off" hidden>
+          <div class="text"><div class="name">Turn off sync</div><div class="hint">Forgets the token. Your settings stay as they are on this PC.</div></div>
+          <button class="button" id="sync-off">Turn off</button>
+        </div>
+      </div>
+      <p class="note" id="sync-what" hidden>Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this PC: the download folder, graphics, extra switches, updates, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.</p>
       <h3>Updates</h3>
       <div class="group">
         <div class="row">
@@ -716,7 +738,18 @@ function checkRestart() {
   $('restart').hidden = !AT_START.some((key) => key in started && String(started[key]) !== String(kept[key] ?? ''));
 }
 
-searching({ kept, set });
+const drawSearch = searching({ kept, set });
+
+/** Puts what's kept into the plain controls, for the settings named. */
+function showControls(keys) {
+  for (const control of document.querySelectorAll('[data-key]')) {
+    const key = control.dataset.key;
+    if (!keys.includes(key) || onTheWay[key]) continue;
+    if (control.matches('select')) control.value = String(kept[key]);
+    else if (control.matches('.switch')) control.setAttribute('aria-checked', String(!!kept[key]));
+    else if (document.activeElement !== control) control.value = kept[key] ?? '';
+  }
+}
 
 for (const control of document.querySelectorAll('[data-key]')) {
   const key = control.dataset.key;
@@ -807,6 +840,74 @@ ask('update.state').then((state) => {
   update = state;
   showUpdate();
 });
+
+// ---------- Sync ----------
+
+/** What each state of sync is called, in plain words. */
+function syncWords(state) {
+  const at = state.last ? new Date(state.last) : null;
+  const when = at && (at.toDateString() === new Date().toDateString() ? `at ${at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : `on ${at.toLocaleDateString([], { day: 'numeric', month: 'long' })}`);
+  const waiting = state.waiting ? ' Changes made here wait, and go when it\u2019s back.' : '';
+  switch (state.status) {
+    case 'ready': return state.waiting ? 'Connected. Waiting to send changes.' : when ? `Connected. Last synced ${when}.` : 'Connected.';
+    case 'working': return 'Syncing\u2026';
+    case 'offline': return `Can\u2019t reach the server.${waiting}`;
+    case 'refused': return 'The server refused this device\u2019s token. Make a new one for this PC on the server, and enter it below.';
+    case 'locked': return 'This device\u2019s token can\u2019t be read here any more. Enter it again.';
+    case 'address': return 'That address doesn\u2019t look like a sync server. Check it, and check the token.';
+    case 'newer': return 'The settings on the server were saved by a newer Drift. Update Drift to sync them.';
+    case 'full': return 'The server has no room for these settings.';
+    case 'broken': return `The server gave an answer Drift doesn\u2019t understand.${waiting}`;
+    default: return 'Off. Settings stay on this PC.';
+  }
+}
+
+let syncState = { status: 'off' };
+function showSync(state = syncState) {
+  syncState = state ?? { status: 'off' };
+  const on = syncState.status !== 'off';
+  $('sync-note').textContent = syncWords(syncState);
+  $('sync-now').hidden = !on;
+  $('sync-now').disabled = syncState.status === 'working';
+  $('sync-off-row').hidden = !on;
+  if (on && document.activeElement !== $('sync-server')) $('sync-server').value = syncState.server ?? '';
+  $('sync-token').placeholder = on && syncState.status !== 'locked' ? 'Saved. Paste a new one to replace it' : 'Paste the token';
+  $('sync-go').textContent = on ? 'Save' : 'Turn on sync';
+}
+
+if (about.sync) {
+  for (const part of ['sync-head', 'sync', 'sync-what']) $(part).hidden = false;
+  ask('sync.state').then(showSync);
+  on('sync', (message) => showSync(message.state));
+  const say = (words) => {
+    $('sync-say').textContent = words;
+    $('sync-say').hidden = !words;
+  };
+  $('sync-go').addEventListener('click', async () => {
+    $('sync-go').disabled = true;
+    const done = (await ask('sync.connect', { server: $('sync-server').value.trim(), token: $('sync-token').value.trim() })) ?? {};
+    $('sync-go').disabled = false;
+    const why = {
+      bad: 'That isn\u2019t a server\u2019s address. It starts with https://.',
+      insecure: 'The address has to start with https://, since the token goes with every request.',
+      token: 'Paste this device\u2019s token. It\u2019s letters, digits, - and _.',
+      store: 'The token couldn\u2019t be saved on this PC.',
+      private: 'A private window doesn\u2019t sync.',
+    };
+    if (!done.ok) return say(why[done.error] ?? 'That didn\u2019t work.');
+    $('sync-token').value = '';
+    say('');
+    showSync(await ask('sync.state'));
+  });
+  $('sync-now').addEventListener('click', () => send('sync.now'));
+  $('sync-off').addEventListener('click', async () => {
+    send('sync.off');
+    say('');
+    showSync(await ask('sync.state'));
+  });
+  // Coming back to the page, "Last synced" may want a new time.
+  addEventListener('focus', () => ask('sync.state').then(showSync));
+}
 
 // ---------- Downloads ----------
 
@@ -986,7 +1087,7 @@ async function listPermissions() {
 
 // ---------- Shortcuts ----------
 
-shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
+const drawShortcuts = shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
 
 // ---------- About ----------
 
@@ -1000,6 +1101,18 @@ on('settings', (message) => {
   for (const [key, value] of Object.entries(message.settings ?? {})) if (!onTheWay[key]) kept[key] = value;
   showLive();
   showAwake();
+  // From another device: the page shows them as it would its own.
+  if (message.synced?.length) {
+    showControls(message.synced);
+    showFolder();
+    showLeaving();
+    listKept();
+    showUpdate();
+    clicks();
+    drawSearch();
+    drawShortcuts();
+    checkRestart();
+  }
 });
 const loadTranslation = translation(kept, set);
 checkRestart();

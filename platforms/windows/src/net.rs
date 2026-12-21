@@ -94,12 +94,19 @@ pub struct Reply {
     pub location: String,
     pub etag: String,
     pub modified: String,
+    /// The headers asked for by name, in the order they were asked for: empty where there was none.
+    pub named: Vec<String>,
     pub body: Vec<u8>,
 }
 
 /// Asks for `url` once, with `headers` of the caller's own: a GET or, with a `body`, a POST. Redirects are handed back rather than
 /// followed, and no cookies are kept: what's sent is what's in `headers`.
 pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize) -> Result<Reply, String> {
+    request(if body.is_some() { "POST" } else { "GET" }, url, agent, headers, body, limit, &[])
+}
+
+/// The same, with the `verb` given, and the headers named in `read` brought back in `named`.
+pub fn request(verb: &str, url: &str, agent: Option<&str>, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize, read: &[&str]) -> Result<Reply, String> {
     let (secure, rest) = match url.strip_prefix("https://") {
         Some(rest) => (true, rest),
         None => (false, url.strip_prefix("http://").ok_or("Not a web address.")?),
@@ -126,7 +133,7 @@ pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], body
         if connection.0.is_null() {
             return Err(offline());
         }
-        let (verb, path) = (wide(if body.is_some() { "POST" } else { "GET" }), wide(&path));
+        let (verb, path) = (wide(verb), wide(&path));
         let flags = if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let request = Net(WinHttpOpenRequest(connection.0, PCWSTR(verb.as_ptr()), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags));
         if request.0.is_null() {
@@ -154,7 +161,20 @@ pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], body
                 Err(_) => String::new(),
             }
         };
+        let named = read
+            .iter()
+            .map(|name| {
+                let name = wide(name);
+                let mut text = vec![0u16; 1024];
+                let mut size = (text.len() * 2) as u32;
+                match WinHttpQueryHeaders(request.0, WINHTTP_QUERY_CUSTOM, PCWSTR(name.as_ptr()), Some(text.as_mut_ptr() as *mut c_void), &mut size, std::ptr::null_mut()) {
+                    Ok(()) => String::from_utf16_lossy(&text[..(size as usize / 2).min(text.len())]).trim_end_matches('\0').to_string(),
+                    Err(_) => String::new(),
+                }
+            })
+            .collect();
         let mut reply = Reply {
+            named,
             status,
             kind: header(WINHTTP_QUERY_CONTENT_TYPE),
             location: header(WINHTTP_QUERY_LOCATION),

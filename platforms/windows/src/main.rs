@@ -30,6 +30,7 @@ mod private;
 mod rest;
 mod secure;
 mod swipe;
+mod sync;
 mod touchpad;
 mod update;
 mod util;
@@ -165,6 +166,7 @@ fn main() {
         if !private::is() {
             ext::tidy();
             update::tidy();
+            sync::start();
         }
         view::start();
         let mut message = MSG::default();

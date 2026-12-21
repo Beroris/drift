@@ -75,6 +75,8 @@ on('system', (message) => {
 
 on('init', (message) => {
   Object.assign(S.settings, message.settings ?? {});
+  // With the ones never saved: writing a default down for the first time isn't a change to sync.
+  if (!message.private) send('sync.known', { settings: S.settings });
   S.systemDark = message.systemDark !== false;
   S.dev = message.dev;
   S.private = !!message.private;
@@ -185,12 +187,35 @@ on('glance', (message) => model.openGlance(message.url, message.id, onPage(messa
 
 function setSetting(key, value) {
   S.settings[key] = value;
+  settingsChanged(key);
+}
+
+/** Keeps, applies and tells the pages of a change to the settings: `key` is the one changed, if one was. */
+function settingsChanged(key = null, synced = []) {
   model.saveSettings();
   send('settings.apply', { settings: S.settings });
   applyTheme();
-  send('tell', { message: { e: 'settings', settings: S.settings, key } });
+  send('tell', { message: { e: 'settings', settings: S.settings, key, synced } });
   changed();
 }
+
+/** The same value, whatever order a table's keys are in. */
+function same(a, b) {
+  const plain = (value) => (Array.isArray(value) ? value.map(plain) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((name) => [name, plain(value[name])])) : value);
+  return JSON.stringify(plain(a ?? null)) === JSON.stringify(plain(b ?? null));
+}
+
+// Settings changed on another device, from the sync server. One changed here since the host
+// looked (`from` is what it was then) is newer, and stays; the host sends it on.
+on('sync.apply', (message) => {
+  const synced = [];
+  for (const { key, from, to } of message.values ?? []) {
+    if (typeof key !== 'string' || (from !== null && !same(S.settings[key], from))) continue;
+    S.settings[key] = to;
+    synced.push(key);
+  }
+  if (synced.length) settingsChanged(null, synced);
+});
 
 // One of Drift's own pages, in a tab, asking for something only the interface can do.
 on('page', (message) => {

@@ -479,6 +479,7 @@ pub fn client(hwnd: HWND) -> RECT {
 /// Tells everything on the screen that it can or can't be seen, when the window is covered or
 /// uncovered. Which pages are in the window's panes stays as it was.
 pub fn set_away(away: bool) {
+    crate::sync::seen(!away);
     let controllers: Vec<_> = app(|app| {
         app.away = away;
         app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect()
@@ -1040,6 +1041,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
                 crate::away::activated((wparam.0 & 0xffff) != 0);
                 if (wparam.0 & 0xffff) != 0 {
                     crate::rest::used();
+                    crate::sync::front();
                 }
                 later(report_window);
                 DefWindowProcW(hwnd, message, wparam, lparam)
