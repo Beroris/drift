@@ -10,7 +10,7 @@ import * as model from './model.js';
 import { S, space, current, showing, splitOf, titleOf, changed, watch } from './model.js';
 import { send, on } from './host.js';
 import { icons } from './icons.js';
-import { GLIDE, still } from './motion.js';
+import { GLIDE, eased, still } from './motion.js';
 import { MOST, leaves, without, renamed, beside, layoutOf, measure, shape, shut } from './layout.js';
 import { report, reportWhileMoving, overlay, toast, face, draw, stage as drawing } from './view.js';
 import { menu } from './menu.js';
@@ -107,6 +107,7 @@ function paneSize(id) {
 function put(pane) {
   const { x, y, w, h } = pane.at;
   Object.assign(pane.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  if (pane.veil) Object.assign(pane.veil.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
   if (!pane.hole) return;
   for (const [name, value] of Object.entries({ x, y, width: w, height: h, rx: isFull() ? 0 : ROUND })) pane.hole.setAttribute(name, value);
 }
@@ -130,20 +131,6 @@ function drop(pane) {
   panes.delete(pane.id);
 }
 
-// The curve everything in Drift travels on (GLIDE in motion.js), worked out for a moment in time.
-const [X1, Y1, X2, Y2] = GLIDE.match(/[\d.]+/g).map(Number);
-const curve = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
-function eased(time) {
-  let low = 0;
-  let high = 1;
-  for (let turn = 0; turn < 18; turn++) {
-    const middle = (low + high) / 2;
-    if (curve(X1, X2, middle) < time) low = middle;
-    else high = middle;
-  }
-  return curve(Y1, Y2, (low + high) / 2);
-}
-
 function step() {
   const time = Math.min(1, (performance.now() - since) / TIME);
   if (time >= 1) return arrive();
@@ -154,6 +141,22 @@ function step() {
   }
   report();
   moving = requestAnimationFrame(step);
+}
+
+/** A glance that was kept is a pane now. What it was drawn in, `el`, goes along with the pane and
+ *  lets the dimming around it fade. */
+export function veil(id, el, done) {
+  const pane = panes.get(id);
+  if (!pane || !moving) return done();
+  el.className = 'veil';
+  Object.assign(el.style, { inset: 'auto', borderRadius: `${ROUND}px` });
+  pane.veil = el;
+  put(pane);
+  const over = () => {
+    if (pane.veil === el) pane.veil = null;
+    done();
+  };
+  el.animate([{}, { boxShadow: '0 0 0 200vmax rgba(0, 0, 0, 0)' }], { duration: TIME, easing: GLIDE, fill: 'forwards' }).finished.then(over, over);
 }
 
 /** Puts every pane where it's going. Unless a tab is still being carried, each page takes on the
@@ -209,8 +212,10 @@ function drawPanes() {
       const pane = make(id);
       panes.set(id, pane);
       if (!glide) continue;
-      if (glancedAt && id === glanced.dataset.view) pane.at = { x: glancedAt.x, y: glancedAt.y, w: glancedAt.width, h: glancedAt.height };
-      else if (opened && !cells.has(SLOT) && fresh.length === 1) pane.at = { ...opened };
+      if (glancedAt && id === glanced.dataset.view) {
+        pane.at = { x: glancedAt.x, y: glancedAt.y, w: glancedAt.width, h: glancedAt.height };
+        pane.size = device(pane.at);
+      } else if (opened && !cells.has(SLOT) && fresh.length === 1) pane.at = { ...opened };
       else pane.at = inset(small.get(id), box);
     }
   }

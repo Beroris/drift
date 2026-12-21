@@ -10,7 +10,7 @@ import { ask, on } from './host.js';
 import { S, space, shut, changed, watch, newTab, activate, closeTab, openGlance, current, titleOf, saveFolders, INTERNAL } from './model.js';
 import { $, face, hold, toast, copy } from './view.js';
 import { icons } from './icons.js';
-import { slide, arrive, depart, still } from './motion.js';
+import { slide, arrive, depart, still, placeOf } from './motion.js';
 import { menu } from './menu.js';
 import { SOURCES, choices, choose, isOn, list, refresh, rename, onNews, ago } from './live.js';
 
@@ -165,11 +165,11 @@ function folderMenu(folder, x, y) {
   ]);
 }
 
-function rowMenu(folder, entry, tab, x, y) {
+function rowMenu(folder, entry, tab, x, y, row) {
   menu(x, y, [
     { label: 'Open', icon: 'tab', run: () => open(folder, entry) },
     { label: 'Open in background', icon: 'behind', disabled: !!tab, run: () => open(folder, entry, true) },
-    { label: 'Open over this page', icon: 'expand', run: () => { see(folder, [entry.id]); keep(); openGlance(entry.url, current()?.id ?? null); } },
+    { label: 'Open over this page', icon: 'expand', run: () => { see(folder, [entry.id]); keep(); openGlance(entry.url, current()?.id ?? null, placeOf(row)); } },
     { label: 'Copy address', icon: 'link', run: () => copy(tab?.url ?? entry.url, 'Address copied', 'link') },
     null,
     tab && { label: 'Move out to your tabs', icon: 'move', run: () => { delete tab.live; keep(); changed(); } },
@@ -223,7 +223,7 @@ function makeRow() {
     if (event.altKey) {
       see(folder, [entry.id]);
       keep();
-      return openGlance(entry.url, current()?.id ?? null);
+      return openGlance(entry.url, current()?.id ?? null, placeOf(row));
     }
     open(folder, entry, event.ctrlKey);
   });
@@ -238,7 +238,7 @@ function makeRow() {
     event.preventDefault();
     event.stopPropagation();
     const { folder, entry, tab } = row.item;
-    rowMenu(folder, entry, tab, event.clientX, event.clientY);
+    rowMenu(folder, entry, tab, event.clientX, event.clientY, row);
   });
   // What its card shows: see card.js. A tab that's open is already there to be looked at.
   row.about = () => ({ source: row.item.folder.source, entry: row.item.entry, folder: { open: (entry) => open(row.item.folder, entry) } });

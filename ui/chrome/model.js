@@ -212,7 +212,7 @@ export function veiled(id) {
 /** Locks every workspace that locks. Their pages stay as they are, out of sight. */
 export function lock() {
   if (S.locked || !lockable()) return false;
-  if (S.glance && S.spaces.some((each) => each.lock && [...each.pinned, ...each.tabs].includes(S.glance.parent))) closeGlance();
+  if (S.glance && S.spaces.some((each) => each.lock && [...each.pinned, ...each.tabs].includes(S.glance.parent))) closeGlance({ atOnce: true });
   S.locked = true;
   if (!showing().length) send('ui.focus');
   changed();
@@ -952,8 +952,16 @@ export function openBeside(url, from, side = 'right') {
   return false;
 }
 
-/** Opens a link over the current page, to look at without leaving it. */
-export function openGlance(url, from) {
+/** glance.js draws a glance, and closes its page once that's out of sight. */
+export const glancing = {
+  close: (id) => send('view.close', { id }),
+  arriving: () => false,
+};
+
+/** Opens a link over the current page, to look at without leaving it. `origin` is where in the
+ *  window it grows from, `{ x, y, w, h }`, with `page` set if that's on the page itself and so
+ *  still there when the glance is closed. */
+export function openGlance(url, from, origin = null) {
   // One opened from another takes its place, over the same page.
   const parent = S.glance?.id === from ? S.glance.parent : from;
   if (S.glance) closeGlance();
@@ -962,16 +970,16 @@ export function openGlance(url, from) {
   S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar });
   send('view.create', { id, url, ...jarName(jar) });
   send('view.focus', { id });
-  S.glance = { id, parent };
+  S.glance = { id, parent, origin };
   changed();
 }
 
-export function closeGlance() {
+export function closeGlance({ atOnce = false } = {}) {
   if (!S.glance) return;
   const { id } = S.glance;
   S.glance = null;
   S.tabs.delete(id);
-  send('view.close', { id });
+  glancing.close(id, atOnce);
   const now = current();
   if (now) send('view.focus', { id: now.id });
   changed();

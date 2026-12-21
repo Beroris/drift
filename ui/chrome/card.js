@@ -8,7 +8,7 @@
 import { S, current, keeps, openGlance, navigate, activate, newTab, watch, INTERNAL } from './model.js';
 import { $, hold, hush, reportWhileMoving, report } from './view.js';
 import { icons } from './icons.js';
-import { GLIDE, leave, stay, still, highlight } from './motion.js';
+import { GLIDE, leave, stay, still, highlight, placeOf } from './motion.js';
 import { menu, menuOpen } from './menu.js';
 import { SOURCES, choices, choose, isOn, isSetUp, isRefused, standsFor, list, refresh, onNews, ago, until } from './live.js';
 
@@ -70,8 +70,10 @@ const button = (icon, title, run) => {
 
 const WAYS = { glance: 'Open over this page', tab: 'Open in its tab', new: 'Open in a new tab' };
 
-/** Opens an address from the card. `tab` is the pinned tab it's about, if there is one. */
-export function openFrom(url, how, tab) {
+/** Opens an address from the card. `tab` is the pinned tab it's about, if there is one, and `row`
+ *  what was clicked, which is where a glance comes out of. */
+export function openFrom(url, how, tab, row) {
+  const origin = placeOf(row);
   close(true);
   if (!url) return;
   // An essential is in every workspace: the new tab joins the one that's showing.
@@ -79,7 +81,7 @@ export function openFrom(url, how, tab) {
   else if (how === 'tab' && tab && S.tabs.has(tab.id)) {
     navigate(tab.id, url);
     activate(tab.id);
-  } else openGlance(url, current()?.id ?? tab?.id ?? null);
+  } else openGlance(url, current()?.id ?? tab?.id ?? null, origin);
 }
 
 const usual = () => (Object.hasOwn(WAYS, choices().opens ?? '') ? choices().opens : 'glance');
@@ -89,17 +91,17 @@ const usual = () => (Object.hasOwn(WAYS, choices().opens ?? '') ? choices().open
 function opens(row, url, tab) {
   if (!url) return;
   row.classList.add('opens');
-  row.addEventListener('click', (event) => openFrom(url, event.ctrlKey ? 'new' : event.altKey ? 'glance' : usual(), tab));
+  row.addEventListener('click', (event) => openFrom(url, event.ctrlKey ? 'new' : event.altKey ? 'glance' : usual(), tab, row));
   row.addEventListener('auxclick', (event) => event.button === 1 && openFrom(url, 'new', tab));
   row.addEventListener('contextmenu', (event) => {
     event.preventDefault();
     const ways = Object.keys(WAYS).filter((how) => how !== 'tab' || tab);
     const pictures = { glance: 'expand', tab: 'tab', new: 'newtab' };
-    menu(event.clientX, event.clientY, ways.map((how) => ({ label: WAYS[how], icon: pictures[how], run: () => openFrom(url, how, tab) })), { onClose: () => linger() });
+    menu(event.clientX, event.clientY, ways.map((how) => ({ label: WAYS[how], icon: pictures[how], run: () => openFrom(url, how, tab, row) })), { onClose: () => linger() });
   });
   // The two ways that aren't the usual one, where the age was.
   const others = Object.keys(WAYS).filter((how) => how !== usual() && (how !== 'tab' || tab));
-  const ways = make('span.ways', '', ...others.map((how) => button({ glance: 'expand', tab: 'tab', new: 'newtab' }[how], WAYS[how], () => openFrom(url, how, tab))));
+  const ways = make('span.ways', '', ...others.map((how) => button({ glance: 'expand', tab: 'tab', new: 'newtab' }[how], WAYS[how], () => openFrom(url, how, tab, row))));
   row.append(ways);
 }
 
@@ -163,7 +165,7 @@ function upNext(entry, tab) {
   }
   if (entry.url) {
     box.classList.add('opens');
-    box.addEventListener('click', () => openFrom(entry.url, usual(), tab));
+    box.addEventListener('click', () => openFrom(entry.url, usual(), tab, box));
   }
   return box;
 }
@@ -219,11 +221,11 @@ function single({ entry, folder }) {
   const copy = part.cloneNode(true);
   copy.querySelector('.ways')?.remove();
   copy.classList.remove('opens');
-  const ways = make('div.foot', '', ...[['Open', () => folder.open(entry)], ['Open over this page', () => openFrom(entry.url, 'glance')]].map(([label, run]) => {
+  const ways = make('div.foot', '', ...[['Open', () => folder.open(entry)], ['Open over this page', (act) => openFrom(entry.url, 'glance', null, act)]].map(([label, run]) => {
     const act = make('button.button', label);
     act.addEventListener('click', () => {
       close(true);
-      run();
+      run(act);
     });
     return act;
   }));
@@ -266,7 +268,7 @@ function head({ source, scope, tab }, news) {
     close(true);
     newTab(`${INTERNAL}settings.html#live`);
   }));
-  if (write) row.append(button('plus', write.label, () => openFrom(write.url, usual() === 'tab' ? 'tab' : 'glance', tab)));
+  if (write) row.append(button('plus', write.label, () => openFrom(write.url, usual() === 'tab' ? 'tab' : 'glance', tab, row)));
   return row;
 }
 

@@ -309,6 +309,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
    nothing still runs, flickering and drawn as often as the screen refreshes: it keeps its turn. */
 @media (prefers-reduced-motion: reduce) {
   .spinner { animation-duration: 0.7s !important; }
+  #glance .hole .spinner { animation-duration: 0.7s, 0s !important; }
 }
 
 #spaces { flex: 1; display: flex; justify-content: center; gap: 4px; min-width: 0; overflow: hidden; }
@@ -591,25 +592,39 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 
 #glance { position: fixed; inset: 0; z-index: 10; }
 #glance .hole {
-  position: absolute;
   inset: 5vh 12vw 5vh 12vw;
-  border-radius: var(--radius-lg);
-  box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45);
-  outline: 1px solid var(--line-strong);
-  /* The page comes up into place as the one behind it dims. */
-  animation: glance 0.22s var(--glide);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
 }
-@keyframes glance { from { transform: translateY(14px); box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0); outline-color: transparent; } }
-#glance .actions {
+/* The sheet a glance's page shows on, and the dimming around it. glance.js moves it, and says how
+   solid it is, how much of the sheet is still to be seen, and how far the rest is dimmed. */
+#glance .hole, .glance-out .hole {
+  position: absolute;
+  border-radius: var(--radius-lg);
+  background: rgb(from var(--bg) r g b / var(--sheet, 0));
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / calc(0.45 * var(--dim, 1)));
+  outline: 1px solid color-mix(in srgb, var(--line-strong) calc(100% * var(--solid, 1)), transparent);
+}
+/* Only for a page that's slow to come. */
+#glance .hole .spinner { animation: spin 0.7s steps(42) infinite, appear 0.2s var(--ease) 0.6s backwards; }
+.glance-out { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
+/* Its page is over the interface and a little ahead of it. With no gap left in the dimming for the
+   page, none shows as a bright rim around it. */
+.glance-out .hole.bare { background: rgb(0 0 0 / calc(0.45 * var(--dim, 1))); outline-color: transparent; }
+/* Another glance is opening over this one. */
+.glance-out .hole.sunk { inset: 5vh 12vw 5vh 12vw; background: rgb(0 0 0 / calc(0.45 * var(--sunk, 0))); outline-color: transparent; }
+.glance-out .veil { position: absolute; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.45); }
+#glance .actions, .glance-out .actions {
   position: absolute;
   top: 5vh;
   left: calc(88vw + 10px);
   display: flex;
   flex-direction: column;
   gap: 6px;
-  animation: appear 0.2s var(--ease) 0.08s backwards;
+  animation: appear 0.2s var(--ease) 0.12s backwards;
 }
-#glance .actions .icon { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); width: 32px; height: 32px; border-radius: 9px; }
+:is(#glance, .glance-out) .actions .icon { background: var(--raised); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); width: 32px; height: 32px; border-radius: 9px; }
 #glance .actions .icon:hover { background: var(--raised-2); }
 
 /* ---------- Extensions ---------- */
