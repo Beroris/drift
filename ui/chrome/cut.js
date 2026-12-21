@@ -5,8 +5,8 @@
 
 /** How the two pictures lie, in pixels, as in style.css: the width of the tab's own, how much
  *  smaller it's made, the width of the one in front, and how far apart their middles are. */
-const ROW = { own: 16, scale: 0.75, front: 16, apart: 10 };
-const TILE = { own: 18, scale: 0.75, front: 19, apart: 11.25 };
+const ROW = { own: 16, scale: 0.75, front: 16, apart: 8 };
+const TILE = { own: 18, scale: 0.75, front: 19, apart: 9.75 };
 
 let made = 0;
 
@@ -15,14 +15,16 @@ export function cut(element, mark) {
   const { own, scale, front, apart } = element.classList.contains('tile') ? TILE : ROW;
   let svg = element.querySelector(':scope > .cut');
   if (!svg) {
-    // A mask is measured before the picture is made smaller. The outline is grown by blurring it
-    // and keeping all but the faintest of the blur, which keeps its corners round.
+    // A mask is measured before the picture is made smaller. Growing the shape and shrinking it
+    // again shuts the holes in it, so nothing of the tab's own shows through them. The outline is
+    // then grown by blurring it and keeping all but the faintest of the blur, which keeps its
+    // corners round.
     const id = `cut-${++made}`;
     const size = front / scale;
     const at = own / 2 + apart / scale - size / 2;
     element.insertAdjacentHTML('beforeend', `<svg class="cut" width="0" height="0" aria-hidden="true">
       <filter id="${id}-grow" filterUnits="userSpaceOnUse" x="-20" y="-20" width="80" height="80" color-interpolation-filters="sRGB">
-        <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/><feGaussianBlur stdDeviation="1.3"/><feComponentTransfer><feFuncA type="linear" slope="20" intercept="-0.7"/></feComponentTransfer>
+        <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/><feMorphology operator="dilate" radius="5"/><feMorphology operator="erode" radius="5"/><feGaussianBlur stdDeviation="1.3"/><feComponentTransfer><feFuncA type="linear" slope="20" intercept="-0.7"/></feComponentTransfer>
       </filter>
       <mask id="${id}" maskUnits="userSpaceOnUse" x="-20" y="-20" width="80" height="80">
         <rect x="-20" y="-20" width="80" height="80" fill="#fff"/>
