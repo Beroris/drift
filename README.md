@@ -85,7 +85,8 @@ the start.
   page and the others slide aside to show where it will land. Drag the dividers to share the room
   out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
   opens a link beside the page.
-- **Glance.** Hold `Alt` and click a link to open it over the page you're on. Close it, or keep it
+- **Glance.** Hold `Alt` and click a link to open it over the page you're on. It grows out of the link and
+  stays with its tab: switch away and it is there when you come back. Close it, or keep it
   as a tab or beside the page. It works on links in frames, links a site handles itself and
   buttons that go somewhere. In a pinned tab or an essential, a link to another site glances by
   itself, so the tab stays where it is. Settings has the keys, and whether Drift or the site goes
