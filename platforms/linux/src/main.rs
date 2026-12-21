@@ -1,0 +1,146 @@
+//! Drift: a light web browser. A GTK window, WebKitGTK for the pages, and one more web view over
+//! them for the interface.
+//!
+//! One copy runs at a time. Starting Drift again hands any addresses to the copy that's running,
+//! and `drift --quit` asks it to close.
+
+#![cfg(target_os = "linux")]
+
+mod app;
+mod block;
+mod bridge;
+mod door;
+mod downloads;
+mod fonts;
+mod import;
+mod jars;
+mod keys;
+mod leave;
+mod links;
+mod lists;
+mod live;
+mod lock;
+mod look;
+mod media;
+mod menu;
+mod mini;
+mod net;
+mod page;
+mod permit;
+mod private;
+mod rest;
+mod secure;
+mod stage;
+mod util;
+mod view;
+
+use gtk::gio;
+use gtk::gio::prelude::*;
+use gtk::glib;
+use std::cell::RefCell;
+use std::path::Path;
+
+/// What the desktop knows Drift by: the name of its `.desktop` file and its icon.
+pub const ID: &str = "io.github.beroris.drift";
+
+thread_local! {
+    static OPENING: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What was asked for as Drift started: addresses and files to open.
+pub fn startup_addresses() -> Vec<String> {
+    OPENING.take()
+}
+
+/// The addresses among a command's words. A file is named from the folder the command ran in.
+fn addresses(words: &[String], folder: Option<&Path>) -> Vec<String> {
+    let whole = |word: &String| {
+        if word.contains("://") {
+            return word.clone();
+        }
+        let path = folder.map_or_else(|| word.into(), |folder| folder.join(word));
+        if path.is_absolute() && path.exists() { gio::File::for_path(path).uri().to_string() } else { word.clone() }
+    };
+    words.iter().filter(|word| !word.starts_with('-') && !word.trim().is_empty()).map(whole).collect()
+}
+
+/// The name this copy holds on the desktop's bus, which only one can. A copy with its own data
+/// folder is its own browser: tests run beside the real one. So is a private window.
+fn name() -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut name = ID.to_string();
+    if util::apart() {
+        let mut hash = DefaultHasher::new();
+        util::data_dir().hash(&mut hash);
+        name.push_str(&format!(".at{:x}", hash.finish()));
+    }
+    if private::is() {
+        name.push_str(".private");
+    }
+    name
+}
+
+fn main() -> glib::ExitCode {
+    std::panic::set_hook(Box::new(|panic| {
+        let _ = util::write(&util::data_dir().join("crash.txt"), panic.to_string().as_bytes());
+        util::log(&format!("PANIC {panic}"));
+        eprintln!("{panic}");
+    }));
+    if std::env::args().nth(1).as_deref() == Some(block::MAKE) {
+        return if block::make() { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
+    }
+    fonts::start();
+    glib::set_application_name("Drift");
+    // The desktop finds the icon for a window by this.
+    glib::set_prgname(Some(ID));
+    let application = gtk::Application::builder().application_id(name()).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    application.connect_command_line(|application, command| {
+        let words: Vec<String> = command.arguments().into_iter().skip(1).map(|word| word.to_string_lossy().into_owned()).collect();
+        let running = app::window().is_some();
+        if words.iter().any(|word| word == "--quit") {
+            if running {
+                bridge::quit();
+            }
+            return glib::ExitCode::SUCCESS;
+        }
+        let asked = addresses(&words, command.cwd().as_deref());
+        if running {
+            bridge::open_from_outside(asked);
+        } else {
+            OPENING.replace(asked);
+            log!("start {}", env!("CARGO_PKG_VERSION"));
+            look::watch();
+            app::app(|app| app.dark = look::system_dark());
+            app::create_window(application);
+            view::start();
+            door::open();
+            bridge::show_window();
+        }
+        glib::ExitCode::SUCCESS
+    });
+    let code = application.run();
+    // Some settings only take hold when the engine starts, so Drift starts again for them.
+    if app::app(|app| app.restart)
+        && let Ok(exe) = std::env::current_exe()
+    {
+        use std::os::unix::process::CommandExt;
+        let mut again = std::process::Command::new(exe);
+        again.args(private::is().then_some("--private"));
+        fonts::leave_out(&mut again);
+        let error = again.exec();
+        log!("can't start again: {error}");
+    }
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_is_opened_from_where_the_command_ran() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let found = super::addresses(&["--private".into(), "https://example.com/".into(), "build.rs".into(), "example.org".into()], Some(folder));
+        assert_eq!(found[0], "https://example.com/");
+        assert!(found[1].starts_with("file:///") && found[1].ends_with("/platforms/linux/build.rs"));
+        assert_eq!(found[2], "example.org");
+    }
+}

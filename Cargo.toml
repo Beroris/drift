@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["platforms/windows"]
+members = ["platforms/windows", "platforms/linux"]
+# What `cargo build` makes by itself. Each platform's own is asked for by name with `-p`.
+default-members = ["platforms/windows"]
 
 [workspace.package]
 version = "1.8.1"
