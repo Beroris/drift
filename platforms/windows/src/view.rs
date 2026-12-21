@@ -37,7 +37,7 @@ pub fn flag(get: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
 /// into the settings by hand.
 fn switches(kept: &Value, extra: bool) -> (String, Value) {
     let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
-    let (media, screen, gpu, autoplay, secure) = (on("mediaKeys", true), on("smartScreen", false), on("gpu", true), on("autoplay", false), on("secureDns", false));
+    let (media, screen, gpu, autoplay, secure, keep) = (on("mediaKeys", true), on("smartScreen", false), on("gpu", true), on("autoplay", false), on("secureDns", false), on("keepPages", false));
     let typed = kept.get("flags").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let mut off: Vec<String> = ["msWebOOUI", "msPdfOOUI"].map(String::from).to_vec();
     if !screen {
@@ -53,6 +53,8 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
     if !secure {
         off.push("DnsOverHttpsUpgrade".into());
     }
+    // The pages a tab has just left are kept whole, so Back and Forward show them at once.
+    let mut extras: Vec<String> = if keep { vec!["BackForwardCache".into()] } else { Vec::new() };
     let mut rest: Vec<String> = Vec::new();
     // A video with sound waits for a click on its page. Without the feature, sites the engine
     // counts as "often played" would start anyway.
@@ -65,19 +67,27 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
     }
     if extra {
         for switch in typed.split_whitespace() {
-            // The engine heeds only the last list of features to turn off, so the lists are joined.
-            match switch.strip_prefix("--disable-features=") {
-                Some(list) => off.extend(list.split(',').filter(|feature| !feature.is_empty()).map(String::from)),
-                None => rest.push(switch.to_string()),
+            // The engine heeds only the last list of features to turn on, and the last to turn
+            // off, so the lists are joined.
+            let named = |list: &str| list.split(',').filter(|feature| !feature.is_empty()).map(String::from).collect::<Vec<_>>();
+            if let Some(list) = switch.strip_prefix("--disable-features=") {
+                off.extend(named(list));
+            } else if let Some(list) = switch.strip_prefix("--enable-features=") {
+                extras.extend(named(list));
+            } else {
+                rest.push(switch.to_string());
             }
         }
+    }
+    if !extras.is_empty() {
+        rest.push(format!("--enable-features={}", extras.join(",")));
     }
     if util::dev() {
         // `DRIFT_DEV_PORT` moves it, so two test copies can run side by side.
         let port = std::env::var("DRIFT_DEV_PORT").ok().and_then(|port| port.parse::<u16>().ok()).unwrap_or(9229);
         rest.push(format!("--remote-debugging-port={port}"));
     }
-    let started = json!({ "mediaKeys": media, "smartScreen": screen, "gpu": gpu, "autoplay": autoplay, "secureDns": secure, "flags": if extra { typed.as_str() } else { "" } });
+    let started = json!({ "mediaKeys": media, "smartScreen": screen, "gpu": gpu, "autoplay": autoplay, "secureDns": secure, "keepPages": keep, "flags": if extra { typed.as_str() } else { "" } });
     (format!("--disable-features={} {}", off.join(","), rest.join(" ")).trim().to_string(), started)
 }
 
@@ -91,8 +101,32 @@ pub fn start() {
 /// The engine is already running with other switches: `ERROR_INVALID_STATE`, as an HRESULT.
 const RUNNING_OTHERWISE: HRESULT = HRESULT(0x8007139Fu32 as i32);
 
+thread_local! {
+    /// The latest [`attempt`]: how many went before it, and what it was given.
+    static ATTEMPT: std::cell::Cell<(u32, bool, bool)> = const { std::cell::Cell::new((0, true, false)) };
+}
+
+/// Tries again to start the engine, if it's another run's, still closing, that's in the way: as
+/// it is just after a restart. Says whether it will.
+fn again() -> bool {
+    let (tries, extra, join) = ATTEMPT.get();
+    if !join && tries >= 8 && private::window().is_some() {
+        // It's a private window that holds it open, with the switches of an earlier run.
+        later(move || attempt(0, extra, true));
+    } else if tries < 60 {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            app::from_worker(move || attempt(tries + 1, extra, join));
+        });
+    } else {
+        return false;
+    }
+    true
+}
+
 /// `join` is for an engine that another run of Drift has started, and keeps its switches.
 fn attempt(tries: u32, extra: bool, join: bool) {
+    ATTEMPT.set((tries, extra, join));
     let folder = wide(&util::profile_dir().to_string_lossy());
     let kept = app(|app| app.settings.clone());
     let (arguments, started) = switches(&if join { private::with_running(&kept) } else { kept }, extra);
@@ -101,15 +135,8 @@ fn attempt(tries: u32, extra: bool, join: bool) {
         let Some(environment) = environment.filter(|_| result.is_ok()) else {
             log!("no environment: {result:?}");
             let code = result.err().map(|error| error.code());
-            if code == Some(RUNNING_OTHERWISE) && !join && tries >= 8 && private::window().is_some() {
-                // It's a private window that holds it open, with the switches of an earlier run.
-                later(move || attempt(0, extra, true));
-            } else if code == Some(RUNNING_OTHERWISE) && tries < 40 {
-                // The last run's engine is still closing, as it is just after a restart.
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    app::from_worker(move || attempt(tries + 1, extra, join));
-                });
+            if code == Some(RUNNING_OTHERWISE) && again() {
+                // It will have another go.
             } else if typed {
                 // A switch typed into the settings may be what stopped it.
                 later(move || attempt(0, false, join));
@@ -192,6 +219,9 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
             if let Target::Page(id) = &target {
                 app(|app| app.pending.remove(id));
                 emit(json!({ "e": "closed", "id": id }));
+            } else if result.err().is_some_and(|error| error.code() == RUNNING_OTHERWISE) && !again() {
+                // The engine may only find out here that it's running with other switches.
+                bridge::fatal("Drift couldn't start its browser engine, because an earlier copy of it is still closing. Try again in a moment.");
             }
             return Ok(());
         };
@@ -619,6 +649,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         }
         page_menus(id, webview);
         serve(webview, true)?;
+        crate::work::setup(webview);
         if vim_wanted() {
             app(|app| app.vim = true);
             give_keys(id, webview, false);
@@ -723,6 +754,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         webview.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |webview, _| {
                 let Some(webview) = webview else { return Ok(()) };
+                crate::rest::titled(&name);
                 emit(json!({ "e": "view", "id": name, "title": text(|value| webview.DocumentTitle(value)) }));
                 Ok(())
             })),

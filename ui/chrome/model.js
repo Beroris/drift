@@ -61,7 +61,7 @@ export const S = {
   settings: {
     search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, oftenFirst: true, unload: 60, tabCycle: 'recent',
     siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-    gpu: true, swipe: true, siteKeys: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, libraryKind: 'all', updates: 'auto',
+    gpu: true, swipe: true, siteKeys: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, libraryKind: 'all', updates: 'auto', sleep: 0, awake: [], keepPages: false,
     // What may show news, and how: see live.js. A source is off until it's turned on here.
     live: {},
     // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
@@ -299,6 +299,15 @@ export function siteOf(text) {
   }
 }
 
+/** Whether a tab's site is one that's never put to sleep or unloaded by itself. */
+export const keptAwake = (tab) => (S.settings.awake ?? []).includes(siteOf(tab?.url ?? ''));
+
+export function setAwake(site, on) {
+  if (!site) return;
+  S.settings.awake = [...(S.settings.awake ?? []).filter((each) => each !== site), ...(on ? [site] : [])].sort();
+  saveSettings();
+}
+
 /** The rule an address falls under: its site's, or failing that the nearest above it. */
 export function ruleFor(url) {
   if (!S.settings.routes?.length || !/^https?:/i.test(url ?? '')) return null;
@@ -485,7 +494,7 @@ export function unload(id, { closed = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab?.loaded) return;
   if (!closed) send('view.close', { id });
-  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false });
+  Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false, rest: '' });
   if (closed && showing().includes(id)) load(tab);
   changed();
 }

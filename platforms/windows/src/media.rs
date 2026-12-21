@@ -139,7 +139,7 @@ pub fn forget(id: &str) {
 }
 
 /// Asks something of the engine's own tools, in the page or in a frame it has a session with.
-fn call(webview: &ICoreWebView2, session: Option<&str>, method: &str, about: Value, then: impl FnOnce(Value) + 'static) {
+pub fn call(webview: &ICoreWebView2, session: Option<&str>, method: &str, about: Value, then: impl FnOnce(Value) + 'static) {
     let name = method.to_string();
     let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
         if let Err(error) = &result {
@@ -257,6 +257,7 @@ fn search(webview: &ICoreWebView2, then: Answer) {
 pub fn read(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
     let is = |name: &str| message.get(name).and_then(Value::as_bool).unwrap_or(false);
     let deep = is("heard") && is("deep");
+    crate::rest::wake(id);
     let webview = view::webview(id);
     survey(id, is("heard"), move |_, found| match webview {
         Some(webview) if deep && found["state"] != "playing" => search(&webview, Box::new(move |more| answer(if more["found"] == true { more } else { found }))),
@@ -271,6 +272,7 @@ pub fn act(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
     if !["play", "pause", "next", "prev", "pop", "unpop"].contains(&what.as_str()) {
         return answer(Value::Null);
     }
+    crate::rest::wake(id);
     let value = json!(message.get("value").and_then(Value::as_f64).unwrap_or(0.0));
     survey(id, false, move |place, found| match place {
         Place::Page => run(&webview, None, &what, &value, true, answer),
