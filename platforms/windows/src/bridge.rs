@@ -434,6 +434,8 @@ pub fn clear_sites_apart(done: impl FnOnce(bool) + 'static) {
 }
 
 fn clear_one(profile: &ICoreWebView2Profile2, kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, since: f64, done: impl FnOnce(bool) + 'static) {
+    // Whoever was signed in may not be any more.
+    crate::outlook::forget_all();
     let done = webview2_com::ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
         done(result.is_ok());
         Ok(())
@@ -664,6 +666,7 @@ pub fn command(from: &Target, message: Value) {
             view::apply_keys();
             crate::away::check();
             leave::changed();
+            crate::outlook::changed();
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
@@ -763,6 +766,7 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), ctrl, POINT { x: number("x"), y: number("y") }, pad)));
         }
         "touchpad.said" => answer(json!(crate::touchpad::report(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } * 100 / 96))),
+        "outlook.said" => answer(json!(crate::outlook::report())),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);

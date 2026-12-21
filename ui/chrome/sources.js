@@ -1,7 +1,8 @@
 // How each service's answer is read. Loaded the first time something is asked of one.
 //
 // A reader is given which list to read and `get`, which asks the service through the host, and
-// answers { entries, ... }. It throws a word for what went wrong: 'signin', 'failed' or 'nofeed'.
+// answers { entries, ... }. It throws a word for what went wrong: 'signin', 'failed', 'nofeed', or
+// 'odd' for an answer that makes no sense here.
 // An entry is { id, title, url, time, state } and, where there are any, { from, text, repo,
 // number, group }. An event has { start, end, allDay, place, join } as well.
 
@@ -53,6 +54,103 @@ async function gmail(slot, get) {
     home: `${base}/#inbox`,
     compose: { url: `${base}/#inbox?compose=new`, label: 'Write an email' },
   };
+}
+
+// ---------- Outlook: what its own page asks its service ----------
+//
+// The host asks, as only it has the pass Outlook wants: see outlook.rs. It knows two questions,
+// the unread mail and the calendar between two moments.
+
+/** A short name for one of Outlook's, which run to 150 letters: folders remember hundreds. */
+function short(id) {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (const letter of id) {
+    a = Math.imul(a ^ letter.charCodeAt(0), 2654435761);
+    b = Math.imul(b ^ letter.charCodeAt(0), 1597334677);
+  }
+  return (a >>> 0).toString(36) + (b >>> 0).toString(36);
+}
+
+/** What an answer from Outlook holds, or a word for what's wrong with it. */
+function outlookBody(got) {
+  if (got.status !== 200) throw 'failed';
+  let body = null;
+  try {
+    body = JSON.parse(got.text)?.Body;
+  } catch {}
+  if (!body || typeof body !== 'object' || body.ResponseClass === 'Error') throw 'odd';
+  return body;
+}
+
+const MEETING = /https:\/\/(?:teams\.(?:microsoft|live)\.com\/(?:l\/meetup-join|meet)|[\w.-]*zoom\.us\/(?:j|my)|meet\.google\.com|[\w.-]*webex\.com)\/[^\s"'<>]+/i;
+
+async function outlook(scope, get) {
+  const diary = scope.endsWith('/calendar');
+  const account = diary ? scope.slice(0, -'/calendar'.length) : scope;
+  const slot = account.startsWith('personal/') ? `${account.slice('personal/'.length)}/` : '';
+  const from = new Date();
+  from.setHours(0, 0, 0, 0);
+  const to = new Date(from);
+  to.setDate(to.getDate() + 7);
+
+  const mail = async () => {
+    const got = await get({ account, what: 'mail' });
+    const first = outlookBody(got).ResponseMessages?.Items?.[0];
+    const folder = first?.RootFolder;
+    if (!folder || (first.ResponseClass && first.ResponseClass !== 'Success')) throw 'odd';
+    const items = folder.Items ?? [];
+    if (!Array.isArray(items)) throw 'odd';
+    const base = `https://${got.host}/mail/${slot}`;
+    const entries = items.filter((item) => item?.ItemId?.Id && item.IsRead !== true).map((item) => {
+      const by = item.From?.Mailbox ?? item.Sender?.Mailbox ?? {};
+      const talk = item.ConversationId?.Id;
+      return {
+        id: short(item.ItemId.Id),
+        title: tidy(item.Subject) || '(no subject)',
+        from: tidy(by.Name) || tidy(by.EmailAddress) || 'Unknown sender',
+        text: tidy(item.Preview),
+        time: when(item.DateTimeReceived),
+        // Outlook's own address for a conversation in the inbox, or the one it gives out for a letter.
+        url: talk ? `${base}inbox/id/${encodeURIComponent(talk)}` : `https://${got.host}/owa/?ItemID=${encodeURIComponent(item.ItemId.Id)}&exvsurl=1&viewmodel=ReadMessageItem`,
+        state: 'mail',
+      };
+    });
+    // Letters there are, and none that can be read: that's not an empty inbox.
+    if (items.length && !entries.length) throw 'odd';
+    entries.sort((a, b) => b.time - a.time);
+    const count = Math.max(Number(folder.TotalItemsInView) || 0, entries.length);
+    return { entries, note: count ? `${count} unread` : '', home: `${base}inbox`, compose: { url: `${base}deeplink/compose`, label: 'Write an email' } };
+  };
+
+  const calendar = async () => {
+    const got = await get({ account, what: 'calendar', from: from.toISOString(), to: to.toISOString() });
+    const { Items: items } = outlookBody(got);
+    if (!Array.isArray(items)) throw 'odd';
+    const base = `https://${got.host}/calendar/${slot}`;
+    const events = items.filter((item) => !item.IsCancelled).map((item) => {
+      const allDay = item.IsAllDayEvent === true;
+      // A whole day starts at midnight wherever it was written down. Here it's the nearest one.
+      const day = (time) => new Date(time + 12 * 3_600_000).setHours(0, 0, 0, 0);
+      const [start, end] = [when(item.Start), when(item.End)].map((time) => (allDay && time ? day(time) : time));
+      const place = tidy(typeof item.Location === 'string' ? item.Location : item.Location?.DisplayName);
+      const join = web(item.OnlineMeetingJoinUrl ?? item.OnlineMeeting?.JoinUrl) || MEETING.exec(`${place} ${item.Preview ?? ''}`)?.[0] || '';
+      const id = item.ItemId?.Id ?? `${item.Subject}@${item.Start}`;
+      return { id: `${short(id)}@${start}`, title: tidy(item.Subject) || 'Busy', start, end, time: start, allDay, place, join, url: item.ItemId?.Id ? `https://${got.host}/owa/?itemid=${encodeURIComponent(id)}&exvsurl=1&path=/calendar/item` : base, state: 'event' };
+    });
+    const good = events.filter((event) => event.start && event.end >= event.start);
+    if (events.length && !good.length) throw 'odd';
+    good.sort((a, b) => a.start - b.start || Number(b.allDay) - Number(a.allDay) || a.end - b.end);
+    return { events: good, home: base, compose: { url: `${base}deeplink/compose`, label: 'New event' } };
+  };
+
+  if (diary) {
+    const { events: entries, ...rest } = await calendar();
+    return { entries, ...rest, note: '' };
+  }
+  // The mail is what the card is for: a calendar that doesn't answer leaves only a line saying so.
+  const [letters, ahead] = await Promise.allSettled([mail(), calendar()]);
+  if (letters.status === 'rejected') throw letters.reason;
+  return { ...letters.value, events: ahead.value?.events ?? [], noEvents: ahead.status === 'rejected' };
 }
 
 // ---------- GitHub: the lists its own pages are made from ----------
@@ -210,4 +308,4 @@ async function calendar(_, get) {
   return { entries, note: missing ? `${missing} of ${read.length} calendars didn\u2019t answer` : '' };
 }
 
-export const read = { gmail, github, feeds, calendar };
+export const read = { gmail, outlook, github, feeds, calendar };

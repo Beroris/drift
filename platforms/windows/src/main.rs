@@ -20,6 +20,7 @@ mod lock;
 mod media;
 mod mini;
 mod net;
+mod outlook;
 mod page;
 mod pinch;
 mod private;

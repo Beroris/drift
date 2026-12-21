@@ -300,6 +300,8 @@ export const DO = {
   'drift.keys': { run: () => lent.openPage('settings', 'shortcuts') },
   // For a touchpad that isn't doing what it should: what Windows said of it, to pass on.
   'drift.touchpad': { run: async () => copy(await ask('touchpad.said'), 'Copied what the touchpad said') },
+  // The same for an Outlook account whose card or folder isn't working. No mail is in it.
+  'drift.outlook': { run: async () => copy(await ask('outlook.said'), 'Copied what Outlook said') },
   'drift.restart': { run: () => send('restart') },
   'drift.quit': { run: () => send('win.close') },
 };

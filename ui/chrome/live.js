@@ -10,8 +10,14 @@ import { S, host, saveSettings, changed, watch } from './model.js';
 /** Parts of github.com's addresses that aren't somebody's name. */
 const NOT_OWNERS = /^(?:pulls|issues|notifications|dashboard|settings|orgs|organizations|marketplace|features|topics|explore|trending|collections|sponsors|login|join|search|stars|codespaces|new|about|apps|enterprise|discussions|copilot|projects|users|account)$/i;
 
+/** Outlook's addresses: the one for personal accounts, with the number of the account in it, and
+ *  the ones for work and school. */
+const OUTLOOK = /^https:\/\/outlook\.(?:(live)\.com|office\.com|office365\.com|cloud\.microsoft)(?:\/(mail|calendar|owa)(?:\/(\d{1,2}))?(?=[/?#]|$)|\/?(?=[?#]|$))/;
+/** Whether a list is a calendar's, with what's ahead in it, rather than things that have come in. */
+export const isDiary = (source, scope) => source === 'calendar' || (source === 'outlook' && scope.endsWith('/calendar'));
+
 /** The sources. `match` says which of a source's lists a tab's address stands for, or null.
- *  `sign` is where to go to sign in. A new source is an entry here, a reader in sources.js and,
+ *  `sign` is where to go to sign in, or works it out from the list. A new source is an entry here, a reader in sources.js and,
  *  if it needs a sign-in, its address in live.rs. */
 export const SOURCES = {
   gmail: {
@@ -23,6 +29,23 @@ export const SOURCES = {
     match: (url) => {
       const found = /^https:\/\/mail\.google\.com\/mail(?:\/u\/([^/?#]+))?(?:[/?#]|$)/.exec(url);
       return found && (found[1] ?? '0');
+    },
+  },
+  outlook: {
+    name: 'Outlook',
+    icon: 'mail',
+    // The first goes straight to signing in, where the plain address shows what Outlook is.
+    sign: (scope) => (scope.startsWith('personal') ? 'https://outlook.live.com/owa/?nlp=1' : 'https://outlook.office.com/mail/'),
+    offer: 'See mail and events from here?',
+    about: 'Point at this tab and Drift asks Outlook for your unread mail and what\u2019s next, with the sign-in you already have. If Outlook isn\u2019t open, Drift opens it out of sight for a few seconds. It goes nowhere else.',
+    // An account: `personal/0` or `work`, with `/calendar` after it for its calendar. Somebody who
+    // has given a calendar's own address keeps the card made from that.
+    match: (url) => {
+      const found = OUTLOOK.exec(url);
+      if (!found) return null;
+      const account = found[1] ? `personal/${found[3] ?? '0'}` : 'work';
+      if (found[2] !== 'calendar') return account;
+      return isOn('calendar') && isSetUp('calendar') ? null : `${account}/calendar`;
     },
   },
   github: {
@@ -43,7 +66,7 @@ export const SOURCES = {
     sign: '',
     offer: 'See what\u2019s next from here?',
     about: 'Give Drift your calendar\u2019s private address once, and pointing at this tab shows the day ahead.',
-    match: (url) => (/^https:\/\/(?:calendar\.google\.com|calendar\.proton\.me|outlook\.(?:live|office|office365)\.com\/calendar|www\.icloud\.com\/calendar)(?:[/?#]|$)/.test(url) ? 'all' : null),
+    match: (url) => (/^https:\/\/(?:calendar\.google\.com|calendar\.proton\.me|outlook\.(?:live\.com|office\.com|office365\.com|cloud\.microsoft)\/calendar|www\.icloud\.com\/calendar)(?:[/?#]|$)/.test(url) ? 'all' : null),
   },
   feeds: {
     name: 'Feeds',
@@ -58,6 +81,8 @@ export const choices = () => S.settings.live ?? {};
 export const isOn = (source) => choices()[source] === true;
 /** A calendar that's on but has no address to ask at is as good as not set up. */
 export const isSetUp = (source) => source !== 'calendar' || (choices().calendars ?? []).length > 0;
+/** Where to sign in to what a list is from. */
+export const signIn = (source, scope) => (typeof SOURCES[source].sign === 'function' ? SOURCES[source].sign(scope) : SOURCES[source].sign);
 /** Asked about, and turned down. */
 export const isRefused = (source) => choices()[source] === false;
 
@@ -85,8 +110,8 @@ export function standsFor(tab) {
 
 // ---------- What's known ----------
 
-/** What each list last held: { entries, note, home, compose, site, title, error, at, tried, loading }.
- *  `error` is 'signin', 'failed', 'nofeed', 'setup' or 'off'; the entries from before it stay. */
+/** What each list last held: { entries, events, note, home, compose, site, title, error, at, tried, loading }.
+ *  `error` is 'signin', 'failed', 'odd', 'nofeed', 'setup' or 'off'; the entries from before it stay. */
 const known = new Map();
 const listeners = new Set();
 
@@ -119,8 +144,10 @@ function decoded({ bytes, kind }) {
   }
 }
 
-/** Asks for a list again, unless it was asked less than `older` ms ago. Resolves to the list. */
-export async function refresh(source, scope, older = 0) {
+/** Asks for a list again, unless it was asked less than `older` ms ago. Resolves to the list.
+ *  `how` is what it's for, as what an answer costs may depend on it: somebody has `asked`, the
+ *  pointer is on a tab (`look`), or it's a folder's `timer`. */
+export async function refresh(source, scope, older = 0, how = 'asked') {
   const about = list(source, scope);
   if (about.loading) return about.loading;
   if (!isOn(source) || !isSetUp(source)) {
@@ -129,8 +156,10 @@ export async function refresh(source, scope, older = 0) {
   }
   if (about.tried && Date.now() - about.tried < older) return about;
   about.tried = Date.now();
-  const get = async (url, { accept = '', marks = false } = {}) => {
-    const got = (await ask('live.ask', { source, url, accept, ...(marks && about.at ? about.marks : {}) })) ?? { error: 'failed' };
+  // Most are asked at an address. One that isn't says what it's after instead.
+  const get = async (what, { accept = '', marks = false } = {}) => {
+    const wanted = typeof what === 'string' ? { url: what, accept, ...(marks && about.at ? about.marks : {}) } : { ...what, how };
+    const got = (await ask('live.ask', { source, ...wanted })) ?? { error: 'failed' };
     if (got.error) throw got.error;
     if (got.status === 304) throw 'same';
     if (marks) about.marks = { etag: got.etag, modified: got.modified };
@@ -147,7 +176,7 @@ export async function refresh(source, scope, older = 0) {
         about.error = typeof error === 'string' ? error : 'failed';
         if (S.dev) console.warn('live', source, scope, error);
         // Whoever signs in next may be someone else.
-        if (about.error === 'signin') about.entries = [];
+        if (about.error === 'signin') Object.assign(about, { entries: [], events: [] });
       }
     }
     about.loading = null;

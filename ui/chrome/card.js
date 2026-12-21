@@ -10,7 +10,7 @@ import { $, hold, hush, reportWhileMoving, report } from './view.js';
 import { icons } from './icons.js';
 import { GLIDE, leave, stay, still, highlight } from './motion.js';
 import { menu, menuOpen } from './menu.js';
-import { SOURCES, choices, choose, isOn, isSetUp, isRefused, standsFor, list, refresh, onNews, ago, until } from './live.js';
+import { SOURCES, choices, choose, isOn, isSetUp, isRefused, isDiary, signIn, standsFor, list, refresh, onNews, ago, until } from './live.js';
 
 /** How long the pointer rests on a tab before its card comes: with none open, and with one. */
 const SETTLE = 340;
@@ -22,6 +22,8 @@ const AWAY = 240;
 /** And when it was the card that shrank away from under the pointer, not the pointer that left. */
 const SHRANK = 3_000;
 const WAIT = 500;
+/** How many letters are shown before the rest wait behind a button, when there are events too. */
+const LETTERS = 3;
 /** News younger than this is shown as it is. */
 const FRESH = 45_000;
 
@@ -169,7 +171,22 @@ function upNext(entry, tab) {
 }
 
 /** What a list says when there's nothing to list. */
-const NOTHING = { gmail: 'No unread mail', github: 'Nothing open', calendar: 'Nothing in the next week', feeds: 'No posts' };
+const NOTHING = { gmail: 'No unread mail', outlook: 'No unread mail', github: 'Nothing open', calendar: 'Nothing in the next week', feeds: 'No posts' };
+
+/** What's ahead in a calendar: the next thing, then each day's, for up to `most` days. */
+function agenda(ahead, tab, most) {
+  const parts = [];
+  const soon = ahead.find((entry) => !entry.allDay && entry.start - Date.now() < 12 * 3_600_000);
+  if (soon) parts.push(upNext(soon, tab));
+  const days = new Map();
+  for (const entry of ahead) {
+    if (entry === soon) continue;
+    const day = dayName(Math.max(entry.start, Date.now()));
+    days.set(day, [...(days.get(day) ?? []), entry]);
+  }
+  for (const [day, entries] of [...days].slice(0, most)) parts.push(make('div.group', day), ...entries.slice(0, 12).map((entry) => event(entry, tab)));
+  return parts;
+}
 
 function body(about, news) {
   const { source, scope, tab } = about;
@@ -183,33 +200,36 @@ function body(about, news) {
     }
     return [box];
   };
-  if (news.error === 'signin') return say(`You\u2019re signed out of ${name}.`, 'Sign in', () => openFrom(SOURCES[source].sign, tab ? 'tab' : 'new', tab));
+  if (news.error === 'signin') return say(`You\u2019re signed out of ${name}.`, 'Sign in', () => openFrom(signIn(source, scope), tab ? 'tab' : 'new', tab));
+  if (news.error === 'odd' && !news.entries.length) return say(`${name} answered in a way Drift can\u2019t read.`, 'Try again', () => refresh(source, scope));
   if (news.error && !news.entries.length) return say(source === 'feeds' ? 'The feed didn\u2019t answer.' : `${name} didn\u2019t answer.`, 'Try again', () => refresh(source, scope));
   if (!news.at) return say(source === 'calendar' ? 'Reading your calendar\u2026' : `Asking ${source === 'feeds' ? 'the site' : name}\u2026`);
 
-  if (source === 'calendar') {
+  if (isDiary(source, scope)) {
     const ahead = news.entries.filter((entry) => entry.end > Date.now());
-    if (!ahead.length) return say(NOTHING.calendar);
-    const parts = [];
-    const soon = ahead.find((entry) => !entry.allDay && entry.start - Date.now() < 12 * 3_600_000);
-    if (soon) parts.push(upNext(soon, tab));
-    const days = new Map();
-    for (const entry of ahead) {
-      if (entry === soon) continue;
-      const day = dayName(Math.max(entry.start, Date.now()));
-      days.set(day, [...(days.get(day) ?? []), entry]);
-    }
-    for (const [day, entries] of [...days].slice(0, 3)) parts.push(make('div.group', day), ...entries.slice(0, 12).map((entry) => event(entry, tab)));
-    return parts;
+    return ahead.length ? agenda(ahead, tab, 3) : say(NOTHING.calendar);
   }
-  if (!news.entries.length) return say(NOTHING[source]);
+  // A mailbox that comes with a calendar: what's left of today and tomorrow goes under the mail.
+  const tomorrow = new Date().setHours(48, 0, 0, 0);
+  const ahead = (news.events ?? []).filter((entry) => entry.end > Date.now() && entry.start < tomorrow);
+  const after = ahead.length ? agenda(ahead, tab, 2) : news.noEvents ? [make('div.group', 'The calendar didn\u2019t answer')] : [];
+  if (!news.entries.length) return [...say(NOTHING[source]), ...after];
   const parts = [];
+  const few = ahead.length > 0 && !about.all && news.entries.length > LETTERS + 1;
   let group = '';
-  for (const entry of news.entries) {
+  for (const entry of few ? news.entries.slice(0, LETTERS) : news.entries) {
     if (entry.group && entry.group !== group) parts.push(make('div.group', (group = entry.group)));
     parts.push(source === 'github' ? work(entry, tab, false, scope.startsWith('repo') ? entry.repo : '') : letter(entry, tab));
   }
-  return parts;
+  if (few) {
+    const more = make('button.more', `Show ${news.entries.length - LETTERS} more`);
+    more.addEventListener('click', () => {
+      about.all = true;
+      fill(true);
+    });
+    parts.push(more);
+  }
+  return [...parts, ...after];
 }
 
 /** The card for one entry of a live folder: all of its title, and what it says. */
@@ -255,7 +275,7 @@ function offer({ source }) {
 }
 
 function head({ source, scope, tab }, news) {
-  const title = source === 'gmail' ? 'Inbox' : source === 'calendar' ? 'Calendar' : news.title || (source === 'github' ? 'GitHub' : 'Latest');
+  const title = isDiary(source, scope) ? 'Calendar' : source === 'gmail' || source === 'outlook' ? 'Inbox' : news.title || (source === 'github' ? 'GitHub' : 'Latest');
   const row = make('div.card-head', '', make('span.name', title), make('span.note', news.entries.length || news.note ? news.note || '' : ''), make('span.grow'));
   row.querySelector('.name').title = source === 'gmail' ? news.title ?? '' : '';
   const write = news.compose ?? (source === 'calendar' && /^https:\/\/calendar\.google\.com/.test(tab?.home ?? tab?.url ?? '') ? { url: 'https://calendar.google.com/calendar/u/0/r/eventedit', label: 'New event' } : null);
@@ -335,7 +355,7 @@ function show(about) {
     card.querySelector('.scroll').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
   }
   clearInterval(ticking);
-  if (about.source === 'calendar') ticking = setInterval(tick, 15_000);
+  if (isDiary(about.source, about.scope ?? '') || about.source === 'outlook') ticking = setInterval(tick, 15_000);
 }
 
 /** The countdown moves on, and what's over leaves the card. */
@@ -345,7 +365,7 @@ function tick() {
   const before = count.textContent;
   count.tick();
   const news = list(shown.source, shown.scope);
-  if (news.entries.some((entry) => entry.end <= Date.now() && entry.end > Date.now() - 16_000) || (before.startsWith('In') && count.textContent.startsWith('Now'))) fill(true);
+  if ([...news.entries, ...(news.events ?? [])].some((entry) => entry.end <= Date.now() && entry.end > Date.now() - 16_000) || (before.startsWith('In') && count.textContent.startsWith('Now'))) fill(true);
 }
 
 export function close(now = false) {
@@ -446,7 +466,7 @@ async function arrive(about) {
     return;
   }
   if (!about.entry && !about.offer) {
-    const asked = refresh(about.source, about.scope, FRESH);
+    const asked = refresh(about.source, about.scope, FRESH, 'look');
     // With nothing to show yet, the card waits a little, so it can open with the news in it.
     if (!list(about.source, about.scope).at) await Promise.race([asked, new Promise((done) => setTimeout(done, WAIT))]);
   }
