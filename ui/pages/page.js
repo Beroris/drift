@@ -38,7 +38,7 @@ export const DEFAULTS = {
   search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, oftenFirst: true, unload: 60, tabCycle: 'recent',
   siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
   gpu: true, swipe: true, siteKeys: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, updates: 'auto', live: {},
-  glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
+  glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true, moveTop: true, moveAlt: true,
   routes: [], lockWith: '', lockAfter: 5,
   httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],
 };

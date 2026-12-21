@@ -66,7 +66,8 @@ export const S = {
     live: {},
     // Which click glances at a link and which splits with it: 'alt', 'ctrl', 'shift', 'ctrl+alt' or
     // 'off'. `clickFirst` is who has it when a site uses the same one: 'drift' or 'site'.
-    glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true,
+    // `moveTop` and `moveAlt` are the drags on a page that move the window: see the host's grab.rs.
+    glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true, moveTop: true, moveAlt: true,
     // Sites that open in a workspace of their own: { site, space }. And what opens the locked
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,

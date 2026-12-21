@@ -328,6 +328,11 @@ fn point(lparam: LPARAM) -> POINT {
     POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
 }
 
+/// Whether the messages passing now are ones that waited here, on their way to the page.
+pub fn replaying() -> bool {
+    state(|state| state.replaying)
+}
+
 /// Looks at a mouse message before the page gets it. True if it's dealt with here.
 pub fn mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     let down = matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK);

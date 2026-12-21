@@ -28,7 +28,8 @@ the start.
 - **Tabs down the side.** The sidebar holds everything: tabs, the address, back and forward, and
   the window's own buttons in one row at the top, so pages get the full height of the window.
   Drag its edge to resize it, or press `Ctrl+B` to tuck it away until the mouse reaches the
-  window's left edge.
+  window's left edge. To move the window, drag the top of the sidebar, the top of a page, or
+  hold `Alt` and drag anywhere on a page.
 - **Nothing jumps.** A tab that opens, closes or is moved slides to its place, and the others make
   room. Menus, the address bar and the tab switcher fade in and out, and all of it is over in a
   fifth of a second.

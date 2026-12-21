@@ -777,6 +777,7 @@ pub fn command(from: &Target, message: Value) {
             let pad = message.get("mouse").and_then(Value::as_bool) != Some(true);
             answer(json!(crate::app::turn_wheel(&id, sideways, number("turned"), ctrl, POINT { x: number("x"), y: number("y") }, pad)));
         }
+        "grab.try" if util::dev() => answer(json!(crate::grab::tried(message.get("alt").and_then(Value::as_bool)))),
         "touchpad.said" => answer(json!(crate::touchpad::report(unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) } * 100 / 96))),
         "outlook.said" => answer(json!(crate::outlook::report())),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),

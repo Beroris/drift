@@ -805,7 +805,7 @@ pub fn point(lparam: LPARAM) -> POINT {
 /// That's the one under the mouse, or while a button is held, the one it went down on. A
 /// WebView2 the mouse has left is told so, or it would keep showing what was under the mouse.
 pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
-    if crate::links::mouse(hwnd, message, wparam, lparam) {
+    if crate::grab::mouse(hwnd, message, wparam, lparam) || crate::links::mouse(hwnd, message, wparam, lparam) {
         return;
     }
     if message == WM_MOUSELEAVE {
@@ -1015,6 +1015,7 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             WM_CAPTURECHANGED => {
                 app(|app| app.capture = None);
+                crate::grab::lost();
                 LRESULT(0)
             }
             WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
