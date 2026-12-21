@@ -23,6 +23,7 @@ mod net;
 mod outlook;
 mod page;
 mod pinch;
+mod png;
 mod private;
 mod rest;
 mod secure;
