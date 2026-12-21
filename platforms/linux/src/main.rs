@@ -25,6 +25,7 @@ mod media;
 mod menu;
 mod mini;
 mod net;
+mod onepassword;
 mod page;
 mod permit;
 mod private;

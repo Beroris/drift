@@ -35,6 +35,10 @@ fn shortcut(combo: &str) -> Option<bool> {
     if matches!(combo, "escape" | "shift+escape") {
         return Some(false);
     }
+    // A site keeps this one until there's something for it to do.
+    if combo == "ctrl+shift+x" {
+        return crate::onepassword::on().then_some(true);
+    }
     OURS.contains(&combo).then_some(true)
 }
 

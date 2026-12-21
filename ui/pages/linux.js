@@ -3,7 +3,7 @@
 // another system.
 
 import { linux } from '../shared/platform.js';
-import { DEFAULTS, el } from './page.js';
+import { DEFAULTS, ask, el, on, settings, tell } from './page.js';
 
 if (linux && document.body.classList.contains('settings')) {
   const find = (selector) => document.querySelector(selector);
@@ -36,4 +36,65 @@ if (linux && document.body.classList.contains('settings')) {
   row('tracking').before(
     el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Block ads and trackers'), el('div.hint', {}, 'Uses the EasyList, EasyPrivacy and uBlock Origin lists. The button in the address box turns it off for one site. Ads inside YouTube videos still play.')), el('button.switch', { 'data-key': 'blockAds', role: 'switch', 'aria-label': 'Block ads and trackers' })),
   );
+  onePassword(row('tracking').closest('.group'));
+}
+
+/** Setting up 1Password: the account's name, and a button that asks the app to let Drift in. */
+function onePassword(before) {
+  DEFAULTS.onePassword = '';
+  const name = el('input.field', { id: 'op-name', type: 'text', spellcheck: false, autocomplete: 'off', placeholder: 'Account name', ariaLabel: 'The name of your 1Password account' });
+  const go = el('button.button', { type: 'submit' }, 'Connect');
+  const off = el('button.button.quiet', { type: 'button', hidden: true }, 'Turn off');
+  const hint = el('div.hint');
+  const note = el('div.hint', { id: 'op-note', hidden: true });
+  note.setAttribute('role', 'status');
+  const whose = el('div.name', {}, 'Account name');
+  const form = el('form.row', { id: 'op' }, el('div.text', {}, whose, note), name, go, off);
+  before.after(el('h3', {}, 'Passwords'), el('div.group', {}, el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Fill sign-ins from 1Password'), hint)), form));
+
+  let kept = '';
+  const say = (words) => {
+    note.textContent = words;
+    note.hidden = !words;
+  };
+  const show = () => {
+    hint.textContent = kept
+      ? 'Click in a sign-in box and press the key beside it, or press Ctrl+Shift+X. Drift asks 1Password each time, and keeps no passwords.'
+      : 'You need the 1Password app, installed from 1Password\u2019s own site or its package, not the Snap or Flatpak. In the app, open Settings, Developer, and turn on \u201cIntegrate with other apps\u201d. Then type your account\u2019s name below, as it\u2019s shown at the top of the app\u2019s sidebar.';
+    whose.textContent = kept ? `Connected to \u201c${kept}\u201d` : 'Account name';
+    name.hidden = go.hidden = !!kept;
+    off.hidden = !kept;
+  };
+  const SAID = {
+    unset: 'Type your account\u2019s name first.',
+    missing: 'The 1Password app isn\u2019t installed on this computer, or isn\u2019t one Drift can talk to.',
+    closed: '1Password didn\u2019t answer. Open the app, and check that Settings, Developer, \u201cIntegrate with other apps\u201d is on.',
+    busy: '1Password is already waiting for your answer.',
+  };
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const account = name.value.trim();
+    go.disabled = true;
+    say(account ? 'Waiting for 1Password. Approve Drift there if it asks.' : '');
+    const came = await ask('pass.connect', { account });
+    go.disabled = false;
+    if (came?.state !== 'in') return say(SAID[came?.state] ?? `1Password said no.${came?.said ? ` ${came.said}` : ''}`);
+    kept = account;
+    tell('settings.set', { key: 'onePassword', value: account });
+    say('');
+    show();
+  });
+  off.addEventListener('click', () => {
+    kept = '';
+    tell('settings.set', { key: 'onePassword', value: '' });
+    say('');
+    show();
+  });
+  const read = (all) => {
+    kept = all.onePassword ?? '';
+    show();
+  };
+  show();
+  settings().then(read);
+  on('settings', (message) => message.key === 'onePassword' && read(message.settings));
 }

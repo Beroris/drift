@@ -20,11 +20,11 @@ const icon = (name, title, run) => {
 };
 
 /** Where on the window a page shows, or null while it doesn't. */
-function place(id) {
+export function place(id) {
   const box = document.querySelector(`[data-view="${CSS.escape(id)}"]`)?.getBoundingClientRect();
   return box?.width ? box : null;
 }
-const inFront = () => S.glance?.id ?? current()?.id ?? null;
+export const inFront = () => S.glance?.id ?? current()?.id ?? null;
 
 if (linux) {
   dragged(

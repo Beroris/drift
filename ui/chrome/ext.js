@@ -14,6 +14,7 @@ import { boostRow } from './boost.js';
 import { shotRow } from './shot.js';
 import { linux } from '../shared/platform.js';
 import { adsRow } from './linux.js';
+import { fillRow } from './pass.js';
 
 /** What a pop-up may be, as in other browsers. */
 const LARGEST = { w: 800, h: 600 };
@@ -121,6 +122,7 @@ function openPanel() {
     all.length > 0 && { heading: 'Extensions' },
     ...all.map((extension) => ({ label: extension.title || extension.name, icon: 'puzzle', image: extension.icon, run: () => togglePopup(extension.id), more: () => about(extension) })),
     all.length > 0 && null,
+    fillRow(tab),
     adsRow(tab),
     manage,
     !S.private && { label: 'Site permissions', icon: 'shield', run: () => newTab(`${INTERNAL}settings.html#privacy`) },

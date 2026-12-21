@@ -12,6 +12,7 @@ import { ENGINES, engineOf } from '../shared/engines.js';
 import { unloadRest } from './spaces.js';
 import { jobOf, start as translate, stop as stopTranslating } from './translate.js';
 import { zapCurrent } from './boost.js';
+import { fillIn } from './pass.js';
 import { linux, system } from '../shared/platform.js';
 
 const MOST = 20;
@@ -206,6 +207,7 @@ export const DO = {
     say: () => (!/^https?:/.test(current()?.url ?? '') ? no('This page can’t be translated') : jobOf(current()) ? 'Show the page as it was' : 'Translate this page'),
     run: () => (jobOf(current()) ? stopTranslating(current()) : translate(current())),
   },
+  'page.fill': { say: () => (/^https?:/.test(S.tabs.get(front())?.url ?? '') ? '' : no('Nothing here to sign in to')), run: () => fillIn() },
   'page.zap': { say: () => (/^https?:/.test(current()?.url ?? '') ? '' : no('Nothing here to hide')), run: () => zapCurrent() },
   'page.print': { run: () => send('view.print', { id: front() }) },
   'page.devtools': { run: () => send('view.devtools', { id: front() }) },

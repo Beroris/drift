@@ -33,6 +33,7 @@ import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
 import { linux } from '../shared/platform.js';
 import './linux.js';
+import { fillIn, lendFill } from './pass.js';
 
 const app = $('app');
 
@@ -331,6 +332,7 @@ function vimKey(event) {
 }
 
 lend({ fixed: (combo) => shortcut(combo, true) });
+lendFill({ settings: () => openPage('settings', 'privacy') });
 lendMore({ openBar, openPage, goTo, applyTheme });
 
 /** Does what a shortcut stands for. True if it was one of ours. A key may have been changed, so
@@ -411,6 +413,8 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+h': case 'alt+shift+l': openLibrary(); return true;
     case 'ctrl+j': openLibrary('file'); return true;
     case 'alt+p': if (tab && !linux) pop(tab.id); return true;
+    // Elsewhere it's an extension's to have: 1Password's own uses it.
+    case 'ctrl+shift+x': if (!linux) break; fillIn(); return true;
     case 'ctrl+shift+a': if (!linux) openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;

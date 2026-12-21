@@ -65,6 +65,8 @@ export const S = {
     // Sites that open in a workspace of their own: { site, space }. And what opens the locked
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
+    // The 1Password account sign-ins are filled from, on Linux: see pass.js.
+    onePassword: '',
     httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],
   },
   /** Whether Windows itself is set to dark. */

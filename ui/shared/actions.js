@@ -27,7 +27,7 @@
 // `engine` marks keys the engine answers by itself while a page has the keyboard. Drift leaves
 // them to it until they're changed.
 //
-// `not` names a system that has no such thing.
+// `not` names a system that has no such thing, and `only` the one system that has it.
 
 import { linux } from './platform.js';
 
@@ -60,6 +60,7 @@ export const ACTIONS = [
   { id: 'page.copymd', group: 'Pages', name: 'Copy the address as Markdown', icon: 'markdown', keys: ['ctrl+alt+shift+c'], command: 'md', also: 'url link' },
   { id: 'page.shot', group: 'Pages', name: 'Take a screenshot', icon: 'shot', keys: ['ctrl+shift+s'], command: 'shot', also: 'picture capture' },
   { id: 'page.translate', group: 'Pages', name: 'Translate page', icon: 'translate', command: 'tr', also: 'language original' },
+  { id: 'page.fill', group: 'Pages', name: 'Fill from 1Password', icon: 'key', keys: ['ctrl+shift+x'], command: 'fill', also: 'password sign in login', only: 'linux' },
   { id: 'page.zap', group: 'Pages', name: 'Hide parts of the page', icon: 'zap', command: 'zap', also: 'remove restyle' },
   { id: 'page.back', group: 'Pages', name: 'Back', icon: 'back', keys: ['alt+left'], engine: true, command: 'b' },
   { id: 'page.forward', group: 'Pages', name: 'Forward', icon: 'forward', keys: ['alt+right'], engine: true, command: 'f' },
@@ -104,7 +105,7 @@ export const ACTIONS = [
   { id: 'drift.keys', group: 'Drift', name: 'Shortcuts and commands', icon: 'keys', command: 'help', also: 'keyboard keys' },
   { id: 'drift.restart', group: 'Drift', name: 'Restart Drift', icon: 'reload', command: 'restart' },
   { id: 'drift.quit', group: 'Drift', name: 'Close Drift', icon: 'close', command: 'quit', also: 'exit' },
-].filter((action) => !(linux && action.not === 'linux'));
+].filter((action) => (linux ? action.not !== 'linux' : action.only !== 'linux'));
 
 /** The keys an action has now: the owner's, or the ones it began with. */
 export const keysOf = (action, settings) => settings.shortcuts?.[action.id] ?? action.keys ?? [];

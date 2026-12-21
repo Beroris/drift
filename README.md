@@ -161,8 +161,10 @@ again is in `~/.cache/drift`.
 
 The interface is the same page, and nearly everything above works the same way. These differ:
 
-- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any. Password
-  managers have to be used from their own apps.
+- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any.
+- **1Password is built in.** Drift fills user names, passwords and one-time codes from the 1Password
+  app. See [1Password on Linux](#1password-on-linux). Other password managers have to be used from
+  their own apps.
 - **Ad blocking is built in.** Drift blocks ads and trackers with the EasyList, EasyPrivacy and
   uBlock Origin lists, and closes pop-ups that lead to ad sites. Settings, Privacy turns it off, and
   the button in the address box turns it off for one site. It doesn't touch the ads inside YouTube
@@ -175,6 +177,23 @@ The interface is the same page, and nearly everything above works the same way. 
   your password.
 - Drift follows the desktop's dark or light setting, and asks for files and folders with the
   desktop's own dialogs.
+
+### 1Password on Linux
+
+1. Install the 1Password app from 1Password's own `.deb` or `.rpm`, not the Snap or Flatpak, and sign
+   in to it.
+2. In the app, open Settings, Developer, and turn on "Integrate with other apps".
+3. In Drift, open Settings, Privacy, type your account's name as it's shown at the top of the app's
+   sidebar, and press Connect. 1Password asks you to approve Drift.
+
+Click in a sign-in box and press the key that shows beside it, or press `Ctrl+Shift+X`. If you have
+several sign-ins for the site, Drift asks which. 1Password asks you to approve Drift again after it has
+been locked, or after ten minutes of not being used.
+
+Drift only offers a sign-in on the website it was saved for, and doesn't put one saved for `https` in a
+page that isn't. It asks 1Password for a password when it's about to fill it and keeps no copy. It
+doesn't save new sign-ins to 1Password, use passkeys, or fill a sign-in form that a page shows inside a
+frame from another site, or one in a mini window.
 
 ## Keys
 
@@ -194,6 +213,7 @@ The interface is the same page, and nearly everything above works the same way. 
 | `Ctrl+Alt+Shift+C` | Copy it as a Markdown link |
 | `Ctrl` or `Shift` + click a tab | Select several tabs. The keys that copy, pin and close then act on them all |
 | `Ctrl+Shift+S` | Take a screenshot |
+| `Ctrl+Shift+X` | Fill the sign-in form from 1Password, on Linux |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |

@@ -46,3 +46,18 @@ input, textarea { -webkit-user-select: text; }
   transition: opacity 0.12s;
 }
 #hover.on { opacity: 1; }
+
+/* The key beside a sign-in box: see pass.js. */
+#fill {
+  position: fixed;
+  z-index: 6;
+  width: 28px;
+  height: 28px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  color: var(--text);
+  animation: rise 0.14s var(--ease);
+}
+#fill:hover { background: var(--selected); }

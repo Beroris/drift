@@ -6,7 +6,7 @@
 use crate::app::{self, Pane, Target, app, elsewhere, emit};
 use crate::stage::Sheet;
 use crate::util::{self, Rect};
-use crate::{import, jars, leave, lock, log, look, mini, permit, private, secure, update, view};
+use crate::{import, jars, leave, lock, log, look, mini, onepassword, permit, private, secure, update, view};
 use gtk::gio;
 use gtk::gio::prelude::*;
 use gtk::prelude::*;
@@ -160,7 +160,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -380,6 +380,7 @@ pub fn command(from: &Target, message: Value) {
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             view::apply_everywhere();
             view::apply_keys();
+            onepassword::apply();
             leave::changed();
         }
         "link.under" => crate::links::under(&id, answer),
@@ -448,6 +449,8 @@ pub fn command(from: &Target, message: Value) {
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
         "suggest" => suggest(word(&message, "url").chars().take(2000).collect(), answer),
+        "pass.fill" => onepassword::fill(&id, message.get("item").and_then(Value::as_str).map(str::to_string), answer),
+        "pass.connect" => onepassword::connect(word(&message, "account"), answer),
         "live.ask" => crate::live::ask(&message, answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "page.run" => crate::page::run(&id, word(&message, "code"), answer),

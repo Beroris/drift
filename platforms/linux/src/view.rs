@@ -131,6 +131,16 @@ fn manager_for(target: &Target) -> webkit::UserContentManager {
         }
     });
     manager.register_script_message_handler("drift", Some(WORLD));
+    // Where a sign-in box is, from Drift's script in a page: see onepassword.rs. The page's own
+    // scripts can't reach this either, and there's nothing here to ask for.
+    if let Target::Page(id) = target {
+        let id = id.clone();
+        manager.connect_script_message_received(Some("pass"), move |_, message| {
+            let (id, message) = (id.clone(), message.to_str());
+            later(move || crate::onepassword::heard(&id, &message));
+        });
+        manager.register_script_message_handler("pass", Some(WORLD));
+    }
     manager
 }
 
@@ -261,6 +271,7 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
         app(|app| app.vim = true);
         put_script(id, "vim", Some(keys_script()));
     }
+    crate::onepassword::made(id);
     // A tab that was turned down before its page was made.
     if let Some(level) = app(|app| app.volumes.get(id).copied()) {
         put_script(id, "volume", Some(sound_script(level)));
@@ -1051,6 +1062,7 @@ pub fn close(id: &str) {
     crate::menu::closed(id);
     permit::closed(id);
     crate::block::closed(id);
+    crate::onepassword::closed(id);
     secure::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
@@ -1060,6 +1072,7 @@ pub fn close(id: &str) {
     jars::left(id);
     if let Some(view) = view {
         view.manager.unregister_script_message_handler("drift", Some(WORLD));
+        view.manager.unregister_script_message_handler("pass", Some(WORLD));
         view.sheet.stop_loading();
         view.sheet.unparent();
     }

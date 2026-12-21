@@ -151,7 +151,7 @@ label.row input[type="checkbox"]:checked::after {
 .fold.open { grid-template-rows: 1fr; opacity: 1; }
 .fold > div { min-height: 0; overflow: hidden; }
 .fold .row { border-top: 1px solid var(--line); }
-#keep-add .field { width: 180px; flex: none; font-family: inherit; font-size: 13px; }
+#keep-add .field, #op .field { width: 180px; flex: none; font-family: inherit; font-size: 13px; }
 .row.kept { min-height: 42px; padding-top: 6px; padding-bottom: 6px; }
 .row.kept .name { font-weight: 400; }
 
