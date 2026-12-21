@@ -4,6 +4,8 @@ use crate::app::{self, Context, Target, View, app, emit, later};
 use crate::util::{self, key_held, wide};
 use crate::{bridge, ext, jars, links, log, mini, private, secure};
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -322,14 +324,28 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 });
                 app::arrange();
                 mini::filled(id);
-                then.give(&webview);
-                if let Some(address) = address {
-                    crate::media::starting(id, &webview, &address);
-                    // In a jar that has only now been opened, once its extensions are there.
-                    let page = webview.clone();
-                    jars::enter(&jars::of(id), &webview, move || {
-                        let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
-                    });
+                let (page, jar, name) = (webview.clone(), jars::of(id), id.clone());
+                let go = move || {
+                    then.give(&page);
+                    if let Some(address) = address {
+                        crate::media::starting(&name, &page, &address);
+                        // In a jar that has only now been opened, once its extensions are there.
+                        let there = page.clone();
+                        jars::enter(&jar, &there, move || {
+                            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
+                        });
+                    }
+                };
+                if id.starts_with('~') {
+                    go();
+                } else {
+                    // A tab goes nowhere until what keeps the engine's own pages out of sight is
+                    // in place, or its first address, failing, would show one.
+                    let ready = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+                        go();
+                        Ok(())
+                    }));
+                    webview.AddScriptToExecuteOnDocumentCreated(PCWSTR(wide(HIDE_ENGINE_PAGE).as_ptr()), &ready)?;
                 }
                 // The interface asked for the keyboard to go to this page before it existed.
                 if app(|app| app.focus == Target::Page(id.clone())) {
@@ -500,9 +516,107 @@ fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> wi
     Ok(())
 }
 
+/// Runs in every page as it starts: one that is the engine's own, shown for an address that
+/// couldn't be opened, is kept from showing. It is the only kind with such an address. What's
+/// seen meanwhile is the ground of Drift's own pages.
+const HIDE_ENGINE_PAGE: &str = "if (location.protocol === 'chrome-error:') { try { const sheet = new CSSStyleSheet(); sheet.replaceSync(':root { visibility: hidden !important; background: #f3f3f3 !important; } @media (prefers-color-scheme: dark) { :root { background: #1b1b1b !important; } }'); document.adoptedStyleSheets = [sheet]; } catch {} }";
+
+/// A page whose process ended, loaded again so that Drift can say so.
+struct Crash {
+    /// What the engine told of it.
+    what: Value,
+    /// Whether its network is held off still.
+    held: bool,
+    /// When it came back by itself, having loaded without the network.
+    back: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static CRASHED: RefCell<HashMap<String, Crash>> = RefCell::new(HashMap::new());
+}
+
+/// Holds a page's network off, or lets it go again and then does `then`.
+fn offline(id: &str, offline: bool, then: impl FnOnce() + 'static) {
+    crate::page::tool(id, "Network.emulateNetworkConditions", &json!({ "offline": offline, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 }), move |_| then());
+}
+
+/// A page's process has ended. What the engine shows then isn't a page, and can't be written on.
+/// So the page is loaded again with its network held off, which fails at once into a page that
+/// can be: the interface says there what happened (`ui/chrome/failed.js`), and the address and
+/// the way back stay as they were. The network stays off until the person does something with
+/// the page (`ready`), or the engine, which tries a failed page again by itself, would bring it
+/// straight back. A page that can load without the network does come back.
+fn recover(id: &str, what: Value) {
+    // One that ends again while it's held, or just after coming back, is left to the engine:
+    // bringing it back once more could go on for ever.
+    if let Some(earlier) = CRASHED.with(|crashed| crashed.borrow_mut().remove(id)) {
+        if earlier.held {
+            offline(id, false, || {});
+            return;
+        }
+        if earlier.back.is_some_and(|back| back.elapsed() < std::time::Duration::from_secs(10)) {
+            return;
+        }
+    }
+    let Some(webview) = webview(id) else { return };
+    CRASHED.with(|crashed| crashed.borrow_mut().insert(id.to_string(), Crash { what, held: true, back: None }));
+    offline(id, true, || {});
+    later(move || unsafe {
+        let _ = webview.Reload();
+    });
+}
+
+/// A page has finished loading, or failed to. If it's one brought back from a crash, with its
+/// network held off still, gives what the engine told of the crash. One that loaded all the same
+/// gets its network back.
+fn recovered(id: &str, ok: bool) -> Option<Value> {
+    let what = CRASHED.with(|crashed| {
+        let mut crashed = crashed.borrow_mut();
+        let crash = crashed.get_mut(id).filter(|crash| crash.held)?;
+        if ok {
+            crash.held = false;
+            crash.back = Some(std::time::Instant::now());
+        }
+        Some(crash.what.clone())
+    })?;
+    if ok {
+        offline(id, false, || {});
+    }
+    Some(what)
+}
+
+/// Does something that takes a page somewhere, such as loading it again. One brought back from a
+/// crash gets its network back first.
+pub fn ready(id: &str, act: impl FnOnce() + 'static) {
+    if CRASHED.with(|crashed| crashed.borrow_mut().remove(id)).is_some_and(|crash| crash.held) {
+        offline(id, false, act);
+    } else {
+        act();
+    }
+}
+
 fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
     unsafe {
         apply(webview);
+        // A page that can't be opened is told about in Drift's own words, written over the
+        // engine's page for it (`HIDE_ENGINE_PAGE`, `ui/chrome/failed.js`). That goes for a
+        // certificate that can't be trusted too. The engine's page would have let the person
+        // past, so Drift's does, and remembers it here.
+        if let Ok(webview) = webview.cast::<ICoreWebView2_14>() {
+            let mut token = 0i64;
+            webview.add_ServerCertificateErrorDetected(
+                &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, arguments| {
+                    let Some(arguments) = arguments else { return Ok(()) };
+                    let address = text(|value| arguments.RequestUri(value));
+                    let certificate = arguments.ServerCertificate().map(|certificate| text(|value| certificate.ToPemEncoding(value))).unwrap_or_default();
+                    if secure::doubted(&address, certificate) {
+                        let _ = arguments.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW);
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
         page_menus(id, webview);
         serve(webview, true)?;
         if vim_wanted() {
@@ -571,7 +685,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
                 }
-                emit(json!({ "e": "view", "id": name, "loading": true, "pending": address }));
+                emit(json!({ "e": "view", "id": name, "loading": true, "pending": address, "crashed": false }));
                 Ok(())
             })),
             &mut token,
@@ -632,6 +746,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                 let ok = flag(|value| arguments.IsSuccess(value));
                 let _ = arguments.WebErrorStatus(&mut status);
+                let crash = recovered(&name, ok);
                 if secure::ended(&name, number, ok, status) {
                     return Ok(());
                 }
@@ -644,8 +759,13 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if let Some(controller) = app(|app| app.views.get(&name).map(|view| view.controller.clone())) {
                     let _ = controller.ZoomFactor(&mut zoom);
                 }
+                // What the site answered with, when it answered at all.
+                let mut answered = 0i32;
+                if let Ok(arguments) = arguments.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    let _ = arguments.HttpStatusCode(&mut answered);
+                }
                 emit(json!({
-                    "e": "view", "id": name, "loading": false, "done": true, "ok": ok, "error": status.0, "zoom": zoom,
+                    "e": "view", "id": name, "loading": false, "done": true, "ok": ok, "error": status.0, "status": answered, "crash": crash, "zoom": zoom,
                     "url": text(|value| webview.Source(value)), "title": text(|value| webview.DocumentTitle(value)),
                 }));
                 Ok(())
@@ -713,12 +833,18 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         webview.add_ProcessFailed(
             &ProcessFailedEventHandler::create(Box::new(move |_, arguments| {
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+                let (mut reason, mut exit) = (COREWEBVIEW2_PROCESS_FAILED_REASON_UNEXPECTED, 0i32);
                 if let Some(arguments) = arguments {
                     let _ = arguments.ProcessFailedKind(&mut kind);
+                    if let Ok(arguments) = arguments.cast::<ICoreWebView2ProcessFailedEventArgs2>() {
+                        let _ = arguments.Reason(&mut reason);
+                        let _ = arguments.ExitCode(&mut exit);
+                    }
                 }
-                log!("page {name}: process failed, kind {}", kind.0);
+                log!("page {name}: process failed, kind {}, reason {}, exit {exit:#x}", kind.0, reason.0);
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     crate::rest::stopped(&name);
+                    recover(&name, json!({ "why": reason.0, "exit": exit as u32 }));
                 }
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE {
                     emit(json!({ "e": "view", "id": name, "crashed": true, "loading": false }));
@@ -1383,6 +1509,7 @@ pub fn close(id: &str) {
     crate::page::closed(id);
     crate::outlook::closed(id);
     secure::forget(id);
+    CRASHED.with(|crashed| crashed.borrow_mut().remove(id));
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.volumes.remove(id);

@@ -568,15 +568,26 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.nav" => {
+            let (page, address) = (id.clone(), word(&message, "url").to_string());
+            view::ready(&id, move || view::navigate(&page, &address));
+        }
         "view.back" if secure::back(&id) => {}
-        "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
+        "view.back" | "view.forward" | "view.reload" => {
             if let Some(webview) = view::webview(&id) {
-                unsafe {
+                view::ready(&id, move || unsafe {
                     let _ = match name.as_str() {
                         "view.back" => webview.GoBack(),
                         "view.forward" => webview.GoForward(),
-                        "view.reload" => webview.Reload(),
+                        _ => webview.Reload(),
+                    };
+                });
+            }
+        }
+        "view.stop" | "view.devtools" | "view.print" => {
+            if let Some(webview) = view::webview(&id) {
+                unsafe {
+                    let _ = match name.as_str() {
                         "view.stop" => webview.Stop(),
                         "view.print" => webview.cast::<ICoreWebView2_16>().and_then(|webview| webview.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER)),
                         _ => webview.OpenDevToolsWindow(),
@@ -795,6 +806,8 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "secure.allow" => answer(json!(secure::allow(word(&message, "url")))),
+        // Not for pages: only the person, through the interface, gets to say this.
+        "secure.trust" => answer(json!(secure::trust(word(&message, "url")))),
         _ if name.starts_with("mini.") => answer(mini::command(&name, &id, &message)),
         "keys" => {
             let keys = message.get("list").and_then(Value::as_array).map(|keys| keys.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();

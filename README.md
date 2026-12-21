@@ -126,6 +126,9 @@ the start.
 - **Screenshots.** `Ctrl+Shift+S`, then drag over the page, click a part of it, or take what's
   showing or the whole page, however far down it goes. Copy it or save it. `Enter` does what you
   did last time, so `Ctrl+Shift+S`, `Enter`, `Enter` is a picture taken your usual way.
+- **Says what went wrong.** A page that won't open tells you why in plain words, on a screen of
+  Drift's own: the site refused, the name doesn't exist, its certificate can't be trusted, the
+  page crashed. The engine's code for it, such as `ERR_CONNECTION_REFUSED`, is there too.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
   the page until `Esc`.

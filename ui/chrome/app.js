@@ -14,6 +14,7 @@ import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
+import { failed } from './failed.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
 import { findFolder, openFolder } from './folders.js';
@@ -114,6 +115,7 @@ on('view', (message) => {
   else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
+  if (message.done && !message.ok) failed(tab, message, () => (model.glanceOf(tab.id) ? model.closeGlance({ glance: model.glanceOf(tab.id) }) : model.closeTab(tab.id)));
   changed();
 });
 
