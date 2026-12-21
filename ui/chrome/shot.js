@@ -72,8 +72,8 @@ function cancel(tab) {
   turn += 1;
   inPage(tab.id, unpick);
   send('shot.drop');
-  // Uncovered once the page is back where it was.
-  inPage(tab.id, leaveOff).then(() => setTimeout(() => cardOf() === 'shot' || uncover(), 80));
+  // `whole` puts the page back where it was, and then uncovers it.
+  inPage(tab.id, leaveOff);
   back(tab);
 }
 
@@ -101,18 +101,19 @@ async function whole(tab) {
   await inPage(tab.id, unpick);
   // The page is scrolled to its end and back, so that all of it loads. It stays covered by how
   // it looked meanwhile, and nothing is seen to jump.
-  const look = await ask('shot.take', { id: tab.id });
+  const look = await ask('shot.take', { id: tab.id, quick: true });
   if (mine !== turn) return;
-  if (look) await cover(tab, look);
+  const still = look && await cover(tab, look);
+  if (mine !== turn) return void still?.remove();
   const page = await inPage(tab.id, unroll, TALLEST);
   if (mine !== turn || !page) {
-    if (page) inPage(tab.id, scrollBack, page.was.x, page.was.y);
-    uncover();
+    if (page) await inPage(tab.id, scrollBack, page.was.x, page.was.y);
+    still?.remove();
     return mine === turn ? finish(tab, mine, null) : undefined;
   }
   const picture = await ask('shot.take', { id: tab.id, clip: { x: 0, y: 0, w: page.w, h: page.h }, scale: page.ratio });
   await inPage(tab.id, scrollBack, page.was.x, page.was.y);
-  uncover();
+  still?.remove();
   finish(tab, mine, picture, page.tall > page.h ? 'The page goes on: this is the top of it' : '');
 }
 
@@ -125,12 +126,11 @@ async function cover(tab, picture) {
   const image = Object.assign(new Image(), { id: 'still', src: addressOf(picture), alt: '' });
   Object.assign(image.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px`, borderRadius: getComputedStyle(hole).borderRadius });
   await image.decode().catch(() => {});
-  uncover();
+  $('still')?.remove();
   document.body.append(image);
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  return image;
 }
-
-const uncover = () => $('still')?.remove();
 
 function finish(tab, mine, picture, note = '') {
   if (mine !== turn) return;

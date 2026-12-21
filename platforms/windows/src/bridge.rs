@@ -767,7 +767,7 @@ pub fn command(from: &Target, message: Value) {
         "shot.take" => {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
-            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), answer);
+            crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), message.get("quick").and_then(Value::as_bool) == Some(true), answer);
         }
         "shot.copy" => crate::page::copy_shot(hwnd, answer),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),

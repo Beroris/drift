@@ -230,27 +230,50 @@ export async function unroll(most) {
   const stop = performance.now() + 15000;
   const wait = (time) => new Promise((resolve) => setTimeout(resolve, time));
   const jump = (y) => scrollTo({ left: 0, top: y, behavior: 'instant' });
+  /** Long enough at one place for the page to see where it is: two drawings of it. */
+  const seen = () => Promise.all([wait(16), Promise.race([new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))), wait(45)])]);
   globalThis.driftUnroll = true;
   let top = 0;
   while (globalThis.driftUnroll && performance.now() < stop && top < most) {
     top += Math.max(200, innerHeight * 0.9);
     jump(top);
-    await wait(45);
+    await seen();
     if (top + innerHeight < root.scrollHeight) continue;
     // At the foot of it: a page that loads more as it's read gets a moment to do so.
     const tall = root.scrollHeight;
     await wait(300);
     if (root.scrollHeight <= tall) break;
   }
-  const pictures = [...document.images].filter((image) => !image.complete && image.getBoundingClientRect().width);
-  if (globalThis.driftUnroll) await Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500)]);
+  /** Only what will be in the picture is worth waiting for. */
+  const within = (image) => {
+    const box = image.getBoundingClientRect();
+    return box.width && box.top + scrollY < most && box.bottom + scrollY > 0;
+  };
+  // Scripts that look only now and then for what to load may have missed some on the way down.
+  // Those places are gone back to, for longer.
+  const late = performance.now() + 2000;
+  const missed = [...document.querySelectorAll('img[data-src], img[data-srcset], img[data-lazy-src], img[data-original]')].filter((image) => /^(data:|$)/.test(image.currentSrc || image.src) && within(image));
+  let from = -Infinity;
+  for (const image of missed) {
+    if (!globalThis.driftUnroll || performance.now() > late) break;
+    const y = image.getBoundingClientRect().top + scrollY;
+    if (Math.abs(y - from) < innerHeight * 0.6 || !/^(data:|$)/.test(image.currentSrc || image.src)) continue;
+    from = y;
+    jump(y - innerHeight * 0.2);
+    await wait(120);
+  }
+  const pictures = [...document.images].filter((image) => !image.complete && within(image));
+  if (globalThis.driftUnroll) {
+    const calledOff = async () => {
+      while (globalThis.driftUnroll) await wait(40);
+    };
+    // Back at the top while they arrive, so that what moves with the page has settled there.
+    jump(0);
+    await Promise.all([wait(120), Promise.race([Promise.all(pictures.map((image) => new Promise((done) => ['load', 'error'].forEach((name) => image.addEventListener(name, done, { once: true }))))), wait(2500), calledOff()])]);
+  }
   const stopped = !globalThis.driftUnroll;
   delete globalThis.driftUnroll;
   if (stopped) scrollTo({ left: was.x, top: was.y, behavior: 'instant' });
-  else {
-    jump(0);
-    await wait(120);
-  }
   return { stopped, was, w: Math.max(root.clientWidth, Math.min(root.scrollWidth, root.clientWidth * 1.5)), h: Math.min(root.scrollHeight, most), tall: root.scrollHeight, ratio: devicePixelRatio };
 }
 

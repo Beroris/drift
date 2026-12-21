@@ -22,6 +22,7 @@ mod mini;
 mod net;
 mod page;
 mod pinch;
+mod png;
 mod private;
 mod rest;
 mod secure;

@@ -8,7 +8,7 @@
 use crate::app::{Parcel, Target, app, emit, from_worker};
 use crate::util::{self, wide};
 use crate::view::{self, text};
-use crate::{bridge, ext, log, net};
+use crate::{bridge, ext, log, net, png};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,6 +37,8 @@ struct State {
     /// The picture last taken: a PNG, and its size. `shots` is the number in its address.
     shot: Option<(Arc<Vec<u8>>, u32, u32)>,
     shots: u32,
+    /// How many times a picture has been let go, which also calls off one still being taken.
+    dropped: u32,
     /// Questions about a text's language, waiting on the helper extension.
     asked: HashMap<u64, Answer>,
     questions: u64,
@@ -324,35 +326,47 @@ const PIECE: f64 = 8000.0;
 const PLAIN: u64 = 60_000_000;
 
 /// Takes a picture of a page. Without a `clip` it's of what's showing; with one, of that part of
-/// the page, seen or not, in the page's own units. Answers `{ n, w, h }`, or null.
-pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, answer: impl FnOnce(Value) + 'static) {
+/// the page, seen or not, in the page's own units. `quick` packs it loosely, for one that won't be
+/// kept. Answers `{ n, w, h }`, or null.
+pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, quick: bool, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(Value::Null) };
     let pieces: Vec<Value> = match clip {
-        None => vec![json!({ "format": "png" })],
+        None => vec![json!({ "format": "png", "optimizeForSpeed": quick })],
         Some([x, y, width, height]) => {
             let step = (PIECE / scale.max(0.25)).floor();
             let count = (height / step).ceil().clamp(1.0, 100.0) as u32;
             let piece = |nth: u32| {
                 let top = f64::from(nth) * step;
-                json!({ "format": "png", "captureBeyondViewport": true, "clip": { "x": x, "y": y + top, "width": width, "height": (height - top).min(step), "scale": 1 } })
+                json!({ "format": "png", "optimizeForSpeed": true, "captureBeyondViewport": true, "clip": { "x": x, "y": y + top, "width": width, "height": (height - top).min(step), "scale": 1 } })
             };
             (0..count).map(piece).collect()
         }
     };
-    gather(webview, pieces.into_iter(), Vec::new(), Box::new(answer));
+    let dropped = state(|state| state.dropped);
+    gather(webview, pieces.into_iter(), clip.is_some(), dropped, Vec::new(), Box::new(answer));
 }
 
-/// Asks for the pieces of a picture one after another, then joins them away from the window's
-/// thread.
-fn gather(webview: ICoreWebView2, mut left: std::vec::IntoIter<Value>, mut have: Vec<String>, answer: Answer) {
+/// A picture, or a piece of one that's still to be joined to the rest.
+enum Piece {
+    Picture(Vec<u8>),
+    Bands(Vec<png::Band>),
+}
+type Making = std::thread::JoinHandle<windows::core::Result<(Piece, u32, u32)>>;
+
+/// Asks for the pieces of a picture one after another: asked for all at once, the engine gets them
+/// wrong. Each is packed on other threads while the next is taken, and then they're joined.
+fn gather(webview: ICoreWebView2, mut left: std::vec::IntoIter<Value>, repack: bool, dropped: u32, mut have: Vec<Making>, answer: Answer) {
+    if state(|state| state.dropped) != dropped {
+        return answer(Value::Null);
+    }
     if let Some(piece) = left.next() {
         let page = webview.clone();
         return call(&page, "Page.captureScreenshot", &piece, move |taken| match taken {
             Ok(mut taken) => {
                 if let Value::String(data) = taken["data"].take() {
-                    have.push(data);
+                    have.push(std::thread::spawn(move || made_of(&data, repack)));
                 }
-                gather(webview, left, have, answer);
+                gather(webview, left, repack, dropped, have, answer);
             }
             Err(error) => {
                 log!("capture failed: {error}");
@@ -417,48 +431,40 @@ fn opened(codecs: &IWICImagingFactory, picture: &[u8]) -> windows::core::Result<
     }
 }
 
-/// Puts the pieces of a picture together, top to bottom, as one PNG.
-fn join(pieces: Vec<String>) -> windows::core::Result<(Vec<u8>, u32, u32)> {
-    let mut pieces = pieces.iter().map(|piece| from_base64(piece)).collect::<windows::core::Result<Vec<_>>>()?;
-    with_codecs(|codecs| unsafe {
-        let mut sizes = Vec::new();
-        for piece in &pieces {
-            let (_, w, h) = opened(codecs, piece)?;
-            sizes.push((w, h));
+/// Reads what the engine sent. A piece the engine packed in a hurry is packed again, smaller.
+fn made_of(data: &str, repack: bool) -> windows::core::Result<(Piece, u32, u32)> {
+    let picture = from_base64(data)?;
+    with_codecs(|codecs| {
+        let (source, w, h) = opened(codecs, &picture)?;
+        if !repack {
+            drop(source);
+            return Ok((Piece::Picture(picture), w, h));
         }
-        let width = sizes.iter().map(|size| size.0).min().unwrap_or(0);
-        let height = sizes.iter().map(|size| size.1).sum();
-        if width == 0 {
+        let mut pixels = vec![0u8; w as usize * 4 * h as usize];
+        unsafe { source.CopyPixels(std::ptr::null(), w * 4, &mut pixels)? };
+        Ok((Piece::Bands(png::pack(&pixels, w)), w, h))
+    })
+}
+
+/// Puts the pieces of a picture together, top to bottom, as one PNG.
+fn join(pieces: Vec<Making>) -> windows::core::Result<(Vec<u8>, u32, u32)> {
+    let (mut bands, mut width, mut height) = (Vec::new(), 0, 0);
+    for piece in pieces {
+        let (piece, w, h) = piece.join().map_err(|_| E_FAIL)??;
+        match piece {
+            Piece::Picture(picture) => return Ok((picture, w, h)),
+            Piece::Bands(some) => bands.extend(some),
+        }
+        if width != 0 && w != width {
             return Err(E_FAIL.into());
         }
-        if pieces.len() == 1 {
-            return Ok((pieces.remove(0), width, height));
-        }
-        let stream = memory(None)?;
-        let encoder = codecs.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-        let frame = frame.ok_or(E_FAIL)?;
-        frame.Initialize(None)?;
-        frame.SetSize(width, height)?;
-        let mut format = GUID_WICPixelFormat24bppBGR;
-        frame.SetPixelFormat(&mut format)?;
-        for (piece, (_, h)) in pieces.iter().zip(&sizes) {
-            let (source, ..) = opened(codecs, piece)?;
-            frame.WriteSource(&source, &WICRect { X: 0, Y: 0, Width: width as i32, Height: *h as i32 })?;
-        }
-        frame.Commit()?;
-        encoder.Commit()?;
-        let mut size = 0u64;
-        stream.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
-        stream.Seek(0, STREAM_SEEK_SET, None)?;
-        let mut picture = vec![0u8; size as usize];
-        let mut read = 0u32;
-        stream.Read(picture.as_mut_ptr().cast(), size as u32, Some(&mut read)).ok()?;
-        picture.truncate(read as usize);
-        Ok((picture, width, height))
-    })
+        width = w;
+        height += h;
+    }
+    if width == 0 {
+        return Err(E_FAIL.into());
+    }
+    Ok((png::whole(&bands, width, height), width, height))
 }
 
 /// The picture last taken, for the interface to show.
@@ -467,7 +473,10 @@ pub fn shot(name: &str) -> Option<Vec<u8>> {
 }
 
 pub fn forget_shot() {
-    state(|state| state.shot = None);
+    state(|state| {
+        state.shot = None;
+        state.dropped += 1;
+    });
 }
 
 /// Puts the picture on the clipboard: as a PNG, and as the plain pixels older programs ask for.
