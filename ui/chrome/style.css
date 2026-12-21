@@ -472,10 +472,13 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .result .glyph { width: 16px; height: 16px; flex: none; display: grid; place-items: center; color: var(--faint); }
 .result .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .result .sub { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--faint); flex: 1 1 0; }
-.result .action { font-size: 11.5px; color: var(--faint); flex: none; opacity: 0; }
-.result.on .action { opacity: 1; }
 
-/* A command's row ends in what's typed for it, and before that its key, while it's the one lit. */
+/* The parts of a list shown before anything is typed after its mark. */
+#bar-results .head { flex: none; padding: 9px 10px 5px; font-size: 12px; color: var(--faint); }
+#bar-results .head:first-child { padding-top: 3px; }
+
+/* A command's or a bang's row ends in what's typed for it, and before that its key, or what Enter
+   does, while it's the one lit. */
 .result .word { flex: none; font-size: 12px; color: var(--muted); background: var(--field); padding: 1px 7px; border-radius: 5px; font-variant-numeric: tabular-nums; }
 .result .keys { flex: none; font-size: 12px; color: var(--faint); opacity: 0; }
 .result.on .keys { opacity: 1; }
