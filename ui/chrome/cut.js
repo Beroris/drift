@@ -3,6 +3,8 @@
 // the picture itself, which the engine draws into a mask, since a page can't read another site's
 // picture to find it out.
 
+import { linux } from '../shared/platform.js';
+
 /** How the two pictures lie, in pixels, as in style.css: the width of the tab's own, how much
  *  smaller it's made, the width of the one in front, and how far apart their middles are. */
 const ROW = { own: 16, scale: 0.75, front: 16, apart: 8 };
@@ -49,7 +51,18 @@ export function cut(element, mark) {
       shape.firstChild.textContent = picture.textContent;
     } else shape.innerHTML = '<rect width="16" height="16" rx="3"/>';
   }
-  element.querySelector(':scope > .face').style.mask = `url("#${svg.querySelector('mask').id}")`;
+  element.querySelector(':scope > .face').style.mask = linux ? pictured(svg, shape, own) : `url("#${svg.querySelector('mask').id}")`;
+}
+
+/** The mask as a picture, for WebKitGTK, which takes no mask from the page for an element like this
+ *  one. Nothing can be loaded in it, so a site's own picture is taken for a square there. */
+function pictured(svg, shape, own) {
+  if (shape.drawn?.of === shape.dataset.of) return shape.drawn.mask;
+  const [filter, mask] = [...svg.children].map((each) => each.cloneNode(true));
+  if (mask.querySelector('image')) mask.querySelector('.shape').innerHTML = '<rect width="16" height="16" rx="3"/>';
+  const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="${own}" height="${own}">${[filter, mask].map((each) => new XMLSerializer().serializeToString(each)).join('')}<rect width="${own}" height="${own}" mask="url(#${mask.id})"/></svg>`;
+  shape.drawn = { of: shape.dataset.of, mask: `url("data:image/svg+xml,${encodeURIComponent(drawing)}")` };
+  return shape.drawn.mask;
 }
 
 /** Makes the picture whole again. */

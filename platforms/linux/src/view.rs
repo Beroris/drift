@@ -581,6 +581,16 @@ fn tell_icon(id: &str, sheet: &Sheet) {
     }
 }
 
+/// An address in a jar has an icon now: the tabs that are at it show it.
+pub fn icon_came(jar: &str, page: &str) {
+    let there: Vec<_> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.sheet.clone())).collect());
+    for (id, sheet) in there {
+        if sheet.uri().is_some_and(|uri| uri == page) && jars::of(&id) == jar {
+            tell_icon(&id, &sheet);
+        }
+    }
+}
+
 /// How a page's own frame is getting on.
 fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
     let there = sheet.uri().unwrap_or_default().to_string();

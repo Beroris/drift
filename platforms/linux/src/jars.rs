@@ -69,6 +69,11 @@ pub fn session(jar: &str) -> webkit::NetworkSession {
     };
     if let Some(data) = session.website_data_manager() {
         data.set_favicons_enabled(true);
+        // A page only says it has an icon if WebKit could draw it, and it can't draw an SVG.
+        if let Some(icons) = data.favicon_database() {
+            let jar = jar.to_string();
+            icons.connect_favicon_changed(move |_, page, _| crate::view::icon_came(&jar, page));
+        }
     }
     // Signing in to a site is remembered by what the site leaves, not by a list of passwords.
     session.set_persistent_credential_storage_enabled(false);

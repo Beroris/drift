@@ -106,7 +106,7 @@ export const ACTIONS = [
   { id: 'drift.name', group: 'Drift', name: 'Give a command another name', icon: 'text', command: 'name', takes: { words: 'a command, then its new name', needs: 'words' }, also: 'alias own' },
   { id: 'drift.vim', group: 'Drift', name: 'Turn Vim keys on or off', icon: 'keys', command: 'vim' },
   { id: 'drift.keys', group: 'Drift', name: 'Shortcuts and commands', icon: 'keys', command: 'help', also: 'keyboard keys' },
-  { id: 'drift.touchpad', group: 'Drift', name: 'Copy what the touchpad has said', icon: 'copy', command: 'touchpad', also: 'swipe pinch gesture report trackpad' },
+  { id: 'drift.touchpad', group: 'Drift', name: 'Copy what the touchpad has said', icon: 'copy', command: 'touchpad', also: 'swipe pinch gesture report trackpad', not: 'linux' },
   { id: 'drift.outlook', group: 'Drift', name: 'Copy what Outlook has said', icon: 'copy', command: 'outlook', also: 'mail calendar live report' },
   { id: 'drift.restart', group: 'Drift', name: 'Restart Drift', icon: 'reload', command: 'restart' },
   { id: 'drift.quit', group: 'Drift', name: 'Close Drift', icon: 'close', command: 'quit', also: 'exit' },
