@@ -4,6 +4,8 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
+mod agents;
+#[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
 mod bridge;
@@ -48,6 +50,10 @@ mod page;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
+mod peek;
+#[cfg(target_os = "macos")]
+mod pipe;
+#[cfg(target_os = "macos")]
 mod private;
 #[cfg(target_os = "macos")]
 mod rest;
@@ -68,6 +74,10 @@ fn main() {
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
+    // For AI tools: words in and out, and no window or Dock icon.
+    if std::env::args().nth(1).is_some_and(|first| first == "mcp") {
+        return pipe::mcp();
+    }
     let Some(mtm) = MainThreadMarker::new() else { return };
     if handed_over() {
         return;

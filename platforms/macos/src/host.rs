@@ -67,6 +67,7 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
             window::save_frame();
+            crate::pipe::close();
             crate::private::leave();
             if app(|app| app.restart) {
                 restart();
@@ -351,6 +352,7 @@ pub fn interface_done() {
             quit_app();
         }
         _ => {
+            crate::agents::interface_gone();
             web::close_all();
             if let Some(window) = app(|app| app.window.clone()) {
                 window.orderOut(None);

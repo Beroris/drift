@@ -99,6 +99,10 @@ fn flag(message: &Value, name: &str, default: bool) -> bool {
     message.get(name).and_then(Value::as_bool).unwrap_or(default)
 }
 
+fn count(message: &Value, name: &str) -> u64 {
+    message.get(name).and_then(Value::as_u64).unwrap_or(0)
+}
+
 /// Tells the interface, or one of Drift's own pages that's still showing.
 fn post(to: &Target, message: &Value) {
     match to {
@@ -429,6 +433,7 @@ pub fn command(from: &Target, message: Value) {
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             web::apply_everywhere();
             web::apply_keys(was);
+            crate::agents::settled(&app(|app| app.settings.clone()));
             crate::leave::changed();
         }
         "view.key" => web::keys_press(&id, word(&message, "key")),
@@ -513,6 +518,13 @@ pub fn command(from: &Target, message: Value) {
         }
         "sync.now" => crate::sync::now_please(),
         "sync.off" => crate::sync::off(),
+        "ai.state" => crate::agents::told(),
+        "ai.allow" => crate::agents::allow(count(&message, "client"), flag(&message, "yes", false), flag(&message, "remember", false)),
+        "ai.answer" => crate::agents::answer(count(&message, "request"), message.get("tab").and_then(Value::as_str)),
+        "ai.stop" => crate::agents::stop(count(&message, "client")),
+        "ai.unshare" => crate::agents::unshare(&id),
+        "ai.forget" => crate::agents::forget(word(&message, "key")),
+        "ai.gone" => crate::agents::closed(&id),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
@@ -582,6 +594,7 @@ fn begin() {
             app.settings = settings.clone();
         }
     });
+    crate::agents::settled(&settings);
     let private = crate::private::is();
     emit(json!({
         "e": "init",

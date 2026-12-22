@@ -41,6 +41,8 @@ pub struct View {
     pub ours: bool,
     /// What's showing is Drift's page for a load that failed, and the load it stands for.
     pub error: Option<(String, i64)>,
+    /// That page is on its way.
+    pub standing: bool,
     /// A certificate the person chose to trust anyway, by host, and the word that proves the
     /// choice came from Drift's own page.
     pub trust: Option<String>,
@@ -56,11 +58,15 @@ pub struct View {
     pub fitted: Option<(f64, f64)>,
     /// How solid it's drawn.
     pub fade: f64,
+    /// The size an AI tool has given it, in the page's own pixels, and the side of its own it's
+    /// told to show: true for dark.
+    pub sized: Option<(f64, f64)>,
+    pub scheme: Option<bool>,
 }
 
 impl View {
     pub fn new(web: Retained<WebView>) -> View {
-        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None, fitted: None, fade: 1.0 }
+        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, standing: false, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None, fitted: None, fade: 1.0, sized: None, scheme: None }
     }
 }
 

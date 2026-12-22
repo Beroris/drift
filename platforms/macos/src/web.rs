@@ -30,6 +30,9 @@ const PAGE_SCRIPT: &str = include_str!("js/page.js");
 const POPUP_SCRIPT: &str = include_str!("js/popup.js");
 const MINI_SCRIPT: &str = include_str!("js/mini.js");
 const CONSENT_SCRIPT: &str = include_str!("js/consent.js");
+const TOOLS_GUARD: &str = include_str!("js/tools-guard.js");
+const CONSOLE: &str = include_str!("js/console.js");
+const CONSOLE_HEARD: &str = include_str!("js/console-heard.js");
 const VOLUME: &str = include_str!("../../windows/src/volume.js");
 const VIM: &str = include_str!("../../windows/src/vim.js");
 
@@ -189,6 +192,43 @@ pub fn drift_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
     unsafe { WKContentWorld::worldWithName(&ns("drift"), mtm) }
 }
 
+thread_local! {
+    static TOOLS: RefCell<Option<(Retained<WKContentWorld>, bool)>> = const { RefCell::new(None) };
+}
+
+/// The script world AI tools' calls run in, apart from the page's and from Drift's own, and
+/// whether it sees into closed shadow roots, as WebKit lets a world that's set up for it.
+fn tools_world(mtm: MainThreadMarker) -> (Retained<WKContentWorld>, bool) {
+    if let Some(made) = TOOLS.with(|kept| kept.borrow().clone()) {
+        return made;
+    }
+    let name = ns("drift-ai");
+    let seeing = objc2::runtime::AnyClass::get(c"_WKContentWorldConfiguration").and_then(|class| unsafe {
+        let world: &AnyObject = WKContentWorld::class().as_ref();
+        let config: Retained<AnyObject> = msg_send![class, new];
+        if !responds(world, sel!(_worldWithConfiguration:)) || !responds(&config, sel!(setAllowAccessToClosedShadowRoots:)) || !responds(&config, sel!(setName:)) {
+            return None;
+        }
+        let _: () = msg_send![&*config, setName: &*name];
+        let _: () = msg_send![&*config, setAllowAccessToClosedShadowRoots: true];
+        let made: Option<Retained<WKContentWorld>> = msg_send![WKContentWorld::class(), _worldWithConfiguration: &*config];
+        made
+    });
+    let made = match seeing {
+        Some(world) => (world, true),
+        None => (unsafe { WKContentWorld::worldWithName(&name, mtm) }, false),
+    };
+    TOOLS.with(|kept| *kept.borrow_mut() = Some(made.clone()));
+    made
+}
+
+/// What `then`, a call on it such as `.keyboard()`, comes to in a document, by js/tools-guard.js.
+/// Only good in the tools' world.
+pub fn guard(then: &str) -> String {
+    let open = MainThreadMarker::new().is_some_and(|mtm| tools_world(mtm).1);
+    format!("{}{then}", TOOLS_GUARD.replace("__OPEN__", if open { "true" } else { "false" }).trim_end())
+}
+
 fn settings() -> Value {
     app(|app| app.settings.clone())
 }
@@ -264,6 +304,11 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
                 content.addUserScript(&script(&crate::media::offers(), true, false, mtm));
             }
         }
+        if crate::agents::listening(id) {
+            let (page, drift) = console_scripts();
+            content.addUserScript(&script(&drift, false, false, mtm));
+            content.addUserScript(&script(&page, true, false, mtm));
+        }
         if let Some(level) = level.filter(|level| *level < 1.0) {
             content.addUserScript(&script(&sound_script(level), true, false, mtm));
         }
@@ -274,6 +319,33 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
             content.addUserScript(&script(POPUP_SCRIPT, false, true, mtm));
         }
     }
+}
+
+/// What tells Drift of a page's console, for the page's world and for Drift's.
+fn console_scripts() -> (String, String) {
+    static WORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let word = WORD.get_or_init(|| format!("drift-{}", random_word()));
+    (CONSOLE.replace("__NAME__", word), CONSOLE_HEARD.replace("__NAME__", word))
+}
+
+/// Starts listening to a page's console for an AI tool, or stops: in the documents it's showing,
+/// and in those it loads from now on.
+pub fn listen(id: &str, on: bool) {
+    let (Some(web), Some(mtm)) = (web(id), MainThreadMarker::new()) else { return };
+    let scripts = unsafe { web.configuration().userContentController() };
+    give_scripts(id, &scripts, mtm);
+    each_frame(&web.clone(), move |frames| {
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let (page, drift) = if on { console_scripts() } else { (String::new(), "globalThis.__driftHeard?.stop()".to_string()) };
+        for frame in frames {
+            unsafe {
+                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&drift), frame.as_deref(), &drift_world(mtm), None);
+                if on {
+                    web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&page), frame.as_deref(), &WKContentWorld::pageWorld(mtm), None);
+                }
+            }
+        }
+    });
 }
 
 /// A tab is on its way to `address`: it's given the scripts a page there starts with, if they're
@@ -329,8 +401,65 @@ fn page_config(id: &str, given: Option<&WKWebViewConfiguration>, mtm: MainThread
             let _: () = msg_send![&*preferences, _setDeveloperExtrasEnabled: true];
         }
         preferences.setTabFocusesLinks(false);
+        if crate::agents::owns(id) {
+            // One a page opened shares its opener's: what's done to it is done to it alone.
+            if given.is_some() {
+                let own: Retained<WKPreferences> = msg_send![&*preferences, copy];
+                config.setPreferences(&own);
+            }
+            reach(&config.preferences(), false);
+        }
     }
     config
+}
+
+/// Whether a page may ask for things that go past its tab: the whole screen, a video in a window
+/// of its own, a picture of the screen, notices, what's on the clipboard. An AI tool's own tab
+/// mayn't.
+pub fn reach(preferences: &WKPreferences, on: bool) {
+    // What WebKit has these as when nobody has said.
+    let usual = |name: objc2::runtime::Sel| {
+        let fresh = MainThreadMarker::new().map(|mtm| unsafe { WKPreferences::new(mtm) });
+        fresh.is_some_and(|fresh| responds(&fresh, name) && unsafe { objc2::runtime::MessageReceiver::send_message::<_, Bool>(&*fresh, name, ()) }.as_bool())
+    };
+    unsafe {
+        preferences.setElementFullscreenEnabled(on);
+        if responds(preferences, sel!(_setAllowsPictureInPictureMediaPlayback:)) {
+            let _: () = msg_send![preferences, _setAllowsPictureInPictureMediaPlayback: on];
+        }
+        if responds(preferences, sel!(_setScreenCaptureEnabled:)) {
+            let _: () = msg_send![preferences, _setScreenCaptureEnabled: on && usual(sel!(_screenCaptureEnabled))];
+        }
+        if responds(preferences, sel!(_setNotificationsEnabled:)) {
+            let _: () = msg_send![preferences, _setNotificationsEnabled: on && usual(sel!(_notificationsEnabled))];
+        }
+    }
+    set_feature(preferences, "DOMPasteAccessRequestsEnabled", on);
+}
+
+/// Has a page's own focus leave the window's keyboard alone, or not.
+pub fn keep_to_itself(web: &WKWebView, on: bool) {
+    if responds(web, sel!(_setShouldSuppressFirstResponderChanges:)) {
+        let _: () = unsafe { msg_send![web, _setShouldSuppressFirstResponderChanges: on] };
+    }
+}
+
+/// Turns one of WebKit's features on or off for a page, by the name WebKit has for it.
+fn set_feature(preferences: &WKPreferences, name: &str, on: bool) {
+    let class: &AnyObject = WKPreferences::class().as_ref();
+    if !responds(class, sel!(_features)) || !responds(preferences, sel!(_setEnabled:forFeature:)) {
+        return;
+    }
+    unsafe {
+        let all: Retained<objc2_foundation::NSArray<AnyObject>> = msg_send![WKPreferences::class(), _features];
+        for feature in all.iter() {
+            let key: Option<Retained<NSString>> = msg_send![&*feature, key];
+            if key.is_some_and(|key| key.to_string() == name) {
+                let _: () = msg_send![preferences, _setEnabled: on, forFeature: &*feature];
+                return;
+            }
+        }
+    }
 }
 
 /// Makes a page's web view, out of sight, and keeps it under `id`. With `given`, WebKit's
@@ -353,6 +482,7 @@ pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConf
         }
     }
     web.ivars().watched.set(true);
+    keep_to_itself(&web, crate::agents::owns(id));
     apply_theme(id, &web);
     set_occlusion(&web, setting_bool("restCovered", true));
     let view: &NSView = &web;
@@ -453,11 +583,13 @@ fn show_source(id: &str, of: &str) {
     }
 }
 
-/// Which of a page's script worlds something runs in: the page's own, or Drift's.
+/// Which of a page's script worlds something runs in: the page's own, Drift's, or the one AI
+/// tools' calls run in.
 #[derive(Clone, Copy, PartialEq)]
 pub enum World {
     Page,
     Drift,
+    Tools,
 }
 
 /// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
@@ -482,6 +614,7 @@ pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, cod
     let world = match world {
         World::Page => unsafe { WKContentWorld::pageWorld(mtm) },
         World::Drift => drift_world(mtm),
+        World::Tools => tools_world(mtm).0,
     };
     unsafe { web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done)) };
 }
@@ -512,8 +645,9 @@ pub fn run_in_drift(web: &WKWebView, script: &str) {
 
 /// Loads a page whose web content process ended while it was out of sight, now it's shown.
 pub fn reload_dead(web: &WebView) {
+    // Its address may be gone with the process; WebKit goes by the page's history.
     unsafe {
-        if web.URL().is_some() {
+        if web.URL().is_some() || web.backForwardList().currentItem().is_some() {
             web.reload();
         }
     }
@@ -560,7 +694,9 @@ pub fn close(id: &str) {
 pub fn retire(web: &WebView) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe {
-        web.stopLoading();
+        if !crate::rest::over(web) {
+            web.stopLoading();
+        }
         web.setNavigationDelegate(None);
         web.setUIDelegate(None);
         if web.ivars().watched.replace(false) {
@@ -623,7 +759,8 @@ pub fn focus(target: Target) {
 /// Websites that follow the system's colours follow Drift's, or what the settings choose. A site that has been made dark or light keeps its own side.
 pub fn apply_theme(id: &str, web: &WebView) {
     let (theme, dark) = app(|app| (app.settings.get("siteTheme").and_then(Value::as_str).unwrap_or("").to_string(), app.dark));
-    let dark = crate::page::side(id).unwrap_or(match theme.as_str() {
+    let asked = app(|app| app.views.get(id).and_then(|view| view.scheme));
+    let dark = asked.or_else(|| crate::page::side(id)).unwrap_or(match theme.as_str() {
         "dark" => true,
         "light" => false,
         _ => dark,
@@ -648,7 +785,7 @@ pub fn apply_everywhere() {
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
             set_keep_pages(&config.preferences());
-            set_occlusion(web, rest);
+            set_occlusion(web, rest && !crate::peek::held(id));
         }
         if !id.starts_with('~') {
             let content = unsafe { web.configuration().userContentController() };
@@ -666,6 +803,11 @@ fn set_keep_pages(preferences: &objc2_web_kit::WKPreferences) {
             let _: () = msg_send![preferences, _setUsesPageCache: setting_bool("keepPages", false)];
         }
     }
+}
+
+/// Has a page rest while it's covered, or not, as the settings say.
+pub fn rest_covered(web: &WKWebView) {
+    set_occlusion(web, setting_bool("restCovered", true));
 }
 
 /// Whether a page that's covered by other windows is treated as hidden, and so rests.

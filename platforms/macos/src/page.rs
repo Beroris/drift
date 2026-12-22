@@ -13,7 +13,7 @@ use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{AnyThread, MainThreadMarker, msg_send};
-use objc2_app_kit::{NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSPasteboard, NSPasteboardTypePNG};
+use objc2_app_kit::{NSBezierPath, NSBitmapImageFileType, NSBitmapImageRep, NSColor, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSImageCompressionFactor, NSPasteboard, NSPasteboardTypePNG};
 use objc2_foundation::{NSData, NSDictionary, NSError, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use objc2_web_kit::{WKPDFConfiguration, WKSnapshotConfiguration};
 use serde_json::{Map, Value, json};
@@ -246,41 +246,65 @@ const TALLEST: f64 = 40_000.0;
 pub fn shoot(id: &str, clip: Option<[f64; 4]>, answer: impl FnOnce(Value) + 'static) {
     let Some(page) = web::web(id) else { return answer(Value::Null) };
     let scale = crate::window::backing_scale();
-    let bounds = page.bounds();
-    let Some([x, y, w, h]) = clip else { return visible(&page, bounds, scale, Box::new(answer)) };
     let zoom = app(|app| app.views.get(id).map_or(1.0, |view| view.zoom));
-    let shot = page.clone();
-    web::ask(&page, "[scrollX, scrollY]", move |scroll| {
-        let at = |nth: usize| scroll.get(nth).and_then(Value::as_f64).unwrap_or(0.0);
-        let size = NSSize::new((w * zoom).max(1.0), (h * zoom).max(1.0));
-        let (left, top) = ((x - at(0)) * zoom, (y - at(1)) * zoom);
-        let seen = left >= -0.5 && top >= -0.5 && left + size.width <= bounds.size.width + 0.5 && top + size.height <= bounds.size.height + 0.5;
+    // A page out of sight is drawn for the picture, and the picture is given up on if WebKit takes
+    // too long.
+    crate::peek::hold(id);
+    let name = id.to_string();
+    let answer = crate::app::in_time(SHOT_LIMIT, Value::Null, move |value| {
+        crate::peek::release(&name);
+        answer(value);
+    });
+    take(&page, clip.map(|clip| (clip, zoom)), move |taken| match taken {
+        // A page without end is drawn smaller, so the picture stays one that can be opened.
+        Some((image, size)) => finish(&image, size, scale.min(TALLEST / size.height), Box::new(answer)),
+        None => answer(Value::Null),
+    });
+}
+
+/// How long a picture may take, in milliseconds, before it's given up on.
+const SHOT_LIMIT: u64 = 20_000;
+
+/// Has WebKit draw what's showing of a page, or a part of it given in the page's own units with
+/// its zoom, seen or not. Hands over the picture and its size on the screen.
+fn take(page: &WebView, clip: Option<([f64; 4], f64)>, taken: impl FnOnce(Option<(Retained<NSImage>, NSSize)>) + 'static) {
+    let bounds = page.bounds();
+    let Some(([x, y, w, h], zoom)) = clip else { return visible(page, bounds, Box::new(taken)) };
+    let shot = page.retain();
+    web::ask(page, "[visualViewport.pageLeft, visualViewport.pageTop, visualViewport.scale]", move |view| {
+        let at = |nth: usize| view.get(nth).and_then(Value::as_f64).unwrap_or(0.0);
+        let near = zoom * Some(at(2)).filter(|scale| *scale > 0.0).unwrap_or(1.0);
+        let place = NSRect::new(NSPoint::new((x - at(0)) * near, (y - at(1)) * near), NSSize::new((w * near).max(1.0), (h * near).max(1.0)));
+        let seen = place.origin.x >= -0.5 && place.origin.y >= -0.5 && place.origin.x + place.size.width <= bounds.size.width + 0.5 && place.origin.y + place.size.height <= bounds.size.height + 0.5;
         if seen {
-            visible(&shot, NSRect::new(NSPoint::new(left, top), size), scale, Box::new(answer));
+            visible(&shot, place, Box::new(taken));
         } else {
-            beyond(&shot, NSRect::new(NSPoint::new(x * zoom, y * zoom), size), scale, Box::new(answer));
+            beyond(&shot, NSRect::new(NSPoint::new(x * zoom, y * zoom), NSSize::new((w * zoom).max(1.0), (h * zoom).max(1.0))), Box::new(taken));
         }
     });
 }
 
+/// What takes a picture, if there is one, and its size on the screen.
+type Taken = Box<dyn FnOnce(Option<(Retained<NSImage>, NSSize)>)>;
+
 /// A picture of part of what's showing, in the view's units.
-fn visible(page: &WebView, rect: NSRect, scale: f64, answer: Answer) {
-    let Some(mtm) = MainThreadMarker::new() else { return answer(Value::Null) };
+fn visible(page: &WebView, rect: NSRect, answer: Taken) {
+    let Some(mtm) = MainThreadMarker::new() else { return answer(None) };
     let config = unsafe { WKSnapshotConfiguration::new(mtm) };
+    // Waiting for the screen would be for ever where nothing is being shown on it.
+    let seen = !util::quiet() && app(|app| app.window.as_ref().is_some_and(|window| window.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)));
     unsafe {
         config.setRect(rect);
-        config.setAfterScreenUpdates(!util::quiet());
+        config.setAfterScreenUpdates(seen && page.alphaValue() > 0.0);
     }
     let answer = RefCell::new(Some(answer));
     let taken = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
         let Some(answer) = answer.borrow_mut().take() else { return };
-        match unsafe { Retained::retain(image) } {
-            Some(image) => finish(&image, rect.size, scale, answer),
-            None => {
-                log!("picture failed: {}", unsafe { error.as_ref() }.map(util::error_text).unwrap_or_default());
-                answer(Value::Null);
-            }
+        let image = unsafe { Retained::retain(image) };
+        if image.is_none() {
+            log!("picture failed: {}", unsafe { error.as_ref() }.map(util::error_text).unwrap_or_default());
         }
+        answer(image.map(|image| (image, rect.size)));
     });
     let web = page.retain();
     crate::rest::awake(page, move || unsafe { web.takeSnapshotWithConfiguration_completionHandler(Some(&config), &taken) });
@@ -288,36 +312,62 @@ fn visible(page: &WebView, rect: NSRect, scale: f64, answer: Answer) {
 
 /// A picture of part of a page that isn't all showing. A snapshot has only what the window
 /// shows, and leaves the rest blank, so this one is drawn from the page as a PDF.
-fn beyond(page: &WebView, rect: NSRect, scale: f64, answer: Answer) {
-    let Some(mtm) = MainThreadMarker::new() else { return answer(Value::Null) };
+fn beyond(page: &WebView, rect: NSRect, answer: Taken) {
+    let Some(mtm) = MainThreadMarker::new() else { return answer(None) };
     let config = unsafe { WKPDFConfiguration::new(mtm) };
     unsafe { config.setRect(rect) };
     let answer = RefCell::new(Some(answer));
     let made = RcBlock::new(move |pdf: *mut NSData, error: *mut NSError| {
         let Some(answer) = answer.borrow_mut().take() else { return };
-        match unsafe { pdf.as_ref() }.and_then(|pdf| NSImage::initWithData(NSImage::alloc(), pdf)) {
-            // A page without end is drawn smaller, so the picture stays one that can be opened.
-            Some(image) => finish(&image, rect.size, scale.min(TALLEST / rect.size.height), answer),
-            None => {
-                log!("picture failed: {}", unsafe { error.as_ref() }.map(util::error_text).unwrap_or_default());
-                answer(Value::Null);
-            }
+        let image = unsafe { pdf.as_ref() }.and_then(|pdf| NSImage::initWithData(NSImage::alloc(), pdf));
+        if image.is_none() {
+            log!("picture failed: {}", unsafe { error.as_ref() }.map(util::error_text).unwrap_or_default());
         }
+        answer(image.map(|image| (image, rect.size)));
     });
     let web = page.retain();
     crate::rest::awake(page, move || unsafe { web.createPDFWithConfiguration_completionHandler(Some(&config), &made) });
 }
 
-/// Draws a picture at its size in pixels and makes a PNG of it, the slow part away from the window.
+/// A picture of a page, or of the part of it at `clip` in the page's own units, `wide` by `tall`
+/// pixels, as a PNG or JPEG file.
+pub fn picture(id: &str, clip: Option<[f64; 4]>, (wide, tall): (f64, f64), jpeg: bool, then: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    let Some(page) = web::web(id) else { return then(None) };
+    let zoom = app(|app| app.views.get(id).map_or(1.0, |view| view.zoom));
+    take(&page, clip.map(|clip| (clip, zoom)), move |taken| {
+        let Some(bitmap) = taken.and_then(|(image, _)| drawn(&image, wide, tall)) else { return then(None) };
+        written(bitmap, jpeg, then);
+    });
+}
+
+/// Draws a picture at its size in pixels and keeps it as a PNG, for the interface.
 fn finish(image: &NSImage, size: NSSize, scale: f64, answer: Answer) {
     let (w, h) = ((size.width * scale).round().max(1.0), (size.height * scale).round().max(1.0));
+    let Some(bitmap) = drawn(image, w, h) else { return answer(Value::Null) };
+    written(bitmap, false, move |picture| {
+        let Some(picture) = picture else { return answer(Value::Null) };
+        let n = state(|state| {
+            state.shots += 1;
+            state.shot = Some(Rc::new(picture));
+            state.shots
+        });
+        answer(json!({ "n": n, "w": w as u32, "h": h as u32 }));
+    });
+}
+
+/// Nothing else has hold of the bitmap while it's written out as a file on another thread.
+struct Bitmap(Retained<NSBitmapImageRep>);
+unsafe impl Send for Bitmap {}
+
+/// Draws a picture into a bitmap `w` by `h` pixels.
+fn drawn(image: &NSImage, w: f64, h: f64) -> Option<Bitmap> {
     let made = unsafe {
-        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(NSBitmapImageRep::alloc(), std::ptr::null_mut(), w as isize, h as isize, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0)
-    };
-    let Some(made) = made else { return answer(Value::Null) };
-    let Some(context) = NSGraphicsContext::graphicsContextWithBitmapImageRep(&made) else { return answer(Value::Null) };
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(NSBitmapImageRep::alloc(), std::ptr::null_mut(), w.max(1.0) as isize, h.max(1.0) as isize, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0)
+    }?;
+    let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&made)?;
     NSGraphicsContext::saveGraphicsState_class();
     NSGraphicsContext::setCurrentContext(Some(&context));
+    context.setImageInterpolation(objc2_app_kit::NSImageInterpolation::High);
     let place = NSRect::new(NSPoint::ZERO, NSSize::new(w, h));
     // Paper white, where a page has no colour of its own.
     NSColor::whiteColor().setFill();
@@ -325,37 +375,24 @@ fn finish(image: &NSImage, size: NSSize, scale: f64, answer: Answer) {
     image.drawInRect_fromRect_operation_fraction(place, NSRect::ZERO, NSCompositingOperation::SourceOver, 1.0);
     context.flushGraphics();
     NSGraphicsContext::restoreGraphicsState_class();
-    let carried = Parcel::new((made, answer));
-    from_making(carried, w as u32, h as u32);
+    Some(Bitmap(made))
 }
 
-/// Nothing else has hold of the bitmap while it's written out as a PNG on another thread.
-struct Bitmap(Retained<NSBitmapImageRep>);
-unsafe impl Send for Bitmap {}
-
-fn from_making(carried: Parcel<(Retained<NSBitmapImageRep>, Answer)>, w: u32, h: u32) {
-    let (made, answer) = carried.open();
-    let (bitmap, answer) = (Bitmap(made), Parcel::new(answer));
+/// Writes a bitmap out as a file's worth of PNG or JPEG, the slow part away from the window.
+fn written(bitmap: Bitmap, jpeg: bool, then: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    let then = Parcel::new(then);
     std::thread::spawn(move || {
         let bitmap = bitmap;
-        let picture = png(&bitmap.0);
+        let picture = file(&bitmap.0, jpeg);
         drop(bitmap);
-        from_worker(move || {
-            let answer = answer.open();
-            let Some(picture) = picture else { return answer(Value::Null) };
-            let n = state(|state| {
-                state.shots += 1;
-                state.shot = Some(Rc::new(picture));
-                state.shots
-            });
-            answer(json!({ "n": n, "w": w, "h": h }));
-        });
+        from_worker(move || then.open()(picture));
     });
 }
 
-fn png(bitmap: &NSBitmapImageRep) -> Option<Vec<u8>> {
-    let none: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
-    unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &none) }.map(|data| data.to_vec())
+fn file(bitmap: &NSBitmapImageRep, jpeg: bool) -> Option<Vec<u8>> {
+    let how: Retained<NSDictionary<NSString, AnyObject>> = if jpeg { NSDictionary::from_retained_objects(&[unsafe { NSImageCompressionFactor }], &[Retained::into_super(Retained::into_super(Retained::into_super(NSNumber::new_f64(0.8))))]) } else { NSDictionary::new() };
+    let kind = if jpeg { NSBitmapImageFileType::JPEG } else { NSBitmapImageFileType::PNG };
+    unsafe { bitmap.representationUsingType_properties(kind, &how) }.map(|data| data.to_vec())
 }
 
 /// The picture last taken, for the interface to show.
