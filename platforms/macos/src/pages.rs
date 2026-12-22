@@ -575,7 +575,12 @@ fn failed(web: &WKWebView, error: &NSError) {
     let code = error.code();
     let domain = error.domain().to_string();
     let info = error.userInfo();
-    let failing = info.objectForKey(&ns("NSErrorFailingURLStringKey")).and_then(|value| value.downcast::<NSString>().ok()).map(|text| text.to_string());
+    // As an address, or as text, which macOS 27 leaves out.
+    let failing = info
+        .objectForKey(&ns("NSErrorFailingURLKey"))
+        .and_then(|value| value.downcast::<NSURL>().ok())
+        .map(|url| util::url_text(Some(&url)))
+        .or_else(|| info.objectForKey(&ns("NSErrorFailingURLStringKey")).and_then(|value| value.downcast::<NSString>().ok()).map(|text| text.to_string()));
     let address = failing.unwrap_or_else(|| address_of(web));
     // Stopped, or WebKit handing the load to a download, or a frame load interrupted by a policy
     // change: none of them is a failure to show.
