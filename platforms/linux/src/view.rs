@@ -267,9 +267,9 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     listen(id, &sheet);
     crate::block::going(id, "");
     put_script(id, "tongues", Some(crate::fonts::TONGUES.to_string()));
-    if vim_wanted() {
-        app(|app| app.vim = true);
-        put_script(id, "vim", Some(keys_script()));
+    if let Some(binds) = vim_wanted() {
+        put_script(id, "vim", Some(keys_script(&binds)));
+        app(|app| app.vim = Some(binds));
     }
     crate::onepassword::made(id);
     // A tab that was turned down before its page was made.
@@ -965,14 +965,40 @@ fn keys_words() -> &'static (String, String) {
     WORDS.get_or_init(|| (util::word(), format!("drift-{}", util::word())))
 }
 
-fn keys_script() -> String {
+fn keys_script(binds: &str) -> String {
     let (key, switch) = keys_words();
-    include_str!("../../windows/src/vim.js").replace("__KEY__", key).replace("__SWITCH__", switch)
+    include_str!("../../windows/src/vim.js").replace("__KEY__", key).replace("__SWITCH__", switch).replace("__BINDS__", &json!(binds).to_string())
 }
 
-/// Whether the settings ask for Vim keys in pages.
-fn vim_wanted() -> bool {
-    app(|app| app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false))
+/// Every Vim key there is, which the interface reads too: see ui/shared/vim.js.
+fn vim_list() -> &'static [Value] {
+    static LIST: OnceLock<Vec<Value>> = OnceLock::new();
+    LIST.get_or_init(|| serde_json::from_str(include_str!("../../../ui/shared/vim.json")).unwrap_or_default())
+}
+
+/// What each Vim key does with these settings, as `{ "j": "down" }`, or nothing with them off. The
+/// same as `vimBinds` in ui/shared/vim.js.
+fn vim_binds(settings: &Value) -> Option<String> {
+    if !settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    let off = settings.get("vimOff").and_then(Value::as_array);
+    let mut binds = serde_json::Map::new();
+    for each in vim_list() {
+        let id = &each["id"];
+        if off.is_some_and(|off| off.contains(id)) {
+            continue;
+        }
+        let own = settings.get("vimBinds").and_then(|own| own.get(id.as_str()?)).and_then(Value::as_array);
+        for key in own.or(each["keys"].as_array()).into_iter().flatten().filter_map(Value::as_str) {
+            binds.entry(key).or_insert_with(|| id.clone());
+        }
+    }
+    Some(Value::Object(binds).to_string())
+}
+
+fn vim_wanted() -> Option<String> {
+    app(|app| vim_binds(&app.settings))
 }
 
 /// Says `detail` to the Vim keys script in a page's main frame.
@@ -980,39 +1006,40 @@ fn keys_say(sheet: &Sheet, detail: &str) {
     run(sheet, &format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {} }}))", json!(keys_words().1), json!(detail)), Some(WORLD), |_| {});
 }
 
-/// Turns the Vim keys on or off in every page, when the settings have changed their mind.
+/// Turns the Vim keys on or off in every page, or changes them, when the settings have changed
+/// their mind. A frame inside a page hears of it when it's next loaded: the engine has no way in.
 pub fn apply_keys() {
     let wanted = vim_wanted();
-    if app(|app| std::mem::replace(&mut app.vim, wanted)) == wanted {
+    if app(|app| std::mem::replace(&mut app.vim, wanted.clone())) == wanted {
         return;
     }
     let pages: Vec<(String, Sheet)> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.sheet.clone())).collect());
     for (id, sheet) in pages {
-        put_script(&id, "vim", wanted.then(keys_script));
-        if wanted {
-            let live = format!("if (location.protocol !== 'drift:' && dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: '1' }}))) {{ {} }}", json!(keys_words().1), keys_script());
-            run(&sheet, &live, Some(WORLD), |_| {});
-        } else {
-            keys_say(&sheet, "0");
+        put_script(&id, "vim", wanted.as_deref().map(keys_script));
+        match &wanted {
+            // It asks first whether the document has it already, and only says what's new if so.
+            Some(binds) => run(&sheet, &format!("if (location.protocol !== 'drift:') {{ {} }}", keys_script(binds)), Some(WORLD), |_| {}),
+            None => keys_say(&sheet, "0"),
         }
     }
 }
 
-/// Passes a key to the Vim keys script in a page's main frame: one pressed in a frame inside it
-/// that had no use for it, or in the interface. Only the keys that scroll and show link hints.
-pub fn keys_press(id: &str, key: &str) {
-    if !app(|app| app.vim) || key.len() != 1 || !key.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+/// Has the Vim keys script in a page's main frame do something, for a key pressed in a frame
+/// inside it that had no use for it, or in the interface. Only what's done in a page: scrolling
+/// and link hints.
+pub fn keys_press(id: &str, what: &str) {
+    if app(|app| app.vim.is_none()) || !vim_list().iter().any(|each| each["id"] == what && each["page"] == true) {
         return;
     }
     if let Some(sheet) = app::sheet(id) {
-        keys_say(&sheet, &format!("k{key}"));
+        keys_say(&sheet, &format!("k{what}"));
     }
 }
 
 /// What the Vim keys script asked for, by opening a window at `address`: the interface is told,
 /// if the request has the word only that script knows.
 fn keys_asked(id: &str, address: &str) {
-    if !app(|app| app.vim) {
+    if app(|app| app.vim.is_none()) {
         return;
     }
     let asked = address.split_once('#').and_then(|(_, rest)| rest.strip_prefix(keys_words().0.as_str())).and_then(|rest| rest.strip_prefix('.'));
@@ -1093,3 +1120,29 @@ pub fn close_all() {
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binds(settings: Value) -> Value {
+        vim_binds(&settings).map_or(Value::Null, |binds| serde_json::from_str(&binds).unwrap())
+    }
+
+    #[test]
+    fn vim_keys_are_off_until_turned_on() {
+        assert_eq!(binds(json!({})), Value::Null);
+        assert_eq!(binds(json!({ "vimKeys": false, "vimBinds": { "down": ["s"] } })), Value::Null);
+        let begun = binds(json!({ "vimKeys": true }));
+        assert_eq!((&begun["j"], &begun["gg"], &begun["O"], &begun["?"]), (&json!("down"), &json!("top"), &json!("new"), &json!("help")));
+    }
+
+    #[test]
+    fn vim_keys_can_be_changed_one_by_one() {
+        let changed = binds(json!({ "vimKeys": true, "vimOff": ["close", "gone"], "vimBinds": { "down": ["s", "zj"], "up": [], "next": "nonsense" } }));
+        assert_eq!((&changed["s"], &changed["zj"]), (&json!("down"), &json!("down")));
+        assert!(["j", "k", "x"].iter().all(|key| changed.get(key).is_none()));
+        // What isn't a list of keys is passed over.
+        assert_eq!(changed["J"], json!("next"));
+    }
+}

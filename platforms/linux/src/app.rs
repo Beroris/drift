@@ -119,8 +119,8 @@ pub struct App {
     pub settings: Value,
     /// The settings the browser engine was started with, which only a restart changes.
     pub started: Value,
-    /// Whether pages have been given the Vim keys, as the settings last said.
-    pub vim: bool,
+    /// What each of the Vim keys pages have been given does, as JSON, while they're on.
+    pub vim: Option<String>,
     /// How loud each tab that has been turned down plays, from 0 to 1.
     pub volumes: HashMap<String, f64>,
     /// The last press of a mouse button, for a move of the window that starts with it.
@@ -177,7 +177,7 @@ thread_local! {
         recording: false,
         settings: Value::Null,
         started: Value::Null,
-        vim: false,
+        vim: None,
         volumes: HashMap::new(),
         press: None,
         mouse: None,
