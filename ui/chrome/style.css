@@ -820,7 +820,7 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
 .tab .lent svg { width: 14px; height: 14px; }
 
 /* What a tool asks of the owner: to connect, or for a tab. Like the update card, taller. */
-#ask {
+#ai-card {
   position: fixed;
   top: 18px;
   right: 18px;
@@ -836,20 +836,20 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
   box-shadow: var(--shadow);
   animation: rise 0.14s var(--ease);
 }
-#ask[hidden] { display: none; }
-#ask .top { display: flex; align-items: center; gap: 8px; }
-#ask .glyph { display: grid; flex: none; color: var(--faint); }
-#ask .text { min-width: 0; color: var(--muted); }
-#ask .who { color: var(--text); font-weight: 500; }
-#ask .why { margin: 0; color: var(--text); overflow-wrap: anywhere; max-height: 5.4em; overflow: auto; }
-#ask .note { margin: 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
-#ask .none { margin: 0; padding: 8px; color: var(--faint); font-size: 12px; }
-#ask .pick { display: flex; flex-direction: column; gap: 2px; max-height: 196px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-#ask .choice { display: flex; align-items: center; gap: 9px; height: 32px; flex: none; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; transition: background 0.12s, color 0.12s; }
-#ask .choice:hover { background: var(--hover); color: var(--text); }
-#ask .choice[aria-selected="true"] { background: var(--selected); color: var(--text); box-shadow: var(--rest); }
-#ask .choice .face { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
-#ask .choice .label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#ask .buttons { display: flex; justify-content: flex-end; gap: 6px; }
-#ask .quiet { color: var(--muted); padding: 0 8px; height: 28px; border-radius: 7px; transition: color 0.12s, background 0.12s; }
-#ask .quiet:hover { color: var(--text); background: var(--hover); }
+#ai-card[hidden] { display: none; }
+#ai-card .top { display: flex; align-items: center; gap: 8px; }
+#ai-card .glyph { display: grid; flex: none; color: var(--faint); }
+#ai-card .text { min-width: 0; color: var(--muted); }
+#ai-card .who { color: var(--text); font-weight: 500; }
+#ai-card .why { margin: 0; color: var(--text); overflow-wrap: anywhere; max-height: 5.4em; overflow: auto; }
+#ai-card .note { margin: 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
+#ai-card .none { margin: 0; padding: 8px; color: var(--faint); font-size: 12px; }
+#ai-card .pick { display: flex; flex-direction: column; gap: 2px; max-height: 196px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+#ai-card .choice { display: flex; align-items: center; gap: 9px; height: 32px; flex: none; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; transition: background 0.12s, color 0.12s; }
+#ai-card .choice:hover { background: var(--hover); color: var(--text); }
+#ai-card .choice[aria-selected="true"] { background: var(--selected); color: var(--text); box-shadow: var(--rest); }
+#ai-card .choice .face { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
+#ai-card .choice .label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ai-card .buttons { display: flex; justify-content: flex-end; gap: 6px; }
+#ai-card .quiet { color: var(--muted); padding: 0 8px; height: 28px; border-radius: 7px; transition: color 0.12s, background 0.12s; }
+#ai-card .quiet:hover { color: var(--text); background: var(--hover); }

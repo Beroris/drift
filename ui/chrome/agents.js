@@ -71,10 +71,10 @@ on('ai.answered', (message) => {
   changed();
 });
 
-// A tab woken to be shared has its page now.
+// A tab woken to be shared has its page now, once it has got to its address.
 on('view', (message) => {
   const request = waking.get(message.id);
-  if (request === undefined) return;
+  if (request === undefined || !message.done) return;
   waking.delete(message.id);
   send('ai.answer', { request, tab: message.id });
 });
@@ -136,7 +136,7 @@ function drawGroups() {
 
 // ---------- The cards ----------
 
-const card = $('ask');
+const card = $('ai-card');
 
 /** The owner's tabs that a tool may be given: ones with a web page or a file, in a workspace
  *  that isn't locked, that no tool has already. The ones showing come first, then the most
@@ -183,6 +183,9 @@ function drawCard() {
     card.title = now.program ?? '';
   }
   if (now.kind === 'ask') drawPicker(now);
+  // Under the card that's out already, if there is one.
+  const above = [$('offer'), $('update')].filter((other) => !other.hidden).map((other) => other.getBoundingClientRect().bottom);
+  card.style.top = above.length ? `${Math.max(...above) + 8}px` : '';
   stay(card);
   card.hidden = false;
   report();
@@ -251,3 +254,6 @@ card.addEventListener('click', (event) => {
 
 watch(drawGroups);
 watch(drawCard);
+// The other cards coming and going move this one.
+const moved = new MutationObserver(() => !card.hidden && drawCard());
+for (const other of ['offer', 'update']) moved.observe($(other), { attributeFilter: ['hidden'] });

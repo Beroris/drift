@@ -61,6 +61,8 @@ struct State {
     loads: HashMap<String, Vec<Box<dyn FnOnce(bool)>>>,
     /// When each tool's tab last set off for a page.
     going: HashMap<String, std::time::Instant>,
+    /// When each page last finished loading, and whether it loaded.
+    arrived: HashMap<String, (std::time::Instant, bool)>,
     made: u64,
 }
 
@@ -82,7 +84,7 @@ enum Allowed {
     Yes,
     No,
     /// The owner hasn't said. Calls made meanwhile wait, and are let go if they wait too long.
-    Asking(Vec<(Rc<Cell<bool>>, Box<dyn FnOnce()>)>),
+    Asking(Vec<(Rc<Cell<bool>>, Box<dyn FnOnce(bool)>)>),
 }
 
 struct Tab {
@@ -294,7 +296,7 @@ pub fn allow(connection: u64, yes: bool, remember: bool) {
     if let Allowed::Asking(waiting) = before {
         for (alive, go) in waiting {
             if alive.get() {
-                go();
+                go(yes);
             }
         }
     }
@@ -344,6 +346,7 @@ pub fn closed(id: &str) {
     let had = state(|state| {
         state.loads.remove(id);
         state.going.remove(id);
+        state.arrived.remove(id);
         let mut had = false;
         for client in state.clients.values_mut() {
             let before = client.tabs.len();
@@ -467,7 +470,11 @@ pub fn starting(id: &str, address: &str) -> bool {
 
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
-    let waiting = state(|state| state.loads.remove(id)).unwrap_or_default();
+    let waiting = state(|state| {
+        state.arrived.insert(id.to_string(), (std::time::Instant::now(), ok));
+        state.loads.remove(id)
+    })
+    .unwrap_or_default();
     for then in waiting {
         then(ok);
     }
@@ -637,6 +644,7 @@ pub fn request(connection: u64, message: Value, reply: Reply) {
         Some(Gate::Refused(why)) => reply(json!({ "error": why })),
         Some(Gate::Wait(name)) => {
             // Waits for the owner's yes, but not for ever.
+            let refused = format!("The owner didn't allow {name} to use Drift.");
             let alive = Rc::new(Cell::new(true));
             let reply = Rc::new(RefCell::new(Some(reply)));
             let (late, still) = (reply.clone(), alive.clone());
@@ -647,9 +655,13 @@ pub fn request(connection: u64, message: Value, reply: Reply) {
                     reply(json!({ "error": format!("Waiting for the owner to allow {name} to use Drift. They'll see a card in Drift when they next look at it. Try again in a while.") }));
                 }
             });
-            let start: Box<dyn FnOnce()> = Box::new(move || {
+            let start: Box<dyn FnOnce(bool)> = Box::new(move |yes| {
                 if let Some(reply) = reply.borrow_mut().take() {
-                    go(reply);
+                    if yes {
+                        go(reply);
+                    } else {
+                        reply(json!({ "error": refused }));
+                    }
                 }
             });
             state(|state| {
@@ -669,7 +681,10 @@ fn run(connection: u64, tool: &str, args: Value, done: Done) {
         _ => {
             let tool = tool.to_string();
             let asked = args.clone();
-            with_tab(connection, &asked, done, move |short, id, done| act(&tool, connection, short, id, args, done));
+            with_tab(connection, &asked, done, move |short, id, done| {
+                let done = if tool == "close_tab" { done } else { kept(connection, &id, &short, done) };
+                act(&tool, connection, short, id, args, done)
+            });
         }
     }
 }
@@ -730,7 +745,8 @@ fn open(connection: u64, args: &Value, done: Done) {
     wait_load(&id, move |result| {
         listen(connection, &tab, &page_id);
         done(loaded_text(&tab, &page_id, result).map(|mut answer| {
-            answer["text"] = json!(format!("Opened {tab}. {}", answer["text"].as_str().unwrap_or("")));
+            let said = answer["text"].as_str().unwrap_or("").to_string();
+            answer["text"] = json!(if said.starts_with("Loaded") { format!("Opened {tab}.") } else { format!("Opened {tab}. {said}") });
             answer
         }));
     });
@@ -802,6 +818,15 @@ fn ask(connection: u64, args: &Value, done: Done) {
     });
 }
 
+/// For a tab that's taken back, or closed, while a call on it runs: what the call found isn't said.
+fn kept(connection: u64, id: &str, short: &str, done: Done) -> Done {
+    let (id, short) = (id.to_string(), short.to_string());
+    Box::new(move |result| {
+        let has = state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)));
+        done(if has { result } else { Err(format!("{short} was taken back or closed while the call ran.")) })
+    })
+}
+
 /// Finds the tab a call is about, wakes its page if it was unloaded, and hands it to `act`.
 fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, String, Done) + 'static) {
     let asked = args.get("tab").and_then(Value::as_str).map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
@@ -847,7 +872,8 @@ fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result
     let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
     page::run_in(id, WORLD, drift_mcp::page_script(act, &args), move |answer| {
         then(match answer.get("error").and_then(Value::as_str) {
-            Some(why) => Err(why.trim_start_matches("Error: ").to_string()),
+            // The message, without where in Drift's own script it was raised.
+            Some(why) => Err(why.lines().next().unwrap_or("").trim_start_matches("Error: ").to_string()),
             None => Ok(answer.get("value").cloned().unwrap_or(Value::Null)),
         })
     });
@@ -1100,21 +1126,28 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
         }
         // If the click sent the page somewhere, the answer waits for it to get there.
         after(400, move || {
-            let went = state(|state| state.going.get(&page).is_some_and(|when| *when >= before));
-            let said = format!("Clicked {what} in {tab}.{covered}");
+            let (went, arrived) = state(|state| {
+                let went = state.going.get(&page).copied().filter(|when| *when >= before);
+                (went.is_some(), went.and_then(|when| state.arrived.get(&page).filter(|(at, _)| *at >= when).map(|(_, ok)| *ok)))
+            });
             if !went {
-                return done(Ok(json!({ "text": said })));
+                return done(Ok(json!({ "text": format!("Clicked {what} in {tab}.{covered}") })));
             }
             let other = page.clone();
-            wait_load(&page, move |result| {
+            let wait = move |then: Box<dyn FnOnce(Result<bool, ()>)>| match arrived {
+                // It got there already.
+                Some(ok) => then(Ok(ok)),
+                None => wait_load(&page, then),
+            };
+            wait(Box::new(move |result| {
                 let (address, title) = describe(&other);
                 let state = match result {
-                    Ok(true) => "and a new page loaded",
-                    Ok(false) => "and the page it went to didn't load",
-                    Err(()) => "and a new page is still loading",
+                    Ok(true) => "which loaded a new page",
+                    Ok(false) => "which went to a page that didn't load",
+                    Err(()) => "which is still loading a new page",
                 };
-                done(Ok(json!({ "text": format!("{said} {state}."), "page": { "url": address, "title": title } })));
-            });
+                done(Ok(json!({ "text": format!("Clicked {what} in {tab}, {state}.{covered}"), "page": { "url": address, "title": title } })));
+            }));
         });
     });
 }

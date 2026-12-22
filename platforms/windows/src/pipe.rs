@@ -39,7 +39,8 @@ const CALL_LIMIT: Duration = Duration::from_secs(150);
 /// What every copy of Drift and `drift mcp` agree to call one data folder's pipe and its sign
 /// that Drift is running: the folder's path, folded into a number.
 fn key() -> String {
-    let folder = util::data_folder().to_string_lossy().trim_start_matches(r"\\?\").trim_end_matches(['\\', '/']).to_lowercase();
+    // Written either way round, a folder is the same folder.
+    let folder = util::data_folder().to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in folder.bytes() {
         hash ^= u64::from(byte);
@@ -553,12 +554,19 @@ impl drift_mcp::Link for Link {
         self.calls += 1;
         let mut message = request.clone();
         message["call"] = json!(self.calls);
-        let lines = self.lines.as_mut().ok_or("Drift isn't connected.")?;
-        let handle = lines.handle;
+        let mut handle = self.lines.as_ref().ok_or("Drift isn't connected.")?.handle;
         if send(handle, None, &message).is_err() {
+            // The line broke while nothing was being asked, as when Drift restarted or the owner
+            // stopped this tool. The call never got there, so it's sent once more on a new line.
             self.drop_line();
-            return Err("Drift closed before it could answer. If it's running again, try again.".into());
+            self.connect(hello)?;
+            handle = self.lines.as_ref().ok_or("Drift isn't connected.")?.handle;
+            if send(handle, None, &message).is_err() {
+                self.drop_line();
+                return Err("Drift closed before it could answer. If it's running again, try again.".into());
+            }
         }
+        let lines = self.lines.as_mut().ok_or("Drift isn't connected.")?;
         loop {
             let line = match lines.next(None, Some(CALL_LIMIT + Duration::from_secs(10)), 256 * 1024 * 1024) {
                 Ok(line) => line,
