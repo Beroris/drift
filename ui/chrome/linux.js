@@ -198,14 +198,16 @@ function hovering() {
 
 // ---------- Ads ----------
 
-/** The switch for the site in front, in the address box's panel. */
+/** The switch for the site in front, in the address box's panel. It's for cookie banners too. */
 export function adsRow(tab) {
-  if (!linux || !tab || !/^https?:/.test(tab.url) || S.settings.blockAds === false) return null;
+  if (!linux || !tab || !/^https?:/.test(tab.url)) return null;
+  const what = [S.settings.blockAds !== false && 'ads', S.settings.hideCookies !== false && 'cookie banners'].filter(Boolean).join(' and ');
+  if (!what) return null;
   const site = host(tab.url).replace(/^www\./, '');
   const allowed = S.settings.adSites ?? [];
   const off = allowed.includes(site);
   return {
-    label: off ? 'Block ads on this site' : 'Allow ads on this site',
+    label: `${off ? 'Block' : 'Allow'} ${what} on this site`,
     icon: 'shield',
     run: () => {
       S.settings.adSites = off ? allowed.filter((each) => each !== site) : [...allowed, site].sort();

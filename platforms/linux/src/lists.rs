@@ -343,6 +343,28 @@ pub fn popups(lists: &[&str]) -> HashSet<String> {
     found
 }
 
+/// The style sheets in `lists`, with the pages each is for, as WebKit writes them. A list asks for
+/// one where hiding something leaves a page that can't be scrolled.
+pub fn styles(lists: &[&str]) -> Vec<(String, Vec<String>)> {
+    let mut found: BTreeMap<String, HashSet<String>> = BTreeMap::new();
+    for line in lists.iter().flat_map(|list| wanted(list)) {
+        let Some((sites, rule)) = line.split_once("##") else { continue };
+        let Some((selector, style)) = rule.strip_suffix(')').and_then(|rule| rule.split_once(":style(")) else { continue };
+        // Nothing that could fetch something or end the rule it's in.
+        if !plain(selector) || !style.bytes().all(|byte| byte.is_ascii_alphanumeric() || b" :;!-.%".contains(&byte)) {
+            continue;
+        }
+        if let Some((on, off)) = domains(sites, ',')
+            && !on.is_empty()
+            && off.is_empty()
+        {
+            found.entry(format!("{selector} {{ {style} }}")).or_default().extend(on);
+        }
+    }
+    let page = |site: String| [format!("https://*.{site}/*"), format!("http://*.{site}/*")];
+    found.into_iter().map(|(css, sites)| (css, sites.into_iter().flat_map(page).collect())).collect()
+}
+
 /// The host in `||ads.example^`, if the pattern is that and nothing more.
 fn whole_host(pattern: &str) -> Option<&str> {
     let host = pattern.strip_prefix("||")?;
@@ -427,6 +449,13 @@ mod tests {
     fn a_popup_can_be_told_by_its_host() {
         let found = popups(&["! list\n||pop.example^$popup,third-party\n||one.example^$popup,domain=a.example\n||all.example^\n||path.example/x$popup\n||fine.example^$popup\n@@||fine.example^$popup"]);
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["pop.example"]);
+    }
+
+    #[test]
+    fn a_style_is_only_for_its_sites() {
+        let mut found = styles(&["a.example##body:style(overflow: auto !important;)\nb.example##body:style(overflow: auto !important;)\n##html:style(top: 0)\nc.example##.x:style(background: url(//d.example/x))\nc.example##.x:has-text(a):style(top: 0)"]);
+        found.iter_mut().for_each(|(_, sites)| sites.sort());
+        assert_eq!(found, [("body { overflow: auto !important; }".to_string(), ["http://*.a.example/*", "http://*.b.example/*", "https://*.a.example/*", "https://*.b.example/*"].map(String::from).to_vec())]);
     }
 
     #[test]

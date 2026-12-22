@@ -719,6 +719,7 @@ window.addEventListener('hashchange', show);
 const BLOCKER = 'ddkjiahejlhfcafbddmgiahcphecmpfh';
 const cookiesHint = $('cookies-hint').textContent;
 function cookiesRow(list) {
+  if (linux) return;
   const there = (list ?? []).some((extension) => extension.id === BLOCKER && extension.enabled);
   const off = !there && (list ?? []).some((extension) => extension.id === BLOCKER);
   document.querySelector('[data-key="hideCookies"]').hidden = !there;

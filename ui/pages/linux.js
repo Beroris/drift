@@ -54,7 +54,9 @@ if (linux && document.body.classList.contains('settings')) {
 
   // Tracking and ads.
   hint('tracking', 'Keeps sites from following you with cookies from one to the next. Strict also blocks every cookie from other sites, which can break signing in.');
-  find('[data-key="tracking"] [value="basic"]').remove();
+  // Basic and Balanced are one here. A computer it's synced with may have chosen Basic.
+  settings().then((all) => all.tracking !== 'basic' && find('[data-key="tracking"] [value="basic"]').remove());
+  hint('hideCookies', 'Uses the lists uBlock Origin has for them. Banners are hidden, not answered. If a site misbehaves, turn blocking off for it with the button in the address box.');
   DEFAULTS.blockAds = true;
   DEFAULTS.adSites = [];
   row('tracking').before(

@@ -143,7 +143,7 @@ fn main() -> glib::ExitCode {
         eprintln!("{panic}");
     }));
     if words.first().map(String::as_str) == Some(block::MAKE) {
-        return if block::make() { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
+        return if block::make(words.get(1).map_or("", String::as_str)) { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
     }
     fonts::start();
     // GTK looks for every Vulkan driver there is, which on a laptop with two graphics cards wakes
