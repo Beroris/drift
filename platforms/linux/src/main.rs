@@ -98,6 +98,16 @@ pub fn running() -> bool {
     answer.ok().and_then(|answer| answer.get::<(bool,)>()).is_some_and(|(has,)| has)
 }
 
+unsafe extern "C" {
+    /// GLib's own. The Rust crate no longer has it.
+    fn g_unix_signal_add(signal: libc::c_int, call: extern "C" fn(*mut libc::c_void) -> libc::c_int, data: *mut libc::c_void) -> libc::c_uint;
+}
+
+extern "C" fn asked_to_end(_: *mut libc::c_void) -> libc::c_int {
+    bridge::quit();
+    1
+}
+
 /// Takes the name, or finds the copy that has it. One that's just closing may hold it and not
 /// answer, so it's asked for again until that one has gone.
 fn held() -> gtk::Application {
@@ -178,6 +188,12 @@ fn main() -> glib::ExitCode {
             door::open();
             sync::start();
             bridge::show_window();
+            // Logging out asks programs to end this way, and history may not be written down yet.
+            for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+                // SAFETY: `asked_to_end` takes nothing and lives as long as Drift. GLib calls it
+                // from the main loop, not from inside the signal.
+                unsafe { g_unix_signal_add(signal, asked_to_end, std::ptr::null_mut()) };
+            }
             if !private::is() {
                 update::tidy();
             }
