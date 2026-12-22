@@ -250,22 +250,58 @@ to work.
 
 The interface is the same page, and nearly everything above works the same way. These differ:
 
-- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any.
+- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any. That goes for
+  uBlock Origin Lite too.
 - **1Password is built in.** Drift fills user names, passwords and one-time codes from the 1Password
   app. See [1Password on Linux](#1password-on-linux). Other password managers have to be used from
   their own apps.
 - **Ad blocking is built in.** Drift blocks ads and trackers with the EasyList, EasyPrivacy and
-  uBlock Origin lists, and closes pop-ups that lead to ad sites. Settings, Privacy turns it off, and
-  the button in the address box turns it off for one site. It doesn't touch the ads inside YouTube
-  videos, and some sites notice it that uBlock Origin itself would get past.
+  uBlock Origin lists, and closes pop-ups that lead to ad sites. It hides cookie banners with uBlock
+  Origin's lists for them. Settings, Privacy has a switch for each, and the button in the address box
+  lets one site off both. Drift doesn't touch the ads inside YouTube videos, and some sites notice it
+  that uBlock Origin itself would get past. The first start after a change to the lists takes about
+  half a minute to get the banner rules ready.
 - **The lock takes a PIN only.** It locks when the screen does.
 - **No popping a video out** into a window of its own, and no saved passwords or form details.
+- **Tabs are unloaded, but don't sleep first.** WebKitGTK gives Drift no way to pause a page, or to ask
+  one to use less memory. It slows the timers of pages you can't see by itself.
+- **WebKit does the swiping and pinching** on a touchpad or touch screen, so they look and feel as they
+  do in other WebKit browsers.
 - **Media keys** act on the page that's playing through the desktop's own media controls.
+- **News comes as your desktop's own notifications.** If they're turned off there, Settings, Live says
+  so.
+- **The token for settings sync is in your desktop's keyring**, GNOME Keyring or KWallet for example. If
+  there's no keyring, or it stays locked, Drift says so and doesn't sync. It never writes the token in a
+  file.
+- **Many desktops use `Alt` and a drag to move windows** and take `Alt` and a click with it. If a glance
+  doesn't open, pick another key in Settings, Split view and Glance.
 - **Updates** go in as Drift closes if you unpacked it into your home folder. The `.deb` belongs to the
   system, so Drift fetches the new one and waits for you to press Restart, and the system asks for
   your password.
 - Drift follows the desktop's dark or light setting, and asks for files and folders with the
   desktop's own dialogs.
+
+### AI tools on Linux
+
+They work as described [above](#ai-tools), through a socket that only Drift's own program can use, under
+your own account, and only while AI tools are on. To add Drift to a tool, run one of these once in a
+terminal. Settings, AI tools has the exact line for the copy you're running.
+
+```
+claude mcp add --scope user drift -- /usr/bin/drift mcp
+codex mcp add drift -- /usr/bin/drift mcp
+```
+
+The socket is in the folder your desktop keeps for running programs, `$XDG_RUNTIME_DIR`. Without that
+folder, or if somebody else could get into it, no tool can connect, and Settings says why.
+
+- A tool's clicks and typing are done by a script. A page can tell them from yours, some pages ignore
+  them, and nothing shows as hovered. The tool is told so.
+- A tool can't show a page in another colour scheme, click or type in a frame from another site, choose
+  files, or open a list, a calendar or a colour picker. It fills those in instead.
+- A tool's tabs don't go to sleep between uses. They stay open until the tool or you close them.
+- Pictures show dots over password fields, also over ones the page itself is showing.
+- Drift doesn't fill in anything from 1Password in a tab a tool has. Take the tab back first.
 
 ### 1Password on Linux
 
