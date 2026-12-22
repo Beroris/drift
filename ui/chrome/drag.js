@@ -149,7 +149,7 @@ const same = (a, b) => a.list === b.list && a.index === b.index && (a.folder ?? 
 
 sidebar.addEventListener('pointerdown', (event) => {
   const item = event.target.closest('.tab[data-id], .tile[data-id]');
-  if (!item || event.button !== 0 || event.target.closest('[data-do], input') || hold.on) return;
+  if (!item || event.button !== 0 || event.target.closest('[data-do]:not(.back), input') || hold.on) return;
   const id = item.dataset.id;
   const tab = S.tabs.get(id);
   const folder = tab ? null : findFolder(id)?.folder;

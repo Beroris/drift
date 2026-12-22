@@ -65,10 +65,10 @@ the start.
   pinned yet, the two places show as a heading and a line each.
 - **Clear the rest.** "Clear" on the line under the pinned tabs closes every tab below it, except
   the one you're on. `Ctrl+Shift+T` brings them back, one at a time.
-- **Pinned tabs know where they belong.** One keeps the address it was pinned at. Wander off, and a
-  button on the tab takes you back; nothing else does, not sleeping and not a restart. Right-click
-  the tab to change the address. Any tab can have a name and an icon of your own: double-click its
-  title to rename it.
+- **Pinned tabs know where they belong.** One keeps the address it was pinned at. Wander off, and
+  its icon turns into a button under the mouse that takes you back; nothing else does, not sleeping
+  and not a restart. Right-click the tab to change the address. Any tab can have a name and an icon
+  of your own: double-click its title to rename it.
 - **Folders.** Group tabs in folders, pinned or not, and folders in folders. Drag a tab in, out or between
   them. Hold it over a shut folder and the folder opens. A shut folder still shows the tab you're on.
 - **Several tabs at once.** `Ctrl` or `Shift` and click selects more than one, to drag, pin, close,

@@ -80,7 +80,7 @@ function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini back" data-do="home" hidden>${icons.home}</button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="back" data-do="home" hidden>${icons.home}</button><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
   return row;
 }
 
@@ -131,10 +131,13 @@ export function sayGlance(element, ids) {
   if (came && element.isConnected && !still()) mark.animate([{ opacity: 0 }, {}], { duration: 160, easing: 'ease-out' });
 }
 
-/** The button that takes a pinned tab back to its own address: there once it has left it. */
+/** The button that takes a pinned tab back to its own address: there once it has left it. In a row
+ *  the tab's picture turns into it under the mouse; a tile has it in the corner, since pressing the
+ *  middle of a tile is how it's opened. */
 function wayBack(element, tab) {
   const button = element.querySelector('.back');
   button.hidden = !isAway(tab);
+  element.classList.toggle('strayed', !button.hidden);
   if (!button.hidden) button.title = `Back to ${shown(tab.home).replace(/^https?:\/\/(www\.)?/, '')}\nWith Ctrl, keep this page in a tab of its own`;
 }
 
@@ -176,7 +179,7 @@ function makeTile() {
   const tile = document.createElement('div');
   tile.className = 'tile';
   tile.setAttribute('role', 'tab');
-  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="mini back" data-do="home" hidden>${icons.home}</button>`;
+  tile.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="back" data-do="home" hidden>${icons.home}</button>`;
   return tile;
 }
 

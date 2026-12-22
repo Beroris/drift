@@ -191,7 +191,7 @@ body.dragging .head .clear { visibility: hidden; }
   transition: background 0.12s, color 0.12s, box-shadow 0.12s, scale 0.12s var(--ease);
 }
 .tab:hover { background: var(--hover); color: var(--text); }
-.tab:active:not(:has(.mini:active)) { scale: 0.985; }
+.tab:active:not(:has(.mini:active, .back:active)) { scale: 0.985; }
 /* The tab in front rests a hair above the others: the same tab, picked up, is the one dragged. */
 .tab.active { background: var(--selected); color: var(--text); box-shadow: var(--rest); }
 .tab.shown { background: var(--hover); color: var(--text); }
@@ -775,10 +775,15 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .tile.picked:not(.active) { background: var(--selected); }
 .picked { box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0 1px transparent, 0 0 0 0 transparent, 0 0 0 0 transparent !important; }
 
-/* Back to the address it was pinned at: under the mouse, once the tab has left it. */
-.tab .back:not([hidden]) { display: none; opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s, display 0.12s allow-discrete; }
-.tab:hover .back:not([hidden]) { display: grid; opacity: 1; }
-@starting-style { .tab:hover .back:not([hidden]) { opacity: 0; } }
+/* Back to the address it was pinned at, once the tab has left it: under the mouse the tab's picture
+   turns into the button, as a playing tab's does into its pause button. That one comes first. */
+.tab .back { position: absolute; z-index: 1; left: 5px; top: 5px; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; color: var(--text); opacity: 0; pointer-events: none; transition: opacity 0.14s var(--ease), background 0.12s, scale 0.12s var(--ease); }
+.tab .back[hidden], .tab:is(.playing, .naming) .back { display: none; }
+.tab .back:hover { background: var(--press); }
+.tab .back:active { scale: 0.92; }
+.tab.strayed > :is(.face, .glanced) { transition: opacity 0.14s var(--ease), scale 0.16s var(--ease), translate 0.16s var(--ease); }
+body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > .back { opacity: 1; pointer-events: auto; }
+body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glanced) { opacity: 0; }
 .tile .back { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; color: var(--faint); opacity: 0; transition: background 0.12s, color 0.12s, opacity 0.12s; }
 .tile .back svg { width: 12px; height: 12px; }
 .tile:hover .back { opacity: 1; }
