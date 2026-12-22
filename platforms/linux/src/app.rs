@@ -307,6 +307,7 @@ pub fn arrange() {
         /// Whether to lift it over the interface, or put it back under.
         float: Option<bool>,
     }
+    let mut came = Vec::new();
     let (moves, stage, ui, raise) = app(|app| {
         let mut moves = Vec::new();
         let usual = app.usual;
@@ -325,6 +326,9 @@ pub fn arrange() {
             if let Some(float) = float {
                 view.floating = float;
             }
+            if show && !std::mem::replace(&mut view.shown, show) {
+                came.push(id.clone());
+            }
             view.shown = show;
             moves.push(Move { sheet: view.sheet.clone(), spot, show, float });
         }
@@ -332,6 +336,7 @@ pub fn arrange() {
         let raise: Vec<Sheet> = panes.iter().filter(|pane| pane.round == 0.0 || pane.under).filter_map(|pane| views.get(&pane.id)).map(|view| view.sheet.clone()).collect();
         (moves, app.stage.clone(), app.ui.as_ref().map(|ui| ui.sheet.clone()), raise)
     });
+    came.iter().for_each(|id| crate::rest::shown(id));
     let (Some(stage), Some(ui)) = (stage, ui) else { return };
     for change in &moves {
         if let Some(spot) = change.spot {

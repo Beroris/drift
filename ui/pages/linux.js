@@ -18,7 +18,7 @@ if (linux && document.body.classList.contains('settings')) {
 
   // Extensions, and the passwords and forms that go with Chromium.
   const link = find('#nav a[href="extensions.html"]');
-  gone(link.previousElementSibling, link, row('smartScreen'), row('secureDns'), row('flags'), row('popOut'), row('mediaKeys'), row('restCovered'));
+  gone(link.previousElementSibling, link, row('smartScreen'), row('secureDns'), row('flags'), row('popOut'), row('mediaKeys'), row('restCovered'), row('sleep'));
   const forms = row('savePasswords').closest('.group');
   gone(forms.previousElementSibling, forms);
   for (const box of document.querySelectorAll('input[value="autofill"]')) gone(box.closest('.row'));

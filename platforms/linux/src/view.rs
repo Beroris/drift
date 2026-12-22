@@ -143,6 +143,13 @@ fn manager_for(target: &Target) -> webkit::UserContentManager {
             later(move || crate::onepassword::heard(&id, &message));
         });
         manager.register_script_message_handler("pass", Some(WORLD));
+        // That something has been typed in a document inside the page, and nothing more.
+        let Target::Page(id) = target.clone() else { unreachable!() };
+        manager.connect_script_message_received(Some("kept"), move |_, message| {
+            let (id, message) = (id.clone(), message.to_str());
+            later(move || crate::rest::told(&id, &message));
+        });
+        manager.register_script_message_handler("kept", Some(WORLD));
     }
     manager
 }
@@ -171,6 +178,8 @@ fn dress(settings: &webkit::Settings) {
     settings.set_enable_fullscreen(true);
     settings.set_enable_media_stream(true);
     settings.set_enable_webrtc(true);
+    // Goes for pages from the next one they load.
+    settings.set_enable_page_cache(on("keepPages", false));
     settings.set_enable_mediasource(true);
     settings.set_enable_encrypted_media(true);
     settings.set_enable_smooth_scrolling(true);
@@ -275,6 +284,7 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
         app(|app| app.vim = Some(binds));
     }
     crate::onepassword::made(id);
+    crate::rest::made(id, &sheet);
     // A tab that was turned down before its page was made.
     if let Some(level) = app(|app| app.volumes.get(id).copied()) {
         put_script(id, "volume", Some(sound_script(level)));
@@ -313,7 +323,7 @@ pub fn put_script(id: &str, name: &'static str, source: Option<String>) {
         // These change what the page's own scripts get.
         "volume" => (Frames::AllFrames, None),
         "offers" => (Frames::TopFrame, None),
-        "vim" | "tongues" => (Frames::AllFrames, Some(WORLD)),
+        "vim" | "tongues" | "typed" => (Frames::AllFrames, Some(WORLD)),
         _ => (Frames::TopFrame, Some(WORLD)),
     };
     let script = source.map(|source| match world {
@@ -513,6 +523,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             if linked == Some(true) {
                 emit(json!({ "e": "hover", "id": id, "url": "" }));
             }
+            crate::rest::turned(id);
             if coming == Some(false) {
                 secure::answered(id);
             }
@@ -1183,6 +1194,7 @@ pub fn close(id: &str) {
     permit::closed(id);
     crate::block::closed(id);
     crate::onepassword::closed(id);
+    crate::rest::forget(id);
     secure::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
@@ -1193,6 +1205,7 @@ pub fn close(id: &str) {
     if let Some(view) = view {
         view.manager.unregister_script_message_handler("drift", Some(WORLD));
         view.manager.unregister_script_message_handler("pass", Some(WORLD));
+        view.manager.unregister_script_message_handler("kept", Some(WORLD));
         view.sheet.stop_loading();
         view.sheet.unparent();
     }
