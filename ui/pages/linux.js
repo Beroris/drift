@@ -40,6 +40,16 @@ if (linux && document.body.classList.contains('settings')) {
   why.textContent = 'It won\u2019t show Drift\u2019s until they\u2019re turned on there, for everything and for Drift.';
   live('every').querySelector('.hint').textContent = 'Live folders only look in the workspace you\u2019re in. Nothing looks while Drift is out of sight, unless your desktop is to tell you.';
 
+  // AI tools. Drift only lets them in through a socket nobody else can get at.
+  const shut = el('div.hint', { id: 'ai-shut', hidden: true });
+  shut.setAttribute('role', 'status');
+  shut.style.color = 'var(--text)';
+  row('aiTools').querySelector('.text').append(shut);
+  on('ai', (message) => {
+    shut.hidden = !message.shut;
+    shut.textContent = message.shut ? `No tool can connect: ${message.shut}.` : '';
+  });
+
   // Tracking and ads.
   hint('tracking', 'Keeps sites from following you with cookies from one to the next. Strict also blocks every cookie from other sites, which can break signing in.');
   find('[data-key="tracking"] [value="basic"]').remove();

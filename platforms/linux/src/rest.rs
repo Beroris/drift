@@ -121,7 +121,7 @@ pub fn forget(id: &str) {
 
 /// Whether a page is in use, though nobody may be looking at it.
 pub fn busy(id: &str) -> bool {
-    if app(|app| app.views.get(id).is_some_and(|view| view.shown || view.going.is_some() || view.mini)) || mini::opened_by(id) {
+    if app(|app| app.views.get(id).is_some_and(|view| view.shown || view.going.is_some() || view.mini)) || mini::opened_by(id) || crate::peek::held(id) || crate::agents::busy(id) {
         return true;
     }
     let Some(sheet) = app::sheet(id) else { return false };

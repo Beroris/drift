@@ -211,8 +211,10 @@ dependencies = [
 name = "drift-linux"
 version = "1.10.1"
 dependencies = [
+ "drift-mcp",
  "drift-sync",
  "gtk4",
+ "libc",
  "p256",
  "pbkdf2",
  "ruzstd",

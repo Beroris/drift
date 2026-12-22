@@ -215,6 +215,10 @@ pub fn ended(id: &str, expected: bool) -> bool {
 fn warn(id: &str) {
     let Some(sent) = state(|state| state.sent.remove(id)) else { return };
     log!("secure: {} has no secure version", sent.host);
+    // Drift's page about that lets a person go on. An AI tool's tab has no such page.
+    if crate::agents::owns(id) {
+        return view::insecure(id, &sent.plain);
+    }
     view::navigate(id, &format!("{}pages/insecure.html?{}", bridge::SITE, bridge::encoded(&sent.plain)));
 }
 

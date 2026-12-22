@@ -84,6 +84,13 @@ fn origin(address: &str) -> Option<String> {
 
 /// A page wants to use something. Always answered here, now or once the person has said.
 pub fn asked(id: &str, request: &webkit::PermissionRequest) -> bool {
+    // Nobody is there to answer for an AI tool's tab. In one of the owner's, a tool's click isn't
+    // theirs: what's allowed there without asking isn't then.
+    let unasked = request.is::<webkit::PointerLockPermissionRequest>() || request.downcast_ref::<webkit::UserMediaPermissionRequest>().is_some_and(webkit::functions::user_media_permission_is_for_display_device);
+    if crate::agents::owns(id) || (unasked && crate::agents::keeps(id, "the mouse or the screen")) {
+        request.deny();
+        return true;
+    }
     // The mouse is given back with Esc, and which screen is shared is asked by the desktop itself.
     if request.is::<webkit::PointerLockPermissionRequest>() {
         request.allow();
@@ -167,6 +174,10 @@ pub fn queried(id: &str, query: &webkit::PermissionStateQuery) -> bool {
         _ => return false,
     };
     let from = query.security_origin().map(|origin| origin.to_str().to_string()).unwrap_or_default();
+    if crate::agents::owns(id) {
+        query.finish(webkit::PermissionState::Denied);
+        return true;
+    }
     query.finish(match answered(&jars::of(id), &from, kind) {
         Some(true) => webkit::PermissionState::Granted,
         Some(false) => webkit::PermissionState::Denied,

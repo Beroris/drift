@@ -494,8 +494,17 @@ fn watch_script() -> String {
 pub fn made(id: &str) {
     let wanted = on();
     state(|state| state.on = wanted);
-    if wanted {
+    // An AI tool's tab is never filled in.
+    if wanted && !crate::agents::owns(id) {
         view::put_script(id, "pass", Some(watch_script()));
+    }
+}
+
+/// An AI tool's tab has become the owner's.
+pub fn given(id: &str) {
+    made(id);
+    if let Some(sheet) = app::sheet(id).filter(|_| on() && !view::is_own(&Target::Page(id.to_string()))) {
+        view::run(&sheet, &watch_script(), Some(view::WORLD), |_| {});
     }
 }
 
@@ -506,7 +515,7 @@ pub fn apply() {
         return;
     }
     let pages: Vec<(String, Sheet)> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.sheet.clone())).collect());
-    for (id, sheet) in pages {
+    for (id, sheet) in pages.into_iter().filter(|(id, _)| !crate::agents::owns(id)) {
         view::put_script(&id, "pass", wanted.then(watch_script));
         if wanted && !view::is_own(&Target::Page(id)) {
             view::run(&sheet, &watch_script(), Some(view::WORLD), |_| {});
@@ -525,7 +534,8 @@ pub fn closed(id: &str) {
 
 /// Hears from the script in a page where the sign-in box is, in the page's own units.
 pub fn heard(id: &str, message: &str) {
-    if !on() || message.len() > 400 {
+    // What an AI tool does in a page brings nothing up over it.
+    if !on() || message.len() > 400 || crate::agents::owns(id) || crate::agents::busy(id) {
         return;
     }
     let Some(sheet) = app::sheet(id) else { return };
@@ -590,6 +600,10 @@ pub fn fill(id: &str, chosen: Option<String>, answer: impl FnOnce(Value) + 'stat
         return answer(json!({ "state": "unset" }));
     }
     let nothing = json!({ "state": "nobox" });
+    // A tool could send on what's filled in, though it can't read it.
+    if crate::agents::uses(id) {
+        return answer(json!({ "state": "tool" }));
+    }
     let Some(sheet) = app::sheet(id) else { return answer(nothing) };
     let address = view::address(&sheet);
     let Some(page) = address.contains("://").then(|| Place::of(&address)).flatten() else { return answer(nothing) };
@@ -638,6 +652,9 @@ pub fn fill(id: &str, chosen: Option<String>, answer: impl FnOnce(Value) + 'stat
             };
             // The page may have gone while 1Password was asking. The script looks again as it
             // fills, since only that can't be overtaken.
+            if crate::agents::uses(&id) {
+                return answer(json!({ "state": "tool" }));
+            }
             let Some(sheet) = app::sheet(&id).filter(|sheet| Place::of(&view::address(sheet)).as_ref() == Some(&page)) else {
                 return answer(json!({ "state": "moved" }));
             };

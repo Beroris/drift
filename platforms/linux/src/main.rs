@@ -6,6 +6,7 @@
 
 #![cfg(target_os = "linux")]
 
+mod agents;
 mod app;
 mod block;
 mod bridge;
@@ -30,7 +31,9 @@ mod notify;
 mod onepassword;
 mod outlook;
 mod page;
+mod peek;
 mod permit;
+mod pipe;
 mod private;
 mod rest;
 mod secure;
@@ -86,6 +89,15 @@ fn name() -> String {
     name
 }
 
+/// Whether a copy of Drift with this data folder is running, asked without starting one.
+pub fn running() -> bool {
+    let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return false };
+    let asked = (name(),).to_variant();
+    let kind = glib::VariantTy::new("(b)").ok();
+    let answer = bus.call_sync(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", Some(&asked), kind, gio::DBusCallFlags::NONE, 2000, gio::Cancellable::NONE);
+    answer.ok().and_then(|answer| answer.get::<(bool,)>()).is_some_and(|(has,)| has)
+}
+
 /// Takes the name, or finds the copy that has it. One that's just closing may hold it and not
 /// answer, so it's asked for again until that one has gone.
 fn held() -> gtk::Application {
@@ -105,6 +117,11 @@ fn main() -> glib::ExitCode {
     match words.first().map(String::as_str) {
         Some("--version") => {
             println!("Drift {}", env!("CARGO_PKG_VERSION"));
+            return glib::ExitCode::SUCCESS;
+        }
+        // The side of an AI tool's connection that the tool starts. It opens no window.
+        Some("mcp") => {
+            pipe::mcp();
             return glib::ExitCode::SUCCESS;
         }
         // Run as the administrator, so it comes before anything that reads or writes elsewhere.

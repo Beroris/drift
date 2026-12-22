@@ -111,6 +111,7 @@ export async function fillIn(id = inFront(), item = undefined) {
     case 'none': return toast(`1Password has no sign-in for ${came.host}`, 3500, 'key');
     case 'empty': return toast(`“${came.title}” has nothing for this box`, 3500, 'key');
     case 'nobox': return toast('There’s no sign-in box to fill here', 3000, 'key');
+    case 'tool': return toast('An AI tool is using this tab. Take it back first, then fill it in', 3500, 'key');
     case 'moved': return toast('The page changed, so nothing was filled', 3500, 'key');
     case 'busy': return toast('1Password is waiting for your answer', 3500, 'key');
     case 'insecure': return explain('Nothing was filled', `The sign-in for ${came.host} was saved for its secure version (https), and this page isn’t that.`);

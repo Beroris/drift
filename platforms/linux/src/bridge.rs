@@ -113,6 +113,10 @@ fn on(message: &Value, name: &str, usual: bool) -> bool {
     message.get(name).and_then(Value::as_bool).unwrap_or(usual)
 }
 
+fn count(message: &Value, name: &str) -> u64 {
+    message.get(name).and_then(Value::as_u64).unwrap_or(0)
+}
+
 fn list(message: &Value, name: &str) -> Vec<String> {
     message.get(name).and_then(Value::as_array).map(|all| all.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
@@ -163,7 +167,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -392,7 +396,15 @@ pub fn command(from: &Target, message: Value) {
             onepassword::apply();
             leave::changed();
             crate::outlook::changed();
+            crate::agents::settled(&app(|app| app.settings.clone()));
         }
+        "ai.state" => crate::agents::told(),
+        "ai.allow" => crate::agents::allow(count(&message, "client"), on(&message, "yes", false), on(&message, "remember", false)),
+        "ai.answer" => crate::agents::answer(count(&message, "request"), message.get("tab").and_then(Value::as_str)),
+        "ai.stop" => crate::agents::stop(count(&message, "client")),
+        "ai.unshare" => crate::agents::unshare(&id),
+        "ai.forget" => crate::agents::forget(word(&message, "key")),
+        "ai.gone" => crate::agents::closed(&id),
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(list(&message, "ids").into_iter().collect()),
         "view.key" => view::keys_press(&id, word(&message, "key")),

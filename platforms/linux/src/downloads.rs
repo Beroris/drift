@@ -82,6 +82,12 @@ fn report(name: &str, download: &webkit::Download, state: &str) {
 
 /// The engine has started to fetch a file.
 pub fn begun(download: &webkit::Download) {
+    // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+    let from = tab(download);
+    if crate::agents::owns(&from) {
+        crate::agents::keeps(&from, "a download");
+        return download.cancel();
+    }
     download.connect_decide_destination(|download, suggested| {
         let kind = KINDS.with(|kinds| {
             kinds.borrow().iter().find(|(each, _)| each == download).map(|(_, kind)| match kind {

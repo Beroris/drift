@@ -17,6 +17,8 @@ use webkit::{LoadEvent, UserContentInjectedFrames as Frames, UserScript, UserScr
 /// The scripts of Drift's that a page mustn't see or get in the way of run in a world of their
 /// own: the same document, but none of the page's script.
 pub const WORLD: &str = "drift";
+/// The world of what AI tools do in a page, which Drift's other scripts can't see into either.
+pub const AI_WORLD: &str = "drift-ai";
 
 /// The page put in place of one that wouldn't load, for the interface to write in: see
 /// ui/chrome/failed.js.
@@ -37,6 +39,7 @@ pub fn start() {
     let kept = bridge::stored("settings");
     let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
     let started = json!({ "mediaKeys": on("mediaKeys", true), "smartScreen": false, "gpu": on("gpu", true), "autoplay": on("autoplay", false), "secureDns": false, "flags": "" });
+    crate::agents::settled(&kept);
     app(|app| (app.settings, app.started) = (kept, started));
     let context = webkit::WebContext::new();
     if let Some(rules) = crate::fonts::file() {
@@ -150,6 +153,13 @@ fn manager_for(target: &Target) -> webkit::UserContentManager {
             later(move || crate::rest::told(&id, &message));
         });
         manager.register_script_message_handler("kept", Some(WORLD));
+        // What a page's console says, while an AI tool listens.
+        let Target::Page(id) = target.clone() else { unreachable!() };
+        manager.connect_script_message_received(Some("heard"), move |_, message| {
+            let (id, message) = (id.clone(), message.to_str());
+            later(move || crate::agents::console(&id, &serde_json::from_str(&message).unwrap_or_default()));
+        });
+        manager.register_script_message_handler("heard", Some(AI_WORLD));
     }
     manager
 }
@@ -162,20 +172,22 @@ pub fn is_own(target: &Target) -> bool {
     }
 }
 
-/// The settings every page shares.
-fn settings() -> webkit::Settings {
+/// The settings every page shares. One where an AI tool is at work has the other ones, which are
+/// the same but for what may take over the owner's screen.
+pub fn settings(tools: bool) -> webkit::Settings {
     thread_local! {
-        static SETTINGS: webkit::Settings = webkit::Settings::new();
+        static SETTINGS: [webkit::Settings; 2] = [webkit::Settings::new(), webkit::Settings::new()];
     }
-    SETTINGS.with(Clone::clone)
+    SETTINGS.with(|both| both[usize::from(tools)].clone())
 }
 
-fn dress(settings: &webkit::Settings) {
+fn dress(tools: bool) {
+    let settings = settings(tools);
     let kept = app(|app| app.settings.clone());
     let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
     settings.set_enable_developer_extras(true);
     settings.set_enable_back_forward_navigation_gestures(on("swipe", true));
-    settings.set_enable_fullscreen(true);
+    settings.set_enable_fullscreen(!tools);
     settings.set_enable_media_stream(true);
     settings.set_enable_webrtc(true);
     // Goes for pages from the next one they load.
@@ -195,7 +207,8 @@ fn acceleration() -> webkit::HardwareAccelerationPolicy {
 
 /// Applies the settings to every page, and to every jar.
 pub fn apply_everywhere() {
-    dress(&settings());
+    dress(false);
+    dress(true);
     jars::apply();
     crate::look::sites();
     crate::block::apply();
@@ -242,6 +255,7 @@ fn make_ui() {
     sheet.connect_web_process_terminated(|sheet, reason| {
         log!("the interface's process went: {reason:?}");
         app(|app| app.ui_ready = false);
+        crate::agents::interface_gone();
         let sheet = sheet.clone();
         later(move || sheet.load_uri(&format!("{}chrome/index.html", bridge::SITE)));
     });
@@ -253,7 +267,7 @@ fn make_ui() {
 
 impl View {
     pub fn new(sheet: Sheet, manager: webkit::UserContentManager, address: String) -> Self {
-        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, sent: false, popup: false }
+        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, sent: false, popup: false, laid: None }
     }
 }
 
@@ -266,9 +280,9 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     let manager = manager_for(&target);
     // A video with sound waits for a click on its page.
     let policies = webkit::WebsitePolicies::builder().autoplay(if autoplay { webkit::AutoplayPolicy::Allow } else { webkit::AutoplayPolicy::AllowWithoutSound }).build();
-    let settings = settings();
-    dress(&settings);
-    let sheet = Sheet::new(target, Making { session: &session, context: &context, manager: &manager, settings: &settings, policies: Some(&policies), related: opener });
+    dress(false);
+    dress(true);
+    let sheet = Sheet::new(target, Making { session: &session, context: &context, manager: &manager, settings: &settings(false), policies: Some(&policies), related: opener });
     if opener.is_none() {
         // The interface's grey until something has come, so an opening tab doesn't glare in the dark.
         let shade = f32::from(crate::app::ground(app(|app| app.dark))) / 255.0;
@@ -289,6 +303,7 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
         app(|app| app.vim = Some(binds));
     }
     crate::onepassword::made(id);
+    crate::agents::made(id, &sheet);
     crate::rest::made(id, &sheet);
     // A tab that was turned down before its page was made.
     if let Some(level) = app(|app| app.volumes.get(id).copied()) {
@@ -334,6 +349,9 @@ pub fn put_script(id: &str, name: &'static str, source: Option<String>) {
         "volume" => (Frames::AllFrames, None),
         "offers" => (Frames::TopFrame, None),
         "vim" | "tongues" | "typed" => (Frames::AllFrames, Some(WORLD)),
+        "ai-guard" => (Frames::AllFrames, Some(AI_WORLD)),
+        "ai-heard" => (Frames::TopFrame, Some(AI_WORLD)),
+        "ai-console" => (Frames::TopFrame, None),
         _ => (Frames::TopFrame, Some(WORLD)),
     };
     let script = source.map(|source| match world {
@@ -424,6 +442,9 @@ fn listen(id: &str, sheet: &Sheet) {
     for full in [true, false] {
         let name = id.to_string();
         let changed = move |_: &Sheet| {
+            if full && crate::agents::keeps(&name, "the whole screen") {
+                return true;
+            }
             let name = name.clone();
             later(move || {
                 emit(json!({ "e": "view", "id": &name, "fullscreen": full }));
@@ -445,6 +466,7 @@ fn listen(id: &str, sheet: &Sheet) {
         })
         .unwrap_or_default();
         permit::closed(&name);
+        crate::agents::loaded(&name, false);
         emit(json!({ "e": "view", "id": name, "crashed": true, "loading": false }));
         // The engine leaves the last picture of the page standing, with nothing behind it.
         if !again && !address.is_empty() && reason != webkit::WebProcessTerminationReason::TerminatedByApi {
@@ -478,6 +500,7 @@ fn listen(id: &str, sheet: &Sheet) {
     sheet.connect_permission_request(move |_, request| permit::asked(&name, request));
     let name = id.to_string();
     sheet.connect_query_permission_state(move |_, query| permit::queried(&name, query));
+    limit(id, sheet);
     crate::media::watch(id, sheet);
     if let Some(finder) = sheet.find_controller() {
         let name = id.to_string();
@@ -485,6 +508,62 @@ fn listen(id: &str, sheet: &Sheet) {
         let name = id.to_string();
         finder.connect_failed_to_find_text(move |_| emit(json!({ "e": "find", "id": name, "count": 0 })));
     }
+}
+
+/// Keeps what a page asks for because of an AI tool off the owner's screen: always for a tool's
+/// own tab, and for one of the owner's just after a tool clicked or pressed a key in it.
+fn limit(id: &str, sheet: &Sheet) {
+    use crate::agents;
+    use webkit::ScriptDialogType as Dialog;
+    let name = id.to_string();
+    sheet.connect_script_dialog(move |_, dialog| {
+        if !agents::owns(&name) {
+            return false;
+        }
+        let kind = dialog.dialog_type();
+        // A page that would rather not be left is left: it's how a tool goes elsewhere.
+        match kind {
+            Dialog::BeforeUnloadConfirm => dialog.confirm_set_confirmed(true),
+            Dialog::Confirm => dialog.confirm_set_confirmed(false),
+            _ => {}
+        }
+        agents::dialog(&name, &dialog.message().unwrap_or_default(), !matches!(kind, Dialog::Alert));
+        true
+    });
+    let name = id.to_string();
+    sheet.connect_run_file_chooser(move |_, request| {
+        let keeps = agents::keeps(&name, "a panel to choose a file");
+        if keeps {
+            request.cancel();
+        }
+        keeps
+    });
+    let name = id.to_string();
+    sheet.connect_run_color_chooser(move |_, request| {
+        let keeps = agents::keeps(&name, "a colour picker");
+        if keeps {
+            request.cancel();
+        }
+        keeps
+    });
+    let name = id.to_string();
+    sheet.connect_show_option_menu(move |_, menu, _| {
+        let keeps = agents::keeps(&name, "a menu");
+        if keeps {
+            menu.close();
+        }
+        keeps
+    });
+    let name = id.to_string();
+    sheet.connect_print(move |_, _| agents::keeps(&name, "the print dialog"));
+    let name = id.to_string();
+    sheet.connect_authenticate(move |_, request| {
+        let keeps = agents::owns(&name) && agents::keeps(&name, "a request for a name and password");
+        if keeps {
+            request.cancel();
+        }
+        keeps
+    });
 }
 
 fn tell_history(id: &str) {
@@ -511,6 +590,10 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; view.going = Some(there.clone()); false }) != Some(false) {
                 return;
             }
+            if crate::agents::starting(id, &there) {
+                let sheet = sheet.clone();
+                return later(move || sheet.stop_loading());
+            }
             if secure::starting(id, &there) {
                 return;
             }
@@ -531,6 +614,11 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             }
             // What the last page wanted to use went with it.
             permit::closed(id);
+            // It should have been stopped by now. What's certain is where it is.
+            if !crate::agents::committed(id, &there) {
+                let sheet = sheet.clone();
+                return later(move || sheet.load_uri("about:blank"));
+            }
             if linked == Some(true) {
                 emit(json!({ "e": "hover", "id": id, "url": "" }));
             }
@@ -553,7 +641,10 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             });
             match failed {
                 Some(None) => {}
-                Some(Some(Some(news))) => return emit(news),
+                Some(Some(Some(news))) => {
+                    crate::agents::loaded(id, false);
+                    return emit(news);
+                }
                 _ => return,
             }
             let status = sheet.main_resource().and_then(|page| page.response()).map_or(0, |response| response.status_code());
@@ -582,6 +673,7 @@ fn arrived(id: &str, sheet: &Sheet, status: u32) {
         "url": there.as_str(), "title": title.as_str(),
     }));
     tell_icon(id, sheet);
+    crate::agents::loaded(id, true);
 }
 
 /// A page has closed itself, or is one nobody should see.
@@ -604,6 +696,12 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
         let Some(response) = decision.downcast_ref::<webkit::ResponsePolicyDecision>() else { return false };
         let attached = response.response().and_then(|response| response.http_headers()).and_then(|headers| headers.one("Content-Disposition")).is_some_and(|how| how.trim_start().to_ascii_lowercase().starts_with("attachment"));
         if response.is_main_frame_main_resource() && (attached || !response.is_mime_type_supported()) {
+            // It would land in the owner's folder unasked.
+            if crate::agents::owns(id) {
+                crate::agents::keeps(id, "a download");
+                decision.ignore();
+                return true;
+            }
             decision.download();
             return true;
         }
@@ -637,14 +735,19 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
         }
         return false;
     }
+    // An AI tool's tab goes only to web pages, whatever sent it.
+    let tools = crate::agents::owns(id);
+    if crate::agents::deciding(id, &address) {
+        return refuse();
+    }
     if !is_page(&address) {
         // Another program's, such as a mail address. Only ever for a click.
-        if action.is_user_gesture() {
+        if action.is_user_gesture() && !crate::agents::keeps(id, "another program") {
             open_outside(&address);
         }
         return refuse();
     }
-    if links::starting(id, &action, &address) {
+    if !tools && links::starting(id, &action, &address) {
         return refuse();
     }
     let (sent, popup) = with(id, |view| {
@@ -675,7 +778,7 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
     // With Ctrl, Shift or the middle button, a link opens in a tab of its own.
     let held = gdk::ModifierType::from_bits_truncate(action.modifiers());
     let (ctrl, shift) = (held.contains(gdk::ModifierType::CONTROL_MASK), held.contains(gdk::ModifierType::SHIFT_MASK));
-    if action.navigation_type() == webkit::NavigationType::LinkClicked && (ctrl || shift || action.mouse_button() == 2) {
+    if !tools && action.navigation_type() == webkit::NavigationType::LinkClicked && (ctrl || shift || action.mouse_button() == 2) {
         let (from, request) = (id.to_string(), request.clone());
         later(move || {
             let new = new_id();
@@ -733,16 +836,19 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     if action.frame_name().as_deref() == Some(KEYS) || address.starts_with(&format!("{}:", bridge::SCHEME)) {
         return None;
     }
-    if links::window(opener, &address, by_user, !ctrl && !shift) {
+    let tools = crate::agents::owns(opener);
+    if tools && !address.is_empty() && !drift_mcp::address::web(&address) || !tools && links::window(opener, &address, by_user, !ctrl && !shift) {
         return None;
     }
     let from = app::sheet(opener)?;
     let id = new_id();
+    // What an AI tool's tab opens is another of its tabs, behind the owner's.
+    let ai = crate::agents::adopt(&id, opener);
     jars::put(&id, &jars::of(opener));
     let sheet = make_page(&id, Some(&from))?;
     with(&id, |view| view.popup = true);
     // How large it's to be is known once the engine says it's ready to be shown.
-    let behind = (ctrl || action.mouse_button() == 2) && !shift;
+    let behind = tools || (ctrl || action.mouse_button() == 2) && !shift;
     let opener = opener.to_string();
     let told = Rc::new(Cell::new(false));
     let tell = move |sheet: &Sheet| {
@@ -754,11 +860,11 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
         let usual: Vec<(i32, i32)> = app::sheet(&opener).and_then(|sheet| sheet.root()).and_downcast::<gtk::Window>().map(|window| vec![(window.width(), window.height()), window.default_size()]).unwrap_or_default();
         let place = sheet.window_properties().map(|properties| properties.geometry());
         let sized = place.is_some_and(|place| place.width() > 0 && place.height() > 0 && !usual.contains(&(place.width(), place.height())));
-        let small = by_user && (sized || (shift && !ctrl));
+        let small = by_user && !tools && (sized || (shift && !ctrl));
         if small && mini::open(&id, &opener, place.filter(|_| sized)) {
             emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
         } else {
-            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
+            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai }));
         }
     };
     let ready = tell.clone();
@@ -860,8 +966,11 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
     let stopped = (refused && !sent && !first) || error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) || error.matches(webkit::MediaError::Load);
     log!("page {id}: {address}: {error} ({})", error.domain().as_str());
     if stopped {
-        with(id, |view| view.going = None);
-        secure::ended(id, true);
+        // One that was stopped for another to load hasn't ended for whoever waits on that one.
+        let other = with(id, |view| view.going.take()).flatten().is_some_and(|going| going != address);
+        if !secure::ended(id, true) && !other {
+            crate::agents::loaded(id, false);
+        }
         // Back to where it was, since nothing came of it.
         let there = with(id, |view| view.address.clone()).unwrap_or_default();
         emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": CANCELLED, "url": there }));
@@ -902,6 +1011,11 @@ fn show_failure(id: &str, address: &str, certificate: Option<gio::TlsCertificate
             sheet.load_alternate_html(&page, &address, None);
         }
     });
+}
+
+/// Shows that a site has no secure version, where Drift's own page about that can't be shown.
+pub fn insecure(id: &str, address: &str) {
+    show_failure(id, address, None, "ERR_CONNECTION_REFUSED", json!({ "error": REFUSED }));
 }
 
 /// Goes back to the page before. The engine may have one that wouldn't load twice in a row, once
@@ -1218,6 +1332,7 @@ pub fn close(id: &str) {
         view.manager.unregister_script_message_handler("drift", Some(WORLD));
         view.manager.unregister_script_message_handler("pass", Some(WORLD));
         view.manager.unregister_script_message_handler("kept", Some(WORLD));
+        view.manager.unregister_script_message_handler("heard", Some(AI_WORLD));
         view.sheet.stop_loading();
         view.sheet.unparent();
     }
@@ -1226,6 +1341,7 @@ pub fn close(id: &str) {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    crate::agents::interface_gone();
     let ids: Vec<String> = app(|app| {
         app.ui_ready = false;
         app.views.keys().cloned().collect()

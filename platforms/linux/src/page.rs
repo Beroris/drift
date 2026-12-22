@@ -10,7 +10,7 @@
 
 use crate::app::{self, app, emit, from_worker};
 use crate::stage::Sheet;
-use crate::{bridge, log, net, util, view};
+use crate::{bridge, log, net, peek, util, view};
 use gtk::gdk;
 use gtk::gio;
 use gtk::prelude::*;
@@ -186,12 +186,22 @@ pub fn set_boosts(boosts: &Value) {
 // Pictures of a page
 // ---------------------------------------------------------------------------------------------
 
+/// How long the engine may take over a picture.
+const SHOT_LIMIT: u64 = 20_000;
+
 /// Takes a picture of a page. Without a `clip` it's of what's showing; with one, of that part of
 /// the page, seen or not, in the page's own units. Answers `{ n, w, h }`, or null.
 pub fn shoot(id: &str, clip: Option<[f64; 4]>, answer: impl FnOnce(Value) + 'static) {
     let Some(sheet) = app::sheet(id) else { return answer(Value::Null) };
     let region = if clip.is_some() { webkit::SnapshotRegion::FullDocument } else { webkit::SnapshotRegion::Visible };
     let page = sheet.clone();
+    // A page out of sight is drawn for it.
+    peek::hold(id);
+    let name = id.to_string();
+    let answer = app::in_time(SHOT_LIMIT, Value::Null, move |value| {
+        peek::release(&name);
+        answer(value);
+    });
     sheet.snapshot(region, webkit::SnapshotOptions::NONE, gio::Cancellable::NONE, move |taken| {
         let whole = match taken {
             Ok(whole) => whole,
@@ -207,6 +217,44 @@ pub fn shoot(id: &str, clip: Option<[f64; 4]>, answer: impl FnOnce(Value) + 'sta
             keep(cut(&whole, clip.map(|side| (side * scale).round() as i32)), answer);
         });
     });
+}
+
+/// Takes a picture of a page for an AI tool: of what shows in it, or of a part of the page, seen
+/// or not, in the page's own units. It comes to be `size` pixels, as a PNG or a JPEG.
+pub fn picture(id: &str, part: Option<[f64; 4]>, size: (i32, i32), jpeg: bool, answer: impl FnOnce(Option<Vec<u8>>) + 'static) {
+    let Some(sheet) = app::sheet(id) else { return answer(None) };
+    let region = if part.is_some() { webkit::SnapshotRegion::FullDocument } else { webkit::SnapshotRegion::Visible };
+    let page = sheet.clone();
+    sheet.snapshot(region, webkit::SnapshotOptions::NONE, gio::Cancellable::NONE, move |taken| {
+        let whole = match taken {
+            Ok(whole) => whole,
+            Err(error) => {
+                log!("picture failed: {error}");
+                return answer(None);
+            }
+        };
+        view::run(&page, "Math.max(document.documentElement.scrollWidth, document.documentElement.clientWidth)", Some(view::AI_WORLD), move |wide| {
+            let scale = f64::from(whole.width()) / wide.as_f64().filter(|wide| *wide > 0.0).unwrap_or(f64::from(whole.width()));
+            app::elsewhere(move || packed(&part.map_or_else(|| whole.clone(), |part| cut(&whole, part.map(|side| (side * scale).round() as i32))), size, jpeg), answer);
+        });
+    });
+}
+
+/// A picture as a file, `size` pixels large. A page has nothing behind it but white.
+fn packed(picture: &gdk::Texture, (w, h): (i32, i32), jpeg: bool) -> Option<Vec<u8>> {
+    use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
+    let (bytes, stride) = gdk::TextureDownloader::new(picture).download_bytes();
+    let (width, height) = (picture.width(), picture.height());
+    let mut plain = Vec::with_capacity(width as usize * height as usize * 3);
+    for row in bytes.chunks(stride).take(height as usize) {
+        for dot in row[..width as usize * 4].chunks_exact(4) {
+            let behind = 255 - dot[3];
+            plain.extend([dot[2], dot[1], dot[0]].map(|part| part.saturating_add(behind)));
+        }
+    }
+    let whole = Pixbuf::from_bytes(&gtk::glib::Bytes::from_owned(plain), Colorspace::Rgb, false, 8, width, height, width * 3);
+    let sized = if (w, h) == (width, height) { whole } else { whole.scale_simple(w.max(1), h.max(1), InterpType::Bilinear)? };
+    if jpeg { sized.save_to_bufferv("jpeg", &[("quality", "85")]) } else { sized.save_to_bufferv("png", &[]) }.ok()
 }
 
 /// A part of a picture.

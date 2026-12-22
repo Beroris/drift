@@ -72,6 +72,8 @@ pub struct View {
     pub sent: bool,
     /// A website opened it, and it has only gone where that website sent it.
     pub popup: bool,
+    /// The size an AI tool has it laid out at, in the window's units, whatever its pane's is.
+    pub laid: Option<(f64, f64)>,
 }
 
 /// A page on the screen: which one, and where in the window.
@@ -224,6 +226,26 @@ fn once(task: impl FnOnce() + 'static) -> impl FnMut() -> glib::ControlFlow {
     }
 }
 
+/// `answer`, for something that may never come: after a while it gets `late` instead, and what
+/// comes after that is dropped.
+pub fn in_time<T: 'static>(milliseconds: u64, late: T, answer: impl FnOnce(T) + 'static) -> impl FnOnce(T) + 'static {
+    let answer = std::rc::Rc::new(RefCell::new(Some(answer)));
+    let waiting = answer.clone();
+    let timer = after(milliseconds, move || {
+        let answer = waiting.borrow_mut().take();
+        if let Some(answer) = answer {
+            answer(late);
+        }
+    });
+    move |value| {
+        let answer = answer.borrow_mut().take();
+        if let Some(answer) = answer {
+            timer.remove();
+            answer(value);
+        }
+    }
+}
+
 /// Runs `task` on the window's thread. For a worker thread with a result to hand back.
 pub fn from_worker(task: impl FnOnce() + Send + 'static) {
     glib::MainContext::default().invoke(task);
@@ -307,7 +329,7 @@ pub fn arrange() {
         /// Whether to lift it over the interface, or put it back under.
         float: Option<bool>,
     }
-    let mut came = Vec::new();
+    let (mut came, mut left) = (Vec::new(), Vec::new());
     let (moves, stage, ui, raise) = app(|app| {
         let mut moves = Vec::new();
         let usual = app.usual;
@@ -315,28 +337,35 @@ pub fn arrange() {
         for (id, view) in views.iter_mut().filter(|(_, view)| !view.mini) {
             let pane = panes.iter().find(|pane| &pane.id == id);
             let show = pane.is_some();
+            // One that's only drawn for a tool to see is under everything and wholly clear.
+            let held = !show && crate::peek::held(id);
             // A page that has never had a place is the size of the page in front, so it isn't laid
             // out for one size and then again for the real one when it's first shown.
             let spot = match pane {
                 Some(pane) => Some(Spot { rect: pane.rect, size: pane.size.unwrap_or((pane.rect.w, pane.rect.h)), round: pane.round, fit: pane.fit && pane.size.is_some(), fade: pane.fade }),
+                None if held => Some(Spot { fade: 0.0, ..Spot::new(usual) }),
                 None => view.sheet.spot().is_none_or(|spot| spot.rect.w < 1.0).then_some(Spot::new(usual)),
+            };
+            let spot = match view.laid {
+                Some(size) => spot.map(|spot| Spot { size, fit: false, ..spot }),
+                None => spot,
             };
             let floats = pane.is_some_and(|pane| pane.round > 0.0 && !pane.under);
             let float = (show && floats != view.floating).then_some(floats);
             if let Some(float) = float {
                 view.floating = float;
             }
-            if show && !std::mem::replace(&mut view.shown, show) {
-                came.push(id.clone());
+            if std::mem::replace(&mut view.shown, show) != show {
+                if show { came.push(id.clone()) } else { left.push(id.clone()) }
             }
-            view.shown = show;
-            moves.push(Move { sheet: view.sheet.clone(), spot, show, float });
+            moves.push(Move { sheet: view.sheet.clone(), spot, show: show || held, float });
         }
         // The panes say which page is in front.
         let raise: Vec<Sheet> = panes.iter().filter(|pane| pane.round == 0.0 || pane.under).filter_map(|pane| views.get(&pane.id)).map(|view| view.sheet.clone()).collect();
         (moves, app.stage.clone(), app.ui.as_ref().map(|ui| ui.sheet.clone()), raise)
     });
     came.iter().for_each(|id| crate::rest::shown(id));
+    came.iter().chain(&left).for_each(|id| crate::agents::hush(id));
     let (Some(stage), Some(ui)) = (stage, ui) else { return };
     for change in &moves {
         if let Some(spot) = change.spot {
