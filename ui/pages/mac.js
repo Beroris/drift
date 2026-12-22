@@ -6,7 +6,7 @@ import { mac, keys } from '../shared/platform.js';
 import { say, sayAll } from '../shared/macwords.js';
 
 /** Settings WebKit can't honour on a Mac, by the setting each row changes. */
-const HIDDEN = ['tracking', 'secureDns', 'savePasswords', 'autofill', 'mediaKeys', 'gpu', 'flags'];
+const HIDDEN = ['tracking', 'secureDns', 'savePasswords', 'autofill', 'mediaKeys', 'gpu', 'flags', 'moveTop', 'moveAlt'];
 
 /** Rows of the shortcuts list that don't apply on a Mac. */
 const NOT_HERE = ['The same, with Alt'];
