@@ -112,6 +112,7 @@ define_class!(
                 if let Some(view) = app.views.get_mut(&id) {
                     view.frames.clear();
                     view.ours = false;
+                    view.landed.clone_from(&address);
                 }
             });
             secure::answered(&id);
@@ -374,7 +375,6 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
     let main = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
     let kind = unsafe { action.navigationType() };
     let source = unsafe { action.sourceFrame() };
-    let from = source.as_ref().map(|frame| util::url_text(unsafe { frame.request() }.URL().as_deref())).unwrap_or_default();
     // Where a page goes after a click with one of Drift's keys held is Drift's to open. It comes
     // first, since WebKit takes Option held on a link for wanting to download it.
     let page = match &target {
@@ -433,9 +433,12 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
     }
     if is_drift(&address) {
         let ours = app(|app| app.views.get(&id).is_some_and(|view| view.ours));
-        let allowed = ours || is_drift(&from) || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload;
+        // What WebKit says of the frame it came from can be the page before this one, so it goes by
+        // the page that's known to have come.
+        let within = source.as_ref().is_some_and(|frame| unsafe { frame.isMainFrame() }) && app(|app| app.views.get(&id).is_some_and(|view| view.landed.starts_with(SITE)));
+        let allowed = ours || within || kind == WKNavigationType::BackForward || kind == WKNavigationType::Reload;
         if !allowed || !address.starts_with(SITE) {
-            log!("page {id}: load of {address} from {from} refused");
+            log!("page {id}: load of {address} refused");
             return WKNavigationActionPolicy::Cancel;
         }
         return WKNavigationActionPolicy::Allow;
@@ -839,7 +842,7 @@ fn heard(message: &WKScriptMessage) {
                 }
                 // One of Drift's own pages asking for something: only from Drift's own page, in
                 // the tab's main frame.
-                "up" if main && from_drift && frame_address.starts_with(SITE) => {
+                "up" if main && from_drift && frame_address.starts_with(SITE) && app(|app| app.views.get(&id).is_some_and(|view| view.landed.starts_with(SITE))) => {
                     if let Ok(asked) = serde_json::from_str::<Value>(&word("m")) {
                         later(move || bridge::command(&Target::Page(id), asked));
                     }

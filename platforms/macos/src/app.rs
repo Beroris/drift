@@ -39,6 +39,8 @@ pub struct View {
     pub crashed: Option<std::time::Instant>,
     /// The next load of one of Drift's own pages is Drift's doing, not a website's.
     pub ours: bool,
+    /// The address of the page that came last, once it had.
+    pub landed: String,
     /// What's showing is Drift's page for a load that failed, and the load it stands for.
     pub error: Option<(String, i64)>,
     /// That page is on its way.
@@ -66,7 +68,7 @@ pub struct View {
 
 impl View {
     pub fn new(web: Retained<WebView>) -> View {
-        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, error: None, standing: false, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None, fitted: None, fade: 1.0, sized: None, scheme: None }
+        View { web, bounds: Rect::default(), shown: false, floating: false, round: 0.0, frames: Vec::new(), dead: false, crashed: None, ours: false, landed: String::new(), error: None, standing: false, trust: None, zoom: 1.0, mini: false, suited: String::new(), held: None, fitted: None, fade: 1.0, sized: None, scheme: None }
     }
 }
 
