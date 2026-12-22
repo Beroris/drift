@@ -17,7 +17,7 @@ use crate::{agents, log};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -379,34 +379,60 @@ fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
         };
         let call = message.get("call").cloned().unwrap_or(Value::Null);
         let (tell, heard) = std::sync::mpsc::channel::<Value>();
+        // Rung when the answer is in, or when the call is dropped without one, so the wait
+        // below sleeps until then instead of looking every so often.
+        let Some(sign) = event().map(|sign| Arc::new(Sign(sign.0 as isize))) else { return };
+        let told = Told { tell: Some(tell), sign: sign.clone() };
         from_worker(move || {
             agents::request(
                 number,
                 message,
                 Box::new(move |answer| {
-                    let _ = tell.send(answer);
+                    let mut told = told;
+                    if let Some(tell) = told.tell.take() {
+                        let _ = tell.send(answer);
+                    }
                 }),
             )
         });
-        let until = Instant::now() + CALL_LIMIT;
-        let answer = loop {
-            match heard.recv_timeout(Duration::from_millis(200)) {
-                Ok(answer) => break answer,
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break json!({ "error": "Drift couldn't finish that." }),
-                Err(_) => {}
-            }
-            if unsafe { WaitForSingleObject(cut, 0) } == WAIT_OBJECT_0 {
-                let _ = send(end, None, &json!({ "call": call, "error": "Drift stopped this tool: AI tools were turned off, or the owner stopped it." }));
-                return;
-            }
-            if Instant::now() >= until {
-                break json!({ "error": "Drift took too long to answer." });
-            }
+        let waited = unsafe { WaitForMultipleObjects(&[HANDLE(sign.0 as *mut _), cut], false, CALL_LIMIT.as_millis() as u32) };
+        let answer = if waited == WAIT_OBJECT_0 {
+            heard.try_recv().unwrap_or_else(|_| json!({ "error": "Drift couldn't finish that." }))
+        } else if waited == WAIT_TIMEOUT {
+            json!({ "error": "Drift took too long to answer." })
+        } else {
+            let _ = send(end, None, &json!({ "call": call, "error": "Drift stopped this tool: AI tools were turned off, or the owner stopped it." }));
+            return;
         };
         let mut answer = answer;
         answer["call"] = call;
         if send(end, Some(cut), &answer).is_err() {
             return;
+        }
+    }
+}
+
+/// An event that's closed when the last holder lets go of it.
+struct Sign(isize);
+
+impl Drop for Sign {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(HANDLE(self.0 as *mut _));
+        }
+    }
+}
+
+/// Hands a call's answer back to the thread waiting for it, and rings its sign either way.
+struct Told {
+    tell: Option<std::sync::mpsc::Sender<Value>>,
+    sign: Arc<Sign>,
+}
+
+impl Drop for Told {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetEvent(HANDLE(self.sign.0 as *mut _));
         }
     }
 }
