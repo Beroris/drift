@@ -25,19 +25,24 @@ Settings, General later on.
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
+The Mac and Linux files are there from the first release after 1.10.1. Until then,
+[build them yourself](#build-it-yourself).
+
 ### On a Mac
 
-Open `Drift-<version>-Mac.dmg` and drag Drift to Applications. The app runs on Apple silicon and
+Open `Drift-<version>-Mac.dmg` from the [latest release](https://github.com/Beroris/drift/releases/latest)
+and drag Drift to Applications. The app runs on Apple silicon and
 Intel Macs with macOS 14 or later, and extensions need macOS 15.4. It isn't notarised by Apple, so
 macOS stops it the first time. Open it once, then go to System Settings, Privacy & Security, and
 press Open Anyway beside Drift's name.
 
 ### On Linux
 
-Build a package as [below](#build-it-yourself), then:
+Get `drift_<version>_amd64.deb` from the [latest release](https://github.com/Beroris/drift/releases/latest),
+then, in the folder it's in:
 
 ```
-sudo apt install ./dist/drift_<version>_amd64.deb
+sudo apt install ./drift_<version>_amd64.deb
 ```
 
 On a system without `.deb` packages, unpack `Drift-<version>-linux-x86_64.tar.gz` and copy its `bin`
@@ -424,6 +429,8 @@ scripts/package-macos.sh
 It builds for Apple silicon, and for Intel too when that Rust target is installed
 (`rustup target add x86_64-apple-darwin`), and joins the two. The app is signed with a Developer
 ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
+
+How a release is made for all three is in [RELEASING.md](RELEASING.md).
 
 ### Working on it
 
