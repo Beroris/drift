@@ -200,6 +200,9 @@ in your browser instead of a separate one.
   fields; go to `file:`, `javascript:` or Drift's own pages; download files; answer a page's
   dialogs; or use a private window. Everything a page says is handed over marked as the page's
   words, not instructions.
+- **It rests when it isn't used.** A tool's tab that's been left alone for half a minute is put to
+  sleep, and wakes as it was when the tool next uses it. A tool that keeps a tab open still costs
+  the memory that page holds, like any tab.
 
 To add Drift to a tool, run one of these once in Command Prompt, with the path to your Drift.exe
 if it isn't the installed one. Settings, AI tools shows the exact line for the copy you're running.
