@@ -16,7 +16,10 @@ for tool in cargo dpkg-deb dpkg-shlibdeps desktop-file-validate; do
   command -v "$tool" >/dev/null || { echo "$tool is missing: sudo apt install dpkg-dev desktop-file-utils" >&2; exit 1; }
 done
 
+# The compiler writes where each source file was into the program. Not whose home folder that was.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
 cargo build --release --locked -p drift-linux
+if grep -aqF "$HOME/" target/release/drift; then echo "the program still names $HOME" >&2; exit 1; fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 id=io.github.beroris.drift
 res=platforms/linux/res

@@ -10,8 +10,13 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
 try {
-    cargo build --release -p drift-windows
+    # The compiler writes where each source file was into the program. Not whose home folder that was.
+    $flags = $env:CARGO_ENCODED_RUSTFLAGS
+    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$HOME=C:\build"
+    try { cargo build --release -p drift-windows } finally { $env:CARGO_ENCODED_RUSTFLAGS = $flags }
     if ($LASTEXITCODE -ne 0) { throw "build failed" }
+    $program = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes("$root\target\release\drift.exe"))
+    if ($program.Contains("$HOME\", [StringComparison]::OrdinalIgnoreCase)) { throw "the program still names $HOME" }
     $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
     $dist = Join-Path $root "dist"
     Remove-Item $dist -Recurse -Force -ErrorAction SilentlyContinue

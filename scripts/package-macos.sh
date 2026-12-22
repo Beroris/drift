@@ -32,7 +32,12 @@ if rustup target list --installed 2>/dev/null | grep -qx x86_64-apple-darwin; th
 fi
 args=()
 for target in "${targets[@]}"; do args+=(--target "$target"); done
+# The compiler writes where each source file was into the program. Not whose home folder that was.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
 cargo build --release -p drift-macos "${args[@]}"
+for target in "${targets[@]}"; do
+    if grep -aqF "$HOME/" "target/$target/release/drift"; then echo "the program still names $HOME" >&2; exit 1; fi
+done
 
 rm -rf "$dist"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
