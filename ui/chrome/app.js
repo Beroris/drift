@@ -36,6 +36,7 @@ import { newFolderItems } from './livefolders.js';
 import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
 import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
+import { mac, typed as typedHere } from '../shared/platform.js';
 
 const app = $('app');
 
@@ -278,12 +279,13 @@ on('quit', () => {
 });
 
 /** Offers a key to the page it was pressed in, as a press of its own. True if the page took it.
- *  A page too busy to answer in a quarter of a second isn't waited for. */
-async function took(tab, combo) {
-  const held = combo.split('+');
+ *  A page too busy to answer in a quarter of a second isn't waited for. On a Mac the host says
+ *  which keys were pressed, `press`, as a site there listens for Command, not Ctrl. */
+async function took(tab, combo, press = combo) {
+  const held = press.split('+');
   const letter = held.pop().toUpperCase();
   const shift = held.includes('shift');
-  const asked = inPage(tab.id, offerKey, shift ? letter : letter.toLowerCase(), `Key${letter}`, letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift);
+  const asked = inPage(tab.id, offerKey, shift ? letter : letter.toLowerCase(), `Key${letter}`, letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift, held.includes('meta'));
   return (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 250, false))])) === true;
 }
 
@@ -292,9 +294,9 @@ async function took(tab, combo) {
 let keys = Promise.resolve();
 on('key', (message) => {
   keys = keys.then(async () => {
-    if (given(message.key)) return;
+    if (given(message.key) || typedHere(message.key, message.id)) return;
     const tab = S.tabs.get(message.id);
-    if (!switching() && !extensionKey(message.key) && sitesFirst(message.key, tab) && (await took(tab, message.key))) return;
+    if (!switching() && !message.menu && !extensionKey(message.key) && sitesFirst(message.key, tab) && (await took(tab, message.key, message.press ?? message.key))) return;
     shortcut(message.key);
   }).catch(() => {});
 });
@@ -521,6 +523,9 @@ window.addEventListener('keydown', (event) => {
   const combo = comboOf(event);
   if (!combo) return;
   const key = combo.split('+').at(-1);
+  // On a Mac the host takes Command's shortcuts before any page sees them. Control and Option
+  // belong to text fields there (Control+K, Option+Left), all but Control+Tab.
+  if (mac && event.isTrusted && ((event.ctrlKey && key !== 'tab') || event.altKey || event.metaKey)) return;
   const plain = !event.ctrlKey && !event.altKey && !/^f\d+$/.test(key) && key !== 'escape';
   if (plain) {
     if (vimKey(event)) event.preventDefault();

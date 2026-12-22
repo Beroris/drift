@@ -396,10 +396,10 @@ export function scrollBack(x, y) {
 
 /** Presses a key in the page, as far as its scripts can tell, where the keyboard is. True if the
  *  page took it: a script of its own said the key was dealt with. */
-export function offerKey(key, code, keyCode, ctrlKey, altKey, shiftKey) {
+export function offerKey(key, code, keyCode, ctrlKey, altKey, shiftKey, metaKey = false) {
   let target = document.activeElement ?? document.body ?? document.documentElement;
   while (target.shadowRoot?.activeElement) target = target.shadowRoot.activeElement;
-  return !target.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, ctrlKey, altKey, shiftKey, bubbles: true, cancelable: true, composed: true, view: window }));
+  return !target.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, which: keyCode, ctrlKey, altKey, shiftKey, metaKey, bubbles: true, cancelable: true, composed: true, view: window }));
 }
 
 // ---------- Looking at the page ----------

@@ -1,0 +1,56 @@
+/* The interface on a Mac: see mac.js. Nothing here applies on Windows. */
+
+/* The window's own three buttons go at the left of the top row, where this leaves room. Its
+   Windows buttons aren't wanted. */
+:root[data-platform="mac"] #controls { display: none; }
+:root[data-platform="mac"] #lights { flex: none; width: 60px; height: 14px; margin: 0 12px 0 6px; }
+/* In full screen macOS keeps the buttons in its own bar at the top. */
+:root[data-platform="mac"] #app.native-full #lights { display: none; }
+:root[data-platform="mac"] .row.caption > #toggle { margin-left: 0; }
+
+/* The welcome has the window to itself: its top row makes room for the buttons too. */
+:root[data-platform="mac"] #welcome .controls { display: none; }
+:root[data-platform="mac"] #welcome .top { padding-left: 88px; }
+
+/* Finding in the page. */
+#find {
+  position: fixed;
+  top: 10px;
+  right: 14px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+}
+#find[hidden] { display: none; }
+#find input { width: 200px; height: 28px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; }
+#find input::placeholder { color: var(--faint); }
+#find .count { min-width: 70px; text-align: right; color: var(--muted); font-size: 12px; margin-right: 4px; white-space: nowrap; }
+#find button { width: 26px; height: 26px; border-radius: 7px; color: var(--muted); font-size: 17px; line-height: 1; transition: background 0.1s var(--ease), color 0.1s var(--ease); }
+#find button:hover { background: var(--hover); color: var(--text); }
+
+/* Where a link under the mouse goes. */
+#link-status {
+  position: fixed;
+  z-index: 25;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: 0 0 0 1px var(--line), 0 2px 8px rgba(0, 0, 0, 0.18);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+#link-status[hidden] { display: none; }
+
+/* An offer to add an extension stays above the open address bar, which Drift shows when it
+   starts with no tab. Under the bar, the first click on Add only put the bar away. */
+:root[data-platform="mac"] #offer { z-index: 21; }
