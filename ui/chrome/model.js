@@ -88,6 +88,7 @@ export const S = {
 const watchers = new Set();
 let queued = false;
 let saving = 0;
+let saved = '';
 
 export function watch(redraw) {
   watchers.add(redraw);
@@ -110,23 +111,25 @@ export function changed() {
   });
 }
 
+/** Writes the session down, if it isn't what was written last. */
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
   const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
-  send('store.set', {
-    key: 'session',
-    value: {
-      v: 1,
-      tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
-      spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits, icon, hue, own, lock }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })), icon, hue, own, lock })),
-      essentials: S.essentials,
-      space: S.space,
-      side: S.side,
-      closed: S.closed,
-    },
-  });
+  const value = {
+    v: 1,
+    tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
+    spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits, icon, hue, own, lock }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })), icon, hue, own, lock })),
+    essentials: S.essentials,
+    space: S.space,
+    side: S.side,
+    closed: S.closed,
+  };
+  const text = JSON.stringify(value);
+  if (text === saved) return;
+  saved = text;
+  send('store.set', { key: 'session', value });
 }
 
 export function saveSettings() {

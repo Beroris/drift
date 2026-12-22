@@ -13,6 +13,7 @@ let visits = [];
 let loaded = false;
 let saving = 0;
 const MOST = 4000;
+const SOON = 15_000;
 
 on('init', async () => {
   const kept = await ask('store.get', { key: 'history' });
@@ -20,18 +21,21 @@ on('init', async () => {
   loaded = true;
 });
 
-function save() {
+/** Writes the visits down, all of them: they're one file. */
+function write() {
   clearTimeout(saving);
-  saving = setTimeout(() => {
-    if (loaded) send('store.set', { key: 'history', value: { v: 1, visits } });
-  }, 1500);
+  saving = 0;
+  send('store.set', { key: 'history', value: { v: 1, visits } });
+}
+
+/** Writes them down soon. With thousands of visits that's most of a megabyte, so the pages opened
+ *  within a few moments of each other share one writing. */
+function save() {
+  saving ||= setTimeout(write, SOON);
 }
 
 /** Writes down what hasn't been yet, as Drift closes: what it's to wipe is worked out from it. */
-export function flush() {
-  clearTimeout(saving);
-  if (loaded) send('store.set', { key: 'history', value: { v: 1, visits } });
-}
+export const flush = () => loaded && write();
 
 const kept = (url) => /^https?:/.test(url) && !url.startsWith(INTERNAL);
 
@@ -86,8 +90,7 @@ export function bring(theirs) {
     else Object.assign(ours, { t: ours.t || t, n: Math.max(ours.n, n), at: Math.max(ours.at, at) });
   }
   visits = [...all.values()].sort((a, b) => a.at - b.at).slice(-MOST);
-  clearTimeout(saving);
-  send('store.set', { key: 'history', value: { v: 1, visits } });
+  write();
   tellPages();
 }
 
@@ -167,8 +170,7 @@ export function forgetSpace(id) {
 
 export function forget(url) {
   visits = visits.filter((visit) => visit.u !== url);
-  clearTimeout(saving);
-  send('store.set', { key: 'history', value: { v: 1, visits } });
+  write();
   tellPages();
 }
 
@@ -176,8 +178,7 @@ export function forget(url) {
 export function clear(since = 0) {
   forgetBangs(since);
   visits = since ? visits.filter((visit) => visit.at < Date.now() - since * 1000) : [];
-  clearTimeout(saving);
-  send('store.set', { key: 'history', value: { v: 1, visits } });
+  write();
   tellPages();
 }
 
