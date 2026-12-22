@@ -329,7 +329,7 @@ pub fn command(from: &Target, message: Value) {
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
             if let Some(sheet) = app::sheet(&id) {
                 match name.as_str() {
-                    "view.back" => sheet.go_back(),
+                    "view.back" => view::back(&id),
                     "view.forward" => sheet.go_forward(),
                     "view.reload" => view::reload(&id),
                     "view.stop" => sheet.stop_loading(),
@@ -453,6 +453,7 @@ pub fn command(from: &Target, message: Value) {
         "pass.connect" => onepassword::connect(word(&message, "account"), answer),
         "live.ask" => crate::live::ask(&message, answer),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
+        "secure.trust" => answer(json!(view::trust(word(&message, "url")))),
         "page.run" => crate::page::run(&id, word(&message, "code"), answer),
         "boosts.set" => crate::page::set_boosts(message.get("value").unwrap_or(&Value::Null)),
         "shot.take" => {

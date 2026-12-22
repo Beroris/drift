@@ -52,6 +52,7 @@ async fn asked(message: &Value) -> Value {
             "scale": app.scale,
             "pages": app.views.iter().map(|(id, view)| json!({
                 "id": id, "address": view.address, "shown": view.shown, "mapped": view.sheet.is_mapped(), "place": place(&view.sheet),
+                "before": webkit::prelude::WebViewExt::back_forward_list(&view.sheet).map(|list| list.back_list().iter().filter_map(|item| item.uri()).map(|uri| uri.to_string()).collect::<Vec<_>>()),
             })).collect::<Vec<_>>(),
         }));
     }

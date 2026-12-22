@@ -4,6 +4,7 @@
 
 import { ask, send } from './host.js';
 import { inPage, reason, failure } from './inpage.js';
+import { linux } from '../shared/platform.js';
 
 /** How the host numbers what went wrong, where it can tell. */
 const WRONG_NAME = 1, EXPIRED = 2, REVOKED = 4, INVALID = 5, UNREACHABLE = 6, TIMEOUT = 7, UNREADABLE = 8, RESET = 10, OFFLINE = 11,
@@ -55,8 +56,8 @@ export function words(url, error, status, code = '') {
     case 'ERR_SSL_PROTOCOL_ERROR': case 'ERR_SSL_VERSION_OR_CIPHER_MISMATCH':
       return { title: `${site} can’t make a secure connection`, text: ['What it answered isn’t what a secure site sends. It may only have a plain version: try the address with http:// in front.'] };
     case 'ERR_UNSAFE_PORT': return { title: `Port ${port} is off limits`, text: ['That port is kept for something other than web pages, so browsers won’t open it. If the site is yours, serve it on another one.'] };
-    case 'ERR_BLOCKED_BY_CLIENT': return { title: `${site} was blocked`, text: ['Something in Drift stopped this page, most likely an extension.'] };
-    case 'ERR_PROXY_CONNECTION_FAILED': case 'ERR_TUNNEL_CONNECTION_FAILED': return { title: 'The proxy isn’t answering', text: ['Windows is set to reach the internet through a proxy, and it can’t be reached.'] };
+    case 'ERR_BLOCKED_BY_CLIENT': return { title: `${site} was blocked`, text: [linux ? 'It’s on the lists Drift blocks ads and trackers by. To open it, allow ads on this site with the button at the end of the address box.' : 'Something in Drift stopped this page, most likely an extension.'] };
+    case 'ERR_PROXY_CONNECTION_FAILED': case 'ERR_TUNNEL_CONNECTION_FAILED': return { title: 'The proxy isn’t answering', text: [`${linux ? 'This computer' : 'Windows'} is set to reach the internet through a proxy, and it can’t be reached.`] };
     case 'ERR_FILE_NOT_FOUND': return { title: 'No such file', text: ['It may have been moved, renamed or deleted.'] };
   }
   switch (kind) {
@@ -85,7 +86,8 @@ const ENDINGS = {
 /** What to say of a page whose process ended: `crash` is { why, exit } as the engine gave them. */
 export function crashWords(crash) {
   const exit = crash.exit >>> 0;
-  const code = ENDINGS[exit] ?? (exit > 0xffff ? `0x${exit.toString(16).toUpperCase().padStart(8, '0')}` : `EXIT CODE ${exit}`);
+  // WebKit doesn't say how a process ended.
+  const code = crash.exit === undefined ? '' : ENDINGS[exit] ?? (exit > 0xffff ? `0x${exit.toString(16).toUpperCase().padStart(8, '0')}` : `EXIT CODE ${exit}`);
   const text = {
     [NO_MEMORY]: 'It ran out of memory. Closing tabs you aren’t using leaves more for it.',
     [KILLED]: 'Its process was ended from outside Drift, by Task Manager for one.',

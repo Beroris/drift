@@ -21,7 +21,9 @@ export async function inPage(id, act, ...given) {
  * is drawn a moment after the page loads, so `patient` waits a little for it.
  */
 export function reason(patient) {
-  if (location.href !== 'chrome-error://chromewebdata/' || document.documentElement.hasAttribute('data-drift')) return null;
+  // Drift for Linux puts a page of its own there, marked and otherwise blank.
+  const ours = location.href === 'about:blank' && document.documentElement.hasAttribute('data-failed');
+  if ((location.href !== 'chrome-error://chromewebdata/' && !ours) || document.documentElement.hasAttribute('data-drift')) return null;
   // A warning that isn't about reaching the site, such as of a dangerous one, is the engine's to
   // give: its page is let show.
   const WARNINGS = ['safe-browsing', 'captive-portal', 'lookalike-url', 'insecure-form', 'blocked-interception', 'enterprise-block', 'enterprise-warn', 'supervised-user-block'];
@@ -47,7 +49,8 @@ export function reason(patient) {
  */
 export function failure(say) {
   const root = document.documentElement;
-  if (location.href !== 'chrome-error://chromewebdata/' || root.hasAttribute('data-drift')) return null;
+  const ours = location.href === 'about:blank' && root.hasAttribute('data-failed');
+  if ((location.href !== 'chrome-error://chromewebdata/' && !ours) || root.hasAttribute('data-drift')) return null;
   root.setAttribute('data-drift', '');
   const make = (name, text = '', className = '') => {
     const element = document.createElement(name);

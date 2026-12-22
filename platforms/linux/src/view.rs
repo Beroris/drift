@@ -18,7 +18,8 @@ use webkit::{LoadEvent, UserContentInjectedFrames as Frames, UserScript, UserScr
 /// own: the same document, but none of the page's script.
 pub const WORLD: &str = "drift";
 
-/// The page Drift shows in place of one that wouldn't load.
+/// The page put in place of one that wouldn't load, for the interface to write in: see
+/// ui/chrome/failed.js.
 #[derive(Clone, Default)]
 pub struct Failed {
     /// Where the page that wouldn't load is.
@@ -27,6 +28,8 @@ pub struct Failed {
     pub coming: bool,
     /// The certificate that wasn't trusted, for a person who goes on anyway.
     pub certificate: Option<gio::TlsCertificate>,
+    /// What the interface is to hear once the page is there to write in.
+    pub news: Value,
 }
 
 /// Starts the browser engine, then the interface.
@@ -241,7 +244,7 @@ fn make_ui() {
 
 impl View {
     pub fn new(sheet: Sheet, manager: webkit::UserContentManager, address: String) -> Self {
-        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, going: None, sent: false, popup: false }
+        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, sent: false, popup: false }
     }
 }
 
@@ -415,12 +418,18 @@ fn listen(id: &str, sheet: &Sheet) {
     let name = id.to_string();
     sheet.connect_web_process_terminated(move |_, reason| {
         log!("page {name}: process went: {reason:?}");
-        let address = with(&name, |view| view.going.take().unwrap_or_else(|| view.address.clone()));
+        // One that ends again as soon as it's back is left alone: that could go on for ever.
+        let (address, again) = with(&name, |view| {
+            let last = view.ended.replace(std::time::Instant::now());
+            (view.going.take().unwrap_or_else(|| view.address.clone()), last.is_some_and(|last| last.elapsed().as_secs() < 10))
+        })
+        .unwrap_or_default();
         permit::closed(&name);
         emit(json!({ "e": "view", "id": name, "crashed": true, "loading": false }));
         // The engine leaves the last picture of the page standing, with nothing behind it.
-        if let Some(address) = address.filter(|address| !address.is_empty() && reason != webkit::WebProcessTerminationReason::TerminatedByApi) {
-            show_failure(&name, &address, Trouble::Crashed);
+        if !again && !address.is_empty() && reason != webkit::WebProcessTerminationReason::TerminatedByApi {
+            let why = if reason == webkit::WebProcessTerminationReason::ExceededMemoryLimit { NO_MEMORY } else { 0 };
+            show_failure(&name, &address, None, "", json!({ "crash": { "why": why } }));
         }
     });
     let name = id.to_string();
@@ -441,7 +450,8 @@ fn listen(id: &str, sheet: &Sheet) {
     let name = id.to_string();
     sheet.connect_load_failed_with_tls_errors(move |_, address, certificate, errors| {
         log!("certificate of {address}: {errors:?}");
-        show_failure(&name, address, Trouble::Certificate(certificate.clone()));
+        let (number, code) = doubted(errors);
+        show_failure(&name, address, Some(certificate.clone()), code, json!({ "error": number }));
         true
     });
     let name = id.to_string();
@@ -486,7 +496,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             }
             crate::block::going(id, &there);
             crate::page::going(id, &there);
-            emit(json!({ "e": "view", "id": id, "loading": true, "pending": there }));
+            emit(json!({ "e": "view", "id": id, "loading": true, "pending": there, "crashed": false }));
         }
         LoadEvent::Committed => {
             let (coming, linked) = with(id, |view| {
@@ -495,7 +505,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             })
             .unzip();
             // Many pages name no background and count on white.
-            if !there.starts_with(bridge::SITE) {
+            if !there.starts_with(bridge::SITE) && coming != Some(true) {
                 sheet.set_background_color(&gdk::RGBA::WHITE);
             }
             // What the last page wanted to use went with it.
@@ -509,21 +519,47 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "url": there }));
         }
         LoadEvent::Finished => {
-            // Not the end of a page that has been overtaken by another.
-            let failed = with(id, |view| {
-                view.going = None;
-                view.failed.as_mut().map(|failed| std::mem::replace(&mut failed.coming, false))
-            });
-            // The first time it's the page that wouldn't load that has ended, which has been said.
-            if failed != Some(None) {
-                return;
+            let going = with(id, |view| view.going.take()).flatten().unwrap_or_default();
+            // It says nothing of a port that isn't for web pages, and goes to a blank one instead.
+            if there == "about:blank" && going.starts_with("http") {
+                return show_failure(id, &going, None, "ERR_UNSAFE_PORT", json!({}));
             }
-            let title = sheet.title().unwrap_or_default().to_string();
-            emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": true, "error": 0, "url": there, "title": title }));
-            tell_icon(id, sheet);
+            // The first time it's the page that wouldn't load that has ended. The second, the one in
+            // its place has come.
+            let failed = with(id, |view| {
+                view.failed.as_mut().map(|failed| std::mem::replace(&mut failed.coming, false).then(|| std::mem::take(&mut failed.news)))
+            });
+            match failed {
+                Some(None) => {}
+                Some(Some(Some(news))) => return emit(news),
+                _ => return,
+            }
+            let status = sheet.main_resource().and_then(|page| page.response()).map_or(0, |response| response.status_code());
+            if status < 400 {
+                return arrived(id, sheet, status);
+            }
+            // An error with a page of its own shows that. One with nothing to show has Drift's.
+            let id = id.to_string();
+            let asked = sheet.clone();
+            run(sheet, "!document.body?.childNodes.length", Some(WORLD), move |empty| {
+                if asked.uri().unwrap_or_default() != there || asked.is_loading() {
+                    return;
+                }
+                if empty == Value::Bool(true) { show_failure(&id, &there, None, "", json!({ "status": status })) } else { arrived(&id, &asked, status) }
+            });
         }
         _ => {}
     }
+}
+
+/// A page has loaded.
+fn arrived(id: &str, sheet: &Sheet, status: u32) {
+    let (there, title) = (sheet.uri().unwrap_or_default(), sheet.title().unwrap_or_default());
+    emit(json!({
+        "e": "view", "id": id, "loading": false, "done": true, "ok": true, "error": 0, "status": status, "zoom": sheet.zoom_level(),
+        "url": there.as_str(), "title": title.as_str(),
+    }));
+    tell_icon(id, sheet);
 }
 
 /// A page has closed itself, or is one nobody should see.
@@ -578,18 +614,6 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
             return refuse();
         }
         return false;
-    }
-    // Going on in spite of a certificate, from the page that warned of it.
-    if address == anyway() {
-        let failed = with(id, |view| view.failed.clone()).flatten();
-        if let Some(Failed { address, certificate: Some(certificate), .. }) = failed {
-            if let Some(host) = secure::host_of(&address) {
-                jars::session(&jars::of(id)).allow_tls_certificate_for_host(&certificate, &host);
-            }
-            let id = id.to_string();
-            later(move || navigate(&id, &address));
-        }
-        return refuse();
     }
     if !is_page(&address) {
         // Another program's, such as a mail address. Only ever for a click.
@@ -728,19 +752,77 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
 
 // ---------- A page that won't load ----------
 
-enum Trouble {
-    Certificate(gio::TlsCertificate),
-    /// It's on the lists of advertisements.
-    Refused,
-    /// The process that drew it went.
-    Crashed,
-    Other(String),
+// How the interface numbers what went wrong, in ui/chrome/failed.js.
+const WRONG_NAME: u32 = 1;
+const EXPIRED: u32 = 2;
+const REVOKED: u32 = 4;
+const INVALID: u32 = 5;
+const UNREACHABLE: u32 = 6;
+const TIMEOUT: u32 = 7;
+const UNREADABLE: u32 = 8;
+const RESET: u32 = 10;
+const OFFLINE: u32 = 11;
+const REFUSED: u32 = 12;
+const NO_SUCH_NAME: u32 = 13;
+const CANCELLED: u32 = 14;
+const CIRCLES: u32 = 15;
+const PROXY: u32 = 18;
+/// How it numbers why a page's process ended.
+const NO_MEMORY: u32 = 5;
+
+/// What's wrong with a certificate, by the interface's number and name for it. The gravest first.
+fn doubted(errors: gio::TlsCertificateFlags) -> (u32, &'static str) {
+    use gio::TlsCertificateFlags as Flags;
+    if errors.contains(Flags::REVOKED) {
+        (REVOKED, "ERR_CERT_REVOKED")
+    } else if errors.intersects(Flags::UNKNOWN_CA | Flags::INSECURE | Flags::GENERIC_ERROR) {
+        (INVALID, "ERR_CERT_AUTHORITY_INVALID")
+    } else if errors.contains(Flags::BAD_IDENTITY) {
+        (WRONG_NAME, "ERR_CERT_COMMON_NAME_INVALID")
+    } else if errors.intersects(Flags::EXPIRED | Flags::NOT_ACTIVATED) {
+        (EXPIRED, "ERR_CERT_DATE_INVALID")
+    } else {
+        (INVALID, "ERR_CERT_INVALID")
+    }
 }
 
-/// Where the button that goes on in spite of a certificate leads. No page can know it.
-fn anyway() -> &'static str {
-    static ANYWAY: OnceLock<String> = OnceLock::new();
-    ANYWAY.get_or_init(|| format!("https://{}.invalid/", util::word()))
+/// The same for a page that couldn't be fetched. `online` is whether there's a network at all.
+fn named(error: &glib::Error, online: bool) -> (u32, &'static str) {
+    use gio::IOErrorEnum as Io;
+    let io = |kinds: &[Io]| kinds.iter().any(|kind| error.matches(*kind));
+    if error.is::<gio::ResolverError>() || io(&[Io::HostNotFound]) {
+        // The name servers can't be asked either with no network.
+        return if online { (NO_SUCH_NAME, "ERR_NAME_NOT_RESOLVED") } else { (OFFLINE, "ERR_INTERNET_DISCONNECTED") };
+    }
+    if io(&[Io::NetworkUnreachable, Io::HostUnreachable]) {
+        return if online { (UNREACHABLE, "ERR_ADDRESS_UNREACHABLE") } else { (OFFLINE, "ERR_INTERNET_DISCONNECTED") };
+    }
+    if io(&[Io::ConnectionRefused]) {
+        return (REFUSED, "ERR_CONNECTION_REFUSED");
+    }
+    if io(&[Io::TimedOut]) {
+        return (TIMEOUT, "ERR_CONNECTION_TIMED_OUT");
+    }
+    if io(&[Io::ProxyFailed, Io::ProxyAuthFailed, Io::ProxyNeedAuth, Io::ProxyNotAllowed]) {
+        return (PROXY, "ERR_PROXY_CONNECTION_FAILED");
+    }
+    if io(&[Io::BrokenPipe, Io::PartialInput]) {
+        return (RESET, "ERR_CONNECTION_CLOSED");
+    }
+    if error.is::<gio::TlsError>() {
+        return (UNREADABLE, "ERR_SSL_PROTOCOL_ERROR");
+    }
+    // The engine follows redirects itself, and gives this no kind of its own.
+    if error.matches(soup::SessionError::TooManyRedirects) || error.domain().as_str().is_empty() && error.message().contains("redirections") {
+        return (CIRCLES, "ERR_TOO_MANY_REDIRECTS");
+    }
+    if error.is::<soup::SessionError>() {
+        return (UNREADABLE, "ERR_INVALID_HTTP_RESPONSE");
+    }
+    if error.matches(webkit::NetworkError::FileDoesNotExist) || io(&[Io::NotFound]) {
+        return (0, "ERR_FILE_NOT_FOUND");
+    }
+    (0, "ERR_FAILED")
 }
 
 fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
@@ -754,13 +836,13 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
         return true;
     }
     let stopped = (refused && !sent && !first) || error.matches(webkit::NetworkError::Cancelled) || error.matches(webkit::PolicyError::FrameLoadInterruptedByPolicyChange) || error.matches(webkit::MediaError::Load);
-    log!("page {id}: {address}: {error}");
+    log!("page {id}: {address}: {error} ({})", error.domain().as_str());
     if stopped {
         with(id, |view| view.going = None);
         secure::ended(id, true);
         // Back to where it was, since nothing came of it.
         let there = with(id, |view| view.address.clone()).unwrap_or_default();
-        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": 1, "url": there }));
+        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": CANCELLED, "url": there }));
         return true;
     }
     // With no such name, or no network, a plain version of the page wouldn't load either.
@@ -768,59 +850,65 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
     if secure::ended(id, lost) {
         return true;
     }
-    show_failure(id, address, if refused { Trouble::Refused } else { Trouble::Other(error.message().to_string()) });
+    let (number, code) = if refused { (0, "ERR_BLOCKED_BY_CLIENT") } else { named(error, gio::NetworkMonitor::default().is_network_available()) };
+    show_failure(id, address, None, code, json!({ "error": number }));
     true
 }
 
-fn escaped(text: &str) -> String {
-    glib::markup_escape_text(text).to_string()
-}
-
-/// Shows why a page didn't load, where the page would have been.
-fn show_failure(id: &str, address: &str, trouble: Trouble) {
-    let host = secure::host_of(address).unwrap_or_else(|| address.to_string());
-    let (title, words, more, certificate) = match trouble {
-        Trouble::Certificate(certificate) => (
-            format!("{} can’t prove who it is", escaped(&host)),
-            "Its certificate is out of date, is for another site, or comes from someone this computer doesn’t trust. That’s often a mistake on the site’s side, but someone may be posing as it to read what you send.",
-            format!("<a class=\"quiet\" href=\"{}\">Go on anyway</a>", anyway()),
-            Some(certificate),
-        ),
-        Trouble::Refused => (format!("{} is blocked", escaped(&host)), "It’s on the lists Drift blocks ads and trackers by. To go there anyway, allow ads on this site with the button at the end of the address box.", String::new(), None),
-        Trouble::Crashed => (format!("{} stopped working", escaped(&host)), "The process showing this page closed unexpectedly. Anything typed into the page and not sent is gone.", String::new(), None),
-        Trouble::Other(why) => (format!("{} didn’t load", escaped(&host)), "Check the address and the connection, then try again.", format!("<p class=\"why\">{}</p>", escaped(&why)), None),
-    };
-    let page = format!(
-        r#"<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>{host}</title>
-<style>
-  body {{ margin: 0; min-height: 100vh; display: grid; place-content: center; font: 14px/1.55 Geist, system-ui, sans-serif; background: light-dark(#fff, #1b1b1b); color: light-dark(#1b1b1b, #ededed); }}
-  main {{ width: min(440px, 100vw - 48px); padding-bottom: 8vh; }}
-  h1 {{ font-size: 20px; font-weight: 600; line-height: 1.3; margin: 0 0 10px; overflow-wrap: anywhere; }}
-  p {{ margin: 0 0 10px; color: light-dark(#666, #9b9b9b); }}
-  .why {{ font-size: 12px; }}
-  div {{ display: flex; gap: 8px; margin-top: 24px; }}
-  a {{ color: inherit; text-decoration: none; padding: 6px 14px; border-radius: 8px; background: light-dark(#1b1b1b, #ededed); color: light-dark(#fff, #1b1b1b); }}
-  a.quiet {{ background: light-dark(#ececec, #2b2b2b); color: inherit; }}
-</style>
-<main><h1>{title}</h1><p>{words}</p>{why}<div><a href="{again}">Try again</a>{on}</div></main>"#,
-        host = escaped(&host),
-        why = if certificate.is_none() { more.as_str() } else { "" },
-        on = if certificate.is_some() { more.as_str() } else { "" },
-        again = escaped(address),
-    );
-    let failed = Failed { address: address.to_string(), coming: false, certificate };
+/// Puts a blank page where one that didn't load would have been, for the interface to say why in.
+/// `code` is the engine's name for what went wrong, and `more` what else the interface is told.
+fn show_failure(id: &str, address: &str, certificate: Option<gio::TlsCertificate>, code: &str, more: Value) {
+    let mut news = json!({
+        "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": 0, "crashed": false, "url": address,
+        "title": secure::host_of(address).unwrap_or_else(|| address.to_string()),
+    });
+    news.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+    // Written as the other engine writes its own, which is what the interface reads. One that has
+    // been taken back is never opened.
+    let on = if certificate.is_some() && code != "ERR_CERT_REVOKED" { "<a id=\"proceed-link\"></a>" } else { "" };
+    let page = format!("<!doctype html><html data-failed><meta charset=\"utf-8\"><body hidden><p class=\"error-code\">{code}</p>{on}");
+    let failed = Failed { address: address.to_string(), coming: false, certificate, news };
     with(id, |view| (view.failed, view.going) = (Some(failed), None));
-    let title = host.clone();
-    emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": false, "error": 2, "url": address, "title": title }));
     let (id, address) = (id.to_string(), address.to_string());
     // Once the engine has done with the one that failed.
     later(move || {
         let Some(sheet) = app::sheet(&id) else { return };
         let still = with(&id, |view| view.failed.as_mut().filter(|failed| failed.address == address).map(|failed| failed.coming = true).is_some());
         if still == Some(true) {
+            let shade = f32::from(app::ground(app(|app| app.dark))) / 255.0;
+            sheet.set_background_color(&gdk::RGBA::new(shade, shade, shade, 1.0));
             sheet.load_alternate_html(&page, &address, None);
         }
     });
+}
+
+/// Goes back to the page before. The engine may have one that wouldn't load twice in a row, once
+/// for the page itself and once for the one in its place.
+pub fn back(id: &str) {
+    let Some(sheet) = app::sheet(id) else { return };
+    let failed = with(id, |view| view.failed.as_ref().map(|failed| failed.address.clone())).flatten();
+    let list = sheet.back_forward_list();
+    let before = |by: i32| list.as_ref().and_then(|list| list.nth_item(-by));
+    let same = (1..).take_while(|by| before(*by).is_some_and(|item| item.uri().is_some_and(|there| failed.as_deref() == Some(&*there)))).count() as i32;
+    match before(same + 1) {
+        Some(item) => sheet.go_to_back_forward_list_item(&item),
+        None => sheet.go_back(),
+    }
+}
+
+/// Lets pages open a site whose certificate nobody vouches for, until Drift closes: the one that
+/// was just turned down, and no other. False if there's no such site.
+pub fn trust(address: &str) -> bool {
+    let doubted: Vec<(String, gio::TlsCertificate)> = app(|app| {
+        let failed = app.views.iter().filter_map(|(id, view)| Some((id, view.failed.as_ref()?)));
+        failed.filter(|(_, failed)| failed.address == address).filter_map(|(id, failed)| Some((id.clone(), failed.certificate.clone()?))).collect()
+    });
+    let Some(host) = secure::host_of(address) else { return false };
+    for (id, certificate) in &doubted {
+        log!("secure: {host} is opened with a certificate nobody vouches for");
+        jars::session(&jars::of(id)).allow_tls_certificate_for_host(certificate, &host);
+    }
+    !doubted.is_empty()
 }
 
 // ---------- Where pages go ----------
@@ -868,12 +956,17 @@ fn show_source(id: &str, page: &str) {
     }
 }
 
+fn zoomed(id: &str, sheet: &Sheet, factor: f64) {
+    sheet.set_zoom_level(factor);
+    emit(json!({ "e": "view", "id": id, "zoom": factor }));
+}
+
 /// The sizes a page can be zoomed to, a step at a time.
 const ZOOMS: &[f64] = &[0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 
 pub fn zoom(id: &str, factor: f64) {
     if let Some(sheet) = app::sheet(id) {
-        sheet.set_zoom_level(factor.clamp(0.25, 5.0));
+        zoomed(id, &sheet, factor.clamp(0.25, 5.0));
     }
 }
 
@@ -882,7 +975,7 @@ pub fn zoom_step(id: &str, by: i32) {
     let now = sheet.zoom_level();
     let next = if by > 0 { ZOOMS.iter().find(|step| **step > now + 0.01) } else { ZOOMS.iter().rev().find(|step| **step < now - 0.01) };
     if let Some(next) = next {
-        sheet.set_zoom_level(*next);
+        zoomed(id, &sheet, *next);
     }
 }
 

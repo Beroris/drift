@@ -64,6 +64,8 @@ pub struct View {
     pub address: String,
     /// The page Drift shows in place of one that wouldn't load, while it's there.
     pub failed: Option<crate::view::Failed>,
+    /// When the process that drew it last went.
+    pub ended: Option<std::time::Instant>,
     /// Where it's on its way to, until it has arrived.
     pub going: Option<String>,
     /// Drift sent it where it's going, rather than the page that was there.
