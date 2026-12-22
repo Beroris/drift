@@ -218,7 +218,8 @@
         // it counts: a frame from another site, or an element of the page's own making.
         let at = document.activeElement;
         while (at) {
-          if (at.shadowRoot) {
+          // On a Mac this world sees the browser's own shadow root in a field too.
+          if (at.shadowRoot && at.localName !== 'input') {
             if (!at.shadowRoot.activeElement) return false;
             at = at.shadowRoot.activeElement;
           } else if (/^(iframe|frame|object|embed)$/.test(at.localName)) {
