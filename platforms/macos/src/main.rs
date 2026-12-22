@@ -8,6 +8,7 @@ mod agents;
 #[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
+mod banners;
 mod bridge;
 #[cfg(target_os = "macos")]
 mod crx;

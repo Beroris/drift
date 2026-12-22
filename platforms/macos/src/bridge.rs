@@ -435,6 +435,7 @@ pub fn command(from: &Target, message: Value) {
             web::apply_keys(was);
             crate::agents::settled(&app(|app| app.settings.clone()));
             crate::leave::changed();
+            crate::banners::follow();
         }
         "view.key" => web::keys_press(&id, word(&message, "key")),
         "view.volume" => web::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), flag(&message, "settled", true)),
@@ -566,6 +567,8 @@ pub fn command(from: &Target, message: Value) {
         "ext.remove" => ext::change(id, None, answer),
         "ext.popup" => ext::popup(&id, answer),
         "ext.popup.close" => ext::close_popup(),
+        // Which tab an extension's page went to. WebKit doesn't ask.
+        "ext.opened" => {}
         "log" => log!("ui: {}", word(&message, "text")),
         _ => {
             log!("unknown command {name}");
@@ -595,6 +598,7 @@ fn begin() {
         }
     });
     crate::agents::settled(&settings);
+    crate::banners::follow();
     let private = crate::private::is();
     emit(json!({
         "e": "init",
