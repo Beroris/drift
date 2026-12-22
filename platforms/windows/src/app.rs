@@ -302,8 +302,8 @@ pub fn after(ms: u64, task: impl FnOnce() + 'static) {
 
 /// Hands back `answer` to be called once: with whatever comes first, or with `late` if nothing
 /// has come within `ms` milliseconds. Anything that comes after that is dropped.
-pub fn in_time(ms: u64, late: Value, answer: impl FnOnce(Value) + 'static) -> impl FnOnce(Value) + 'static {
-    let answer: std::rc::Rc<RefCell<Option<Box<dyn FnOnce(Value)>>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(answer))));
+pub fn in_time<T: 'static>(ms: u64, late: T, answer: impl FnOnce(T) + 'static) -> impl FnOnce(T) + 'static {
+    let answer: std::rc::Rc<RefCell<Option<Box<dyn FnOnce(T)>>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(answer))));
     let waiting = answer.clone();
     after(ms, move || {
         if let Some(answer) = waiting.borrow_mut().take() {
@@ -572,10 +572,12 @@ pub fn arrange() {
             // The page's own place: the pane's, or a larger one that the pane shows part of.
             let sized = |rect: &RECT| (rect.right - rect.left, rect.bottom - rect.top);
             let size = pane.and_then(|pane| pane.size);
-            let place = pane.map(|pane| match size {
-                Some((w, h)) => RECT { left: pane.rect.left, top: pane.rect.top, right: pane.rect.left + w, bottom: pane.rect.top + h },
-                None => pane.rect,
-            });
+            let place = pane
+                .map(|pane| match size {
+                    Some((w, h)) => RECT { left: pane.rect.left, top: pane.rect.top, right: pane.rect.left + w, bottom: pane.rect.top + h },
+                    None => pane.rect,
+                })
+                .or(unplaced.then_some(stage));
             let place = place.filter(|place| if size.is_some() { sized(place) != sized(&view.placed) } else { *place != view.placed });
             if let Some(place) = place {
                 view.placed = place;

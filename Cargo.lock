@@ -55,9 +55,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "drift-mcp"
+version = "1.9.8"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "drift-windows"
 version = "1.9.8"
 dependencies = [
+ "drift-mcp",
  "embed-resource",
  "flate2",
  "ruzstd",

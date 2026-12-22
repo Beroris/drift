@@ -82,6 +82,10 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let mut token = 0i64;
     let starting = DownloadStartingEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
+        // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+        if crate::agents::owns(&from) {
+            return unsafe { arguments.SetCancel(true) };
+        }
         let download = unsafe { arguments.DownloadOperation()? };
         let (name, turn) = take(&download);
         let mut token = 0i64;

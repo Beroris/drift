@@ -71,7 +71,7 @@ export const S = {
     // Sites that open in a workspace of their own: { site, space }. And what opens the locked
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
-    hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],
+    hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [], aiTools: false,
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,
@@ -226,6 +226,8 @@ export function lock() {
     for (const on of [each.id, ...each.pinned, ...each.tabs]) if (S.glances.has(on)) closeGlance({ glance: S.glances.get(on), atOnce: true });
   }
   S.locked = true;
+  // What's hidden isn't any AI tool's to use either.
+  for (const tab of S.tabs.values()) if (tab.lent && veiled(tab.id)) send('ai.unshare', { id: tab.id });
   if (!showing().length) send('ui.focus');
   changed();
   return true;
@@ -453,6 +455,27 @@ export function newTab(url, { behind = false, opener = null, id = null, loaded =
   return tab;
 }
 
+/** Opens a tab for an AI tool, behind whatever is in front. It's listed in no workspace, so it
+ *  isn't kept with the session, and has the sign-ins every workspace without its own shares. */
+export function aiTab(id, url, client, { made = false } = {}) {
+  if (S.tabs.has(id)) return S.tabs.get(id);
+  const tab = { id, url: url ?? '', title: '', icon: '', loaded: made, loading: made, back: false, forward: false, audible: false, muted: false, crashed: false, from: null, ai: client, jar: '' };
+  S.tabs.set(id, tab);
+  // A page it opened was made by the host already.
+  if (!made) load(tab);
+  changed();
+  return tab;
+}
+
+/** Whether a tab is an AI tool's own. */
+export const isAi = (id) => !!S.tabs.get(id)?.ai;
+
+/** Loads a tab's page again without bringing it to the front. */
+export function wake(id) {
+  const tab = S.tabs.get(id);
+  if (tab) load(tab);
+}
+
 /** Whether something new joins the end of the ordinary tabs, and not the top. */
 export const newAtEnd = () => S.settings.newTabRow === 'bottom' || S.settings.newTabRow === 'off';
 
@@ -532,10 +555,12 @@ export function closeTab(id, { forget = false } = {}) {
       each.active = next === id ? null : next;
     }
   }
+  // An AI tool's tab isn't the owner's to reopen, and the tool is told it's gone.
+  if (tab.ai) send('ai.gone', { id });
   if (keeps(id)) {
     unload(id);
   } else {
-    if (!forget) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
+    if (!forget && !tab.ai) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
     if (S.closed.length > 50) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);

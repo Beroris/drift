@@ -38,8 +38,8 @@ pub enum Kind {
 /// one never leaves it by accident. Left out on purpose: what belongs to one PC (`downloads`,
 /// `gpu`, `flags`, `updates`), what one install has been shown (`welcome`, `updateSeen`,
 /// `offeredBlocker`), what opens the locked workspaces (`lockWith`, `lockAfter`), the news
-/// sources with their sign-ins and private calendar addresses (`live`), and `routes`, which name
-/// workspaces that don't travel yet.
+/// sources with their sign-ins and private calendar addresses (`live`), `routes`, which name
+/// workspaces that don't travel yet, and `aiTools`: letting AI tools in is said on each PC.
 pub const TRAVELS: &[(&str, Kind)] = &[
     ("theme", Kind::Text),
     ("siteTheme", Kind::Text),
@@ -784,7 +784,7 @@ mod tests {
 
     #[test]
     fn only_listed_settings_travel() {
-        let local = travelling(&json!({ "theme": "dark", "downloads": "C:\\x", "lockWith": "pin", "live": { "calendars": ["https://x"] }, "brandNew": 1, "gpu": false }));
+        let local = travelling(&json!({ "theme": "dark", "downloads": "C:\\x", "lockWith": "pin", "live": { "calendars": ["https://x"] }, "brandNew": 1, "gpu": false, "aiTools": true }));
         assert_eq!(local, map(json!({ "theme": "dark" })));
     }
 

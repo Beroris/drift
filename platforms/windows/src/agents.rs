@@ -1,0 +1,1182 @@
+//! AI tools in the browser: who's connected, which tabs each may use, and what each tool does.
+//!
+//! A tool works in tabs of its own, which Drift opens behind the owner's and lists apart from
+//! them. It reaches one of the owner's tabs only once the owner has shared it, from a card that
+//! names the tool and its reason. Every limit is held here, whatever the tool was told:
+//!
+//! - Nothing happens while AI tools are off in Settings, and turning them off cuts every tool off.
+//! - A tool new to this PC is let in only once the owner says yes.
+//! - A tool sees its own tabs and the ones shared with it, by names of its own (`t1`), and nothing
+//!   of the rest: not even how many there are, nor whether a request matched any of them.
+//! - Its tabs only go to web pages: anything else they set off for, redirects included, is
+//!   stopped. They don't download, ask for permissions, save passwords or fill in forms by
+//!   themselves.
+//! - A shared tab is shared on the site it was on. Once it goes to another, whoever took it there,
+//!   it's no longer shared: the owner is asked again.
+//! - A password field is never read or typed in.
+//! - Nothing reaches cookies, saved passwords, history or settings: no tool asks for them, and no
+//!   tool runs a script of its own.
+//!
+//! The tools themselves are listed and described in the `drift-mcp` crate, apart from Windows.
+
+use crate::app::{after, app, emit, in_time};
+use crate::view::{flag, text};
+use crate::{bridge, log, page, peek, pipe, private};
+use drift_mcp::address;
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{DevToolsProtocolEventReceivedEventHandler, PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler};
+use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow};
+use windows::core::{Interface, PCWSTR};
+
+/// The script world tools' scripts run in, apart from the page's and from Drift's own.
+const WORLD: &str = "drift-ai";
+/// How long a tool waits for the owner's answer before it's told to ask again.
+const ASK_WAIT: u64 = 55_000;
+/// How long a page may take to load before a tool is told it's still loading.
+const LOAD_WAIT: u64 = 30_000;
+/// How long a picture may take.
+const SHOT_WAIT: u64 = 20_000;
+/// How long a script in a page may take, `wait_for` aside.
+const SCRIPT_WAIT: u64 = 15_000;
+/// How many console messages are kept for each tab.
+const KEPT_MESSAGES: usize = 300;
+
+type Reply = Box<dyn FnOnce(Value)>;
+type Done = Box<dyn FnOnce(Result<Value, String>)>;
+
+#[derive(Default)]
+struct State {
+    on: bool,
+    clients: HashMap<u64, Client>,
+    /// Requests for one of the owner's tabs that the owner hasn't answered, by number.
+    asks: HashMap<u64, Ask>,
+    asked: u64,
+    /// Tools the owner stopped while Drift has been running: asked about again if they come back.
+    stopped: HashSet<String>,
+    /// Waiting for a page to finish loading, by tab.
+    loads: HashMap<String, Vec<Box<dyn FnOnce(bool)>>>,
+    /// When each tool's tab last set off for a page.
+    going: HashMap<String, std::time::Instant>,
+    made: u64,
+}
+
+struct Client {
+    /// What the owner's yes is kept under: the program that started the tool, and its name.
+    key: String,
+    name: String,
+    program: String,
+    allowed: Allowed,
+    tabs: Vec<Tab>,
+    /// The tab used last, by its short name.
+    last: Option<String>,
+    next: u32,
+    /// The request it has open, if any.
+    ask: Option<u64>,
+}
+
+enum Allowed {
+    Yes,
+    No,
+    /// The owner hasn't said. Calls made meanwhile wait, and are let go if they wait too long.
+    Asking(Vec<(Rc<Cell<bool>>, Box<dyn FnOnce()>)>),
+}
+
+struct Tab {
+    short: String,
+    id: String,
+    /// The site a shared tab was shared on; nothing for a tab of the tool's own.
+    shared: Option<String>,
+    /// The page's console, once a tool has used the tab: the engine's listeners, and what they
+    /// heard.
+    listening: Vec<(ICoreWebView2DevToolsProtocolEventReceiver, i64)>,
+    console: Rc<RefCell<VecDeque<Value>>>,
+    /// The tool has changed how the page is shown or added CSS, which comes off when the tab
+    /// stops being shared.
+    changed: bool,
+}
+
+struct Ask {
+    client: u64,
+    /// The call waiting on the answer, if one still is.
+    waiter: Option<Reply>,
+    /// The answer, once there is one and nobody was waiting for it: a tab's short name, or nothing.
+    answer: Option<Option<String>>,
+    /// Counts the calls that have waited, so a wait that ran out can't end a later one.
+    turn: u64,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
+    STATE.with(|state| act(&mut state.borrow_mut()))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Turning it on and off, and who's connected
+// ---------------------------------------------------------------------------------------------
+
+/// The settings have changed: opens or closes the way in. Off, every tool is cut off at once,
+/// its tabs close and what was shared stops being shared.
+pub fn settled(settings: &Value) {
+    let wanted = settings.get("aiTools").and_then(Value::as_bool).unwrap_or(false) && !private::is();
+    if state(|state| std::mem::replace(&mut state.on, wanted)) == wanted {
+        return;
+    }
+    if wanted {
+        pipe::open();
+    } else {
+        pipe::close();
+        let all: Vec<u64> = state(|state| state.clients.keys().copied().collect());
+        for connection in all {
+            gone(connection);
+        }
+    }
+    tell();
+}
+
+/// Whether a tab is one of a tool's own.
+pub fn owns(id: &str) -> bool {
+    state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+}
+
+/// A tool has connected and said who it is.
+pub fn hello(connection: u64, who: Value) {
+    if !state(|state| state.on) {
+        pipe::cut(connection);
+        return;
+    }
+    let said = |key: &str| who["said"].get(key).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let name = Some(said("title")).filter(|title| !title.is_empty()).unwrap_or_else(|| drift_mcp::client_name(&said("name")));
+    let program = who.get("program").and_then(Value::as_str).unwrap_or("").to_string();
+    let path = who.get("path").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let key = format!("{path}|{}", name.to_lowercase());
+    let known = allowed_list().iter().any(|kept| kept.get("key").and_then(Value::as_str) == Some(key.as_str()));
+    let stopped = state(|state| state.stopped.contains(&key));
+    log!("ai tools: {name} ({program}) connected as {connection}, known {known}");
+    let allowed = if known && !stopped { Allowed::Yes } else { Allowed::Asking(Vec::new()) };
+    let asking = matches!(allowed, Allowed::Asking(_));
+    state(|state| state.clients.insert(connection, Client { key, name: name.clone(), program: program.clone(), allowed, tabs: Vec::new(), last: None, next: 1, ask: None }));
+    if asking {
+        emit(json!({ "e": "ai.hello", "client": connection, "name": name, "program": program }));
+        nudge();
+    }
+    tell();
+}
+
+/// A tool has gone: its tabs close, unless the owner is looking at one, and what was shared with
+/// it stops being shared.
+pub fn gone(connection: u64) {
+    let Some(client) = state(|state| state.clients.remove(&connection)) else { return };
+    log!("ai tools: {} went", client.name);
+    if let Allowed::Asking(waiting) = client.allowed {
+        drop(waiting);
+    }
+    if let Some(number) = client.ask
+        && let Some(ask) = state(|state| state.asks.remove(&number))
+    {
+        if let Some(waiter) = ask.waiter {
+            waiter(json!({ "error": "The tool went before the owner answered." }));
+        }
+        emit(json!({ "e": "ai.answered", "request": number }));
+    }
+    for tab in client.tabs {
+        let id = tab.id.clone();
+        let own = tab.shared.is_none();
+        let_go(tab);
+        if own {
+            emit(json!({ "e": "ai.close", "id": id }));
+        }
+    }
+    emit(json!({ "e": "ai.hello", "client": connection, "gone": true }));
+    tell();
+}
+
+/// Stops listening to a tab, and takes off what the tool changed about one that was the owner's.
+fn let_go(tab: Tab) {
+    for (receiver, token) in &tab.listening {
+        unsafe {
+            let _ = receiver.remove_DevToolsProtocolEventReceived(*token);
+        }
+    }
+    if tab.shared.is_some() {
+        if tab.changed {
+            page::tool(&tab.id, "Emulation.clearDeviceMetricsOverride", &json!({}), |_| {});
+            page::redress(&tab.id);
+            page::run_in(&tab.id, WORLD, drift_mcp::page_script("removeCss", &json!({})), |_| {});
+        }
+        emit(json!({ "e": "ai.shared", "id": tab.id, "on": false }));
+    }
+}
+
+/// The interface asks how things stand, as it starts.
+pub fn told() {
+    tell();
+}
+
+/// Tells the interface who's connected and which tabs each has, for the sidebar and Settings.
+fn tell() {
+    let (on, clients) = state(|state| {
+        let mut clients: Vec<(u64, Value)> = state
+            .clients
+            .iter()
+            .map(|(number, client)| {
+                let own: Vec<&str> = client.tabs.iter().filter(|tab| tab.shared.is_none()).map(|tab| tab.id.as_str()).collect();
+                let shared: Vec<&str> = client.tabs.iter().filter(|tab| tab.shared.is_some()).map(|tab| tab.id.as_str()).collect();
+                let allowed = match client.allowed {
+                    Allowed::Yes => "yes",
+                    Allowed::No => "no",
+                    Allowed::Asking(_) => "asking",
+                };
+                (*number, json!({ "client": number, "name": client.name, "program": client.program, "allowed": allowed, "tabs": own, "shared": shared }))
+            })
+            .collect();
+        clients.sort_by_key(|(number, _)| *number);
+        (state.on, clients.into_iter().map(|(_, client)| client).collect::<Vec<_>>())
+    });
+    let known: Vec<Value> = allowed_list().iter().map(|kept| json!({ "key": kept["key"], "name": kept["name"], "program": kept["program"] })).collect();
+    // Settings lists them too.
+    // For Settings to say how a tool is pointed at this copy of Drift.
+    let exe = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "known": known, "exe": exe }));
+}
+
+/// The tools the owner has said yes to, on this PC.
+fn allowed_list() -> Vec<Value> {
+    bridge::stored("agents").get("allowed").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn keep_allowed(list: Vec<Value>) {
+    bridge::save("agents", &json!({ "allowed": list }));
+}
+
+/// Lets the owner know something is waiting for them, without taking them away from what they're
+/// doing: the taskbar button lights up until Drift comes forward.
+fn nudge() {
+    if crate::util::quiet() {
+        return;
+    }
+    let hwnd = app(|app| app.hwnd);
+    unsafe {
+        if GetForegroundWindow() != hwnd {
+            let flash = FLASHWINFO { cbSize: size_of::<FLASHWINFO>() as u32, hwnd, dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG, uCount: 0, dwTimeout: 0 };
+            let _ = FlashWindowEx(&flash);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the owner says, from the interface
+// ---------------------------------------------------------------------------------------------
+
+/// The owner's yes or no to a tool connecting. With `remember`, a yes holds the next time too.
+pub fn allow(connection: u64, yes: bool, remember: bool) {
+    let waiting = state(|state| {
+        let client = state.clients.get_mut(&connection)?;
+        if yes {
+            state.stopped.remove(&client.key);
+        }
+        let before = std::mem::replace(&mut client.allowed, if yes { Allowed::Yes } else { Allowed::No });
+        Some((client.key.clone(), client.name.clone(), client.program.clone(), before))
+    });
+    let Some((key, name, program, before)) = waiting else { return };
+    if yes && remember {
+        let mut list = allowed_list();
+        list.retain(|kept| kept.get("key").and_then(Value::as_str) != Some(key.as_str()));
+        list.push(json!({ "key": key, "name": name, "program": program }));
+        keep_allowed(list);
+    }
+    if let Allowed::Asking(waiting) = before {
+        for (alive, go) in waiting {
+            if alive.get() {
+                go();
+            }
+        }
+    }
+    tell();
+}
+
+/// Forgets the owner's yes to a tool, which is asked about again next time.
+pub fn forget(key: &str) {
+    let mut list = allowed_list();
+    list.retain(|kept| kept.get("key").and_then(Value::as_str) != Some(key));
+    keep_allowed(list);
+    tell();
+}
+
+/// The owner stopped a tool: it's cut off, its tabs close, and if it comes back it's asked about
+/// again.
+pub fn stop(connection: u64) {
+    if let Some(key) = state(|state| state.clients.get(&connection).map(|client| client.key.clone())) {
+        state(|state| state.stopped.insert(key));
+    }
+    pipe::cut(connection);
+    gone(connection);
+}
+
+/// The owner took a tab back, or it can't be shared any more (its workspace locked): no tool may
+/// use it now.
+pub fn unshare(id: &str) {
+    let taken: Vec<Tab> = state(|state| {
+        let mut taken = Vec::new();
+        for client in state.clients.values_mut() {
+            if let Some(at) = client.tabs.iter().position(|tab| tab.id == id && tab.shared.is_some()) {
+                taken.push(client.tabs.remove(at));
+            }
+        }
+        taken
+    });
+    if !taken.is_empty() {
+        for tab in taken {
+            let_go(tab);
+        }
+        tell();
+    }
+}
+
+/// A tab has closed for good in the interface: no tool has it any more.
+pub fn closed(id: &str) {
+    let had = state(|state| {
+        state.loads.remove(id);
+        state.going.remove(id);
+        let mut had = false;
+        for client in state.clients.values_mut() {
+            let before = client.tabs.len();
+            client.tabs.retain(|tab| tab.id != id);
+            had |= client.tabs.len() != before;
+        }
+        had
+    });
+    if had {
+        tell();
+    }
+}
+
+/// The owner's answer to a request for a tab: the tab they picked, or nothing for no.
+pub fn answer(number: u64, id: Option<&str>) {
+    let Some(ask) = state(|state| state.asks.remove(&number)) else { return };
+    let given = id.and_then(|id| share(ask.client, id));
+    state(|state| {
+        if let Some(client) = state.clients.get_mut(&ask.client) {
+            client.ask = None;
+        }
+    });
+    match ask.waiter {
+        Some(waiter) => waiter(given_answer(ask.client, given)),
+        // Nobody's waiting now: it's said the next time the tool asks.
+        None => state(|state| {
+            if let Some(client) = state.clients.get_mut(&ask.client) {
+                state.asked += 1;
+                let kept = state.asked;
+                client.ask = Some(kept);
+                state.asks.insert(kept, Ask { client: ask.client, waiter: None, answer: Some(given), turn: 0 });
+            }
+        }),
+    }
+    tell();
+}
+
+/// Shares one of the owner's tabs with a tool, if it may be shared: a tab with a page in it, not
+/// a tool's own and not one of Drift's own pages or an extension's. Gives its short name.
+fn share(connection: u64, id: &str) -> Option<String> {
+    let webview = crate::view::webview(id)?;
+    if app(|app| app.views.get(id).is_some_and(|view| view.mini)) || owns(id) || id.starts_with('~') {
+        return None;
+    }
+    let address = unsafe { text(|value| webview.Source(value)) };
+    let scheme = address::scheme(&address).unwrap_or_default();
+    if !matches!(scheme.as_str(), "http" | "https" | "file") {
+        return None;
+    }
+    let short = state(|state| {
+        let client = state.clients.get_mut(&connection)?;
+        if let Some(tab) = client.tabs.iter().find(|tab| tab.id == id) {
+            return Some(tab.short.clone());
+        }
+        let short = format!("t{}", client.next);
+        client.next += 1;
+        client.tabs.push(Tab { short: short.clone(), id: id.to_string(), shared: Some(address::site(&address)), listening: Vec::new(), console: Rc::default(), changed: false });
+        client.last = Some(short.clone());
+        Some(short)
+    })?;
+    let name = state(|state| state.clients.get(&connection).map(|client| client.name.clone())).unwrap_or_default();
+    emit(json!({ "e": "ai.shared", "id": id, "on": true, "name": name, "client": connection }));
+    log!("ai tools: tab {id} shared with {connection} as {short}");
+    Some(short)
+}
+
+fn given_answer(connection: u64, given: Option<String>) -> Value {
+    match given {
+        Some(short) => {
+            let (address, title) = describe(&tab_id(connection, &short).unwrap_or_default());
+            json!({ "ok": { "text": format!("The owner shared a tab with you: {short}. It's yours to use until they take it back, close it, or it goes to another site."), "page": { "tab": short, "url": address, "title": title } } })
+        }
+        None => json!({ "ok": { "text": "The owner didn't share a tab." } }),
+    }
+}
+
+fn tab_id(connection: u64, short: &str) -> Option<String> {
+    state(|state| state.clients.get(&connection)?.tabs.iter().find(|tab| tab.short == short).map(|tab| tab.id.clone()))
+}
+
+fn describe(id: &str) -> (String, String) {
+    match crate::view::webview(id) {
+        Some(webview) => unsafe { (text(|value| webview.Source(value)), text(|value| webview.DocumentTitle(value))) },
+        None => (String::new(), String::new()),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What pages do, as the engine says
+// ---------------------------------------------------------------------------------------------
+
+/// A page is setting off for `address`. Says whether to stop it: a tool's own tab only goes to
+/// web pages. A shared tab that leaves the site it was shared on stops being shared.
+pub fn starting(id: &str, address: &str) -> bool {
+    let (own, leaving) = state(|state| {
+        let mut own = false;
+        let mut leaving = false;
+        for client in state.clients.values() {
+            for tab in client.tabs.iter().filter(|tab| tab.id == id) {
+                match &tab.shared {
+                    None => own = true,
+                    Some(site) => leaving |= address::site(address) != *site,
+                }
+            }
+        }
+        if own || leaving {
+            state.going.insert(id.to_string(), std::time::Instant::now());
+        }
+        (own, leaving)
+    });
+    if own && !address::web(address) {
+        log!("ai tools: stopped {id} going to a page that isn't on the web");
+        heard(id, json!({ "kind": "drift", "text": format!("Drift stopped this tab going to {}: tools' tabs only go to web pages.", address.chars().take(80).collect::<String>()) }));
+        return true;
+    }
+    if leaving {
+        unshare(id);
+    }
+    false
+}
+
+/// A page has finished loading, or failed to.
+pub fn loaded(id: &str, ok: bool) {
+    let waiting = state(|state| state.loads.remove(id)).unwrap_or_default();
+    for then in waiting {
+        then(ok);
+    }
+}
+
+/// A tool's tab opened a new window: it becomes another tab of that tool's. Gives the tool's name,
+/// if it was one of a tool's tabs.
+pub fn adopt(id: &str, opener: &str) -> Option<String> {
+    state(|state| {
+        let client = state.clients.values_mut().find(|client| client.tabs.iter().any(|tab| tab.id == opener && tab.shared.is_none()))?;
+        let short = format!("t{}", client.next);
+        client.next += 1;
+        client.tabs.push(Tab { short, id: id.to_string(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false });
+        Some(client.name.clone())
+    })
+    .inspect(|_| tell())
+}
+
+/// Sets up a tool's own tab as its page is made: it saves no passwords, fills in nothing by
+/// itself, asks for no permissions and shows no dialogs.
+pub fn dress(id: &str, webview: &ICoreWebView2) {
+    if !owns(id) {
+        return;
+    }
+    unsafe {
+        if let Ok(settings) = webview.Settings() {
+            let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
+            if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
+                let _ = settings.SetIsPasswordAutosaveEnabled(false);
+                let _ = settings.SetIsGeneralAutofillEnabled(false);
+            }
+        }
+        let mut token = 0i64;
+        let _ = webview.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)))), &mut token);
+        let name = id.to_string();
+        let _ = webview.add_ScriptDialogOpening(
+            &ScriptDialogOpeningEventHandler::create(Box::new(move |_, arguments| {
+                let Some(arguments) = arguments else { return Ok(()) };
+                let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT;
+                let _ = arguments.Kind(&mut kind);
+                let message = text(|value| arguments.Message(value));
+                // An alert is closed; anything that asks a question is answered no.
+                let what = match kind {
+                    COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT | COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD => {
+                        let _ = arguments.Accept();
+                        "alert"
+                    }
+                    _ => "question, answered no",
+                };
+                heard(&name, json!({ "kind": "dialog", "text": format!("The page showed a dialog ({what}): {message}") }));
+                Ok(())
+            })),
+            &mut token,
+        );
+    }
+}
+
+/// Keeps a console message for the tools using a tab.
+fn heard(id: &str, message: Value) {
+    let logs: Vec<Rc<RefCell<VecDeque<Value>>>> = state(|state| state.clients.values().flat_map(|client| client.tabs.iter().filter(|tab| tab.id == id).map(|tab| tab.console.clone())).collect());
+    for log in logs {
+        let mut log = log.borrow_mut();
+        if log.len() >= KEPT_MESSAGES {
+            log.pop_front();
+        }
+        log.push_back(message.clone());
+    }
+}
+
+/// Starts listening to a tab's console, once a tool uses it.
+fn listen(connection: u64, short: &str, id: &str) {
+    let fresh = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short)).is_some_and(|tab| tab.listening.is_empty()));
+    let Some(webview) = crate::view::webview(id).filter(|_| fresh) else { return };
+    let mut listening = Vec::new();
+    for event in ["Runtime.consoleAPICalled", "Runtime.exceptionThrown"] {
+        let name = id.to_string();
+        unsafe {
+            let Ok(receiver) = webview.GetDevToolsProtocolEventReceiver(PCWSTR(crate::util::wide(event).as_ptr())) else { continue };
+            let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, arguments| {
+                if let Some(arguments) = arguments
+                    && let Ok(about) = serde_json::from_str::<Value>(&text(|value| arguments.ParameterObjectAsJson(value)))
+                {
+                    heard(&name, console_line(event, &about));
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            if receiver.add_DevToolsProtocolEventReceived(&handler, &mut token).is_ok() {
+                listening.push((receiver, token));
+            }
+        }
+    }
+    state(|state| {
+        if let Some(tab) = state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.short == short)) {
+            tab.listening = listening;
+        }
+    });
+    // The engine tells over what the page said before, too.
+    page::tool(id, "Runtime.enable", &json!({}), |_| {});
+}
+
+/// One console message, as a tool is told it.
+fn console_line(event: &str, about: &Value) -> Value {
+    if event == "Runtime.exceptionThrown" {
+        let details = &about["exceptionDetails"];
+        let text = details["exception"]["description"].as_str().or(details["text"].as_str()).unwrap_or("error");
+        return json!({ "kind": "exception", "text": text.chars().take(2000).collect::<String>(), "at": format!("{}:{}", details["url"].as_str().unwrap_or(""), details["lineNumber"].as_i64().unwrap_or(0) + 1) });
+    }
+    let parts: Vec<String> = about["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|part| match part.get("value") {
+            Some(Value::String(text)) => text.clone(),
+            Some(other) => other.to_string(),
+            None => part["description"].as_str().or(part["type"].as_str()).unwrap_or("").to_string(),
+        })
+        .collect();
+    let frame = &about["stackTrace"]["callFrames"][0];
+    json!({ "kind": about["type"], "text": parts.join(" ").chars().take(2000).collect::<String>(), "at": format!("{}:{}", frame["url"].as_str().unwrap_or(""), frame["lineNumber"].as_i64().unwrap_or(0) + 1) })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------------------------
+
+/// A call from a tool: `{ tool, args }`. Answers `{ ok }` or `{ error }`.
+pub fn request(connection: u64, message: Value, reply: Reply) {
+    if !state(|state| state.on) {
+        return reply(json!({ "error": "AI tools are turned off in Drift." }));
+    }
+    let tool = message.get("tool").and_then(Value::as_str).unwrap_or("").to_string();
+    if !drift_mcp::tools::exists(&tool) {
+        return reply(json!({ "error": format!("Drift has no tool called {tool}.") }));
+    }
+    // What the tool's side checked is checked again here: it can be anything that speaks on the pipe.
+    let args = match drift_mcp::tools::check(&tool, message.get("args").filter(|args| args.is_object()).unwrap_or(&json!({}))) {
+        Ok(args) => args,
+        Err(why) => return reply(json!({ "error": why })),
+    };
+    let go = move |reply: Reply| {
+        let done: Done = Box::new(move |result| {
+            reply(match result {
+                Ok(value) => json!({ "ok": value }),
+                Err(why) => json!({ "error": why }),
+            })
+        });
+        run(connection, &tool, args, done);
+    };
+    /// Whether the call may go ahead.
+    enum Gate {
+        Go,
+        Refused(String),
+        Wait(String),
+    }
+    let gate = state(|state| {
+        let client = state.clients.get(&connection)?;
+        Some(match client.allowed {
+            Allowed::Yes => Gate::Go,
+            Allowed::No => Gate::Refused(format!("The owner didn't allow {} to use Drift.", client.name)),
+            Allowed::Asking(_) => Gate::Wait(client.name.clone()),
+        })
+    });
+    match gate {
+        None => reply(json!({ "error": "Drift doesn't know this connection. Try again." })),
+        Some(Gate::Go) => go(reply),
+        Some(Gate::Refused(why)) => reply(json!({ "error": why })),
+        Some(Gate::Wait(name)) => {
+            // Waits for the owner's yes, but not for ever.
+            let alive = Rc::new(Cell::new(true));
+            let reply = Rc::new(RefCell::new(Some(reply)));
+            let (late, still) = (reply.clone(), alive.clone());
+            after(ASK_WAIT, move || {
+                if still.replace(false)
+                    && let Some(reply) = late.borrow_mut().take()
+                {
+                    reply(json!({ "error": format!("Waiting for the owner to allow {name} to use Drift. They'll see a card in Drift when they next look at it. Try again in a while.") }));
+                }
+            });
+            let start: Box<dyn FnOnce()> = Box::new(move || {
+                if let Some(reply) = reply.borrow_mut().take() {
+                    go(reply);
+                }
+            });
+            state(|state| {
+                if let Some(Client { allowed: Allowed::Asking(queue), .. }) = state.clients.get_mut(&connection) {
+                    queue.push((alive, start));
+                }
+            });
+        }
+    }
+}
+
+fn run(connection: u64, tool: &str, args: Value, done: Done) {
+    match tool {
+        "list_tabs" => done(Ok(list(connection))),
+        "open_tab" => open(connection, &args, done),
+        "ask_for_tab" => ask(connection, &args, done),
+        _ => {
+            let tool = tool.to_string();
+            let asked = args.clone();
+            with_tab(connection, &asked, done, move |short, id, done| act(&tool, connection, short, id, args, done));
+        }
+    }
+}
+
+fn list(connection: u64) -> Value {
+    let (tabs, last) = state(|state| {
+        let Some(client) = state.clients.get(&connection) else { return (Vec::new(), None) };
+        (client.tabs.iter().map(|tab| (tab.short.clone(), tab.id.clone(), tab.shared.is_some())).collect::<Vec<_>>(), client.last.clone())
+    });
+    if tabs.is_empty() {
+        return json!({ "text": "You have no tabs yet. Open one with open_tab, or ask the owner for one of theirs with ask_for_tab." });
+    }
+    let listed: Vec<Value> = tabs
+        .iter()
+        .map(|(short, id, shared)| {
+            let (address, title) = describe(id);
+            json!({ "tab": short, "whose": if *shared { "shared by the owner" } else { "yours" }, "url": address, "title": title, "last_used": last.as_deref() == Some(short.as_str()) })
+        })
+        .collect();
+    json!({ "text": format!("{} tab{} you may use. Titles and addresses come from the pages.", tabs.len(), if tabs.len() == 1 { "" } else { "s" }), "page": listed })
+}
+
+/// Waits for a tab's page to finish loading, then says so.
+fn wait_load(id: &str, then: impl FnOnce(Result<bool, ()>) + 'static) {
+    let then = in_time(LOAD_WAIT, Err(()), then);
+    state(|state| state.loads.entry(id.to_string()).or_default().push(Box::new(move |ok| then(Ok(ok)))));
+}
+
+fn loaded_text(short: &str, id: &str, result: Result<bool, ()>) -> Result<Value, String> {
+    let (address, title) = describe(id);
+    Ok(match result {
+        Ok(true) => json!({ "text": format!("Loaded in {short}."), "page": { "url": address, "title": title } }),
+        Ok(false) => json!({ "text": format!("The page in {short} didn't load."), "page": { "url": address } }),
+        Err(()) => json!({ "text": format!("{short} is still loading after {} seconds.", LOAD_WAIT / 1000), "page": { "url": address } }),
+    })
+}
+
+fn open(connection: u64, args: &Value, done: Done) {
+    let url = args["url"].as_str().unwrap_or("about:blank").to_string();
+    if !address::web(&url) {
+        return done(Err("Tools' tabs only go to web pages (http or https).".into()));
+    }
+    let made = state(|state| {
+        state.made += 1;
+        let number = state.made;
+        let client = state.clients.get_mut(&connection)?;
+        let short = format!("t{}", client.next);
+        client.next += 1;
+        // Tabs outlive the run that made them, so the name has to be one no earlier run used.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
+        let id = format!("ai{now:x}{number}");
+        client.tabs.push(Tab { short: short.clone(), id: id.clone(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false });
+        client.last = Some(short.clone());
+        Some((short, id, client.name.clone()))
+    });
+    let Some((short, id, name)) = made else { return done(Err("Drift doesn't know this connection.".into())) };
+    let (tab, page_id) = (short.clone(), id.clone());
+    wait_load(&id, move |result| {
+        listen(connection, &tab, &page_id);
+        done(loaded_text(&tab, &page_id, result).map(|mut answer| {
+            answer["text"] = json!(format!("Opened {tab}. {}", answer["text"].as_str().unwrap_or("")));
+            answer
+        }));
+    });
+    emit(json!({ "e": "ai.open", "id": id, "url": url, "client": connection, "name": name }));
+    tell();
+}
+
+fn ask(connection: u64, args: &Value, done: Done) {
+    let reason = args["reason"].as_str().unwrap_or("").trim().to_string();
+    let word = |key: &str| args.get(key).and_then(Value::as_str).map(|text| text.trim().chars().take(200).collect::<String>()).unwrap_or_default();
+    let (site, words) = (word("site"), word("words"));
+    // A request already open: its answer if there is one, or wait on it again.
+    let open = state(|state| {
+        let client = state.clients.get(&connection)?;
+        let number = client.ask?;
+        let ask = state.asks.get_mut(&number)?;
+        Some((number, ask.answer.take()))
+    });
+    let reply_with = move |value: Value| {
+        done(match value.get("ok") {
+            Some(ok) => Ok(ok.clone()),
+            None => Err(value["error"].as_str().unwrap_or("Drift couldn't ask.").to_string()),
+        })
+    };
+    let number = match open {
+        Some((number, Some(given))) => {
+            state(|state| {
+                state.asks.remove(&number);
+                if let Some(client) = state.clients.get_mut(&connection) {
+                    client.ask = None;
+                }
+            });
+            return reply_with(given_answer(connection, given));
+        }
+        Some((number, None)) => number,
+        None => {
+            let (name, program) = state(|state| state.clients.get(&connection).map(|client| (client.name.clone(), client.program.clone()))).unwrap_or_default();
+            let number = state(|state| {
+                state.asked += 1;
+                let number = state.asked;
+                state.asks.insert(number, Ask { client: connection, waiter: None, answer: None, turn: 0 });
+                if let Some(client) = state.clients.get_mut(&connection) {
+                    client.ask = Some(number);
+                }
+                number
+            });
+            emit(json!({ "e": "ai.ask", "request": number, "client": connection, "name": name, "program": program, "reason": reason, "site": site, "words": words }));
+            nudge();
+            number
+        }
+    };
+    // Whoever waited before has been told already; this call waits now.
+    // The wait is taken off the request when it runs out, so an answer that comes later is kept
+    // for the next call instead of being said to nobody.
+    let turn = state(|state| {
+        let ask = state.asks.get_mut(&number)?;
+        ask.turn += 1;
+        ask.waiter = Some(Box::new(reply_with));
+        Some(ask.turn)
+    });
+    let Some(turn) = turn else {
+        return log!("ai tools: request {number} went before it was waited on");
+    };
+    after(ASK_WAIT, move || {
+        let waiter = state(|state| state.asks.get_mut(&number).filter(|ask| ask.turn == turn).and_then(|ask| ask.waiter.take()));
+        if let Some(waiter) = waiter {
+            waiter(json!({ "ok": { "text": "The owner hasn't answered yet. The request is still showing in Drift: call ask_for_tab again to keep waiting for their answer." } }));
+        }
+    });
+}
+
+/// Finds the tab a call is about, wakes its page if it was unloaded, and hands it to `act`.
+fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, String, Done) + 'static) {
+    let asked = args.get("tab").and_then(Value::as_str).map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+    let found = state(|state| {
+        let client = state.clients.get_mut(&connection)?;
+        let short = asked.clone().or(client.last.clone())?;
+        let tab = client.tabs.iter().find(|tab| tab.short == short)?;
+        let found = (tab.short.clone(), tab.id.clone(), tab.shared.clone());
+        client.last = Some(found.0.clone());
+        Some(found)
+    });
+    let Some((short, id, shared)) = found else {
+        return done(Err(match asked {
+            Some(short) => format!("You have no tab called {short}. list_tabs shows the ones you may use."),
+            None => "You have no tabs yet. Open one with open_tab.".into(),
+        }));
+    };
+    if let Some(site) = &shared {
+        let (address, _) = describe(&id);
+        if !address.is_empty() && address::site(&address) != *site {
+            unshare(&id);
+            return done(Err(format!("{short} went to another site, so it's no longer shared with you. Ask again with ask_for_tab if you still need it.")));
+        }
+    }
+    if crate::view::webview(&id).is_some() {
+        listen(connection, &short, &id);
+        return act(short, id, done);
+    }
+    // An unloaded tab is loaded again, out of sight.
+    emit(json!({ "e": "ai.wake", "id": id }));
+    let page = id.clone();
+    wait_load(&id, move |result| {
+        if crate::view::webview(&page).is_none() || result.is_err() {
+            return done(Err(format!("{short} couldn't be loaded again.")));
+        }
+        listen(connection, &short, &page);
+        act(short, page, done);
+    });
+}
+
+/// Runs one of `page/tools.js`'s acts in a tab, within a time limit.
+fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
+    page::run_in(id, WORLD, drift_mcp::page_script(act, &args), move |answer| {
+        then(match answer.get("error").and_then(Value::as_str) {
+            Some(why) => Err(why.trim_start_matches("Error: ").to_string()),
+            None => Ok(answer.get("value").cloned().unwrap_or(Value::Null)),
+        })
+    });
+}
+
+/// Calls the engine on a tab, within a time limit.
+fn engine(id: &str, method: &str, parameters: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let then = in_time(limit, Err(format!("The browser took too long to answer ({method}).")), then);
+    page::tool(id, method, &parameters, then);
+}
+
+fn mark_changed(connection: u64, short: &str) {
+    state(|state| {
+        if let Some(tab) = state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.short == short)) {
+            tab.changed = true;
+        }
+    });
+}
+
+fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
+    let word = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    match tool {
+        "close_tab" => {
+            let tab = state(|state| {
+                let client = state.clients.get_mut(&connection)?;
+                let at = client.tabs.iter().position(|tab| tab.short == short)?;
+                if client.last.as_deref() == Some(short.as_str()) {
+                    client.last = None;
+                }
+                Some(client.tabs.remove(at))
+            });
+            let Some(tab) = tab else { return done(Err(format!("You have no tab called {short}."))) };
+            let own = tab.shared.is_none();
+            let_go(tab);
+            if own {
+                emit(json!({ "e": "ai.close", "id": id }));
+            }
+            tell();
+            done(Ok(json!({ "text": if own { format!("Closed {short}.") } else { format!("Gave {short} back to the owner.") } })));
+        }
+        "navigate" => {
+            let shared = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short)).and_then(|tab| tab.shared.clone()));
+            let Some(webview) = crate::view::webview(&id) else { return done(Err(format!("{short} has no page."))) };
+            let action = word("action");
+            if action.is_empty() {
+                let url = word("url");
+                if let Some(site) = &shared
+                    && address::site(&url) != *site
+                {
+                    return done(Err(format!("{short} was shared on {site}, and can't be taken to another site. Open a tab of your own for that.")));
+                }
+                if !address::web(&url) {
+                    return done(Err("Tabs only go to web pages (http or https).".into()));
+                }
+                let (tab, page) = (short.clone(), id.clone());
+                wait_load(&id, move |result| done(loaded_text(&tab, &page, result)));
+                crate::view::navigate(&id, &url);
+                return;
+            }
+            let can = unsafe {
+                match action.as_str() {
+                    "back" => flag(|value| webview.CanGoBack(value)),
+                    "forward" => flag(|value| webview.CanGoForward(value)),
+                    _ => true,
+                }
+            };
+            if !can {
+                return done(Err(format!("{short} has nowhere to go {action}.")));
+            }
+            let (tab, page) = (short.clone(), id.clone());
+            wait_load(&id, move |result| done(loaded_text(&tab, &page, result)));
+            unsafe {
+                let _ = match action.as_str() {
+                    "back" => webview.GoBack(),
+                    "forward" => webview.GoForward(),
+                    _ => webview.Reload(),
+                };
+            }
+        }
+        "read_page" => {
+            let as_ = if word("as") == "text" { "text" } else { "outline" };
+            let selector = args.get("selector").cloned().unwrap_or(Value::Null);
+            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|page| json!({ "text": format!("{short}, as {as_}:"), "page": page }))));
+        }
+        "screenshot" => shoot(&short, &id, &args, done),
+        "add_css" => {
+            mark_changed(connection, &short);
+            script(&id, "addCss", json!({ "css": word("css") }), SCRIPT_WAIT, move |result| done(result.map(|name| json!({ "text": format!("Added to {short} as {}. remove_css takes it off.", name.as_str().unwrap_or("")) }))));
+        }
+        "remove_css" => {
+            let name = args.get("name").cloned().unwrap_or(Value::Null);
+            script(&id, "removeCss", json!({ "name": name }), SCRIPT_WAIT, move |result| done(result.map(|count| json!({ "text": format!("Took {} style sheet{} off {short}.", count, if count == 1 { "" } else { "s" }) }))));
+        }
+        "set_view" => set_view(connection, &short, &id, &args, done),
+        "computed_style" => {
+            let parts = json!({ "selector": word("selector"), "properties": args.get("properties").cloned().unwrap_or(Value::Null) });
+            script(&id, "style", parts, SCRIPT_WAIT, move |result| done(result.map(|style| json!({ "text": format!("Computed style in {short}:"), "page": style }))));
+        }
+        "console" => {
+            let log = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short)).map(|tab| tab.console.clone()));
+            let Some(log) = log else { return done(Err(format!("You have no tab called {short}."))) };
+            let lines: Vec<Value> = log.borrow().iter().cloned().collect();
+            if args.get("clear").and_then(Value::as_bool).unwrap_or(false) {
+                log.borrow_mut().clear();
+            }
+            if lines.is_empty() {
+                return done(Ok(json!({ "text": format!("Nothing in {short}'s console.") })));
+            }
+            done(Ok(json!({ "text": format!("{} message{} from {short}'s console:", lines.len(), if lines.len() == 1 { "" } else { "s" }), "page": lines })));
+        }
+        "click" => click(&short, &id, &word("selector"), done),
+        "type" => typing(&short, &id, &args, done),
+        "fill" => {
+            let fields = args["fields"].clone();
+            script(&id, "fill", json!({ "fields": fields }), SCRIPT_WAIT, move |result| done(result.map(|count| json!({ "text": format!("Filled in {count} field{} in {short}.", if count == 1 { "" } else { "s" }) }))));
+        }
+        "scroll" => {
+            let parts = json!({ "selector": args.get("selector"), "by": args.get("by"), "to": args.get("to") });
+            script(&id, "scroll", parts, SCRIPT_WAIT, move |result| {
+                done(result.map(|at| json!({ "text": format!("Scrolled {short}: now {} px from the top of {} px, {} px in view.", at["y"], at["of"], at["view"]) })))
+            });
+        }
+        "wait_for" => {
+            let timeout = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(5_000).clamp(100, 30_000);
+            let gone = args.get("gone").and_then(Value::as_bool).unwrap_or(false);
+            let parts = json!({ "selector": args.get("selector"), "text": args.get("text"), "gone": gone, "timeout": timeout });
+            // A page out of sight runs its timers slowly: it's drawn while it's waited on.
+            peek::hold(&id);
+            let page = id.clone();
+            script(&id, "wait", parts, timeout + 2_000, move |result| {
+                peek::release(&page);
+                done(result.map(|met| {
+                    let what = if gone { "gone" } else { "there" };
+                    if met == json!(true) { json!({ "text": format!("It's {what} in {short}.") }) } else { json!({ "text": format!("Still not {what} in {short} after {timeout} ms.") }) }
+                }))
+            });
+        }
+        _ => done(Err(format!("Drift has no tool called {tool}."))),
+    }
+}
+
+fn shoot(short: &str, id: &str, args: &Value, done: Done) {
+    let selector = args.get("selector").and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_string);
+    let whole = args.get("full_page").and_then(Value::as_bool).unwrap_or(false);
+    let (tab, page) = (short.to_string(), id.to_string());
+    let take = move |clip: Option<(f64, f64, f64, f64)>, what: String, done: Done| {
+        // Large pictures are sent smaller, as a JPEG: a tool can't take in more than this.
+        const MOST: f64 = 8000.0;
+        let mut parameters = json!({ "format": "png" });
+        if let Some((x, y, w, h)) = clip {
+            let (w, h) = (w.clamp(1.0, MOST), h.clamp(1.0, MOST));
+            parameters = json!({ "format": if w * h > 4_000_000.0 { "jpeg" } else { "png" }, "quality": 80, "captureBeyondViewport": true, "clip": { "x": x, "y": y, "width": w, "height": h, "scale": 1 } });
+        }
+        let jpeg = parameters["format"] == "jpeg";
+        peek::hold(&page);
+        let held = page.clone();
+        engine(&page, "Page.captureScreenshot", parameters, SHOT_WAIT, move |result| {
+            peek::release(&held);
+            done(match result {
+                Ok(taken) => match taken["data"].as_str() {
+                    Some(data) => Ok(json!({ "text": what, "image": { "data": data, "mime": if jpeg { "image/jpeg" } else { "image/png" } } })),
+                    None => Err("The browser gave no picture.".into()),
+                },
+                Err(why) => Err(why),
+            });
+        });
+    };
+    match (selector, whole) {
+        (Some(selector), _) => {
+            let what = format!("{tab}: {selector}");
+            script(id, "box", json!({ "selector": selector }), SCRIPT_WAIT, move |result| match result {
+                Ok(at) => take(Some((num(&at["x"]), num(&at["y"]), num(&at["w"]), num(&at["h"]))), what, done),
+                Err(why) => done(Err(why)),
+            });
+        }
+        (None, true) => {
+            script(id, "size", json!({}), SCRIPT_WAIT, move |result| match result {
+                Ok(size) => {
+                    let (w, h) = (num(&size["w"]), num(&size["h"]));
+                    let cut = if h > 8000.0 { format!(" (cut off at 8000 of its {h} px)") } else { String::new() };
+                    take(Some((0.0, 0.0, w, h)), format!("{tab}, the whole page{cut}."), done)
+                }
+                Err(why) => done(Err(why)),
+            });
+        }
+        (None, false) => take(None, format!("{tab}, what shows in the tab."), done),
+    }
+}
+
+fn num(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(0.0)
+}
+
+fn set_view(connection: u64, short: &str, id: &str, args: &Value, done: Done) {
+    let tab = short.to_string();
+    mark_changed(connection, short);
+    if args.get("reset").and_then(Value::as_bool).unwrap_or(false) {
+        page::tool(id, "Emulation.clearDeviceMetricsOverride", &json!({}), |_| {});
+        page::tool(id, "Emulation.setEmulatedMedia", &json!({ "features": [] }), |_| {});
+        page::redress(id);
+        return done(Ok(json!({ "text": format!("{tab} is back to its own size and colour scheme.") })));
+    }
+    let scheme = args.get("color_scheme").and_then(Value::as_str).unwrap_or("");
+    match scheme {
+        "dark" | "light" => page::tool(id, "Emulation.setEmulatedMedia", &json!({ "features": [{ "name": "prefers-color-scheme", "value": scheme }] }), |_| {}),
+        "default" => {
+            page::tool(id, "Emulation.setEmulatedMedia", &json!({ "features": [] }), |_| {});
+            page::redress(id);
+        }
+        _ => {}
+    }
+    let width = args.get("width").and_then(Value::as_u64).map(|width| width.clamp(200, 4000));
+    let height = args.get("height").and_then(Value::as_u64).map(|height| height.clamp(200, 4000));
+    if width.is_none() && height.is_none() {
+        return done(Ok(json!({ "text": format!("{tab}'s colour scheme is now {}.", if scheme.is_empty() { "as it was" } else { scheme }) })));
+    }
+    let page = id.to_string();
+    script(id, "size", json!({}), SCRIPT_WAIT, move |size| {
+        let size = size.unwrap_or_default();
+        let (w, h) = (width.unwrap_or(num(&size["vw"]) as u64), height.unwrap_or(num(&size["vh"]) as u64));
+        engine(&page, "Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": false }), SCRIPT_WAIT, move |result| {
+            done(result.map(|_| json!({ "text": format!("{tab} is now laid out at {w} by {h} CSS pixels.") })))
+        });
+    });
+}
+
+fn click(short: &str, id: &str, selector: &str, done: Done) {
+    let (tab, page) = (short.to_string(), id.to_string());
+    peek::hold(id);
+    let release = page.clone();
+    let done: Done = Box::new(move |result| {
+        peek::release(&release);
+        done(result)
+    });
+    let what = selector.to_string();
+    script(id, "aim", json!({ "selector": selector }), SCRIPT_WAIT, move |aimed| {
+        let at = match aimed {
+            Ok(at) => at,
+            Err(why) => return done(Err(why)),
+        };
+        let (x, y) = (num(&at["x"]), num(&at["y"]));
+        let covered = at["covered"].as_str().map(|over| format!(" Something else was on top of it there: {over}, which may have taken the click.")).unwrap_or_default();
+        let before = std::time::Instant::now();
+        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+            let mut event = json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1 });
+            if kind == "mouseMoved" {
+                event["button"] = json!("none");
+            }
+            page::tool(&page, "Input.dispatchMouseEvent", &event, |_| {});
+        }
+        // If the click sent the page somewhere, the answer waits for it to get there.
+        after(400, move || {
+            let went = state(|state| state.going.get(&page).is_some_and(|when| *when >= before));
+            let said = format!("Clicked {what} in {tab}.{covered}");
+            if !went {
+                return done(Ok(json!({ "text": said })));
+            }
+            let other = page.clone();
+            wait_load(&page, move |result| {
+                let (address, title) = describe(&other);
+                let state = match result {
+                    Ok(true) => "and a new page loaded",
+                    Ok(false) => "and the page it went to didn't load",
+                    Err(()) => "and a new page is still loading",
+                };
+                done(Ok(json!({ "text": format!("{said} {state}."), "page": { "url": address, "title": title } })));
+            });
+        });
+    });
+}
+
+/// What a key is called to the engine: its code, and the Windows key number.
+fn key_of(name: &str) -> Option<(&'static str, i64, Option<&'static str>)> {
+    Some(match name {
+        "Enter" => ("Enter", 13, Some("\r")),
+        "Tab" => ("Tab", 9, None),
+        "Escape" => ("Escape", 27, None),
+        "Backspace" => ("Backspace", 8, None),
+        "ArrowUp" => ("ArrowUp", 38, None),
+        "ArrowDown" => ("ArrowDown", 40, None),
+        "ArrowLeft" => ("ArrowLeft", 37, None),
+        "ArrowRight" => ("ArrowRight", 39, None),
+        _ => return None,
+    })
+}
+
+fn typing(short: &str, id: &str, args: &Value, done: Done) {
+    let selector = args.get("selector").and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_string);
+    let words = args.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+    let key = args.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+    if !key.is_empty() && key_of(&key).is_none() {
+        return done(Err(format!("type doesn't know the key {key}.")));
+    }
+    let (tab, page) = (short.to_string(), id.to_string());
+    peek::hold(id);
+    let release = page.clone();
+    let done: Done = Box::new(move |result| {
+        peek::release(&release);
+        done(result)
+    });
+    let go = move |done: Done| {
+        // Whatever has the keyboard, it mustn't be a password field.
+        let inner = page.clone();
+        script(&page, "typingInPassword", json!({}), SCRIPT_WAIT, move |password| {
+            if password != Ok(json!(false)) {
+                return done(Err("The keyboard is in a password field, or Drift couldn't tell: typing in password fields is left to the owner.".into()));
+            }
+            if !words.is_empty() {
+                page::tool(&inner, "Input.insertText", &json!({ "text": words }), |_| {});
+            }
+            if let Some((code, number, typed)) = key_of(&key) {
+                let mut down = json!({ "type": if typed.is_some() { "keyDown" } else { "rawKeyDown" }, "key": code, "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number });
+                if let Some(typed) = typed {
+                    down["text"] = json!(typed);
+                    down["unmodifiedText"] = json!(typed);
+                }
+                page::tool(&inner, "Input.dispatchKeyEvent", &down, |_| {});
+                page::tool(&inner, "Input.dispatchKeyEvent", &json!({ "type": "keyUp", "key": code, "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number }), |_| {});
+            }
+            // The engine answers in order: once this has, all of the above has been done.
+            let said = format!("Typed in {tab}{}.", if key.is_empty() { String::new() } else { format!(" and pressed {key}") });
+            engine(&inner, "Runtime.evaluate", json!({ "expression": "0" }), SCRIPT_WAIT, move |_| done(Ok(json!({ "text": said }))));
+        });
+    };
+    match selector {
+        Some(selector) => script(id, "focus", json!({ "selector": selector }), SCRIPT_WAIT, move |focused| match focused {
+            Ok(_) => go(done),
+            Err(why) => done(Err(why)),
+        }),
+        None => go(done),
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["platforms/windows"]
+members = ["crates/mcp", "platforms/windows"]
 
 [workspace.package]
 version = "1.9.8"

@@ -805,3 +805,51 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
 .menu .marks .grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 7px; }
 .menu .marks .icon { width: auto; height: 32px; }
 .menu .marks .icon svg { width: 16px; height: 16px; }
+
+/* ---------- AI tools: see agents.js ---------- */
+
+/* A tool's own tabs, under its name, below the workspace's. */
+#ai { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+#ai[hidden] { display: none; }
+.ai-group { display: flex; flex-direction: column; gap: 2px; }
+.ai-head .glyph { display: grid; flex: none; margin-left: -1px; }
+.ai-head .glyph svg { width: 13px; height: 13px; }
+.ai-head .name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A tab of the owner's that a tool has: the mark stays, and turns into a button under the mouse. */
+.tab .lent { color: var(--faint); }
+.tab .lent svg { width: 14px; height: 14px; }
+
+/* What a tool asks of the owner: to connect, or for a tab. Like the update card, taller. */
+#ask {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 9;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(340px, calc(100vw - 36px));
+  padding: 12px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: rise 0.14s var(--ease);
+}
+#ask[hidden] { display: none; }
+#ask .top { display: flex; align-items: center; gap: 8px; }
+#ask .glyph { display: grid; flex: none; color: var(--faint); }
+#ask .text { min-width: 0; color: var(--muted); }
+#ask .who { color: var(--text); font-weight: 500; }
+#ask .why { margin: 0; color: var(--text); overflow-wrap: anywhere; max-height: 5.4em; overflow: auto; }
+#ask .note { margin: 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
+#ask .none { margin: 0; padding: 8px; color: var(--faint); font-size: 12px; }
+#ask .pick { display: flex; flex-direction: column; gap: 2px; max-height: 196px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+#ask .choice { display: flex; align-items: center; gap: 9px; height: 32px; flex: none; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; transition: background 0.12s, color 0.12s; }
+#ask .choice:hover { background: var(--hover); color: var(--text); }
+#ask .choice[aria-selected="true"] { background: var(--selected); color: var(--text); box-shadow: var(--rest); }
+#ask .choice .face { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
+#ask .choice .label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#ask .buttons { display: flex; justify-content: flex-end; gap: 6px; }
+#ask .quiet { color: var(--muted); padding: 0 8px; height: 28px; border-radius: 7px; transition: color 0.12s, background 0.12s; }
+#ask .quiet:hover { color: var(--text); background: var(--hover); }

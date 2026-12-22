@@ -109,6 +109,11 @@ pub fn tool(id: &str, method: &str, parameters: &Value, then: impl FnOnce(Result
 /// Runs `code` in Drift's own world in a page's main frame, and answers with what it comes to,
 /// once that's known: `{ value }` or `{ error }`. A page that's left meanwhile is an error.
 pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {
+    run_in(id, WORLD, code, answer);
+}
+
+/// Does what [`run`] does, in the script world named `world`.
+pub fn run_in(id: &str, world: &'static str, code: String, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(json!({ "error": "gone" })) };
     crate::rest::wake(id);
     let page = webview.clone();
@@ -117,7 +122,7 @@ pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {
         let frame = tree["frameTree"]["frame"]["id"].clone();
         let inside = page.clone();
         // The world keeps its name and what's in it, so asking again gives the same one.
-        call(&page, "Page.createIsolatedWorld", &json!({ "frameId": frame, "worldName": WORLD }), move |made| {
+        call(&page, "Page.createIsolatedWorld", &json!({ "frameId": frame, "worldName": world }), move |made| {
             let context = match made {
                 Ok(made) => made["executionContextId"].clone(),
                 Err(error) => return answer(json!({ "error": error })),
@@ -291,6 +296,18 @@ fn dress(id: &str, webview: &ICoreWebView2, look: Look) {
     let features: Vec<Value> = asks.map(|side| json!({ "name": "prefers-color-scheme", "value": side })).into_iter().collect();
     call(webview, "Emulation.setAutoDarkModeOverride", &force, |_| {});
     call(webview, "Emulation.setEmulatedMedia", &json!({ "features": features }), |_| {});
+}
+
+/// Tells a tab's page again how it's to look, after something else has changed how it's shown.
+pub fn redress(id: &str) {
+    let Some(webview) = view::webview(id) else { return };
+    let address = unsafe { text(|value| webview.Source(value)) };
+    let (_, look) = wanted(&address);
+    if look != Look::Own {
+        // Forgotten first, so it's said again even though it hasn't changed.
+        mark(id, &webview, |mark| mark.look = Look::Own);
+        dress(id, &webview, look);
+    }
 }
 
 /// Takes what's changed about every site, writes it down, and brings the open pages into line.

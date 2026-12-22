@@ -44,20 +44,25 @@ pub fn quiet() -> bool {
 pub fn data_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = if let Some(dir) = std::env::var_os("DRIFT_DATA_DIR") {
-            PathBuf::from(dir)
-        } else if is_portable() {
-            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|folder| folder.join("Drift settings"))).unwrap_or_else(|| PathBuf::from("Drift settings"))
-        } else {
-            match std::env::var_os("APPDATA") {
-                Some(roaming) => PathBuf::from(roaming).join("Drift"),
-                None => PathBuf::from("Drift settings"),
-            }
-        };
+        let dir = data_folder();
         let _ = std::fs::create_dir_all(&dir);
         dir
     })
     .clone()
+}
+
+/// Where [`data_dir`] is, without making it: `drift mcp` only needs its name.
+pub fn data_folder() -> PathBuf {
+    if let Some(dir) = std::env::var_os("DRIFT_DATA_DIR") {
+        PathBuf::from(dir)
+    } else if is_portable() {
+        std::env::current_exe().ok().and_then(|exe| exe.parent().map(|folder| folder.join("Drift settings"))).unwrap_or_else(|| PathBuf::from("Drift settings"))
+    } else {
+        match std::env::var_os("APPDATA") {
+            Some(roaming) => PathBuf::from(roaming).join("Drift"),
+            None => PathBuf::from("Drift settings"),
+        }
+    }
 }
 
 /// Where the browser engine keeps cookies, cache and site storage. It's large and belongs to

@@ -35,6 +35,7 @@ import { newFolderItems } from './livefolders.js';
 import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
 import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
+import './agents.js';
 
 const app = $('app');
 
@@ -113,7 +114,7 @@ on('view', (message) => {
   }
   if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
   if ('icon' in message) tab.icon = message.icon;
-  if (message.done && message.ok && !model.glanceOf(message.id)) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
+  if (message.done && message.ok && !model.glanceOf(message.id) && !tab.ai) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
   else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
@@ -136,6 +137,8 @@ function release(tab) {
 }
 
 on('opened', (message) => {
+  // A page in an AI tool's tab opened another: that one is the tool's too.
+  if (message.ai) return void model.aiTab(message.id, message.url, S.tabs.get(message.opener)?.ai ?? 0, { made: true });
   const opener = model.under(message.opener);
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.
@@ -527,6 +530,8 @@ sidebar.addEventListener('click', (event) => {
     // A shut folder's mark is for a tab that's out of sight in it.
     if (action === 'glance') return model.activate(event.target.closest('[data-do]').dataset.on);
     if (action === 'mute') return model.toggleMute(item.dataset.id);
+    if (action === 'unshare') return send('ai.unshare', { id: item.dataset.id });
+    if (action === 'stop') return send('ai.stop', { client: Number(item.dataset.client) });
     if (action === 'home') {
       // With Ctrl, the page it had got to is kept, in a tab behind.
       if (event.ctrlKey) model.newTab(S.tabs.get(item.dataset.id).url, { behind: true });

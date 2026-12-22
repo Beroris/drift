@@ -76,15 +76,15 @@ export const hush = { title: () => false };
 /** Whether a tab has the dot that says its source has something new: see news.js. */
 export const tells = { news: () => false };
 
-function makeRow() {
+export function makeRow() {
   const row = document.createElement('div');
   row.className = 'tab';
   row.setAttribute('role', 'tab');
-  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="back" data-do="home" hidden>${icons.home}</button><span class="label"></span><span class="side"><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
+  row.innerHTML = `<span class="face"></span><span class="glanced" data-do="glance" hidden></span><button class="back" data-do="home" hidden>${icons.home}</button><span class="label"></span><span class="side"><button class="mini lent" data-do="unshare" hidden>${icons.agent}</button><button class="mini sound" data-do="mute"></button><button class="mini close" data-do="close">${icons.close}</button></span>`;
   return row;
 }
 
-function updateRow(row, tab) {
+export function updateRow(row, tab) {
   const here = space();
   const on = showing();
   row.classList.toggle('active', tab.id === here.active);
@@ -106,6 +106,10 @@ function updateRow(row, tab) {
     sound.innerHTML = noisy ? icons[noisy] : '';
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
+  // Shared with an AI tool: a quiet mark, and pressing it takes the tab back.
+  const lent = row.querySelector('.lent');
+  lent.hidden = !tab.lent;
+  if (tab.lent) lent.title = `Shared with ${tab.lent}. Click to stop sharing`;
   sayGlance(row, [tab.id]);
   row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
   wayBack(row, tab);
