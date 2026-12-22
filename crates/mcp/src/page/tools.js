@@ -118,11 +118,12 @@
         const element = must(selector);
         const box = element.getBoundingClientRect();
         if (box.width < 1 || box.height < 1) throw new Error(`${selector} takes up no room on the page.`);
-        return { x: box.left + scrollX, y: box.top + scrollY, w: box.width, h: box.height };
+        return { x: box.left + scrollX, y: box.top + scrollY, w: box.width, h: box.height, dots: devicePixelRatio };
       },
       size() {
         const page = document.documentElement;
-        return { w: Math.max(page.scrollWidth, document.body?.scrollWidth ?? 0, innerWidth), h: Math.max(page.scrollHeight, document.body?.scrollHeight ?? 0, innerHeight), vw: innerWidth, vh: innerHeight };
+        const view = visualViewport;
+        return { dots: devicePixelRatio, at: { x: view.pageLeft, y: view.pageTop, w: view.width, h: view.height }, w: Math.max(page.scrollWidth, document.body?.scrollWidth ?? 0, innerWidth), h: Math.max(page.scrollHeight, document.body?.scrollHeight ?? 0, innerHeight), vw: innerWidth, vh: innerHeight };
       },
       style({ selector, properties }) {
         const element = must(selector);

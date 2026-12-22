@@ -67,7 +67,7 @@ struct State {
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
     loads: HashMap<String, Vec<Box<dyn FnOnce(bool)>>>,
-    /// When each tool's tab last set off for a page.
+    /// When each tab a tool may use last set off for a page.
     going: HashMap<String, std::time::Instant>,
     /// When each page last finished loading, and whether it loaded.
     arrived: HashMap<String, (std::time::Instant, bool)>,
@@ -489,15 +489,17 @@ pub fn starting(id: &str, address: &str) -> bool {
     let (own, leaving) = state(|state| {
         let mut own = false;
         let mut leaving = false;
+        let mut used = false;
         for client in state.clients.values() {
             for tab in client.tabs.iter().filter(|tab| tab.id == id) {
+                used = true;
                 match &tab.shared {
                     None => own = true,
                     Some(site) => leaving |= address::site(address) != *site,
                 }
             }
         }
-        if own || leaving {
+        if used {
             state.going.insert(id.to_string(), std::time::Instant::now());
         }
         (own, leaving)
@@ -1075,7 +1077,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
         "read_page" => {
             let as_ = if word("as") == "text" { "text" } else { "outline" };
             let selector = args.get("selector").cloned().unwrap_or(Value::Null);
-            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|page| json!({ "text": format!("{short}, as {as_}:"), "page": page }))));
+            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|page| json!({ "text": if as_ == "text" { format!("{short}, as text:") } else { format!("{short}, as outline: headings, links, buttons and fields only. Read it as text for its words.") }, "page": page }))));
         }
         "screenshot" => shoot(&short, &id, &args, done),
         "add_css" => {
@@ -1134,52 +1136,94 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
     }
 }
 
+/// The part of a page a picture is of, in CSS pixels from its top left.
+struct Part {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    /// How many of the screen's pixels a CSS pixel is.
+    dots: f64,
+}
+
+impl Part {
+    fn of(at: &Value, dots: &Value) -> Part {
+        Part { x: num(&at["x"]), y: num(&at["y"]), w: num(&at["w"]).max(1.0), h: num(&at["h"]).max(1.0), dots: dots.as_f64().filter(|dots| *dots > 0.0).unwrap_or(1.0) }
+    }
+
+    /// How much a picture of it is scaled down, so that `side` of it, in CSS pixels, comes to no
+    /// more than [`FIT`].
+    fn scale(&self, side: f64) -> f64 {
+        (FIT / (side * self.dots)).min(1.0)
+    }
+}
+
+/// The most pixels along a side that a picture is scaled down to, unless it's asked for whole: a
+/// tool sees no more than this, and pays for what it's sent.
+const FIT: f64 = 1568.0;
+/// The most pixels a picture may have along a side at all: a tool can't take in more.
+const MOST: f64 = 8000.0;
+
 fn shoot(short: &str, id: &str, args: &Value, done: Done) {
     let selector = args.get("selector").and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_string);
     let whole = args.get("full_page").and_then(Value::as_bool).unwrap_or(false);
+    let real = args.get("full_size").and_then(Value::as_bool).unwrap_or(false);
     let (tab, page) = (short.to_string(), id.to_string());
-    let take = move |clip: Option<(f64, f64, f64, f64)>, what: String, done: Done| {
-        // Large pictures are sent smaller, as a JPEG: a tool can't take in more than this.
-        const MOST: f64 = 8000.0;
-        let mut parameters = json!({ "format": "png" });
-        if let Some((x, y, w, h)) = clip {
-            let (w, h) = (w.clamp(1.0, MOST), h.clamp(1.0, MOST));
-            parameters = json!({ "format": if w * h > 4_000_000.0 { "jpeg" } else { "png" }, "quality": 80, "captureBeyondViewport": true, "clip": { "x": x, "y": y, "width": w, "height": h, "scale": 1 } });
+    // `beyond` takes in what's scrolled out of sight too, which lays the page out taller for it.
+    let take = move |part: Part, scale: f64, beyond: bool, what: String, done: Done| {
+        let scale = if real { 1.0 } else { scale };
+        let most = MOST / (part.dots * scale);
+        let (w, h) = (part.w.min(most), part.h.min(most));
+        let (across, down) = ((w * part.dots * scale).round(), (h * part.dots * scale).round());
+        let mut said = format!("{what}: {w:.0} by {h:.0} CSS pixels");
+        if h < part.h {
+            said += &format!(", cut off from {:.0} tall", part.h);
         }
-        let jpeg = parameters["format"] == "jpeg";
+        if scale < 1.0 {
+            said += &format!(", scaled down to {across} by {down} ({:.0}%). full_size gives every pixel", scale * 100.0);
+        }
+        said.push('.');
+        // A large picture is sent as a JPEG, which is far smaller.
+        let jpeg = across * down > 4_000_000.0;
+        let parameters = json!({ "format": if jpeg { "jpeg" } else { "png" }, "quality": 80, "captureBeyondViewport": beyond, "clip": { "x": part.x, "y": part.y, "width": w, "height": h, "scale": scale } });
         peek::hold(&page);
         let held = page.clone();
         engine(&page, "Page.captureScreenshot", parameters, SHOT_WAIT, move |result| {
             peek::release(&held);
             done(match result {
                 Ok(taken) => match taken["data"].as_str() {
-                    Some(data) => Ok(json!({ "text": what, "image": { "data": data, "mime": if jpeg { "image/jpeg" } else { "image/png" } } })),
+                    Some(data) => Ok(json!({ "text": said, "image": { "data": data, "mime": if jpeg { "image/jpeg" } else { "image/png" } } })),
                     None => Err("The browser gave no picture.".into()),
                 },
                 Err(why) => Err(why),
             });
         });
     };
-    match (selector, whole) {
-        (Some(selector), _) => {
-            let what = format!("{tab}: {selector}");
-            script(id, "box", json!({ "selector": selector }), SCRIPT_WAIT, move |result| match result {
-                Ok(at) => take(Some((num(&at["x"]), num(&at["y"]), num(&at["w"]), num(&at["h"]))), what, done),
-                Err(why) => done(Err(why)),
-            });
-        }
-        (None, true) => {
-            script(id, "size", json!({}), SCRIPT_WAIT, move |result| match result {
-                Ok(size) => {
-                    let (w, h) = (num(&size["w"]), num(&size["h"]));
-                    let cut = if h > 8000.0 { format!(" (cut off at 8000 of its {h} px)") } else { String::new() };
-                    take(Some((0.0, 0.0, w, h)), format!("{tab}, the whole page{cut}."), done)
-                }
-                Err(why) => done(Err(why)),
-            });
-        }
-        (None, false) => take(None, format!("{tab}, what shows in the tab."), done),
+    if let Some(selector) = selector {
+        let what = format!("{tab}, {selector}");
+        return script(id, "box", json!({ "selector": selector }), SCRIPT_WAIT, move |result| match result {
+            Ok(at) => {
+                let part = Part::of(&at, &at["dots"]);
+                let scale = part.scale(part.w.max(part.h));
+                take(part, scale, true, what, done)
+            }
+            Err(why) => done(Err(why)),
+        });
     }
+    script(id, "size", json!({}), SCRIPT_WAIT, move |result| match result {
+        // A long page is only fitted across, or its words would be too small to read.
+        Ok(size) if whole => {
+            let part = Part::of(&json!({ "x": 0, "y": 0, "w": size["w"], "h": size["h"] }), &size["dots"]);
+            let scale = part.scale(part.w);
+            take(part, scale, true, format!("{tab}, the whole page"), done)
+        }
+        Ok(size) => {
+            let part = Part::of(&size["at"], &size["dots"]);
+            let scale = part.scale(part.w.max(part.h));
+            take(part, scale, false, format!("{tab}, what shows in the tab"), done)
+        }
+        Err(why) => done(Err(why)),
+    });
 }
 
 fn num(value: &Value) -> f64 {
@@ -1243,31 +1287,42 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
             }
             page::tool(&page, "Input.dispatchMouseEvent", &event, |_| {});
         }
-        // If the click sent the page somewhere, the answer waits for it to get there.
-        after(400, move || {
-            let (went, arrived) = state(|state| {
-                let went = state.going.get(&page).copied().filter(|when| *when >= before);
-                (went.is_some(), went.and_then(|when| state.arrived.get(&page).filter(|(at, _)| *at >= when).map(|(_, ok)| *ok)))
-            });
-            if !went {
-                return done(Ok(json!({ "text": format!("Clicked {what} in {tab}.{covered}") })));
-            }
-            let other = page.clone();
-            let wait = move |then: Box<dyn FnOnce(Result<bool, ()>)>| match arrived {
-                // It got there already.
-                Some(ok) => then(Ok(ok)),
-                None => wait_load(&page, then),
-            };
-            wait(Box::new(move |result| {
-                let (address, title) = describe(&other);
-                let state = match result {
-                    Ok(true) => "which loaded a new page",
-                    Ok(false) => "which went to a page that didn't load",
-                    Err(()) => "which is still loading a new page",
-                };
-                done(Ok(json!({ "text": format!("Clicked {what} in {tab}, {state}.{covered}"), "page": { "url": address, "title": title } })));
+        arrive(&page, before, move |went| {
+            done(Ok(match went {
+                Some((how, page)) => json!({ "text": format!("Clicked {what} in {tab}, {how}.{covered}"), "page": page }),
+                None => json!({ "text": format!("Clicked {what} in {tab}.{covered}") }),
             }));
         });
+    });
+}
+
+/// If something done `before` sent the page somewhere, waits for it to get there, then says how
+/// that went and where it is. Nothing if the page stayed.
+fn arrive(id: &str, before: std::time::Instant, then: impl FnOnce(Option<(&'static str, Value)>) + 'static) {
+    let page = id.to_string();
+    after(400, move || {
+        let (went, arrived) = state(|state| {
+            let went = state.going.get(&page).copied().filter(|when| *when >= before);
+            (went.is_some(), went.and_then(|when| state.arrived.get(&page).filter(|(at, _)| *at >= when).map(|(_, ok)| *ok)))
+        });
+        if !went {
+            return then(None);
+        }
+        let other = page.clone();
+        let there = move |result| {
+            let (address, title) = describe(&other);
+            let how = match result {
+                Ok(true) => "which loaded a new page",
+                Ok(false) => "which went to a page that didn't load",
+                Err(()) => "which is still loading a new page",
+            };
+            then(Some((how, json!({ "url": address, "title": title }))));
+        };
+        match arrived {
+            // It got there already.
+            Some(ok) => there(Ok(ok)),
+            None => wait_load(&page, there),
+        }
     });
 }
 
@@ -1307,6 +1362,7 @@ fn typing(short: &str, id: &str, args: &Value, done: Done) {
             if password != Ok(json!(false)) {
                 return done(Err("The keyboard is in a password field, or Drift couldn't tell: typing in password fields is left to the owner.".into()));
             }
+            let before = std::time::Instant::now();
             if !words.is_empty() {
                 page::tool(&inner, "Input.insertText", &json!({ "text": words }), |_| {});
             }
@@ -1320,8 +1376,25 @@ fn typing(short: &str, id: &str, args: &Value, done: Done) {
                 page::tool(&inner, "Input.dispatchKeyEvent", &json!({ "type": "keyUp", "key": code, "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number }), |_| {});
             }
             // The engine answers in order: once this has, all of the above has been done.
-            let said = format!("Typed in {tab}{}.", if key.is_empty() { String::new() } else { format!(" and pressed {key}") });
-            engine(&inner, "Runtime.evaluate", json!({ "expression": "0" }), SCRIPT_WAIT, move |_| done(Ok(json!({ "text": said }))));
+            let said = match (words.is_empty(), key.is_empty()) {
+                (true, _) => format!("Pressed {key} in {tab}"),
+                (_, true) => format!("Typed in {tab}"),
+                _ => format!("Typed in {tab} and pressed {key}"),
+            };
+            let entered = key == "Enter";
+            let page = inner.clone();
+            engine(&inner, "Runtime.evaluate", json!({ "expression": "0" }), SCRIPT_WAIT, move |_| {
+                // Enter sends most forms.
+                if !entered {
+                    return done(Ok(json!({ "text": format!("{said}.") })));
+                }
+                arrive(&page, before, move |went| {
+                    done(Ok(match went {
+                        Some((how, page)) => json!({ "text": format!("{said}, {how}."), "page": page }),
+                        None => json!({ "text": format!("{said}. No new page loaded.") }),
+                    }));
+                });
+            });
         });
     };
     match selector {
