@@ -2,6 +2,7 @@
 // which can be changed. The list is shared/actions.js.
 
 import { tell, on, ask, el } from './page.js';
+import { vimRows } from './vim.js';
 import { ACTIONS, LETTERS, keysOf, commandsOf, lettersOf, owners, sayKey, comboOf, refused, badCommand } from '../shared/actions.js';
 
 /** Rows of the fixed list in settings.html that are in this one now, and can be changed. A row
@@ -239,16 +240,17 @@ export function shortcuts({ box, kept, set, fixed }) {
   const draw = () => ACTIONS.forEach(drawRow);
   /** The way to put everything back shows once something has changed, and not among what's been searched for. */
   function offerReset() {
-    putAll.hidden = !!filter.value.trim() || (!Object.keys(kept.shortcuts ?? {}).length && !Object.keys(kept.commands ?? {}).length && !Object.keys(kept.letters ?? {}).length);
+    putAll.hidden = !!filter.value.trim() || (!vim.differs() && !Object.keys(kept.shortcuts ?? {}).length && !Object.keys(kept.commands ?? {}).length && !Object.keys(kept.letters ?? {}).length);
   }
 
-  const putAll = el('div.group.put-back', {}, el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Put every key, command and letter back'), el('div.hint', {}, 'As they were when Drift was installed.')), button('', 'Reset all', () => {
+  const putAll = el('div.group.put-back', {}, el('div.row', {}, el('div.text', {}, el('div.name', {}, 'Put every key, command and letter back'), el('div.hint', {}, 'As they were when Drift was installed. Vim keys that were turned off come back on.')), button('', 'Reset all', () => {
     stop();
     set('shortcuts', {});
     set('commands', {});
     set('letters', {});
     draw();
     drawLetters();
+    vim.reset();
   })));
 
   // ---------- The letters after a command ----------
@@ -297,16 +299,17 @@ export function shortcuts({ box, kept, set, fixed }) {
     };
   });
 
-  // Keys that stay as they are: the ones with the mouse or in lists, and the Vim keys.
-  const isVim = (heading) => heading.startsWith('Vim');
+  // Keys that stay as they are: the ones with the mouse or in lists.
   const still = [
-    ['Always the same', fixed.filter(([heading]) => !isVim(heading)).flatMap(([, lines]) => lines).filter(([name]) => !LISTED.has(name))],
-    ...fixed.filter(([heading]) => isVim(heading)),
+    ['Always the same', fixed.flatMap(([, lines]) => lines).filter(([name]) => !LISTED.has(name))],
   ].filter(([, lines]) => lines.length).map(([heading, lines]) => ({
     heading: el('h3', {}, heading),
     box: el('div.group.keys-list', {}, ...lines.map(([name, ...combos]) => el('div.row', {}, el('div.text', {}, el('div.name', {}, name)), el('div.combo', {}, ...combos.map((combo) => el('kbd', {}, combo)))))),
     words: () => lines.map((line) => line.join(' ')),
   }));
+
+  const vim = vimRows({ kept, set, tool, button, icons: { back: BACK, plus: PLUS }, changed: () => offerReset() });
+  const all = [...parts, ...vim.parts, ...still];
 
   const filter = el('input.search', { type: 'text', placeholder: 'Find a shortcut or a command', spellcheck: false, autocomplete: 'off' });
   filter.setAttribute('aria-label', filter.placeholder);
@@ -314,12 +317,13 @@ export function shortcuts({ box, kept, set, fixed }) {
   filter.addEventListener('input', () => {
     stop();
     const typed = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    for (const { heading, box, words } of [...parts, ...still]) {
+    for (const { heading, note, box, words } of all) {
       words().forEach((text, at) => (box.children[at].hidden = !typed.every((word) => text.toLowerCase().includes(word))));
       heading.hidden = box.hidden = [...box.children].every((row) => row.hidden);
+      if (note) note.hidden = typed.length > 0;
     }
     offerReset();
-    nothing.hidden = [...parts, ...still].some((part) => !part.box.hidden);
+    nothing.hidden = all.some((part) => !part.box.hidden);
   });
 
   box.replaceChildren(
@@ -328,15 +332,18 @@ export function shortcuts({ box, kept, set, fixed }) {
     el('p.note.how', {}, 'Click a key or a command below to change it. Either can have more than one.'),
     filter, nothing,
     ...parts.flatMap((part) => [part.heading, part.box]),
+    ...vim.parts.flatMap((part) => [part.heading, ...(part.note ? [part.note] : []), part.box]),
     putAll,
     ...still.flatMap((part) => [part.heading, part.box]),
   );
   draw();
   drawLetters();
+  vim.draw();
   /** Shows them as they are now, unless a key is being waited for. */
   return () => {
     if (asking) return;
     draw();
     drawLetters();
+    vim.draw();
   };
 }

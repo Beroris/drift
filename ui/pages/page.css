@@ -204,6 +204,14 @@ kbd { font: inherit; font-size: 12px; color: var(--muted); background: var(--fie
 .key:hover { background: var(--press); color: var(--text); }
 .key.clashing { color: var(--danger); }
 .key.recording, .key.recording:focus-visible { color: var(--text); background: none; box-shadow: inset 0 0 0 1px var(--muted); outline: 0; }
+.key.typed { width: 34px; padding: 0; text-align: center; outline: 0; }
+.key.typed::selection { background: none; }
+.key.typed:focus { color: var(--text); box-shadow: inset 0 0 0 1px var(--muted); }
+.vim .row { padding-right: 14px; }
+.vim .row .name, .vim .row .key { transition: background 0.12s, color 0.12s; }
+.vim .row.off :is(.name, .hint:not(.clash), .key:not(:hover, :focus)) { color: var(--faint); }
+#vim { scroll-margin-top: 24px; }
+#keys #vim + .how { margin: 0 4px 10px; line-height: 1.45; }
 .asking { display: inline-flex; gap: 4px; }
 .names { display: flex; flex-direction: column; gap: 2px; flex: none; }
 .command { display: flex; align-items: center; width: 78px; height: 24px; flex: none; padding: 0 6px 0 8px; border-radius: 6px; font-size: 12px; color: var(--faint); cursor: text; transition: background 0.12s; }

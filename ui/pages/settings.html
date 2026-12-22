@@ -548,7 +548,8 @@
       <p class="lede">What the keyboard does, and what can be typed in the address bar after a <kbd>/</kbd>.</p>
       <div class="group">
         <div class="row">
-          <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys, listed at the foot of this page. A website's own single-key shortcuts give way to them.</div></div>
+          <div class="text"><div class="name">Vim keys</div><div class="hint">Scroll, change tabs and follow links with single keys. A website's own single-key shortcuts give way to them.</div></div>
+          <button class="button" id="vim-choose" aria-label="Choose Vim keys">Choose keys</button>
           <button class="switch" data-key="vimKeys" role="switch" aria-label="Vim keys"></button>
         </div>
         <div class="row">
@@ -650,28 +651,6 @@ const SHORTCUTS = [
   ['Mini windows', [
     ['Make a mini window\u2019s page a tab', 'Ctrl+O'],
   ]],
-  ['Vim keys, when they\u2019re on', [
-    ['Scroll down or up', 'j', 'k'],
-    ['Scroll left or right', 'h', 'l'],
-    ['Half a page down or up', 'd', 'u'],
-    ['Top or bottom of the page', 'gg', 'G'],
-    ['Follow a link: type the letters shown on it', 'f'],
-    ['The same, opening it in a new tab behind', 'F'],
-    ['Go to the first box to type in', 'gi'],
-    ['Back or forward', 'H', 'L'],
-    ['Reload', 'r'],
-    ['Next or previous tab', 'J', 'K'],
-    ['First or last tab', 'g0', 'g$'],
-    ['Close tab', 'x'],
-    ['Reopen closed tab', 'X'],
-    ['New tab', 't'],
-    ['Address bar', 'o'],
-    ['Copy the page\u2019s address', 'yy'],
-    ['Let the page have every key, until Esc', 'i'],
-    ['Leave a box you\u2019re typing in', 'Esc'],
-    ['Down or up a menu', 'j', 'k'],
-    ['This list', '?'],
-  ]],
 ];
 /** Settings the engine is only told as it starts. */
 const AT_START = ['mediaKeys', 'smartScreen', 'gpu', 'flags', 'autoplay', 'secureDns', 'keepPages'];
@@ -685,7 +664,9 @@ const sections = [...document.querySelectorAll('main > section:not(#extensions)'
 function show() {
   find.stop();
   $('extensions').hidden = true;
-  const wanted = sections.find((section) => `#${section.id}` === location.hash) ?? sections[0];
+  // What follows a slash is a part of the section: `#shortcuts/vim`.
+  const [name, part] = location.hash.slice(1).split('/');
+  const wanted = sections.find((section) => section.id === name) ?? sections[0];
   for (const section of sections) section.hidden = section !== wanted;
   for (const link of document.querySelectorAll('#nav a')) link.classList.toggle('on', link.getAttribute('href') === `#${wanted.id}`);
   document.title = `Settings: ${wanted.querySelector('h2').textContent}`;
@@ -693,6 +674,7 @@ function show() {
   if (wanted.id === 'privacy') listPermissions();
   if (wanted.id === 'spaces') showSpaces();
   if (wanted.id === 'translation') loadTranslation();
+  if (part === 'vim') $('vim').scrollIntoView();
 }
 window.addEventListener('hashchange', show);
 
@@ -1088,6 +1070,8 @@ async function listPermissions() {
 // ---------- Shortcuts ----------
 
 const drawShortcuts = shortcuts({ box: $('keys'), kept, set, fixed: SHORTCUTS });
+$('vim-choose').addEventListener('click', () => $('vim').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }));
+document.querySelector('[data-key="vimKeys"]').addEventListener('click', drawShortcuts);
 
 // ---------- About ----------
 

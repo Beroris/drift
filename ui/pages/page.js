@@ -37,7 +37,7 @@ export const tell = (what, more = {}) => send('ui', { what, ...more });
 export const DEFAULTS = {
   search: 'https://www.google.com/search?q=%s', theme: 'system', suggest: true, oftenFirst: true, unload: 60, tabCycle: 'recent',
   siteTheme: 'match', mediaKeys: true, downloads: '', tracking: 'balanced', smartScreen: false, savePasswords: false, autofill: true,
-  gpu: true, swipe: true, siteKeys: true, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, libraryKind: 'all', updates: 'auto', sleep: 0, awake: [], keepPages: false, live: {},
+  gpu: true, swipe: true, siteKeys: true, vimOff: [], vimBinds: {}, statusBar: true, flags: '', autoplay: false, newTabRow: 'top', secureDns: false, restCovered: true, popOut: false, libraryPanel: false, libraryKind: 'all', updates: 'auto', sleep: 0, awake: [], keepPages: false, live: {},
   glanceKey: 'alt', splitKey: 'ctrl+alt', clickFirst: 'drift', glanceLeaving: true, moveTop: true, moveAlt: true,
   routes: [], lockWith: '', lockAfter: 5,
   hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [],

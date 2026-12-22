@@ -6,6 +6,7 @@ import { icons } from './icons.js';
 import { leave } from './motion.js';
 import { S } from './model.js';
 import { shownKey } from './keys.js';
+import { vimBinds } from '../shared/vim.js';
 
 const layer = $('menus');
 let closing = null;
@@ -275,12 +276,11 @@ export function menu(x, y, items, { onClose, above = false, keyboard = false, wi
 }
 
 /** The arrow a key stands for in a menu: J and K with Ctrl or Alt held and, with Vim keys on,
- *  H, J, K and L on their own. */
+ *  the ones that scroll a page. */
 function arrow(event) {
-  const letter = { KeyH: 'ArrowLeft', KeyJ: 'ArrowDown', KeyK: 'ArrowUp', KeyL: 'ArrowRight' }[event.code];
-  if (!letter || event.shiftKey) return event.key;
-  if (event.ctrlKey || event.altKey) return letter === 'ArrowDown' || letter === 'ArrowUp' ? letter : event.key;
-  return S.settings.vimKeys ? letter : event.key;
+  if (event.ctrlKey || event.altKey) return (!event.shiftKey && { KeyJ: 'ArrowDown', KeyK: 'ArrowUp' }[event.code]) || event.key;
+  if (!S.settings.vimKeys) return event.key;
+  return { left: 'ArrowLeft', down: 'ArrowDown', up: 'ArrowUp', right: 'ArrowRight' }[vimBinds(S.settings).get(event.key)] ?? event.key;
 }
 
 // The arrow keys walk the menu, Enter picks.

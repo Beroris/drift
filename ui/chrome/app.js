@@ -24,6 +24,7 @@ import { pop, playing } from './media.js';
 import * as updates from './update.js';
 import { openWelcome, firstRun } from './welcome.js';
 import { comboOf } from '../shared/actions.js';
+import { VIM, vimBinds } from '../shared/vim.js';
 import './glance.js';
 import './drag.js';
 import './swipe.js';
@@ -350,7 +351,7 @@ function vim(what, from) {
     case 'edit': openBar('edit'); break;
     case 'copy': copyAddress(); break;
     case 'back': case 'forward': case 'reload': if (from) send(`view.${what}`, { id: from }); break;
-    case 'help': openPage('settings', 'shortcuts'); break;
+    case 'help': openPage('settings', 'shortcuts/vim'); break;
     default: {
       // A link picked by its hint, to open behind this tab.
       if (!what.startsWith('open.')) return;
@@ -363,8 +364,8 @@ function vim(what, from) {
   }
 }
 
-/** The keys that ask for something of Drift itself, as the script in each page has them too. */
-const VIM = { J: 'next', K: 'prev', gt: 'next', gT: 'prev', g0: 'first', g$: 'last', x: 'close', X: 'reopen', t: 'new', O: 'new', o: 'edit', yy: 'copy', H: 'back', L: 'forward', r: 'reload', '?': 'help' };
+/** What the page does itself: the interface only passes these on. */
+const IN_PAGE = new Set(VIM.filter((each) => each.page).map((each) => each.id));
 let typed = '';
 let typedAt = 0;
 
@@ -378,19 +379,25 @@ function vimKey(event) {
   const keys = typed + event.key;
   typed = '';
   const page = S.glance?.id ?? current()?.id;
-  if (Object.hasOwn(VIM, keys)) {
-    if (!event.repeat || VIM[keys] === 'next' || VIM[keys] === 'prev') vim(VIM[keys], page);
+  const binds = vimBinds(S.settings);
+  const what = binds.get(keys);
+  if (IN_PAGE.has(what)) {
+    if (!page) return keys.length > 1;
+    send('view.focus', { id: page });
+    send('view.key', { id: page, key: what });
     return true;
   }
-  if (Object.keys(VIM).some((each) => each.length > keys.length && each.startsWith(keys))) {
+  if (what) {
+    if (!event.repeat || what === 'next' || what === 'prev') vim(what, page);
+    return true;
+  }
+  if ([...binds.keys()].some((each) => each.length > keys.length && each.startsWith(keys))) {
     typed = keys;
     typedAt = performance.now();
     return true;
   }
-  if (!page || !/^[jkhldugGfFi]+$/.test(keys)) return keys.length > 1;
-  send('view.focus', { id: page });
-  for (const key of keys) send('view.key', { id: page, key });
-  return true;
+  // The second key wasn't one that goes with the first: it's taken on its own.
+  return keys.length > 1 && (vimKey(event) || true);
 }
 
 lend({ fixed: (combo) => shortcut(combo, true) });

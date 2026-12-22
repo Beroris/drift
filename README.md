@@ -135,7 +135,7 @@ the start.
   page crashed. The engine's code for it, such as `ERR_CONNECTION_REFUSED`, is there too.
 - **Vim keys, if you want them.** Turn them on in Settings, Shortcuts: `j` and `k` scroll, `f`
   puts a letter on every link, `J` and `K` change tabs, `x` closes one. `i` hands the keys back to
-  the page until `Esc`.
+  the page until `Esc`. Each one has a switch of its own, and can be another key, or two.
 - **Ad blocking.** Drift offers uBlock Origin Lite the first time it runs, and has it hide cookie
   banners too. Settings, Privacy turns that off.
 - **Keeps itself current.** Once a day, while you're using it, Drift looks for a new version. It

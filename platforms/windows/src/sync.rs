@@ -79,6 +79,8 @@ pub const TRAVELS: &[(&str, Kind)] = &[
     ("swipe", Kind::Switch),
     ("statusBar", Kind::Switch),
     ("vimKeys", Kind::Switch),
+    ("vimOff", Kind::List),
+    ("vimBinds", Kind::Table),
     ("siteKeys", Kind::Switch),
     ("shortcuts", Kind::Table),
     ("commands", Kind::Table),

@@ -178,8 +178,8 @@ pub struct App {
     pub settings: Value,
     /// The settings the browser engine was started with, which only a restart changes.
     pub started: Value,
-    /// Whether pages have been given the Vim keys, as the settings last said.
-    pub vim: bool,
+    /// What each Vim key does, as pages were last told it, or nothing with the keys off.
+    pub vim: Option<String>,
     /// Nobody can see the window, so nothing in it is drawn: see `away.rs`.
     pub away: bool,
     /// How loud each tab that has been turned down plays, from 0 to 1.
@@ -259,7 +259,7 @@ thread_local! {
         recording: false,
         settings: Value::Null,
         started: Value::Null,
-        vim: false,
+        vim: None,
         away: false,
         volumes: HashMap::new(),
         context: None,

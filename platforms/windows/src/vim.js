@@ -6,10 +6,16 @@
 // mode, and the two functions it's passed through are the browser's own, taken before the page
 // could swap them. A page that learns the other word, the one Drift switches this on and off
 // with, can do no more than scroll itself.
+//
+// Which key does what is the owner's to change. It comes as `BINDS`, from ui/shared/vim.json and
+// the settings, and again whenever they change.
 (() => {
   'use strict';
   const KEY = '__KEY__';
   const SWITCH = '__SWITCH__';
+  const BINDS = __BINDS__;
+  // A document that has this script already only needs telling what the keys are now.
+  if (!dispatchEvent(new CustomEvent(SWITCH, { cancelable: true, detail: '1' + BINDS }))) return;
   const open = window.open;
   const apply = Reflect.apply;
   const top = window.top === window;
@@ -30,11 +36,12 @@
     } catch {}
   };
 
-  /** What each key asks Drift for. */
-  const ASKS = { __proto__: null, J: 'next', K: 'prev', gt: 'next', gT: 'prev', g0: 'first', g$: 'last', x: 'close', X: 'reopen', t: 'new', O: 'new', o: 'edit', yy: 'copy', H: 'back', L: 'forward', r: 'reload', '?': 'help' };
-  /** What's done here. */
-  const HERE = ['j', 'k', 'h', 'l', 'd', 'u', 'gg', 'G', 'f', 'F', 'gi', 'i'];
-  const begins = (start) => HERE.some((keys) => keys.length > start.length && keys.startsWith(start)) || Object.keys(ASKS).some((keys) => keys.length > start.length && keys.startsWith(start));
+  /** What each key, or pair of them, does. */
+  let binds = new Map(Object.entries(JSON.parse(BINDS)));
+  /** What's done here. Anything else is asked of Drift. */
+  const SCROLLS = ['down', 'up', 'left', 'right'];
+  const HERE = [...SCROLLS, 'halfdown', 'halfup', 'top', 'bottom', 'link', 'linkbehind', 'box', 'pass'];
+  const begins = (start) => [...binds.keys()].some((keys) => keys.length > start.length && keys.startsWith(start));
 
   // ---------- Scrolling ----------
 
@@ -289,50 +296,40 @@
   /** Whether the frame has anything of its own to scroll: one that hasn't hands its keys up. */
   const own = () => top || !!scroller('y');
 
-  /** Does what `keys` stand for. `held` is for a key that's down and may stay down. True if it was
-   *  one of ours. */
-  function act(keys, held) {
-    switch (keys) {
-      case 'j': return scroll('y', 1, held);
-      case 'k': return scroll('y', -1, held);
-      case 'l': return scroll('x', 1, held);
-      case 'h': return scroll('x', -1, held);
-      case 'd': return jump(1);
-      case 'u': return jump(-1);
-      case 'gg': return jump('top');
-      case 'G': return jump('end');
-      case 'f': hint(false); return true;
-      case 'F': hint(true); return true;
-      case 'i': pass(true); return true;
-      case 'gi': {
-        const field = [...document.querySelectorAll('input, textarea, [contenteditable=""], [contenteditable="true"]')].find((each) => writes(each) && spot(each));
-        field?.focus();
-        return true;
-      }
+  /** Does one of the things done here. `held` is for a key that's down and may stay down. */
+  function act(what, held) {
+    switch (what) {
+      case 'down': scroll('y', 1, held); break;
+      case 'up': scroll('y', -1, held); break;
+      case 'right': scroll('x', 1, held); break;
+      case 'left': scroll('x', -1, held); break;
+      case 'halfdown': jump(1); break;
+      case 'halfup': jump(-1); break;
+      case 'top': jump('top'); break;
+      case 'bottom': jump('end'); break;
+      case 'link': hint(false); break;
+      case 'linkbehind': hint(true); break;
+      case 'pass': pass(true); break;
+      case 'box': [...document.querySelectorAll('input, textarea, [contenteditable=""], [contenteditable="true"]')].find((each) => writes(each) && spot(each))?.focus(); break;
     }
-    return false;
   }
 
   /** A key pressed outside anything that's typed in. True if it's taken from the page. */
-  function press(key, repeat, real) {
+  function press(key, repeat) {
     if (performance.now() - waited > 1000) pending = '';
     const keys = pending + key;
     pending = '';
-    if (ASKS[keys]) {
-      // Only a key really pressed asks Drift for anything. Held down, the walk through the tabs
-      // is all that carries on.
-      if (real && (!repeat || ASKS[keys] === 'next' || ASKS[keys] === 'prev')) tell(ASKS[keys]);
+    const what = binds.get(keys);
+    if (what && !HERE.includes(what)) {
+      // Held down, the walk through the tabs is all that carries on.
+      if (!repeat || what === 'next' || what === 'prev') tell(what);
       return true;
     }
-    if (HERE.includes(keys)) {
-      if (repeat && keys.length > 1) return true;
+    if (what) {
+      if (repeat && (keys.length > 1 || !SCROLLS.includes(what))) return true;
       // A frame with nothing to scroll and little to follow passes these to the page it's in.
-      if (real && !own() && !['i', 'gi'].includes(keys)) {
-        for (const each of keys) tell('key.' + each);
-        return true;
-      }
-      if (repeat && !'jkhl'.includes(keys)) return true;
-      act(keys, real);
+      if (!own() && !['pass', 'box'].includes(what)) tell('key.' + what);
+      else act(what, true);
       return true;
     }
     if (begins(keys)) {
@@ -341,7 +338,7 @@
       return true;
     }
     // The second key wasn't one that goes with the first: it's taken on its own.
-    return keys.length > 1 ? press(key, repeat, real) : false;
+    return keys.length > 1 ? press(key, repeat) : false;
   }
 
   function typing(event) {
@@ -374,11 +371,15 @@
         pass(false);
         taken.add(event.code);
         take(event);
-      } else if (typing(event)) event.composedPath()[0].blur?.();
+      } else if (typing(event)) {
+        // Once the page has had the key: a box may put back what was in it before it's left.
+        const box = event.composedPath()[0];
+        setTimeout(() => box.matches?.(':focus') && box.blur());
+      }
       return;
     }
     if (passing || event.key.length !== 1 || typing(event) || document.fullscreenElement) return;
-    if (!press(event.key, event.repeat, true)) return;
+    if (!press(event.key, event.repeat)) return;
     taken.add(event.code);
     take(event);
   }, true);
@@ -398,25 +399,31 @@
     pending = '';
   });
 
-  // Drift turns the keys on and off in a page that's already open, and hands this frame the
-  // keys pressed in a frame inside it, or in Drift's own sidebar. Being told at all means the
-  // script is here, which is what stopping the event says.
+  // Drift turns the keys on and off in a page that's already open, says what they do now, and
+  // hands this frame what was pressed in a frame inside it, or in Drift's own sidebar. Being told
+  // at all means the script is here, which is what stopping the event says.
   addEventListener(SWITCH, (event) => {
     event.preventDefault();
     const said = String(event.detail);
-    if (said === '1') on = true;
-    else if (said === '0') {
+    if (said[0] === '1') {
+      try {
+        binds = new Map(Object.entries(JSON.parse(said.slice(1))));
+      } catch {}
+      pending = '';
+      on = true;
+    } else if (said === '0') {
       on = false;
       unhint();
       pass(false);
       motion = null;
-    } else if (said[0] === 'k' && on && top && !passing && HERE.some((keys) => keys.includes(said[1]))) {
-      if (said[1] === 'f' || said[1] === 'F') {
+    } else if (said[0] === 'k' && on && top && !passing) {
+      const what = said.slice(1);
+      if (what === 'link' || what === 'linkbehind') {
         // The letters that pick a link have to land here.
         window.focus();
         if (document.activeElement?.localName === 'iframe') document.activeElement.blur();
       }
-      press(said[1], false, false);
+      act(what, false);
     }
   });
 })();

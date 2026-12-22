@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "drift-windows"
-version = "1.9.8"
+version = "1.9.9"
 dependencies = [
  "embed-resource",
  "flate2",
