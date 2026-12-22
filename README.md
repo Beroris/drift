@@ -165,6 +165,10 @@ the start.
   work.
 - **Find a setting.** Type in the box at the top of the settings, or press `Ctrl+F` there, and
   the settings that match show together from every section.
+- **The same settings on each PC, if you run a server.** Give Drift the address of your own sync server
+  and a token in Settings, General, and most settings follow you from one PC to the next. Changes made
+  while the server is away are kept and sent later. Tabs, pins and history don't travel. It's off,
+  and contacts nothing, until you fill those in.
 - **Secure connections only, if you want it.** Drift asks every site for its secure version, and
   warns you before opening one that has none. Your own network is left alone.
 - **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
