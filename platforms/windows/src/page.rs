@@ -324,6 +324,8 @@ pub fn set_boosts(boosts: &Value) {
 /// The tallest piece asked of the engine at once, in the picture's own pixels. It draws a piece
 /// into one texture, and graphics cards stop at 16384.
 const PIECE: f64 = 8000.0;
+/// How long a picture may take, in milliseconds, before it's given up on.
+const SHOT_LIMIT: u64 = 20_000;
 /// The most pixels a picture may hold and still be put on the clipboard plain as well as a PNG.
 const PLAIN: u64 = 60_000_000;
 
@@ -333,6 +335,14 @@ const PLAIN: u64 = 60_000_000;
 pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, quick: bool, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(Value::Null) };
     crate::rest::wake(id);
+    // A page out of sight is drawn for the picture, and the picture is given up on if the engine
+    // takes too long: it never answers for a page it isn't drawing.
+    crate::peek::hold(id);
+    let name = id.to_string();
+    let answer = crate::app::in_time(SHOT_LIMIT, Value::Null, move |value| {
+        crate::peek::release(&name);
+        answer(value);
+    });
     let pieces: Vec<Value> = match clip {
         None => vec![json!({ "format": "png", "optimizeForSpeed": quick })],
         Some([x, y, width, height]) => {

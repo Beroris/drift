@@ -291,6 +291,32 @@ pub fn turn_wheel(id: &str, sideways: bool, turned: i32, ctrl: bool, at: POINT, 
     pass
 }
 
+/// Runs `task` on the window's thread once `ms` milliseconds have gone by.
+pub fn after(ms: u64, task: impl FnOnce() + 'static) {
+    let task = Parcel::new(task);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        from_worker(move || task.open()());
+    });
+}
+
+/// Hands back `answer` to be called once: with whatever comes first, or with `late` if nothing
+/// has come within `ms` milliseconds. Anything that comes after that is dropped.
+pub fn in_time(ms: u64, late: Value, answer: impl FnOnce(Value) + 'static) -> impl FnOnce(Value) + 'static {
+    let answer: std::rc::Rc<RefCell<Option<Box<dyn FnOnce(Value)>>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(answer))));
+    let waiting = answer.clone();
+    after(ms, move || {
+        if let Some(answer) = waiting.borrow_mut().take() {
+            answer(late);
+        }
+    });
+    move |value| {
+        if let Some(answer) = answer.borrow_mut().take() {
+            answer(value);
+        }
+    }
+}
+
 /// Runs `task` from the message loop, once whatever is running now has finished.
 pub fn later(task: impl FnOnce() + 'static) {
     let hwnd = app(|app| {
@@ -482,7 +508,9 @@ pub fn set_away(away: bool) {
     crate::sync::seen(!away);
     let controllers: Vec<_> = app(|app| {
         app.away = away;
-        app.ui.iter().chain(app.views.values()).filter(|view| view.shown && !view.mini).map(|view| view.controller.clone()).collect()
+        // One drawn out of sight for a moment goes on being drawn: `peek.rs` puts it back.
+        let pages = app.views.iter().filter(|(id, view)| view.shown && !view.mini && !crate::peek::held(id)).map(|(_, view)| view);
+        app.ui.iter().chain(pages).map(|view| view.controller.clone()).collect()
     });
     for controller in controllers {
         unsafe {
@@ -512,6 +540,8 @@ pub fn arrange() {
         float: Option<bool>,
         /// Where it is now, moved or not.
         rect: RECT,
+        /// Drawn out of sight for a moment: see `peek.rs`.
+        held: bool,
     }
     let (moves, raise, device, pages, root) = app(|app| {
         let window = client(app.hwnd);
@@ -522,7 +552,7 @@ pub fn arrange() {
             ui.bounds = window;
             ui.shown = true;
             if bounds.is_some() || show.is_some() {
-                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), fit: (None, false), fade: None, float: None, rect: window });
+                moves.push(Move { controller: ui.controller.clone(), visual: ui.visual.clone(), bounds, place: bounds, show, round: 0, cut: (false, false), fit: (None, false), fade: None, float: None, rect: window, held: false });
             }
         }
         let panes = app.panes.clone();
@@ -553,7 +583,9 @@ pub fn arrange() {
             let fit = size.filter(|size| pane.is_some_and(|pane| pane.fit) && size.0 > 0 && size.1 > 0);
             let refit = fit.is_some() != view.fitted || (fit.is_some() && bounds.is_some());
             view.fitted = fit.is_some();
-            let fade = Some(pane.map_or(1.0, |pane| pane.fade)).filter(|fade| *fade != view.fade);
+            let held = crate::peek::held(id);
+            // One drawn out of sight is wholly clear, which it mustn't stay once it's shown.
+            let fade = Some(pane.map_or(1.0, |pane| pane.fade)).filter(|fade| *fade != view.fade || (held && show == Some(true)));
             view.fade = fade.unwrap_or(view.fade);
             let cut = fit.is_none() && size.is_some_and(|size| sized(&view.bounds) != size);
             let recut = (cut && bounds.is_some()) || cut != view.cut;
@@ -566,7 +598,7 @@ pub fn arrange() {
                 view.floating = float;
             }
             if bounds.is_some() || place.is_some() || show.is_some() || float.is_some() || recut || refit || fade.is_some() {
-                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), fit: (fit, refit), fade, float, rect: view.bounds });
+                moves.push(Move { controller: view.controller.clone(), visual: view.visual.clone(), bounds, place, show, round, cut: (cut, recut), fit: (fit, refit), fade, float, rect: view.bounds, held });
             }
         }
         // The panes say which page is in front: bring each forward in turn.
@@ -635,7 +667,8 @@ pub fn arrange() {
                 let _ = change.visual.SetBitmapInterpolationMode(DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR);
                 let _ = change.visual.SetTransform2(&Matrix3x2 { M11: scale, M12: 0.0, M21: 0.0, M22: scale, M31: 0.0, M32: 0.0 });
             }
-            if let Some(fade) = change.fade {
+            // One drawn out of sight keeps its clear look until it's shown.
+            if let Some(fade) = change.fade.filter(|_| !change.held || change.show == Some(true)) {
                 let group = device.as_ref().filter(|_| fade < 1.0).and_then(|device| device.CreateEffectGroup().ok());
                 match group {
                     Some(group) => {
@@ -659,7 +692,8 @@ pub fn arrange() {
         for change in &moves {
             if let Some(show) = change.show {
                 // With the window out of sight, a page that takes its place in it isn't seen yet.
-                let _ = change.controller.SetIsVisible(show && !away);
+                // One drawn out of sight goes on being drawn: `peek.rs` puts it back.
+                let _ = change.controller.SetIsVisible((show && !away) || change.held);
             }
         }
         if let Some(pages) = &pages {

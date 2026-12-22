@@ -24,6 +24,7 @@ mod net;
 mod notify;
 mod outlook;
 mod page;
+mod peek;
 mod pinch;
 mod png;
 mod private;
