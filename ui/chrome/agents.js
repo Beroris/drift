@@ -5,6 +5,8 @@
 // A tool's tabs are listed under its name, below the workspace's tabs, and are kept with no
 // workspace and no session. A tab of the owner's that a tool has been given carries a quiet mark,
 // and pressing the mark takes it back.
+//
+// It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
 import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf } from './model.js';
@@ -13,26 +15,33 @@ import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 
 /** How things stand, as the host last said: { on, clients: [{ client, name, program, allowed,
- *  tabs, shared }], known, exe }. */
-S.ai = { on: false, clients: [], known: [], exe: '' };
+ *  tabs, shared }], asks: [{ request, client, name, program, reason, site, words }] }. */
+S.ai = { on: false, clients: [], asks: [] };
 
 /** What's waiting for the owner, oldest first: { kind: 'hello', client, name, program } for a tool
  *  that wants to connect, { kind: 'ask', request, client, name, reason, site, words } for one that
  *  wants a tab. One card shows at a time. */
-const waiting = [];
+let waiting = [];
+/** What the owner has just answered, by its card's key, until the host says it's settled. */
+const answered = new Set();
+const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
 /** Tabs being woken to be shared: id to request number. */
 const waking = new Map();
 
-on('init', (message) => {
-  if (!message.private) send('ai.state');
-});
-
 on('ai', (message) => {
-  S.ai = { on: !!message.on, clients: message.clients ?? [], known: message.known ?? [], exe: message.exe ?? '' };
-  // Off, nothing is asked any more.
-  if (!S.ai.on) waiting.length = 0;
+  S.ai = { on: !!message.on, clients: message.clients ?? [], asks: message.asks ?? [] };
+  const open = [
+    ...S.ai.clients.filter((client) => client.allowed === 'asking').map((client) => ({ kind: 'hello', client: client.client, name: client.name, program: client.program })),
+    ...S.ai.asks.map((ask) => ({ kind: 'ask', ...ask })),
+  ];
+  const keys = new Set(open.map(keyOf));
+  for (const key of answered) if (!keys.has(key)) answered.delete(key);
+  // The ones asked before keep their places, so the card that's out stays.
+  const old = waiting.map(keyOf);
+  const place = (each) => (old.indexOf(keyOf(each)) + 1 || Infinity);
+  waiting = open.filter((each) => !answered.has(keyOf(each))).sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
   changed();
 });
 
@@ -55,22 +64,6 @@ on('ai.shared', (message) => {
   changed();
 });
 
-on('ai.hello', (message) => {
-  if (message.gone) drop((each) => each.client === message.client);
-  else waiting.push({ kind: 'hello', client: message.client, name: message.name, program: message.program });
-  changed();
-});
-
-on('ai.ask', (message) => {
-  waiting.push({ kind: 'ask', ...message });
-  changed();
-});
-
-on('ai.answered', (message) => {
-  drop((each) => each.request === message.request);
-  changed();
-});
-
 // A tab woken to be shared has its page now, once it has got to its address.
 on('view', (message) => {
   const request = waking.get(message.id);
@@ -78,10 +71,6 @@ on('view', (message) => {
   waking.delete(message.id);
   send('ai.answer', { request, tab: message.id });
 });
-
-function drop(which) {
-  for (let at = waiting.length - 1; at >= 0; at--) if (which(waiting[at])) waiting.splice(at, 1);
-}
 
 /** Makes a tool's tab the owner's: it joins the workspace's tabs, and the tool no longer has it. */
 function keep(tab) {
@@ -163,14 +152,12 @@ function likely(tabs, { site, words }) {
 }
 
 function drawCard() {
-  // Waiting on a tool that has gone, or that isn't allowed in.
-  drop((each) => each.kind === 'ask' && !S.ai.clients.some((client) => client.client === each.client));
   const now = S.ai.on ? waiting[0] : null;
   if (!now) {
     chosen.clear();
     return card.hidden || leave(card, { done: () => { card.hidden = true; report(); } });
   }
-  const key = now.kind === 'hello' ? `hello:${now.client}` : `ask:${now.request}`;
+  const key = keyOf(now);
   if (card.dataset.key !== key) {
     card.dataset.key = key;
     card.innerHTML = now.kind === 'hello' ? helloCard() : askCard();
@@ -239,6 +226,7 @@ card.addEventListener('click', (event) => {
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
   waiting.shift();
+  answered.add(keyOf(now));
   if (now.kind === 'hello') send('ai.allow', { client: now.client, yes: what === 'yes', remember: what === 'yes' });
   else {
     const id = what === 'yes' ? chosen.get(now.request) : null;
@@ -257,3 +245,6 @@ watch(drawCard);
 // The other cards coming and going move this one.
 const moved = new MutationObserver(() => !card.hidden && drawCard());
 for (const other of ['offer', 'update']) moved.observe($(other), { attributeFilter: ['hidden'] });
+
+// Now that it can be shown, tools are let in.
+send('ai.state');

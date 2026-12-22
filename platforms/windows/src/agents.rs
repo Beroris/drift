@@ -19,9 +19,9 @@
 //!
 //! The tools themselves are listed and described in the `drift-mcp` crate, apart from Windows.
 
-use crate::app::{after, app, emit, in_time};
+use crate::app::{after, app, call_off, emit, in_time};
 use crate::view::{flag, text};
-use crate::{bridge, log, page, peek, pipe, private};
+use crate::{bridge, log, page, peek, pipe, private, rest};
 use drift_mcp::address;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,12 @@ const LOAD_WAIT: u64 = 30_000;
 const SHOT_WAIT: u64 = 20_000;
 /// How long a script in a page may take, `wait_for` aside.
 const SCRIPT_WAIT: u64 = 15_000;
+/// How long a tool leaves a tab of its own alone before the tab is put to sleep, so that one kept
+/// open while the tool thinks costs next to nothing.
+const NAP_AFTER: u64 = 30_000;
+/// How long a page that was asleep has to catch up before a tool's call goes on: what came for it
+/// meanwhile (a page being developed says it has changed, say) is dealt with first.
+const WAKE_WAIT: u64 = 400;
 /// How many console messages are kept for each tab.
 const KEPT_MESSAGES: usize = 300;
 
@@ -51,6 +57,8 @@ type Done = Box<dyn FnOnce(Result<Value, String>)>;
 #[derive(Default)]
 struct State {
     on: bool,
+    /// The interface has loaded its part of this, so what a tool does can be shown.
+    ready: bool,
     clients: HashMap<u64, Client>,
     /// Requests for one of the owner's tabs that the owner hasn't answered, by number.
     asks: HashMap<u64, Ask>,
@@ -99,10 +107,15 @@ struct Tab {
     /// The tool has changed how the page is shown or added CSS, which comes off when the tab
     /// stops being shared.
     changed: bool,
+    /// Calls under way on it, and what will put it to sleep once there have been none for a while.
+    calls: u32,
+    nap: Option<usize>,
 }
 
 struct Ask {
     client: u64,
+    /// What the card says: the tool, its reason and what it's looking for.
+    card: Value,
     /// The call waiting on the answer, if one still is.
     waiter: Option<Reply>,
     /// The answer, once there is one and nobody was waiting for it: a tab's short name, or nothing.
@@ -131,7 +144,10 @@ pub fn settled(settings: &Value) {
         return;
     }
     if wanted {
-        pipe::open();
+        // The first time, the interface loads its part when it's told below, and says so: [`told`].
+        if state(|state| state.ready) {
+            pipe::open();
+        }
     } else {
         pipe::close();
         let all: Vec<u64> = state(|state| state.clients.keys().copied().collect());
@@ -165,7 +181,6 @@ pub fn hello(connection: u64, who: Value) {
     let asking = matches!(allowed, Allowed::Asking(_));
     state(|state| state.clients.insert(connection, Client { key, name: name.clone(), program: program.clone(), allowed, tabs: Vec::new(), last: None, next: 1, ask: None }));
     if asking {
-        emit(json!({ "e": "ai.hello", "client": connection, "name": name, "program": program }));
         nudge();
     }
     tell();
@@ -185,7 +200,6 @@ pub fn gone(connection: u64) {
         if let Some(waiter) = ask.waiter {
             waiter(json!({ "error": "The tool went before the owner answered." }));
         }
-        emit(json!({ "e": "ai.answered", "request": number }));
     }
     for tab in client.tabs {
         let id = tab.id.clone();
@@ -195,12 +209,14 @@ pub fn gone(connection: u64) {
             emit(json!({ "e": "ai.close", "id": id }));
         }
     }
-    emit(json!({ "e": "ai.hello", "client": connection, "gone": true }));
     tell();
 }
 
 /// Stops listening to a tab, and takes off what the tool changed about one that was the owner's.
 fn let_go(tab: Tab) {
+    if let Some(nap) = tab.nap {
+        call_off(nap);
+    }
     for (receiver, token) in &tab.listening {
         unsafe {
             let _ = receiver.remove_DevToolsProtocolEventReceived(*token);
@@ -216,14 +232,21 @@ fn let_go(tab: Tab) {
     }
 }
 
-/// The interface asks how things stand, as it starts.
+/// The interface has loaded its part and asks how things stand. Tools are let in from now on.
 pub fn told() {
+    let on = state(|state| {
+        state.ready = true;
+        state.on
+    });
+    if on {
+        pipe::open();
+    }
     tell();
 }
 
 /// Tells the interface who's connected and which tabs each has, for the sidebar and Settings.
 fn tell() {
-    let (on, clients) = state(|state| {
+    let (on, clients, asks) = state(|state| {
         let mut clients: Vec<(u64, Value)> = state
             .clients
             .iter()
@@ -239,13 +262,15 @@ fn tell() {
             })
             .collect();
         clients.sort_by_key(|(number, _)| *number);
-        (state.on, clients.into_iter().map(|(_, client)| client).collect::<Vec<_>>())
+        let mut asks: Vec<(u64, Value)> = state.asks.iter().filter(|(_, ask)| ask.answer.is_none()).map(|(number, ask)| (*number, ask.card.clone())).collect();
+        asks.sort_by_key(|(number, _)| *number);
+        (state.on, clients.into_iter().map(|(_, client)| client).collect::<Vec<_>>(), asks.into_iter().map(|(_, ask)| ask).collect::<Vec<_>>())
     });
     let known: Vec<Value> = allowed_list().iter().map(|kept| json!({ "key": kept["key"], "name": kept["name"], "program": kept["program"] })).collect();
     // Settings lists them too.
     // For Settings to say how a tool is pointed at this copy of Drift.
     let exe = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
-    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "known": known, "exe": exe }));
+    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe }));
 }
 
 /// The tools the owner has said yes to, on this PC.
@@ -343,6 +368,7 @@ pub fn unshare(id: &str) {
 
 /// A tab has closed for good in the interface: no tool has it any more.
 pub fn closed(id: &str) {
+    let mut naps = Vec::new();
     let had = state(|state| {
         state.loads.remove(id);
         state.going.remove(id);
@@ -350,11 +376,21 @@ pub fn closed(id: &str) {
         let mut had = false;
         for client in state.clients.values_mut() {
             let before = client.tabs.len();
-            client.tabs.retain(|tab| tab.id != id);
+            client.tabs.retain(|tab| {
+                if tab.id == id
+                    && let Some(nap) = tab.nap
+                {
+                    naps.push(nap);
+                }
+                tab.id != id
+            });
             had |= client.tabs.len() != before;
         }
         had
     });
+    for nap in naps {
+        call_off(nap);
+    }
     if had {
         tell();
     }
@@ -377,7 +413,7 @@ pub fn answer(number: u64, id: Option<&str>) {
                 state.asked += 1;
                 let kept = state.asked;
                 client.ask = Some(kept);
-                state.asks.insert(kept, Ask { client: ask.client, waiter: None, answer: Some(given), turn: 0 });
+                state.asks.insert(kept, Ask { client: ask.client, card: Value::Null, waiter: None, answer: Some(given), turn: 0 });
             }
         }),
     }
@@ -403,7 +439,7 @@ fn share(connection: u64, id: &str) -> Option<String> {
         }
         let short = format!("t{}", client.next);
         client.next += 1;
-        client.tabs.push(Tab { short: short.clone(), id: id.to_string(), shared: Some(address::site(&address)), listening: Vec::new(), console: Rc::default(), changed: false });
+        client.tabs.push(Tab { short: short.clone(), id: id.to_string(), shared: Some(address::site(&address)), listening: Vec::new(), console: Rc::default(), changed: false, calls: 0, nap: None });
         client.last = Some(short.clone());
         Some(short)
     })?;
@@ -487,7 +523,7 @@ pub fn adopt(id: &str, opener: &str) -> Option<String> {
         let client = state.clients.values_mut().find(|client| client.tabs.iter().any(|tab| tab.id == opener && tab.shared.is_none()))?;
         let short = format!("t{}", client.next);
         client.next += 1;
-        client.tabs.push(Tab { short, id: id.to_string(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false });
+        client.tabs.push(Tab { short, id: id.to_string(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false, calls: 0, nap: None });
         Some(client.name.clone())
     })
     .inspect(|_| tell())
@@ -682,8 +718,15 @@ fn run(connection: u64, tool: &str, args: Value, done: Done) {
             let tool = tool.to_string();
             let asked = args.clone();
             with_tab(connection, &asked, done, move |short, id, done| {
-                let done = if tool == "close_tab" { done } else { kept(connection, &id, &short, done) };
-                act(&tool, connection, short, id, args, done)
+                if tool == "close_tab" {
+                    return act(&tool, connection, short, id, args, done);
+                }
+                let done = kept(connection, &id, &short, done);
+                if rest::wake(&id) {
+                    after(WAKE_WAIT, move || act(&tool, connection, short, id, args, done));
+                } else {
+                    act(&tool, connection, short, id, args, done);
+                }
             });
         }
     }
@@ -736,13 +779,15 @@ fn open(connection: u64, args: &Value, done: Done) {
         // Tabs outlive the run that made them, so the name has to be one no earlier run used.
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
         let id = format!("ai{now:x}{number}");
-        client.tabs.push(Tab { short: short.clone(), id: id.clone(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false });
+        client.tabs.push(Tab { short: short.clone(), id: id.clone(), shared: None, listening: Vec::new(), console: Rc::default(), changed: false, calls: 0, nap: None });
         client.last = Some(short.clone());
         Some((short, id, client.name.clone()))
     });
     let Some((short, id, name)) = made else { return done(Err("Drift doesn't know this connection.".into())) };
     let (tab, page_id) = (short.clone(), id.clone());
+    began(connection, &id);
     wait_load(&id, move |result| {
+        ended(connection, &page_id);
         listen(connection, &tab, &page_id);
         done(loaded_text(&tab, &page_id, result).map(|mut answer| {
             let said = answer["text"].as_str().unwrap_or("").to_string();
@@ -787,13 +832,14 @@ fn ask(connection: u64, args: &Value, done: Done) {
             let number = state(|state| {
                 state.asked += 1;
                 let number = state.asked;
-                state.asks.insert(number, Ask { client: connection, waiter: None, answer: None, turn: 0 });
+                let card = json!({ "request": number, "client": connection, "name": name, "program": program, "reason": reason, "site": site, "words": words });
+                state.asks.insert(number, Ask { client: connection, card, waiter: None, answer: None, turn: 0 });
                 if let Some(client) = state.clients.get_mut(&connection) {
                     client.ask = Some(number);
                 }
                 number
             });
-            emit(json!({ "e": "ai.ask", "request": number, "client": connection, "name": name, "program": program, "reason": reason, "site": site, "words": words }));
+            tell();
             nudge();
             number
         }
@@ -818,10 +864,61 @@ fn ask(connection: u64, args: &Value, done: Done) {
     });
 }
 
+/// Notes that a call on a tab has begun, so the tab stays awake while it runs.
+fn began(connection: u64, id: &str) {
+    let nap = state(|state| {
+        let tab = state.clients.get_mut(&connection)?.tabs.iter_mut().find(|tab| tab.id == id)?;
+        tab.calls += 1;
+        tab.nap.take()
+    });
+    if let Some(nap) = nap {
+        call_off(nap);
+    }
+}
+
+/// Notes that a call on a tab has ended. A tab of the tool's own that then has none for a while is
+/// put to sleep. One of the owner's follows the owner's own setting, like their other tabs.
+fn ended(connection: u64, id: &str) {
+    let idle = state(|state| {
+        let Some(tab) = state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.id == id)) else { return false };
+        tab.calls = tab.calls.saturating_sub(1);
+        tab.calls == 0 && tab.shared.is_none()
+    });
+    if idle {
+        nap(connection, id);
+    }
+}
+
+fn nap(connection: u64, id: &str) {
+    let name = id.to_string();
+    let timer = after(NAP_AFTER, move || {
+        let idle = state(|state| {
+            let tab = state.clients.get_mut(&connection)?.tabs.iter_mut().find(|tab| tab.id == name)?;
+            tab.nap = None;
+            (tab.calls == 0).then_some(())
+        });
+        // One that's being looked at, playing or still loading is looked at again later.
+        let page = name.clone();
+        let called = move || state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == page && tab.calls > 0)));
+        if idle.is_some() && !rest::nap(&name, called) {
+            nap(connection, &name);
+        }
+    });
+    let before = state(|state| state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.id == id)).map(|tab| tab.nap.replace(timer)));
+    match before {
+        Some(Some(before)) => call_off(before),
+        Some(None) => {}
+        // It went meanwhile.
+        None => call_off(timer),
+    }
+}
+
 /// For a tab that's taken back, or closed, while a call on it runs: what the call found isn't said.
 fn kept(connection: u64, id: &str, short: &str, done: Done) -> Done {
     let (id, short) = (id.to_string(), short.to_string());
+    began(connection, &id);
     Box::new(move |result| {
+        ended(connection, &id);
         let has = state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)));
         done(if has { result } else { Err(format!("{short} was taken back or closed while the call ran.")) })
     })

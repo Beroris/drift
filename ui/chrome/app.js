@@ -35,7 +35,6 @@ import { newFolderItems } from './livefolders.js';
 import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
 import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
-import './agents.js';
 
 const app = $('app');
 
@@ -85,10 +84,16 @@ on('init', (message) => {
   // For poking at from the developer tools.
   if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
   applyTheme();
+  if (S.settings.aiTools && !S.private) import('./agents.js');
   model.restore(message.session);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
   if (!firstRun(message, setSetting) && !current() && !S.tabs.size) openBar('new');
   if (model.shut(space()) && !current()) focusLock();
+});
+
+// The part for AI tools is only loaded once they're on, and tools are let in once it has.
+on('ai', (message) => {
+  if (message.on) import('./agents.js');
 });
 
 on('view', (message) => {
