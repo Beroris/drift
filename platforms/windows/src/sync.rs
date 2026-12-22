@@ -12,6 +12,7 @@
 use crate::util;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -238,6 +239,9 @@ struct Shared {
 static SHARED: Mutex<Option<Shared>> = Mutex::new(None);
 /// The settings as the interface began with them, its defaults for the ones never saved included.
 static KNOWN: Mutex<Option<Map<String, Value>>> = Mutex::new(None);
+/// Whether the window can be seen. Kept whether or not sync is on, since it can be set up, or
+/// begin, while the window is already out of sight.
+static VISIBLE: AtomicBool = AtomicBool::new(true);
 static WORKER: OnceLock<Mutex<Sender<Ask>>> = OnceLock::new();
 
 fn shared<T>(act: impl FnOnce(&mut Option<Shared>) -> T) -> T {
@@ -341,8 +345,8 @@ enum Ask {
     Soon(Duration),
     /// The window came to the front.
     Front,
-    /// The window can be seen, or can't.
-    Seen(bool),
+    /// The window came into sight.
+    Seen,
 }
 
 /// Starts keeping settings in step, if it has been set up. A private window never does.
@@ -389,7 +393,6 @@ fn run(asks: mpsc::Receiver<Ask>) {
     let mut due: Option<Instant> = None;
     let mut retrying = false;
     let mut failures = 0u32;
-    let mut seen = true;
     let mut last: Option<Instant> = None;
     loop {
         let wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(Instant::now()));
@@ -404,9 +407,8 @@ fn run(asks: mpsc::Receiver<Ask>) {
                     due = sooner(due, Duration::from_secs(1));
                 }
             }
-            Ok(Ask::Seen(now)) => {
-                seen = now;
-                if seen && retrying && due.is_none() {
+            Ok(Ask::Seen) => {
+                if retrying && due.is_none() {
                     due = sooner(due, Duration::from_secs(2));
                 }
             }
@@ -416,7 +418,7 @@ fn run(asks: mpsc::Receiver<Ask>) {
                 }
                 due = None;
                 // A try again after failing waits until the window is back in sight.
-                if retrying && !seen {
+                if retrying && !VISIBLE.load(Ordering::Relaxed) {
                     continue;
                 }
                 last = Some(Instant::now());
@@ -667,7 +669,10 @@ pub fn front() {
 
 /// The window came into sight, or went out of it.
 pub fn seen(visible: bool) {
-    ask(Ask::Seen(visible));
+    VISIBLE.store(visible, Ordering::Relaxed);
+    if visible {
+        ask(Ask::Seen);
+    }
 }
 
 /// How it stands, for the settings page. Never the token.
