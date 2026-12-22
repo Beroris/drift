@@ -25,6 +25,7 @@
     <a href="#privacy">Privacy</a>
     <a href="#translation">Translation</a>
     <a href="#media">Media and downloads</a>
+    <a href="#ai">AI tools</a>
     <a href="#engine">Engine</a>
     <a href="#shortcuts">Shortcuts</a>
     <div class="rule"></div>
@@ -501,6 +502,37 @@
             <button class="button quiet" id="folder-reset" hidden>Reset</button>
             <button class="button" id="folder-pick">Change</button>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="ai" hidden>
+      <h2>AI tools</h2>
+      <p class="lede">Lets AI tools on this PC, such as coding assistants, open tabs of their own in Drift, read pages, take pictures of them and try out styles. A tool asks you before it can use one of your tabs.</p>
+      <div class="group">
+        <div class="row" data-also="mcp claude codex agent assistant automation screenshot">
+          <div class="text"><div class="name">Let AI tools use Drift</div><div class="hint">A tool's tabs are signed in as you are, like your other tabs, so it can see what you see on those sites. It never gets your passwords, cookies, history or settings. Turning this off cuts every tool off at once.</div></div>
+          <button class="switch" data-key="aiTools" role="switch" aria-label="Let AI tools use Drift"></button>
+        </div>
+      </div>
+      <h3>Connected now</h3>
+      <div class="group" id="ai-now"></div>
+      <h3>Allowed</h3>
+      <div class="group" id="ai-known"></div>
+      <p class="note">The first time a tool connects, Drift asks you. Forget one and it's asked about again.</p>
+      <h3>Adding Drift to a tool</h3>
+      <div class="group">
+        <div class="row stack" data-also="mcp claude code">
+          <div class="text"><div class="name">Claude Code</div><div class="hint">Run this once in a terminal.</div></div>
+          <code class="run" id="ai-claude"></code>
+        </div>
+        <div class="row stack" data-also="mcp codex openai">
+          <div class="text"><div class="name">Codex</div><div class="hint">Run this once in a terminal.</div></div>
+          <code class="run" id="ai-codex"></code>
+        </div>
+        <div class="row stack" data-also="mcp other">
+          <div class="text"><div class="name">Other tools</div><div class="hint">Add a local MCP server that runs this, with no arguments of its own. Drift has to be open for it to work.</div></div>
+          <code class="run" id="ai-other"></code>
         </div>
       </div>
     </section>
@@ -1066,6 +1098,32 @@ async function listPermissions() {
     }),
   );
 }
+
+// ---------- AI tools ----------
+
+function drawAi({ on: running, clients = [], known = [], exe = '' }) {
+  const program = exe || 'Drift.exe';
+  const quoted = /\s/.test(program) ? `"${program}"` : program;
+  $('ai-claude').textContent = `claude mcp add --scope user drift -- ${quoted} mcp`;
+  $('ai-codex').textContent = `codex mcp add drift -- ${quoted} mcp`;
+  $('ai-other').textContent = `${quoted} mcp`;
+  const now = running ? clients.filter((client) => client.allowed === 'yes') : [];
+  $('ai-now').replaceChildren(...(now.length ? now.map((client) => {
+    const stop = el('button.button.quiet', {}, 'Stop');
+    stop.addEventListener('click', () => send('ai.stop', { client: client.client }));
+    const count = client.tabs.length + client.shared.length;
+    const what = count ? `${client.tabs.length} of its own tabs, ${client.shared.length} of yours` : 'No tabs yet';
+    return el('div.row', { title: client.program }, el('div.text', {}, el('div.name', {}, client.name), el('div.hint', {}, what)), stop);
+  }) : [el('div.empty', {}, running ? 'No tool is connected.' : 'AI tools are off.')]));
+  $('ai-known').replaceChildren(...(known.length ? known.map((each) => {
+    const forget = el('button.button.quiet', {}, 'Forget');
+    forget.addEventListener('click', () => send('ai.forget', { key: each.key }));
+    return el('div.row', {}, el('div.text', {}, el('div.name', {}, each.name), el('div.hint', {}, each.program || '')), forget);
+  }) : [el('div.empty', {}, 'No tool has been allowed yet.')]));
+}
+on('ai', drawAi);
+send('ai.state');
+drawAi({});
 
 // ---------- Shortcuts ----------
 

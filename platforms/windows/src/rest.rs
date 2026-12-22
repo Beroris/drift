@@ -559,14 +559,44 @@ fn asleep(webview: &ICoreWebView2) -> bool {
 }
 
 /// Wakes a page that's asleep and still out of sight, since a page that's asleep answers
-/// nothing. One that's shown is woken by the engine.
-pub fn wake(id: &str) {
-    if let Some(webview) = crate::view::webview(id).filter(asleep).and_then(|webview| webview.cast::<ICoreWebView2_3>().ok()) {
-        unsafe {
-            let _ = webview.Resume();
-        }
-        say(id, "");
+/// nothing. One that's shown is woken by the engine. Says whether it was asleep.
+pub fn wake(id: &str) -> bool {
+    let Some(webview) = crate::view::webview(id).filter(asleep).and_then(|webview| webview.cast::<ICoreWebView2_3>().ok()) else { return false };
+    unsafe {
+        let _ = webview.Resume();
     }
+    say(id, "");
+    true
+}
+
+/// Puts an AI tool's own tab to sleep, now that the tool has left it alone for a while. Unlike
+/// [`sleep`] it isn't looked at first: nobody but the tool uses it, and the tool's next call wakes
+/// it as it was; `called` says whether one has come while it was falling asleep. Says whether it
+/// was asked to sleep, which one in use isn't.
+pub fn nap(id: &str, called: impl Fn() -> bool + 'static) -> bool {
+    let Some(webview) = crate::view::webview(id) else { return true };
+    if asleep(&webview) {
+        return true;
+    }
+    if busy(id) || crate::peek::held(id) {
+        return false;
+    }
+    let Ok(sleeper) = webview.cast::<ICoreWebView2_3>() else { return true };
+    let name = id.to_string();
+    let slept = TrySuspendCompletedHandler::create(Box::new(move |result, slept| {
+        log!("page {name}: nap {result:?} {slept}");
+        if result.is_ok() && slept {
+            // Shown or called on while it was going to sleep: nothing else would wake it.
+            if called() || app(|app| app.views.get(&name).is_some_and(|view| view.shown)) {
+                wake(&name);
+            } else {
+                mark(&name, &webview, true);
+                say(&name, "asleep");
+            }
+        }
+        Ok(())
+    }));
+    unsafe { sleeper.TrySuspend(&slept).is_ok() }
 }
 
 /// Notes that a page has changed its title.

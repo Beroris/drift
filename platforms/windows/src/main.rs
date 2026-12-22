@@ -6,6 +6,7 @@
 
 #![windows_subsystem = "windows"]
 
+mod agents;
 mod app;
 mod away;
 mod bridge;
@@ -24,6 +25,8 @@ mod net;
 mod notify;
 mod outlook;
 mod page;
+mod peek;
+mod pipe;
 mod pinch;
 mod png;
 mod private;
@@ -115,6 +118,12 @@ fn pass_to_running(addresses: &[String]) -> bool {
 }
 
 fn main() {
+    // `drift mcp` serves an AI tool on standard input and output. It opens no window and never
+    // hands over to the running Drift: it only talks to it through `pipe.rs`.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        pipe::mcp();
+        return;
+    }
     // `--quit` closes the copies running from this file, and `--quit=<file>` those from another.
     for argument in std::env::args_os().skip(1) {
         let argument = argument.to_string_lossy();

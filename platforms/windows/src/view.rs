@@ -94,6 +94,7 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
 /// Starts the browser engine, then the interface.
 pub fn start() {
     let kept = bridge::stored("settings");
+    crate::agents::settled(&kept);
     app(|app| app.settings = kept);
     if !private::is() {
         ext::tell_blocker();
@@ -631,6 +632,7 @@ pub fn ready(id: &str, act: impl FnOnce() + 'static) {
 fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> windows::core::Result<()> {
     unsafe {
         apply(webview);
+        crate::agents::dress(id, webview);
         // A page that can't be opened is told about in Drift's own words, written over the
         // engine's page for it (`HIDE_ENGINE_PAGE`, `ui/chrome/failed.js`). That goes for a
         // certificate that can't be trusted too. The engine's page would have let the person
@@ -696,6 +698,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let Some(arguments) = arguments else { return Ok(()) };
                 let address = text(|value| arguments.Uri(value));
                 if links::starting(&name, &arguments, &address) {
+                    return arguments.SetCancel(true);
+                }
+                // An AI tool's tab goes only to web pages, whatever sent it.
+                if crate::agents::starting(&name, &address) {
                     return arguments.SetCancel(true);
                 }
                 // Only Drift's own pages can talk to Drift. Set here, it holds for the page
@@ -786,6 +792,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 crate::rest::arrived(&name, number);
+                crate::agents::loaded(&name, ok);
                 if ours.coming.get() == Some(number) {
                     ours.coming.set(None);
                 }
@@ -1445,19 +1452,21 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
                     format!("h{now:x}{}", app.next_id)
                 });
+                // What an AI tool's tab opens is another of its tabs, behind the owner's.
+                let ai = crate::agents::adopt(&id, &opener);
                 // Ctrl held: a tab behind, unless Shift is held with it.
-                let behind = key_held(VK_CONTROL) && !key_held(VK_SHIFT);
+                let behind = ai.is_some() || (key_held(VK_CONTROL) && !key_held(VK_SHIFT));
                 // Asked for at a size of its own, it's a pop-up that belongs to the page, such as a
                 // sign-in, and not a link going somewhere.
                 let sized = arguments.WindowFeatures().is_ok_and(|features| flag(|value| features.HasSize(value)) || flag(|value| features.HasPosition(value)));
                 // The engine only takes a view from the same jar as the page.
                 jars::put(&id, &jars::of(&opener));
                 // One that asked for a window rather than a tab gets a mini one.
-                let shape = mini::wanted(&arguments, by_user, key_held(VK_SHIFT) && !key_held(VK_CONTROL));
+                let shape = mini::wanted(&arguments, by_user, key_held(VK_SHIFT) && !key_held(VK_CONTROL)).filter(|_| ai.is_none());
                 if shape.is_some_and(|shape| mini::open(&id, &opener, &shape).is_ok()) {
                     emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
                 } else {
-                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized }));
+                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai }));
                 }
                 let arguments = arguments.clone();
                 let from = opener.clone();

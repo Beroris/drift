@@ -236,7 +236,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -686,6 +686,7 @@ pub fn command(from: &Target, message: Value) {
             leave::changed();
             crate::outlook::changed();
             ext::settled();
+            crate::agents::settled(&app(|app| app.settings.clone()));
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(message.get("ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()),
@@ -787,6 +788,14 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "page.run" => crate::page::run(&id, word(&message, "code").to_string(), answer),
+        // AI tools: what the owner says about them, and what the interface knows of tabs.
+        "ai.state" => crate::agents::told(),
+        "ai.allow" => crate::agents::allow(number(&message, "client") as u64, message.get("yes").and_then(Value::as_bool).unwrap_or(false), message.get("remember").and_then(Value::as_bool).unwrap_or(false)),
+        "ai.answer" => crate::agents::answer(number(&message, "request") as u64, message.get("tab").and_then(Value::as_str)),
+        "ai.stop" => crate::agents::stop(number(&message, "client") as u64),
+        "ai.unshare" => crate::agents::unshare(&id),
+        "ai.forget" => crate::agents::forget(word(&message, "key")),
+        "ai.gone" => crate::agents::closed(&id),
         // For tests: two fingers going sideways over a page, which nothing but a touchpad can do.
         "swipe.try" if util::dev() => {
             let number = |name: &str| message.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;

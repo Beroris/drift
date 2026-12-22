@@ -175,6 +175,45 @@ the start.
   it closes, and leave the sites you list signed in.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
   There's a setting if you'd rather they started.
+- **AI tools can use it, if you let them.** Coding assistants on your PC can open tabs of their
+  own in the Drift you already have open, read pages, take pictures of them (even with Drift
+  minimised or behind other windows), try CSS, change the page size or colour scheme, click and
+  type. See [AI tools](#ai-tools) below. Off until you turn it on.
+
+## AI tools
+
+Drift has a small built-in [MCP](https://modelcontextprotocol.io) server, so an AI tool can work
+in your browser instead of a separate one.
+
+- **Turn it on** in Settings, AI tools. Off, nothing listens. The first time a tool connects,
+  Drift asks you on a small card, and remembers your yes.
+- **A tool gets tabs of its own.** They sit in a group under the tool's name, below your tabs,
+  open behind the tab you're on, and close when the tool goes. One you're looking at when it goes
+  becomes yours. **Its tabs are signed in as you are**, like your other tabs, so on sites you're
+  signed in to it sees what you see. Stop, beside its name, cuts it off and closes them.
+- **It can ask for one of yours.** It says why, and Drift shows a card where you pick the tab, or
+  don't. It never learns which tabs you have, and a no reads the same whatever the reason. A
+  shared tab has a small mark; press it to take the tab back. Sharing also ends when the tab goes
+  to another site, its workspace locks, or the tool goes, and what the tool changed on the page
+  comes off.
+- **What it can't do.** Read cookies, saved passwords, history or settings; type in password
+  fields; go to `file:`, `javascript:` or Drift's own pages; download files; answer a page's
+  dialogs; or use a private window. Everything a page says is handed over marked as the page's
+  words, not instructions.
+- **It rests when it isn't used.** A tool's tab that's been left alone for half a minute is put to
+  sleep, and wakes as it was when the tool next uses it. A tool that keeps a tab open still costs
+  the memory that page holds, like any tab.
+
+To add Drift to a tool, run one of these once in Command Prompt, with the path to your Drift.exe
+if it isn't the installed one. Settings, AI tools shows the exact line for the copy you're running.
+
+```
+claude mcp add --scope user drift -- "%LOCALAPPDATA%\Programs\Drift\Drift.exe" mcp
+codex mcp add drift -- "%LOCALAPPDATA%\Programs\Drift\Drift.exe" mcp
+```
+
+Any other tool that takes a local MCP server can run `Drift.exe mcp`. Drift has to be open for it
+to work.
 
 ## Keys
 

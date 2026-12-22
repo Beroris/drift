@@ -1,0 +1,9 @@
+[package]
+name = "drift-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Drift's MCP server: the protocol, the tools AI tools are offered, and the rules on addresses, kept apart from any one platform."
+
+[dependencies]
+serde_json.workspace = true

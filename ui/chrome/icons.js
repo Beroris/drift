@@ -43,6 +43,8 @@ export const icons = {
   check: line('<path d="m3.5 8.5 3 3 6-7"/>'),
   chevron: line('<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>'),
   copy: line('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),
+  // A pointer: an AI tool has a tab.
+  agent: line('<path d="M4.5 3.25 12 7.1l-3.3 1.05-1.55 3.6z"/>'),
   link: line('<path d="M6.9 9.1a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.8.8"/><path d="M9.1 6.9a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>'),
   image: line('<rect x="2.5" y="3" width="11" height="10" rx="2.25"/><circle cx="6" cy="6.5" r="1"/><path d="m3 11.25 3.25-3 2.5 2.25 1.75-1.5 2.75 2.5"/>'),
   newtab: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25"/><path d="M8 6v4M6 8h4"/>'),
