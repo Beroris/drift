@@ -56,14 +56,14 @@ dependencies = [
 
 [[package]]
 name = "drift-mcp"
-version = "1.9.9"
+version = "1.10.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "drift-windows"
-version = "1.9.9"
+version = "1.10.0"
 dependencies = [
  "drift-mcp",
  "embed-resource",
