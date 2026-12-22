@@ -371,7 +371,12 @@ fn run_setup(setup: &Path, exe: &Path) -> bool {
 /// Puts the new exe in this one's place. Windows lets a running exe be renamed, if not replaced.
 fn swap(new: &Path, exe: &Path) -> bool {
     let old = aside(exe);
-    let _ = std::fs::remove_file(&old);
+    // One that's still running, as `drift mcp` is while an AI tool is open, can't be deleted, but
+    // it can be moved out of the way.
+    if std::fs::remove_file(&old).is_err() && old.exists() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs()).unwrap_or(0);
+        let _ = std::fs::rename(&old, exe.with_extension(format!("exe.{now}.old")));
+    }
     // Copied beside it first, so the moment there's no exe under that name is as short as can be.
     let beside = exe.with_extension("new");
     if std::fs::copy(new, &beside).is_err() {
@@ -395,9 +400,10 @@ pub fn tidy() {
     if kind().is_none() {
         return;
     }
-    let old = aside(&exe());
+    let exe = exe();
+    let old: Vec<PathBuf> = exe.parent().and_then(|folder| std::fs::read_dir(folder).ok()).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| replaced(path, &exe)).collect();
     let spent = ready(&kept()).is_none() && folder().exists();
-    if !spent && !old.exists() {
+    if !spent && old.is_empty() {
         return;
     }
     std::thread::spawn(move || {
@@ -405,8 +411,10 @@ pub fn tidy() {
             let _ = std::fs::remove_dir_all(folder());
         }
         // The process that replaced it may still be on its way out.
+        let mut old = old;
         for _ in 0..20 {
-            if !old.exists() || std::fs::remove_file(&old).is_ok() {
+            old.retain(|old| std::fs::remove_file(old).is_err() && old.exists());
+            if old.is_empty() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -414,9 +422,25 @@ pub fn tidy() {
     });
 }
 
+/// Whether `path` is what an update moved out of the way of `exe`: beside it, under its name with
+/// `.old` after, and maybe a number between. The installer names them the same way.
+pub fn replaced(path: &Path, exe: &Path) -> bool {
+    let plain = |path: &Path| path.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
+    let (path, exe) = (plain(path), plain(exe));
+    path.strip_prefix(&exe).and_then(|rest| rest.strip_suffix(".old")).is_some_and(|number| number.is_empty() || number.strip_prefix('.').is_some_and(|number| !number.is_empty() && number.bytes().all(|each| each.is_ascii_digit())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replaced_exe_is_known_by_its_name() {
+        let is = |path: &str| replaced(Path::new(path), Path::new(r"C:\Apps\Drift\Drift.exe"));
+        assert!(is(r"C:\Apps\Drift\Drift.exe.old") && is(r"\\?\c:\apps\drift\drift.exe.20261222.old"));
+        assert!(!is(r"C:\Apps\Drift\Drift.exe") && !is(r"C:\Apps\Drift\Drift.exe..old") && !is(r"C:\Apps\Drift\Drift.exe.x.old") && !is(r"C:\Apps\Other\Drift.exe.old"));
+        assert!(!is(r"C:\Apps\Drift\Drift.exe.old\Drift.exe.old") && !is(r"C:\Apps\Drift\Drift.exe.1\x.old"));
+    }
 
     fn page(url: &str) -> Value {
         json!({ "version": "9.0.0", "setup": { "url": url, "sha256": "ab".repeat(32) }, "portable": { "url": url, "sha256": "cd".repeat(32) } })

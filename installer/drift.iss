@@ -104,7 +104,7 @@ Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Beroris.Drift"; Flags: dont
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
-Type: files; Name: "{app}\{#AppExe}.old"
+Type: files; Name: "{app}\{#AppExe}*.old"
 Type: dirifempty; Name: "{app}"
 
 [Code]
@@ -112,14 +112,14 @@ var
   Installed: String;
 
 { Closes the copies running from the installed exe, and waits for them. Copies kept elsewhere are
-  left alone. Closer is the Drift that does the asking. }
-procedure QuitDrift(Closer: String);
+  left alone. Closer is the Drift that does the asking. More is anything else to tell it. }
+procedure QuitDrift(Closer, More: String);
 var
   Code: Integer;
 begin
   if not FileExists(Closer) or not FileExists(Installed) then
     Exit;
-  Exec(Closer, '--quit="' + Installed + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Closer, '--quit="' + Installed + '"' + More, '', SW_HIDE, ewWaitUntilTerminated, Code);
   { The browser engine's own processes let go of the profile a moment after. }
   Sleep(400);
 end;
@@ -133,8 +133,11 @@ begin
   if not FileExists(Installed) then
     Exit;
   ExtractTemporaryFile('closer.exe');
-  QuitDrift(ExpandConstant('{tmp}\closer.exe'));
-  DeleteFile(Installed + '.old');
+  QuitDrift(ExpandConstant('{tmp}\closer.exe'), '');
+  { What an AI tool is still running can't be deleted, but it can be moved out of the way. Drift
+    clears it away once nothing runs from it. }
+  if not DeleteFile(Installed + '.old') and FileExists(Installed + '.old') then
+    RenameFile(Installed + '.old', Installed + '.' + GetDateTimeString('yyyymmddhhnnss', #0, #0) + '.old');
   RenameFile(Installed, Installed + '.old');
 end;
 
@@ -159,7 +162,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     Installed := ExpandConstant('{app}\{#AppExe}');
-    QuitDrift(Installed);
+    QuitDrift(Installed, ' --helpers');
   end;
   Kept := DirExists(ExpandConstant('{userappdata}\{#AppName}')) or DirExists(ExpandConstant('{localappdata}\{#AppName}'));
   if (CurUninstallStep = usPostUninstall) and Kept and not UninstallSilent() then

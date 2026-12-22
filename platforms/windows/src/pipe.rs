@@ -468,7 +468,8 @@ fn client_of(end: HANDLE) -> Result<Value, String> {
     unsafe { GetNamedPipeClientProcessId(end, &mut process) }.map_err(|_| "Drift can't tell who's asking.".to_string())?;
     let exe = program_of(process).ok_or("Drift can't tell who's asking.")?;
     let own = std::env::current_exe().unwrap_or_default();
-    if !same_file(&exe, &own) {
+    // One that was started before Drift was updated runs from the file that was moved aside.
+    if !same_file(&exe, &own) && !crate::update::replaced(&exe, &own) {
         return Err("Only Drift's own program can connect: run \"Drift.exe mcp\" from the copy of Drift that's running.".into());
     }
     let (path, name) = starter(process).unwrap_or_default();
@@ -503,14 +504,12 @@ fn started_at(process: u32) -> Option<u64> {
     }
 }
 
-/// The program that started `process`, passing over shells that only ran a command for it: its
-/// path and its file's name.
-fn starter(process: u32) -> Option<(String, String)> {
-    const SHELLS: [&str; 6] = ["cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "bash.exe", "sh.exe"];
-    let parents: HashMap<u32, u32> = unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+/// Every process running now, with the one that started it.
+fn parents() -> HashMap<u32, u32> {
+    let mut parents = HashMap::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return parents };
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut parents = HashMap::new();
         if Process32FirstW(snapshot, &mut entry).is_ok() {
             loop {
                 parents.insert(entry.th32ProcessID, entry.th32ParentProcessID);
@@ -520,8 +519,32 @@ fn starter(process: u32) -> Option<(String, String)> {
             }
         }
         let _ = CloseHandle(snapshot);
-        parents
-    };
+    }
+    parents
+}
+
+/// Ends every `drift mcp` running from `exe`, or from what an update moved aside for it: Drift is
+/// being uninstalled, and they hold the file. `but` are the browser's own processes, left alone.
+pub fn end_helpers(exe: &Path, but: &[u32]) {
+    for process in parents().into_keys().filter(|process| *process != std::process::id() && !but.contains(process)) {
+        if !program_of(process).is_some_and(|path| same_file(&path, exe) || crate::update::replaced(&path, exe)) {
+            continue;
+        }
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, process) {
+                let _ = TerminateProcess(handle, 0);
+                WaitForSingleObject(handle, 2_000);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+/// The program that started `process`, passing over shells that only ran a command for it: its
+/// path and its file's name.
+fn starter(process: u32) -> Option<(String, String)> {
+    const SHELLS: [&str; 6] = ["cmd.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "bash.exe", "sh.exe"];
+    let parents = parents();
     let mut child = process;
     for _ in 0..4 {
         let parent = *parents.get(&child)?;

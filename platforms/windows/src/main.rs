@@ -72,11 +72,13 @@ unsafe fn exe_of(process: HANDLE) -> Option<PathBuf> {
 
 /// Asks every copy running from the file `exe` to close, and waits until they have: the installer
 /// replaces that file straight after. Copies of Drift kept anywhere else are left alone.
-fn quit_running(exe: &Path) {
+/// With `helpers`, ends the `drift mcp` ones too, which have no window to ask.
+fn quit_running(exe: &Path, helpers: bool) {
     let name = |path: &Path| path.to_string_lossy().trim_start_matches(r"\\?\").to_lowercase();
     let wanted = name(exe);
     unsafe {
         let mut closing = Vec::new();
+        let mut windowed = Vec::new();
         // A private window is a copy of its own, and holds the file as much as any.
         for class in [app::CLASS, private::CLASS] {
             let mut last = None;
@@ -84,6 +86,7 @@ fn quit_running(exe: &Path) {
                 last = Some(window);
                 let mut process = 0u32;
                 GetWindowThreadProcessId(window, Some(&mut process));
+                windowed.push(process);
                 let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, process) else { continue };
                 if exe_of(handle).is_some_and(|path| name(&path) == wanted) {
                     let _ = PostMessageW(Some(window), app::WM_APP_QUIT, WPARAM(0), LPARAM(0));
@@ -96,6 +99,9 @@ fn quit_running(exe: &Path) {
         for handle in closing {
             WaitForSingleObject(handle, 15_000);
             let _ = CloseHandle(handle);
+        }
+        if helpers {
+            pipe::end_helpers(exe, &windowed);
         }
     }
 }
@@ -129,7 +135,7 @@ fn main() {
         let argument = argument.to_string_lossy();
         if let Some(rest) = argument.strip_prefix("--quit") {
             let own = std::env::current_exe().unwrap_or_default();
-            quit_running(&rest.strip_prefix('=').map_or(own, PathBuf::from));
+            quit_running(&rest.strip_prefix('=').map_or(own, PathBuf::from), std::env::args().any(|each| each == "--helpers"));
             return;
         }
     }
