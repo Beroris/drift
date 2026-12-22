@@ -2,9 +2,9 @@
 // decides what a tool may do and keeps it to that: see agents.rs. This side only shows how things
 // stand and says what the owner chose.
 //
-// A tool's tabs are listed under its name, below the workspace's tabs, and are kept with no
-// workspace and no session. A tab of the owner's that a tool has been given carries a quiet mark,
-// and pressing the mark takes it back.
+// A tool's tabs are listed under its name, below the workspace's tabs, for as long as it has any,
+// and are kept with no workspace and no session. A tab of the owner's that a tool has been given
+// carries a quiet mark, and pressing the mark takes it back.
 //
 // It's loaded only once AI tools are on: see app.js.
 
@@ -87,7 +87,9 @@ const box = $('ai');
 function drawGroups() {
   // Moved into a workspace's lists some other way, it's the owner's now.
   for (const tab of S.tabs.values()) if (tab.ai && (isEssential(tab.id) || S.spaces.some((each) => each.pinned.includes(tab.id) || each.tabs.includes(tab.id)))) keep(tab);
-  const groups = S.ai.on ? S.ai.clients.filter((client) => client.allowed === 'yes') : [];
+  // A tool with no tabs of its own has nothing to show here: Settings lists it, and can stop it.
+  const own = (client) => (client.tabs ?? []).map((id) => S.tabs.get(id)).filter((tab) => tab?.ai);
+  const groups = S.ai.on ? S.ai.clients.filter((client) => client.allowed === 'yes' && own(client).length) : [];
   box.hidden = !groups.length;
   const have = new Map([...box.children].map((group) => [group.dataset.client, group]));
   for (const client of groups) {
@@ -106,9 +108,8 @@ function drawGroups() {
     if (name.textContent !== client.name) name.textContent = client.name;
     group.title = client.program ? `${client.name}\n${client.program}` : client.name;
     const list = group.querySelector('.list');
-    const tabs = (client.tabs ?? []).map((id) => S.tabs.get(id)).filter((tab) => tab?.ai);
     const rows = new Map([...list.children].map((row) => [row.dataset.id, row]));
-    for (const tab of tabs) {
+    for (const tab of own(client)) {
       let row = rows.get(tab.id);
       rows.delete(tab.id);
       if (!row) {
