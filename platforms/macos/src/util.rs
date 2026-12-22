@@ -27,21 +27,36 @@ pub fn own_profile() -> bool {
 }
 
 /// Where settings, the session, history and extensions are kept: `~/Library/Application
-/// Support/Drift`, or `DRIFT_DATA_DIR`.
+/// Support/Drift`, or `DRIFT_DATA_DIR`. Made if it isn't there.
 pub fn data_dir() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = match std::env::var_os("DRIFT_DATA_DIR") {
-            Some(dir) => PathBuf::from(dir),
-            None => match std::env::var_os("HOME") {
-                Some(home) => PathBuf::from(home).join("Library/Application Support/Drift"),
-                None => PathBuf::from("Drift settings"),
-            },
-        };
+        let dir = data_folder();
         let _ = std::fs::create_dir_all(&dir);
         dir
     })
     .clone()
+}
+
+/// The same, only named: nothing is made.
+pub fn data_folder() -> PathBuf {
+    match std::env::var_os("DRIFT_DATA_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => match std::env::home_dir() {
+            Some(home) => home.join("Library/Application Support/Drift"),
+            None => PathBuf::from("Drift settings"),
+        },
+    }
+}
+
+/// A folder macOS keeps for this user alone: `name` is one of `confstr`'s. It's the same whatever
+/// the environment says, for a program started by another with an environment of its own.
+pub fn own_folder(name: libc::c_int) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut path = vec![0u8; libc::PATH_MAX as usize];
+    let length = unsafe { libc::confstr(name, path.as_mut_ptr().cast(), path.len()) };
+    path.truncate(length.checked_sub(1).filter(|length| *length > 0)?);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(path)))
 }
 
 /// The folder files are downloaded to unless the settings name another.

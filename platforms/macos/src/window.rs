@@ -282,11 +282,13 @@ pub fn arrange() {
             // A tab's page that has never had a place is the size of the page in front, so it's
             // laid out once, for the size it will be shown at.
             let unplaced = pane.is_none() && view.bounds == Rect::default() && !stage.is_empty() && !id.starts_with('~');
+            // One an AI tool has given a size keeps to it, in sight or not, from its pane's corner.
+            let sized = view.sized.map(|(w, h)| (w * view.zoom, h * view.zoom));
             // While a pane slides, its page keeps the size it's going to have, with what doesn't
             // fit cut off, so the page is laid out once.
-            let held = pane.and_then(|pane| pane.held);
+            let held = sized.or(pane.and_then(|pane| pane.held));
             // On its way out of a link, a glance is laid out at its full size and drawn smaller.
-            let fitted = pane.filter(|pane| pane.fit).and(held);
+            let fitted = pane.filter(|pane| pane.fit && sized.is_none()).and(held);
             let held = held.filter(|_| fitted.is_none());
             let place = pane.map(|pane| held.map_or(pane.rect, |(w, h)| Rect { w, h, ..pane.rect }));
             let shows = pane.filter(|_| held.is_some()).map(|pane| (pane.rect.w, pane.rect.h));
@@ -297,7 +299,8 @@ pub fn arrange() {
             let fade = pane.map_or(1.0, |pane| pane.fade);
             let faded = (fade != view.fade).then_some(fade);
             view.fade = fade;
-            let bounds = place.or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
+            let away = sized.filter(|_| pane.is_none()).map(|(w, h)| Rect { w, h, ..stage });
+            let bounds = place.or(away).or(unplaced.then_some(stage)).filter(|rect| *rect != view.bounds);
             let show = (shown != view.shown).then_some(shown);
             if let Some(bounds) = bounds {
                 view.bounds = bounds;
@@ -370,8 +373,14 @@ pub fn arrange() {
     for change in &moves {
         if let Some(show) = change.show {
             let view: &NSView = &change.web;
-            view.setHidden(!show);
-            if let Some(id) = app(|app| app.id_of(Retained::as_ptr(&change.web).cast())) {
+            let id = app(|app| app.id_of(Retained::as_ptr(&change.web).cast()));
+            // One that's drawn out of sight stays drawn, wholly clear, until it's let go of.
+            let held = id.as_deref().filter(|id| crate::peek::held(id));
+            view.setHidden(!show && held.is_none());
+            if let Some(id) = held {
+                view.setAlphaValue(if show { app(|app| app.views.get(id).map_or(1.0, |view| view.fade)) } else { 0.0 });
+            }
+            if let Some(id) = id {
                 crate::rest::shown(&id, show);
             }
         }
@@ -379,6 +388,25 @@ pub fn arrange() {
             crate::web::reload_dead(&change.web);
         }
     }
+}
+
+/// Gives a page a size of an AI tool's choosing, in the page's own pixels, or takes it back.
+pub fn set_size(id: &str, size: Option<(f64, f64)>) {
+    let back = app(|app| {
+        let stage = Some(app.stage).filter(|stage| !stage.is_empty()).unwrap_or(Rect { x: 0.0, y: 0.0, w: 800.0, h: 600.0 });
+        let view = app.views.get_mut(id)?;
+        let had = std::mem::replace(&mut view.sized, size).is_some();
+        // Out of sight it goes back to the size of the page in front, or what a page is made at.
+        (had && size.is_none() && !view.shown).then(|| {
+            view.bounds = stage;
+            view.web.clone()
+        }).map(|web| (web, stage))
+    });
+    if let Some((web, place)) = back {
+        let view: &NSView = &web;
+        view.setFrame(NSRect::new(NSPoint::new(place.x, place.y), NSSize::new(place.w, place.h)));
+    }
+    arrange();
 }
 
 /// Core Graphics' colour, which is only passed on.

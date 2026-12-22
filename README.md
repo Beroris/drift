@@ -25,19 +25,25 @@ Settings, General later on.
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
+The Mac and Linux files are there from the first release after 1.10.1. Until then,
+[build them yourself](#build-it-yourself).
+
 ### On a Mac
 
-Open `Drift-<version>-Mac.dmg` and drag Drift to Applications. The app runs on Apple silicon and
-Intel Macs with macOS 14 or later, and extensions need macOS 15.4. It isn't notarised by Apple, so
+Open `Drift-<version>-Mac.dmg` from the [latest release](https://github.com/Beroris/drift/releases/latest)
+and drag Drift to Applications. The app runs on Apple silicon and
+Intel Macs with macOS 14.2 or later, and extensions need macOS 15.4. It isn't notarised by Apple, so
 macOS stops it the first time. Open it once, then go to System Settings, Privacy & Security, and
-press Open Anyway beside Drift's name.
+press Open Anyway beside Drift's name. Drift doesn't update itself on a Mac: a new version goes in
+by hand, over the old one.
 
 ### On Linux
 
-Build a package as [below](#build-it-yourself), then:
+Get `drift_<version>_amd64.deb` from the [latest release](https://github.com/Beroris/drift/releases/latest),
+then, in the folder it's in:
 
 ```
-sudo apt install ./dist/drift_<version>_amd64.deb
+sudo apt install ./drift_<version>_amd64.deb
 ```
 
 On a system without `.deb` packages, unpack `Drift-<version>-linux-x86_64.tar.gz` and copy its `bin`
@@ -354,19 +360,38 @@ engine in Safari, and the window has the Mac's own buttons at the top of the sid
   `⇧⌘[` and `⇧⌘]` change tabs, `⇧⌘M` mutes, `⌃⌘F` is full screen and `⌥⌘I` opens the Web
   Inspector. `Ctrl+Tab` stays `⌃Tab`. Hold `Option` and click a link for a glance. The menu bar
   lists them all.
+- A shortcut you've changed means the same key on every device that syncs. `Ctrl` there is `⌘` here,
+  and `Alt` is `⌃⌥`. If macOS or Drift already uses that key on a Mac, it's `⌃⌥⌘` with the same
+  letter. Settings, Shortcuts shows the keys as a Mac has them.
+- The token for settings sync is in your keychain. After you put in a new version, macOS may ask
+  whether Drift can use it.
 - Extensions come from the Chrome Web Store as on Windows, and run through WebKit's support for
   Safari's web extensions. uBlock Origin Lite works, with its pop-up and its options page, and
   so do Bitwarden and 1Password. Drift puts a small stand-in in front of each extension's
   background for the parts of Chrome WebKit lacks, such as `chrome.notifications`. There's no
   native messaging, so 1Password can't talk to its desktop app, and an extension that needs
   more of Chrome than that says so on the Extensions page and doesn't run.
+- Cookie banners are hidden with uBlock Origin Lite's list, as on Windows. WebKit takes about ten
+  seconds to put the list in after you add the extension or change the setting.
+- AI tools work as described [above](#ai-tools), through a socket that only your user account can
+  open and only while AI tools are on. To add Drift to a tool, run one of these once in Terminal:
+
+  ```
+  claude mcp add --scope user drift -- /Applications/Drift.app/Contents/MacOS/drift mcp
+  codex mcp add drift -- /Applications/Drift.app/Contents/MacOS/drift mcp
+  ```
+
+  A tool can't click a list, a date or a colour field, or type in a field that offers suggestions,
+  because macOS would open its menu on your screen. It fills them in instead, and it can't choose
+  files. It hears a shared tab's console only from when you shared it.
 - Tabs left alone go to sleep and wake when you come back, as on Windows, using WebKit's own page
   suspension. Instant back and forward follows the setting, as on Windows.
 - Notifications from live folders and news are Mac notifications, and only the installed app
   can show them.
 - Settings only WebView2 has are left out: tracking prevention levels, secure DNS, saving
   passwords and autofill, media keys, GPU and engine flags. Safari's fraudulent website warning
-  takes SmartScreen's place.
+  takes SmartScreen's place. Dragging a page to move the window isn't there yet either: use the top
+  of the sidebar.
 - Tabs you've left are unloaded after the time set in Settings, as on Windows, but WebKit has no
   way to ask a page to use less memory before then. Pages you can't see, because the window is
   minimised, covered or on another desktop, are slowed down by WebKit itself.
@@ -424,6 +449,8 @@ scripts/package-macos.sh
 It builds for Apple silicon, and for Intel too when that Rust target is installed
 (`rustup target add x86_64-apple-darwin`), and joins the two. The app is signed with a Developer
 ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
+
+How a release is made for all three is in [RELEASING.md](RELEASING.md).
 
 ### Working on it
 

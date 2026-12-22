@@ -29,7 +29,7 @@
 //
 // `not` names a system that has no such thing, and `only` the one system that has it.
 
-import { linux } from './platform.js';
+import { linux, keys as here } from './platform.js';
 
 export const ACTIONS = [
   { id: 'tab.new', group: 'Tabs', name: 'New tab', icon: 'newtab', keys: ['ctrl+t', 'ctrl+n'], command: 'n', takes: { words: 'an address or a search' } },
@@ -133,8 +133,10 @@ export function owners(combo, settings) {
 
 const SHOWN = { pagedown: 'PgDn', pageup: 'PgUp', delete: 'Del', insert: 'Ins', escape: 'Esc', '#': '1 to 9' };
 
-/** A key as it's shown: 'ctrl+pagedown' is Ctrl+PgDn. */
-export const sayKey = (combo) => combo.split('+').map((part) => SHOWN[part] ?? part[0].toUpperCase() + part.slice(1)).join('+');
+const said = (combo) => combo.split('+').map((part) => SHOWN[part] ?? part[0].toUpperCase() + part.slice(1)).join('+');
+/** A key as it's shown: 'ctrl+pagedown' is Ctrl+PgDn. With the `action` that has it, one it was
+ *  given rather than began with reads as the key a Mac has for it. */
+export const sayKey = (combo, action) => (action && !action.keys?.includes(combo) ? here(said(combo), true) : said(combo));
 
 /** A shown key back as it's named. */
 export const nameKey = (shown) => shown.split('+').map((part) => Object.keys(SHOWN).find((name) => SHOWN[name] === part) ?? part.toLowerCase()).join('+');

@@ -33,6 +33,13 @@ export function pressed(combo) {
   return beganWith(combo) ? null : undefined;
 }
 
+/** Does what the key `combo` began with, whatever it stands for now: a Mac's menu bar names what
+ *  each of its items does. */
+export function chosen(combo) {
+  const action = beganWith(combo);
+  return !!action && changedKeys(action) && !!press(action.id, /[1-9]$/.exec(combo)?.[0]);
+}
+
 // ---------- A site's own use of a key ----------
 
 /** Keys that are Drift's whatever a page does with them: the ones for tabs, windows and the
@@ -77,7 +84,7 @@ export function shownKey(label) {
   const action = beganWith(combo);
   if (!action || !changedKeys(action)) return label;
   const keys = keysOf(action, S.settings);
-  return keys.includes(combo) ? label : keys.length ? sayKey(keys[0]) : '';
+  return keys.includes(combo) ? label : keys.length ? sayKey(keys[0], action) : '';
 }
 
 /** A tooltip with the key in its brackets put right. */

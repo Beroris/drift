@@ -67,6 +67,7 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
             window::save_frame();
+            crate::pipe::close();
             crate::private::leave();
             if app(|app| app.restart) {
                 restart();
@@ -104,6 +105,7 @@ define_class!(
 
         #[unsafe(method(windowDidBecomeKey:))]
         fn did_become_key(&self, _notification: &NSNotification) {
+            crate::sync::front();
             crate::app::report_window();
             window::place_lights();
         }
@@ -112,6 +114,14 @@ define_class!(
         fn did_resign_key(&self, _notification: &NSNotification) {
             crate::app::report_window();
             window::place_lights();
+        }
+
+        /// It has been covered, hidden or minimised, or can be seen again.
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn did_change_occlusion(&self, _notification: &NSNotification) {
+            let seen = app(|app| app.window.as_ref().is_some_and(|window| window.occlusionState().contains(objc2_app_kit::NSWindowOcclusionState::Visible)));
+            // A test run sits behind other windows all along.
+            crate::sync::seen(seen || util::quiet());
         }
 
         #[unsafe(method(windowDidEnterFullScreen:))]
@@ -152,6 +162,7 @@ pub fn delegate(mtm: MainThreadMarker) -> Retained<Host> {
 /// Drift has started: the menu bar, the window, the interface, the keyboard.
 fn started(mtm: MainThreadMarker) {
     log!("started, version {}, user agent adds {}", env!("CARGO_PKG_VERSION"), web::agent_name());
+    crate::sync::init();
     crate::menu::build(mtm);
     let settings = bridge::stored("settings");
     let theme = settings.get("theme").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
@@ -170,6 +181,7 @@ fn started(mtm: MainThreadMarker) {
     // A private window has no extensions: what they keep would outlive it.
     if !crate::private::is() {
         crate::ext::start(mtm);
+        crate::sync::start();
     }
     crate::private::listen();
     open_interface(mtm);
@@ -340,6 +352,7 @@ pub fn interface_done() {
             quit_app();
         }
         _ => {
+            crate::agents::interface_gone();
             web::close_all();
             if let Some(window) = app(|app| app.window.clone()) {
                 window.orderOut(None);

@@ -11,6 +11,39 @@
     const styles = new Map();
     let sheets = 1;
 
+    // A password field's value is kept from every way a tool has of reading it. A field that has
+    // been one stays one: a page's "show password" makes it a plain one.
+    const secret = new WeakSet();
+    const isSecret = (element) => element instanceof HTMLInputElement && (element.type === 'password' || secret.has(element) || /(current|new)-password/i.test(element.autocomplete));
+    const passwords = () => [...document.querySelectorAll('input')].filter((each) => isSecret(each) && secret.add(each));
+    // In this world alone: the page and the owner's extensions have this untouched.
+    const real = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    Object.defineProperty(HTMLInputElement.prototype, 'value', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        return isSecret(this) ? '' : real.get.call(this);
+      },
+      set(value) {
+        if (isSecret(this)) throw new Error('Password fields are left to the owner.');
+        real.set.call(this, value);
+      },
+    });
+    /** CSS as the browser reads it: without comments and with its escapes undone. */
+    const read = (css) => String(css).replace(/\/\*[^]*?(\*\/|$)/g, '').replace(/\\(?:([0-9a-f]{1,6})\s?|([^]))/gi, (_, code, other) => (code ? String.fromCodePoint(Math.min(parseInt(code, 16), 0x10ffff) || 0xfffd) : other)).toLowerCase();
+    /** Whether CSS asks what a field's `value` is, which would give a password away bit by bit. */
+    const nosy = (css) => /\[\s*(?:[^\[\]|=]*\|)?\s*value/.test(css) || /attr\(\s*(?:[^()|]*\|)?\s*value/.test(css);
+    /** Looked at before each act. */
+    const check = (act, args) => {
+      const found = passwords();
+      const asked = [args.selector, ...(Array.isArray(args.fields) ? args.fields.map((field) => field?.selector) : [])].filter((each) => typeof each === 'string');
+      if ((found.length || act === 'wait') && asked.some((each) => nosy(read(each)))) throw new Error('Drift doesn\u2019t look for fields by their value here: it could give a password away.');
+      if (act !== 'addCss') return;
+      const css = read(args.css);
+      if (nosy(css)) throw new Error('Drift doesn\u2019t add CSS that depends on a field\u2019s value: it could give a password away.');
+      if (found.length && css.includes('@import')) throw new Error('Drift doesn\u2019t bring other style sheets into a page with a password field.');
+    };
+
     const refOf = (element) => {
       let ref = named.get(element);
       if (!ref) {
@@ -64,6 +97,7 @@
     };
 
     const roleOf = (element) => {
+      if (isSecret(element)) return 'password';
       const role = element.getAttribute('role');
       if (role) return role;
       const tag = element.tagName.toLowerCase();
@@ -108,6 +142,7 @@
     };
 
     return {
+      check,
       read({ as, selector }) {
         const root = selector ? must(selector) : document.body ?? document.documentElement;
         const head = `Title: ${document.title}\nAddress: ${location.href}\n\n`;
@@ -168,7 +203,7 @@
       },
       focus({ selector }) {
         const element = must(selector);
-        if (element.type === 'password') throw new Error('Typing in password fields is left to the owner.');
+        if (isSecret(element)) throw new Error('Typing in password fields is left to the owner.');
         element.scrollIntoView({ block: 'center', behavior: 'instant' });
         element.focus();
         if (typeof element.setSelectionRange === 'function' && typeof element.value === 'string') {
@@ -179,13 +214,31 @@
         return document.activeElement === element;
       },
       typingInPassword() {
-        return document.activeElement?.type === 'password';
+        // Down through frames and shadow roots. One that can't be seen into might have one, so
+        // it counts: a frame from another site, or an element of the page's own making.
+        let at = document.activeElement;
+        while (at) {
+          if (at.shadowRoot) {
+            if (!at.shadowRoot.activeElement) return false;
+            at = at.shadowRoot.activeElement;
+          } else if (/^(iframe|frame|object|embed)$/.test(at.localName)) {
+            let inner = null;
+            try {
+              inner = at.contentDocument;
+            } catch {}
+            if (!inner) return true;
+            at = inner.activeElement;
+          } else break;
+        }
+        if (!at) return false;
+        // Asked by what it says it is: one in a frame is of that frame's own kind.
+        return at.type === 'password' || isSecret(at) || (at.localName === 'input' && /(current|new)-password/i.test(at.autocomplete)) || (at.localName.includes('-') && !at.shadowRoot && !at.isContentEditable);
       },
       fill({ fields }) {
         const done = [];
         for (const { selector, value } of fields) {
           const element = must(selector);
-          if (element.type === 'password') throw new Error(`${selector} is a password field: those are left to the owner.`);
+          if (isSecret(element)) throw new Error(`${selector} is a password field: those are left to the owner.`);
           if (element.type === 'checkbox' || element.type === 'radio') {
             const want = value === true || value === 'true' || value === 'on';
             if (element.checked !== want) element.click();
@@ -229,5 +282,7 @@
       },
     };
   })());
-  return ai[__ACT__](__ARGS__);
+  const args = __ARGS__;
+  ai.check(__ACT__, args);
+  return ai[__ACT__](args);
 })()

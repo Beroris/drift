@@ -200,6 +200,20 @@ fn run(asked: &Value, reply: Reply) {
             }
             reply.send(json!({ "view": which }));
         }
+        // The mouse over a place, as the page there would hear of it.
+        "hover" => {
+            let (x, y) = (number("x"), number("y"));
+            let Some((window, content)) = place(asked) else { return reply.send(json!({ "error": "no window" })) };
+            let Some(view) = window::hit_in(&content, x, y) else { return reply.send(json!({ "error": "nothing there" })) };
+            let at = content.convertPoint_toView(NSPoint::new(x, y), None);
+            let moved = objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                objc2_app_kit::NSEventType::MouseMoved, at, objc2_app_kit::NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 0, 0.0,
+            );
+            if let Some(moved) = moved {
+                let _: () = unsafe { msg_send![&*view, mouseMoved: &*moved] };
+            }
+            reply.send(json!({ "view": window::which(&view) }));
+        }
         // A press at one place, a drag in steps, and a release at another, all given to the
         // view under the press, as a real drag is.
         "drag" => {
@@ -254,12 +268,12 @@ fn run(asked: &Value, reply: Reply) {
             // is what it would type without its modifiers.
             let plain = asked.get("plain").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| chars.clone());
             let code = number("code") as u16;
-            let event = {
+            let make = |kind| {
                 objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                    objc2_app_kit::NSEventType::KeyDown, NSPoint::new(0.0, 0.0), flags, 0.0, window.windowNumber(), None, &ns(&chars), &ns(&plain), false, code,
+                    kind, NSPoint::new(0.0, 0.0), flags, 0.0, window.windowNumber(), None, &ns(&chars), &ns(&plain), false, code,
                 )
             };
-            let Some(event) = event else { return reply.send(json!({ "error": "no event" })) };
+            let Some(event) = make(objc2_app_kit::NSEventType::KeyDown) else { return reply.send(json!({ "error": "no event" })) };
             // As AppKit would deliver it: Drift's shortcuts first, then whatever has the keyboard
             // in Drift's window. Straight to the window, since in test mode it's never the key
             // window, and AppKit gives keys only to that.
@@ -267,6 +281,10 @@ fn run(asked: &Value, reply: Reply) {
             let menu = || objc2_app_kit::NSApplication::sharedApplication(mtm).mainMenu().is_some_and(|menu| menu.performKeyEquivalent(&event));
             if !crate::host::handle_key(&event) && (flags.is_empty() || !menu()) {
                 window.sendEvent(&event);
+                // Let go of again. AppKit gives no such event for a key held with Command.
+                if let Some(up) = make(objc2_app_kit::NSEventType::KeyUp).filter(|_| !flags.contains(objc2_app_kit::NSEventModifierFlags::Command)) {
+                    window.sendEvent(&up);
+                }
             }
             let _ = mtm;
             reply.send(json!({ "ok": true }));

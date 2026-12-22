@@ -75,6 +75,9 @@ pub fn save(key: &str, value: &Value) {
         return;
     }
     let Some(path) = store_path(key) else { return };
+    if key == "settings" {
+        crate::sync::saved(value);
+    }
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
@@ -94,6 +97,10 @@ fn word<'a>(message: &'a Value, name: &str) -> &'a str {
 
 fn flag(message: &Value, name: &str, default: bool) -> bool {
     message.get(name).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn count(message: &Value, name: &str) -> u64 {
+    message.get(name).and_then(Value::as_u64).unwrap_or(0)
 }
 
 /// Tells the interface, or one of Drift's own pages that's still showing.
@@ -125,7 +132,8 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
 const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset",
-    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
+    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings",
+    "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -421,11 +429,13 @@ pub fn command(from: &Target, message: Value) {
         }
         "theme.get" => answer(json!(app(|app| app.dark))),
         "settings.apply" => {
-            let was = app(|app| app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false));
+            let was = app(|app| web::vim_binds(&app.settings));
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             web::apply_everywhere();
             web::apply_keys(was);
+            crate::agents::settled(&app(|app| app.settings.clone()));
             crate::leave::changed();
+            crate::banners::follow();
         }
         "view.key" => web::keys_press(&id, word(&message, "key")),
         "view.volume" => web::set_volume(&id, message.get("level").and_then(Value::as_f64).unwrap_or(1.0), flag(&message, "settled", true)),
@@ -501,6 +511,21 @@ pub fn command(from: &Target, message: Value) {
         // The interface has drawn the lock. The Mac shows the window as it is, so nothing waits.
         "lock.shut" => {}
         _ if name.starts_with("mini.") => answer(crate::mini::command(&name, &id, &message)),
+        "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
+        "sync.state" => answer(crate::sync::state()),
+        "sync.connect" => {
+            let (server, token) = (word(&message, "server").to_string(), word(&message, "token").to_string());
+            elsewhere(move || crate::sync::connect(&server, &token), answer);
+        }
+        "sync.now" => crate::sync::now_please(),
+        "sync.off" => crate::sync::off(),
+        "ai.state" => crate::agents::told(),
+        "ai.allow" => crate::agents::allow(count(&message, "client"), flag(&message, "yes", false), flag(&message, "remember", false)),
+        "ai.answer" => crate::agents::answer(count(&message, "request"), message.get("tab").and_then(Value::as_str)),
+        "ai.stop" => crate::agents::stop(count(&message, "client")),
+        "ai.unshare" => crate::agents::unshare(&id),
+        "ai.forget" => crate::agents::forget(word(&message, "key")),
+        "ai.gone" => crate::agents::closed(&id),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
@@ -523,6 +548,7 @@ pub fn command(from: &Target, message: Value) {
             "version": env!("CARGO_PKG_VERSION"),
             "engine": engine(),
             "platform": "mac",
+            "sync": !crate::private::is(),
             "started": {},
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
@@ -541,6 +567,8 @@ pub fn command(from: &Target, message: Value) {
         "ext.remove" => ext::change(id, None, answer),
         "ext.popup" => ext::popup(&id, answer),
         "ext.popup.close" => ext::close_popup(),
+        // Which tab an extension's page went to. WebKit doesn't ask.
+        "ext.opened" => {}
         "log" => log!("ui: {}", word(&message, "text")),
         _ => {
             log!("unknown command {name}");
@@ -569,6 +597,8 @@ fn begin() {
             app.settings = settings.clone();
         }
     });
+    crate::agents::settled(&settings);
+    crate::banners::follow();
     let private = crate::private::is();
     emit(json!({
         "e": "init",

@@ -13,7 +13,7 @@
 
 use crate::app::{Parcel, app, emit, from_worker};
 use crate::util::{self, ns};
-use crate::{bridge, crx, log, net, pages, web};
+use crate::{banners, bridge, crx, log, net, pages, web};
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject, NSObjectProtocol, ProtocolObject};
@@ -116,6 +116,17 @@ fn write_record(id: &str, change: impl FnOnce(&mut Map<String, Value>)) {
     change(&mut kept);
     let _ = std::fs::create_dir_all(folder());
     let _ = std::fs::write(record_path(id), Value::Object(kept).to_string());
+}
+
+/// Something kept in Drift's record of an installed extension.
+pub fn noted(id: &str, name: &str) -> Option<Value> {
+    record(id)?.get(name).cloned()
+}
+
+pub fn note(id: &str, name: &str, value: Value) {
+    if record(id).is_some() {
+        write_record(id, |record| drop(record.insert(name.into(), value)));
+    }
 }
 
 fn enabled(id: &str) -> bool {
@@ -385,6 +396,9 @@ fn read_extension(id: String, then: impl FnOnce(Result<(), String>) + 'static) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     let place = folder().join(&id);
     fit(&place);
+    if id == banners::BLOCKER {
+        let _ = std::fs::write(place.join(banners::PAGE), "<!doctype html><title></title>");
+    }
     let url = NSURL::fileURLWithPath_isDirectory(&ns(&place.to_string_lossy()), true);
     let then = Cell::new(Some(then));
     let read = RcBlock::new(move |extension: *mut WKWebExtension, error: *mut NSError| {
@@ -439,6 +453,9 @@ fn switch(context: &WKWebExtensionContext, on: bool) -> Result<(), String> {
             _ => Ok(()),
         }
     };
+    if on && result.is_ok() && unsafe { context.uniqueIdentifier() }.to_string() == banners::BLOCKER {
+        crate::app::after(STARTING_MS, banners::follow);
+    }
     result.map_err(|error| {
         let why = util::error_text(&error);
         log!("extensions: switching {} failed: {why}", unsafe { context.uniqueIdentifier() });
@@ -997,7 +1014,8 @@ define_class!(
         #[unsafe(method(webExtensionController:openOptionsPageForExtensionContext:completionHandler:))]
         fn options(&self, _controller: &WKWebExtensionController, context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut NSError)>) {
             if let Some(url) = unsafe { context.optionsPageURL() } {
-                emit(json!({ "e": "open", "urls": [util::url_text(Some(&url))] }));
+                // One that's open already is gone back to.
+                emit(json!({ "e": "ext.open", "url": util::url_text(Some(&url)), "jar": "", "behind": false, "again": true }));
             }
             done_with(done);
         }

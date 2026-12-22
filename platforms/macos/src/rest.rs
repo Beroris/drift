@@ -107,15 +107,21 @@ pub fn shown(id: &str, shown: bool) {
 
 /// A page has gone.
 pub fn forget(id: &str) {
-    if let Some(web) = web::web(id) {
-        let held = key(&web);
-        RESTING.with(|resting| resting.borrow_mut().remove(&held));
-        WAKING.with(|waking| waking.borrow_mut().remove(&held));
-    }
     state(|state| {
         state.pages.remove(id);
         state.watching.remove(id);
     });
+}
+
+/// A web view is being let go of. Says whether it was asleep: WebKit stops Drift if a page that is
+/// gets told to stop loading.
+pub fn over(web: &objc2_web_kit::WKWebView) -> bool {
+    let slept = sleeping(web);
+    let held = key(web);
+    RESTING.with(|resting| resting.borrow_mut().remove(&held));
+    let waiting = WAKING.with(|waking| waking.borrow_mut().remove(&held));
+    drop(waiting);
+    slept
 }
 
 /// Wakes a page that's asleep: a page asleep answers nothing, so anything asked of it wakes it.
@@ -173,6 +179,38 @@ pub fn awake(web: &objc2_web_kit::WKWebView, task: impl FnOnce() + 'static) {
     }
 }
 
+/// Puts an AI tool's own tab to sleep, now that the tool has left it alone for a while. Unlike
+/// [`sleep`] it isn't looked at first: nobody but the tool uses it, and the tool's next call wakes
+/// it as it was; `called` says whether one has come while it was falling asleep. Says whether it
+/// was asked to sleep, which one in use isn't.
+pub fn nap(id: &str, called: impl Fn() -> bool + 'static) -> bool {
+    let Some(web) = web::web(id) else { return true };
+    if !can(&web) || sleeping(&web) {
+        return true;
+    }
+    if web::busy(id) || shown_now(id) || crate::peek::held(id) || unsafe { web.isLoading() } {
+        return false;
+    }
+    let name = id.to_string();
+    let held = key(&web);
+    let done = block2::RcBlock::new(move |slept: Bool| {
+        log!("page {name}: nap {}", slept.as_bool());
+        if !slept.as_bool() {
+            RESTING.with(|resting| resting.borrow_mut().remove(&held));
+        } else if called() || shown_now(&name) {
+            // Shown or called on while it was going to sleep: nothing else would wake it.
+            wake(&name);
+        } else {
+            say(&name, "asleep");
+        }
+    });
+    RESTING.with(|resting| resting.borrow_mut().insert(held));
+    unsafe {
+        let _: () = msg_send![&*web, _suspendPage: &*done];
+    }
+    true
+}
+
 /// Notes that a page has changed its title.
 pub fn titled(id: &str) {
     state(|state| {
@@ -199,7 +237,7 @@ fn shown_now(id: &str) -> bool {
 /// Whether there's no use in looking at a page: it's in use, being looked at already, or was
 /// found busy not long ago.
 fn passed_over(id: &str) -> bool {
-    web::busy(id) || shown_now(id) || state(|state| state.watching.contains(id) || state.pages.get(id).is_some_and(|page| page.spared.is_some_and(|spared| spared.elapsed() < SPARED)))
+    web::busy(id) || shown_now(id) || crate::peek::held(id) || state(|state| state.watching.contains(id) || state.pages.get(id).is_some_and(|page| page.spared.is_some_and(|spared| spared.elapsed() < SPARED)))
 }
 
 /// Leaves a page as it is for a while, and says why.
@@ -225,7 +263,7 @@ pub fn sleep(id: &str) {
         if state(|state| state.pages.get(&name).is_some_and(|page| page.titled)) {
             return spare(&name, "notify");
         }
-        let Some(web) = web::web(&name).filter(|_| !web::busy(&name) && !shown_now(&name)) else { return };
+        let Some(web) = web::web(&name).filter(|_| !web::busy(&name) && !shown_now(&name) && !crate::peek::held(&name)) else { return };
         state(|state| state.pages.entry(name.clone()).or_default().typed = found.typed);
         let page = name.clone();
         let held = key(&web);

@@ -71,14 +71,22 @@ const MOVED = {
   'ctrl+alt+click': '⌥⌘-click',
 };
 
+/** Those of them that go under another key as well. Given to something else, each is a key of its own. */
+const SECOND = new Set(['alt+d', 'ctrl+m', 'ctrl+e', 'ctrl+f4', 'ctrl+alt+q', 'ctrl+alt+e', 'f5', 'f6', 'f11', 'f12']);
+
+/** Keys that macOS, or another of Drift's, already has with Command: pressed with Control and
+ *  Option as well. The same list is ELSEWHERE in platforms/macos/src/keys.rs. */
+const ELSEWHERE = new Set(['ctrl+q', 'ctrl+m', 'ctrl+e', 'ctrl+`', 'ctrl+space', 'ctrl+shift+q', 'ctrl+shift+w', 'ctrl+shift+/', 'ctrl+shift+3', 'ctrl+shift+4', 'ctrl+shift+5', 'ctrl+alt+d', 'ctrl+alt+shift+v', 'ctrl+[', 'ctrl+]', 'ctrl+shift+[', 'ctrl+shift+]', 'ctrl+shift+l', 'ctrl+shift+backspace', 'ctrl+alt+i', 'ctrl+alt+p', 'ctrl+alt+s']);
+
 const SIGNS = { ctrl: '⌘', alt: '⌥', shift: '⇧' };
 const KEYS = { left: '←', right: '→', up: '↑', down: '↓', enter: '↩', del: '⌫', delete: '⌫', backspace: '⌫', tab: 'Tab', space: 'Space', ',': ',' };
 
-/** One shortcut, such as "Ctrl+Shift+T", as the computer writes it. */
-export function shortcut(text) {
+/** One shortcut, such as "Ctrl+Shift+T", as the computer writes it. `given` is for a key the
+ *  person gave to something themselves. */
+export function shortcut(text, given = false) {
   if (!mac) return text;
   const name = text.trim().toLowerCase();
-  if (MOVED[name]) return MOVED[name];
+  if (MOVED[name] && !(given && SECOND.has(name))) return MOVED[name];
   // Option and a digit types something, so workspaces go by Control.
   if (/^alt\+[1-9]$/.test(name)) return `⌃${name.at(-1)}`;
   const parts = name.split('+');
@@ -88,15 +96,17 @@ export function shortcut(text) {
   // The Mac's order: Control, Option, Shift, Command.
   const order = ['alt', 'shift', 'ctrl'];
   const signs = order.filter((part) => parts.includes(part)).map((part) => SIGNS[part]).join('');
-  return signs + (KEYS[key] ?? key.toUpperCase());
+  // Option alone types, so Alt by itself is Control and Option.
+  const control = ELSEWHERE.has(name) ? (parts.includes('alt') ? '⌃' : '⌃⌥') : !parts.includes('ctrl') && parts.includes('alt') && !/^f\d/.test(key) ? '⌃' : '';
+  return control + signs + (KEYS[key] ?? key.toUpperCase());
 }
 
 const PATTERN = /\b(?:(?:Ctrl|Alt|Shift)\+)+(?:Click\b|(?:Left|Right|Up|Down|PgUp|PgDn|PageUp|PageDown|Home|End|Tab|Del|Delete|Backspace|Enter|Space|F\d{1,2})\b|[A-Za-z0-9]\b|[,=\-+\u2212./;'[\]\\`])|\bF(?:5|6|11|12)\b/g;
 
 /** Text with the shortcuts in it rewritten: "Hide sidebar (Ctrl+B)" reads "Hide sidebar (⌘B)". */
-export function keys(text) {
+export function keys(text, given = false) {
   if (!mac || typeof text !== 'string') return text;
-  return text.replace(PATTERN, (found) => shortcut(found)).replace(/\bAlt(?=[- ]click)/g, '⌥').replace(/\bCtrl(?=[- ]click)/g, '⌘');
+  return text.replace(PATTERN, (found) => shortcut(found, given)).replace(/\bAlt(?=[- ]click)/g, '⌥').replace(/\bCtrl(?=[- ]click)/g, '⌘');
 }
 
 /** Where the window's three buttons go, in device pixels, from the placeholder for them: the

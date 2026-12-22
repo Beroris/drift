@@ -25,8 +25,21 @@ const WORDS = new Map([
   ["The keyboard's media keys, videos that start themselves, and where files go.", 'Videos that start themselves, and where files go.'],
   ['With two fingers on a touchpad, or one on a touch screen.', 'With two fingers on the trackpad.'],
   ['This copy wasn\u2019t installed, so it doesn\u2019t update itself.', 'Drift doesn\u2019t update itself on a Mac yet. A new version goes in by hand, over the old one.'],
-  ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or use a function key.'],
-  ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command: it stands for them all.'],
+  ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or Control and Option, or use a function key.'],
+  ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command or Control: it stands for them all.'],
+  // Sync.
+  ['Off. Settings stay on this PC.', 'Off. Settings stay on this Mac.'],
+  ['Made on the server for this PC alone. Drift keeps it encrypted for your Windows account, and never shows it again.', 'Made on the server for this Mac alone. Drift keeps it in your keychain, and never shows it again.'],
+  ['Forgets the token. Your settings stay as they are on this PC.', 'Forgets the token. Your settings stay as they are on this Mac.'],
+  ['Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this PC: the download folder, graphics, extra switches, updates, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.', 'Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this Mac: the download folder, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.'],
+  ['The server refused this device\u2019s token. Make a new one for this PC on the server, and enter it below.', 'The server refused this device\u2019s token. Make a new one for this Mac on the server, and enter it below.'],
+  ['The token couldn\u2019t be saved on this PC.', 'The token couldn\u2019t be saved in your keychain.'],
+  // AI tools.
+  ['Lets AI tools on this PC, such as coding assistants, open tabs of their own in Drift, read pages, take pictures of them and try out styles. A tool asks you before it can use one of your tabs.', 'Lets AI tools on this Mac, such as coding assistants, open tabs of their own in Drift, read pages, take pictures of them and try out styles. A tool asks you before it can use one of your tabs.'],
+  ['Run this once in a terminal.', 'Run this once in Terminal.'],
+  // A page that couldn't be opened.
+  ['Its certificate has run out, or isn\u2019t in force yet. If this PC\u2019s clock is wrong, that would do it too.', 'Its certificate has run out, or isn\u2019t in force yet. If this Mac\u2019s clock is wrong, that would do it too.'],
+  ['Windows is set to reach the internet through a proxy, and it can\u2019t be reached.', 'macOS is set to reach the internet through a proxy, and it can\u2019t be reached.'],
   // Locked workspaces.
   ['Windows Hello', 'Touch ID or password'],
   ['Your face, your fingerprint or your Windows PIN', 'Your fingerprint, or your Mac\u2019s password'],
@@ -43,6 +56,7 @@ const WORDS = new Map([
   ['It\u2019s this PC\u2019s default browser.', 'It\u2019s this Mac\u2019s default browser.'],
   ['Windows asks you to choose this yourself. In its settings, press Set default at the top of Drift\u2019s page, then come back.', 'macOS asks you to confirm it.'],
   ['Open Windows settings', 'Make default'],
+  ['No other browser that Drift can read was found on this PC.', 'No other browser that Drift can read was found on this Mac.'],
   // News.
   ['A Windows notification', 'A Mac notification'],
   ['Notifications are off in Windows', 'Notifications are off in macOS'],
@@ -52,6 +66,7 @@ const WORDS = new Map([
 
 /** Texts with something in them that changes. */
 const PATTERNS = [
+  [/^(Back to .+)\nWith Ctrl, keep (.+)$/, (_, to, what) => `${to}\nWith Command, keep ${what}`],
   [/^(.+), like Windows$/, (_, name) => `${name}, like this Mac`],
   [/^Windows keeps (.+) for itself\.$/, (_, key) => `macOS keeps ${keys(key)} for itself.`],
   [/^(.+) is for editing text\.$/, (_, key) => `${keys(key)} is for editing text.`],
