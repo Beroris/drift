@@ -955,7 +955,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
 }
 
 /// Sets a page up the way the settings say. A change shows from the page's next load.
-fn apply(webview: &ICoreWebView2) {
+pub fn apply(webview: &ICoreWebView2) {
     let kept = app(|app| app.settings.clone());
     let on = |name: &str, default: bool| kept.get(name).and_then(Value::as_bool).unwrap_or(default);
     unsafe {
@@ -1021,9 +1021,10 @@ pub fn apply_profile_to(profile: &ICoreWebView2Profile) {
 
 /// Applies the settings to every page, and to the profile they share.
 pub fn apply_everywhere() {
-    let pages: Vec<ICoreWebView2> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, view)| view.webview.clone()).collect());
-    for page in &pages {
+    let pages: Vec<(String, ICoreWebView2)> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(id, view)| (id.clone(), view.webview.clone())).collect());
+    for (id, page) in &pages {
         apply(page);
+        crate::agents::limit(id, page);
     }
     apply_profile();
 }

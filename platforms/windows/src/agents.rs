@@ -366,7 +366,7 @@ pub fn unshare(id: &str) {
     }
 }
 
-/// A tab has closed for good in the interface: no tool has it any more.
+/// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str) {
     let mut naps = Vec::new();
     let had = state(|state| {
@@ -390,6 +390,15 @@ pub fn closed(id: &str) {
     });
     for nap in naps {
         call_off(nap);
+    }
+    // One that's still there is the owner's now, and goes by the owner's settings.
+    if let Some(webview) = crate::view::webview(id) {
+        crate::view::apply(&webview);
+        unsafe {
+            if let Ok(settings) = webview.Settings() {
+                let _ = settings.SetAreDefaultScriptDialogsEnabled(true);
+            }
+        }
     }
     if had {
         tell();
@@ -535,16 +544,13 @@ pub fn dress(id: &str, webview: &ICoreWebView2) {
     if !owns(id) {
         return;
     }
+    limit(id, webview);
     unsafe {
-        if let Ok(settings) = webview.Settings() {
-            let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
-            if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
-                let _ = settings.SetIsPasswordAutosaveEnabled(false);
-                let _ = settings.SetIsGeneralAutofillEnabled(false);
-            }
-        }
         let mut token = 0i64;
-        let _ = webview.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)))), &mut token);
+        let name = id.to_string();
+        // One the owner has kept asks them like any other tab.
+        let refuse = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| arguments.filter(|_| owns(&name)).map_or(Ok(()), |arguments| arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY))));
+        let _ = webview.add_PermissionRequested(&refuse, &mut token);
         let name = id.to_string();
         let _ = webview.add_ScriptDialogOpening(
             &ScriptDialogOpeningEventHandler::create(Box::new(move |_, arguments| {
@@ -565,6 +571,22 @@ pub fn dress(id: &str, webview: &ICoreWebView2) {
             })),
             &mut token,
         );
+    }
+}
+
+/// Holds a tool's own tab to what the owner's settings would otherwise allow. Said again whenever
+/// the settings are, which would undo it.
+pub fn limit(id: &str, webview: &ICoreWebView2) {
+    if !owns(id) {
+        return;
+    }
+    unsafe {
+        let Ok(settings) = webview.Settings() else { return };
+        let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
+        if let Ok(settings) = settings.cast::<ICoreWebView2Settings4>() {
+            let _ = settings.SetIsPasswordAutosaveEnabled(false);
+            let _ = settings.SetIsGeneralAutofillEnabled(false);
+        }
     }
 }
 
