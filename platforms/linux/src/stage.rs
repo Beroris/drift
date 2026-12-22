@@ -23,6 +23,22 @@ pub struct Spot {
     pub size: (f64, f64),
     /// How far its corners are rounded off.
     pub round: f64,
+    /// The page is drawn smaller, to the width of what's seen, rather than cut to it.
+    pub fit: bool,
+    /// How solid it's drawn, from 0 to 1. A page nobody is to see is still drawn, at 0, so the
+    /// engine goes on painting it.
+    pub fade: f64,
+}
+
+impl Spot {
+    pub fn new(rect: Rect) -> Self {
+        Self { rect, size: (rect.w, rect.h), round: 0.0, fit: false, fade: 1.0 }
+    }
+
+    /// How large it's drawn against how large the page is.
+    pub fn scale(&self) -> f64 {
+        if self.fit && self.size.0 > 0.0 { (self.rect.w / self.size.0).max(0.001) } else { 1.0 }
+    }
 }
 
 mod imp {
@@ -59,9 +75,9 @@ mod imp {
             if self.alone.get() {
                 return true;
             }
-            let origin = self.spot.get().map_or((0.0, 0.0), |spot| (spot.rect.x, spot.rect.y));
+            let (left, top, scale) = self.spot.get().map_or((0.0, 0.0, 1.0), |spot| (spot.rect.x, spot.rect.y, spot.scale()));
             let target = self.target.borrow();
-            target.as_ref().is_some_and(|target| crate::app::try_at(origin.0 + x, origin.1 + y).as_ref() == Some(target))
+            target.as_ref().is_some_and(|target| crate::app::try_at(left + x * scale, top + y * scale).as_ref() == Some(target))
         }
     }
 
@@ -110,7 +126,7 @@ mod imp {
                 let spot = each.downcast_ref::<super::Sheet>().and_then(|sheet| {
                     if let Some([left, top, right, bottom, round]) = sheet.imp().inset.get() {
                         let rect = Rect { x: left, y: top, w: (f64::from(width) - left - right).max(1.0), h: (f64::from(height) - top - bottom).max(1.0) };
-                        sheet.imp().spot.set(Some(Spot { rect, size: (rect.w, rect.h), round }));
+                        sheet.imp().spot.set(Some(Spot { round, ..Spot::new(rect) }));
                     }
                     sheet.imp().spot.get()
                 });
@@ -119,7 +135,10 @@ mod imp {
                     Some(spot) => {
                         // Up to a whole unit, so no gap opens at the far edges. What's over is cut.
                         let (w, h) = (whole(spot.size.0), whole(spot.size.1));
-                        let to = gsk::Transform::new().translate(&graphene::Point::new(spot.rect.x as f32, spot.rect.y as f32));
+                        let mut to = gsk::Transform::new().translate(&graphene::Point::new(spot.rect.x as f32, spot.rect.y as f32));
+                        if spot.fit {
+                            to = to.scale(spot.scale() as f32, spot.scale() as f32);
+                        }
                         each.allocate(w, h, -1, Some(to));
                     }
                 }
@@ -139,6 +158,9 @@ mod imp {
                     continue;
                 };
                 let seen = graphene::Rect::new(spot.rect.x as f32, spot.rect.y as f32, spot.rect.w as f32, spot.rect.h as f32);
+                if spot.fade < 1.0 {
+                    snapshot.push_opacity(spot.fade);
+                }
                 if spot.round > 0.0 {
                     snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(seen, spot.round as f32));
                 } else {
@@ -146,6 +168,9 @@ mod imp {
                 }
                 stage.snapshot_child(&each, snapshot);
                 snapshot.pop();
+                if spot.fade < 1.0 {
+                    snapshot.pop();
+                }
             }
         }
     }

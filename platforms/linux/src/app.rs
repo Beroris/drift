@@ -82,6 +82,14 @@ pub struct Pane {
     /// How large the page itself is, when that isn't the size of the pane: while the pane slides
     /// to a new size, the page keeps one size and is laid out once.
     pub size: Option<(f64, f64)>,
+    /// A page of another size than its pane is drawn smaller, to the pane's width, rather than cut
+    /// to it: a glance growing to its place, or going back.
+    pub fit: bool,
+    /// How solid it is, from 0 to 1.
+    pub fade: f64,
+    /// Under the interface although its corners are round: a glance at rest, or one another is
+    /// opening over.
+    pub under: bool,
 }
 
 pub struct App {
@@ -245,13 +253,17 @@ impl App {
         }
         // A page shown over everything is over the interface too.
         if let Some(only) = self.only.as_ref() {
-            let inside = self.panes.iter().any(|pane| pane.id == *only && pane.rect.contains(x, y)) && there(only);
+            // One on the move isn't there to be clicked yet.
+            let pane = self.panes.iter().find(|pane| pane.id == *only && !pane.fit && pane.rect.contains(x, y));
+            // A glance at rest is under the interface, as any page is.
+            let covered = pane.is_some_and(|pane| pane.under) && self.covers.iter().any(|cover| cover.contains(x, y));
+            let inside = pane.is_some() && !covered && there(only);
             return if inside { Target::Page(only.clone()) } else { Target::Ui };
         }
         if self.covers.iter().any(|cover| cover.contains(x, y)) {
             return Target::Ui;
         }
-        self.panes.iter().rev().find(|pane| pane.rect.contains(x, y) && there(&pane.id)).map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
+        self.panes.iter().rev().find(|pane| !pane.fit && pane.rect.contains(x, y) && there(&pane.id)).map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
     }
 }
 
@@ -303,10 +315,10 @@ pub fn arrange() {
             // A page that has never had a place is the size of the page in front, so it isn't laid
             // out for one size and then again for the real one when it's first shown.
             let spot = match pane {
-                Some(pane) => Some(Spot { rect: pane.rect, size: pane.size.unwrap_or((pane.rect.w, pane.rect.h)), round: pane.round }),
-                None => view.sheet.spot().is_none_or(|spot| spot.rect.w < 1.0).then_some(Spot { rect: usual, size: (usual.w, usual.h), round: 0.0 }),
+                Some(pane) => Some(Spot { rect: pane.rect, size: pane.size.unwrap_or((pane.rect.w, pane.rect.h)), round: pane.round, fit: pane.fit && pane.size.is_some(), fade: pane.fade }),
+                None => view.sheet.spot().is_none_or(|spot| spot.rect.w < 1.0).then_some(Spot::new(usual)),
             };
-            let floats = pane.is_some_and(|pane| pane.round > 0.0);
+            let floats = pane.is_some_and(|pane| pane.round > 0.0 && !pane.under);
             let float = (show && floats != view.floating).then_some(floats);
             if let Some(float) = float {
                 view.floating = float;
@@ -315,7 +327,7 @@ pub fn arrange() {
             moves.push(Move { sheet: view.sheet.clone(), spot, show, float });
         }
         // The panes say which page is in front.
-        let raise: Vec<Sheet> = panes.iter().filter(|pane| pane.round == 0.0).filter_map(|pane| views.get(&pane.id)).map(|view| view.sheet.clone()).collect();
+        let raise: Vec<Sheet> = panes.iter().filter(|pane| pane.round == 0.0 || pane.under).filter_map(|pane| views.get(&pane.id)).map(|view| view.sheet.clone()).collect();
         (moves, app.stage.clone(), app.ui.as_ref().map(|ui| ui.sheet.clone()), raise)
     });
     let (Some(stage), Some(ui)) = (stage, ui) else { return };
@@ -496,7 +508,7 @@ mod tests {
 
     #[test]
     fn the_top_of_what_shows_gets_the_click() {
-        let page = |id: &str, x: f64, round: f64| Pane { id: id.into(), rect: Rect { x, y: 0.0, w: 100.0, h: 100.0 }, round, size: None };
+        let page = |id: &str, x: f64, round: f64| Pane { id: id.into(), rect: Rect { x, y: 0.0, w: 100.0, h: 100.0 }, round, size: None, fit: false, fade: 1.0, under: false };
         // Without a view, a pane is only a picture in the interface.
         app(|app| {
             app.panes = vec![page("a", 50.0, 0.0)];

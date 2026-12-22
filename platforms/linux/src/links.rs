@@ -11,6 +11,7 @@
 //! the click, and only if it leaves the link to the browser does the link come here.
 
 use crate::app::{self, Press as Down, Target, app, emit, later};
+use crate::util::Rect;
 use crate::{bridge, view};
 use gtk::gdk;
 use gtk::gdk::ModifierType;
@@ -48,12 +49,23 @@ struct Armed {
     history: usize,
 }
 
+/// A press on a page that a link may open from.
+struct Pressed {
+    id: String,
+    serial: u32,
+    at: Instant,
+    spot: Rect,
+}
+
 #[derive(Default)]
 struct State {
     held: Option<Held>,
     armed: Option<Armed>,
     /// Pinned tabs and essentials: a link that leaves their site opens over them.
     kept: HashSet<String>,
+    /// Where on the stage the link that was last pressed shows, and in which page.
+    pressed: Option<Pressed>,
+    serial: u32,
     /// How far a wheel or two fingers have turned with Ctrl held, towards the next zoom step.
     turned: f64,
 }
@@ -93,12 +105,58 @@ pub fn is_web(address: &str) -> bool {
     address.starts_with("https://") || address.starts_with("http://")
 }
 
+/// Opens a link, and says where in the window it is if it was just pressed.
 fn open(act: Act, id: &str, url: &str) {
     let name = match act {
         Act::Glance => "glance",
         Act::Split => "split",
     };
-    emit(json!({ "e": name, "url": url, "id": id }));
+    let spot = state(|state| state.pressed.take()).filter(|pressed| pressed.id == id && pressed.at.elapsed() < SOON + SOON).map(|pressed| pressed.spot);
+    emit(json!({ "e": name, "url": url, "id": id, "at": spot.map(sides) }));
+}
+
+/// A place on the stage as the interface has it: in the screen's pixels.
+fn sides(spot: Rect) -> [f64; 4] {
+    let scale = app(|app| app.scale);
+    [spot.x, spot.y, spot.w, spot.h].map(|side| (side * scale).round())
+}
+
+/// Where a link is taken to be when all that's known is where the mouse was.
+fn around(x: f64, y: f64) -> Rect {
+    Rect { x: x - 24.0, y: y - 10.0, w: 48.0, h: 20.0 }
+}
+
+/// Finds where on the stage the link at a place in a page shows, or without a place, the one the
+/// keyboard is on.
+fn spot_of(id: &str, at: Option<(f64, f64)>, then: impl FnOnce(Option<Rect>) + 'static) {
+    let Some((sheet, spot)) = app::sheet(id).and_then(|sheet| sheet.spot().map(|spot| (sheet, spot))) else { return then(None) };
+    let zoom = sheet.zoom_level();
+    let place = at.map_or("null".to_string(), |(x, y)| json!([(x - spot.rect.x) / zoom, (y - spot.rect.y) / zoom]).to_string());
+    view::run(&sheet, &format!("(({SPOT_OF})({place}))"), Some(view::WORLD), move |found| {
+        let side = |at: usize| found.get(at).and_then(Value::as_f64).map(|side| side * zoom);
+        then(side(0).zip(side(1)).zip(side(2).zip(side(3))).map(|((x, y), (w, h))| Rect { x: spot.rect.x + x, y: spot.rect.y + y, w, h }))
+    });
+}
+
+/// Remembers where a press on a page was, in case a link opens because of it.
+fn note(id: &str, x: f64, y: f64) {
+    let serial = state(|state| {
+        state.serial += 1;
+        state.pressed = Some(Pressed { id: id.to_string(), serial: state.serial, at: Instant::now(), spot: around(x, y) });
+        state.serial
+    });
+    spot_of(id, Some((x, y)), move |spot| {
+        state(|state| {
+            if let (Some(pressed), Some(spot)) = (state.pressed.as_mut().filter(|pressed| pressed.serial == serial), spot) {
+                pressed.spot = spot;
+            }
+        })
+    });
+}
+
+/// The press that was under way is somebody else's after all.
+pub fn dropped() {
+    state(|state| (state.held, state.armed, state.pressed) = (None, None, None));
 }
 
 /// How many pages lie behind the one a tab is showing.
@@ -127,7 +185,8 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             if let (Some(device), Some((sx, sy))) = (event.device(), event.position()) {
                 app(|app| app.press = Some(Down { device, button, x: sx, y: sy, time: event.time(), event: event.clone(), at: (x, y) }));
             }
-            state(|state| (state.held, state.armed) = (None, None));
+            dropped();
+            crate::grab::let_go();
             // What has a window of its own is never under anything.
             if app(|app| app.window.as_ref() != Some(window)) {
                 return glib::Propagation::Proceed;
@@ -138,7 +197,15 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
                 later(move || bridge::command(&Target::Ui, command));
                 return glib::Propagation::Stop;
             }
-            let Some(act) = (button == 1).then_some(event.modifier_state()).and_then(wanted) else { return glib::Propagation::Proceed };
+            let held = event.modifier_state() & (ModifierType::CONTROL_MASK | ModifierType::ALT_MASK | ModifierType::SHIFT_MASK | ModifierType::SUPER_MASK);
+            if button == 1 {
+                crate::grab::pressed(window, &id, (x, y), held == ModifierType::ALT_MASK, held.is_empty());
+            }
+            let act = (button == 1).then_some(held).and_then(wanted);
+            if act.is_some() || button == 1 && state(|state| state.kept.contains(&id)) {
+                note(&id, x, y);
+            }
+            let Some(act) = act else { return glib::Propagation::Proceed };
             let link = app(|app| app.views.get(&id).map(|view| view.link.clone())).filter(|link| is_web(link) && !nowhere(link));
             let first = setting("clickFirst", "drift") == "site";
             if let Some(url) = link.clone().filter(|_| !first) {
@@ -153,6 +220,7 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             glib::Propagation::Proceed
         }
         gdk::EventType::ButtonRelease => {
+            crate::grab::let_go();
             let held = state(|state| {
                 if let Some(armed) = &mut state.armed {
                     armed.at = Instant::now();
@@ -166,6 +234,7 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             }
             glib::Propagation::Stop
         }
+        gdk::EventType::MotionNotify if app::place(window, event).is_some_and(|at| crate::grab::moved(window, at)) => glib::Propagation::Stop,
         gdk::EventType::MotionNotify if state(|state| state.held.is_some()) => glib::Propagation::Stop,
         gdk::EventType::Scroll if event.modifier_state().contains(ModifierType::CONTROL_MASK) => {
             let Some((x, y)) = app::place(window, event) else { return glib::Propagation::Proceed };
@@ -331,6 +400,26 @@ const LINK_OF: &str = r#"const linkOf = (node) => {
   return '';
 };"#;
 
+/// Where the link at a place in the page shows, or the one the keyboard is on, from the page's
+/// corner. One that runs over a few lines shows on the one that was pressed.
+const SPOT_OF: &str = r#"(place) => {
+  const eye = visualViewport;
+  const [x, y] = place ? [place[0] / eye.scale + eye.offsetLeft, place[1] / eye.scale + eye.offsetTop] : [];
+  let hit = place ? document.elementFromPoint(x, y) : document.activeElement;
+  while (hit?.shadowRoot) {
+    const inner = place ? hit.shadowRoot.elementFromPoint(x, y) : hit.shadowRoot.activeElement;
+    if (!inner || inner === hit) break;
+    hit = inner;
+  }
+  let link = hit;
+  while (link && !/^(a|area)$/.test(link.localName)) link = link.assignedSlot || link.parentNode || link.host;
+  if (!link) return null;
+  const lines = [...link.getClientRects()].filter((each) => each.width > 1 && each.height > 1);
+  const box = place ? lines.find((each) => x >= each.left && x <= each.right && y >= each.top && y <= each.bottom) : lines[0];
+  const { left, top, width, height } = box ?? hit.getBoundingClientRect();
+  return [(left - eye.offsetLeft) * eye.scale, (top - eye.offsetTop) * eye.scale, width * eye.scale, height * eye.scale];
+}"#;
+
 /// The link the keyboard is on.
 fn script_focused() -> String {
     format!(
@@ -343,18 +432,27 @@ fn script_focused() -> String {
 }
 
 /// The link under the mouse, or failing that the one the keyboard is on in the page `id`:
-/// `{ url, id }`, or null.
+/// `{ url, id, at }`, or null. `at` is where it shows in the window.
 pub fn under(id: &str, answer: impl FnOnce(Value) + 'static) {
-    let over = app(|app| app.mouse).and_then(|(x, y)| match app(|app| app.at(x, y)) {
+    let mouse = app(|app| app.mouse);
+    let over = mouse.and_then(|(x, y)| match app(|app| app.at(x, y)) {
         Target::Page(id) => app(|app| app.views.get(&id).map(|view| (id.clone(), view.link.clone()))),
         _ => None,
     });
     if let Some((id, link)) = over.filter(|(_, link)| is_web(link) && !nowhere(link)) {
-        return answer(json!({ "url": link, "id": id }));
+        let (x, y) = mouse.unwrap_or_default();
+        let page = id.clone();
+        return spot_of(&page, mouse, move |spot| answer(json!({ "url": link, "id": id, "at": sides(spot.unwrap_or(around(x, y))) })));
     }
     let Some(sheet) = app::sheet(id) else { return answer(Value::Null) };
     let id = id.to_string();
-    view::run(&sheet, &script_focused(), Some(view::WORLD), move |found| answer(found.as_str().filter(|url| !url.is_empty()).map_or(Value::Null, |url| json!({ "url": url, "id": id }))));
+    view::run(&sheet, &script_focused(), Some(view::WORLD), move |found| match found.as_str().filter(|url| !url.is_empty()) {
+        Some(url) => {
+            let (url, page) = (url.to_string(), id.clone());
+            spot_of(&page, None, move |spot| answer(json!({ "url": url, "id": id, "at": spot.map(sides) })));
+        }
+        None => answer(Value::Null),
+    });
 }
 
 #[cfg(test)]

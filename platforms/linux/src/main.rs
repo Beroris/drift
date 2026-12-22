@@ -12,6 +12,7 @@ mod bridge;
 mod door;
 mod downloads;
 mod fonts;
+mod grab;
 mod import;
 mod jars;
 mod keys;

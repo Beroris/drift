@@ -296,7 +296,7 @@ pub fn command(from: &Target, message: Value) {
             let scale = message.get("scale").and_then(Value::as_f64).filter(|scale| *scale > 0.0).unwrap_or(1.0);
             let all = |name: &str| message.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
             let side = |pane: &Value, name: &str| pane.get(name).and_then(Value::as_f64).map(|side| side / scale);
-            let panes: Vec<Pane> = all("panes").iter().map(|pane| Pane { id: word(pane, "id").to_string(), rect: place(pane, scale), round: side(pane, "r").unwrap_or(0.0), size: side(pane, "sw").zip(side(pane, "sh")) }).collect();
+            let panes: Vec<Pane> = all("panes").iter().map(|pane| Pane { id: word(pane, "id").to_string(), rect: place(pane, scale), round: side(pane, "r").unwrap_or(0.0), size: side(pane, "sw").zip(side(pane, "sh")).filter(|(w, h)| *w > 0.0 && *h > 0.0), fit: on(pane, "fit", false), fade: pane.get("fade").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0), under: on(pane, "under", false) }).collect();
             let covers: Vec<Rect> = all("covers").iter().map(|cover| place(cover, scale)).collect();
             app(|app| {
                 if let Some(pane) = panes.iter().find(|pane| pane.round == 0.0) {
