@@ -29,9 +29,15 @@ pub fn title() -> &'static str {
 
 /// Where the run that keeps its files where this one does is listening.
 fn socket(private: bool) -> PathBuf {
-    let digest = crate::crx::sha256(&[util::data_dir().to_string_lossy().as_bytes()]);
+    let digest = crate::crx::sha256(&[util::data_folder().to_string_lossy().as_bytes()]);
     let name: String = digest[..6].iter().map(|byte| format!("{byte:02x}")).collect();
-    std::env::temp_dir().join(format!("drift-{name}-{}.sock", if private { "p" } else { "m" }))
+    let folder = util::own_folder(libc::_CS_DARWIN_USER_TEMP_DIR).unwrap_or_else(std::env::temp_dir);
+    folder.join(format!("drift-{name}-{}.sock", if private { "p" } else { "m" }))
+}
+
+/// Whether an ordinary Drift with this one's data folder is running. Says nothing to it.
+pub fn main_running() -> bool {
+    UnixStream::connect(socket(false)).is_ok()
 }
 
 /// Hands addresses to the other kind of run, or to an earlier one of this kind, which opens them

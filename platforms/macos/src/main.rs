@@ -4,8 +4,11 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
+mod agents;
+#[cfg(target_os = "macos")]
 mod app;
 #[cfg(target_os = "macos")]
+mod banners;
 mod bridge;
 #[cfg(target_os = "macos")]
 mod crx;
@@ -48,11 +51,17 @@ mod page;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
+mod peek;
+#[cfg(target_os = "macos")]
+mod pipe;
+#[cfg(target_os = "macos")]
 mod private;
 #[cfg(target_os = "macos")]
 mod rest;
 #[cfg(target_os = "macos")]
 mod secure;
+#[cfg(target_os = "macos")]
+mod sync;
 #[cfg(target_os = "macos")]
 mod util;
 #[cfg(target_os = "macos")]
@@ -66,6 +75,10 @@ fn main() {
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
 
+    // For AI tools: words in and out, and no window or Dock icon.
+    if std::env::args().nth(1).is_some_and(|first| first == "mcp") {
+        return pipe::mcp();
+    }
     let Some(mtm) = MainThreadMarker::new() else { return };
     if handed_over() {
         return;

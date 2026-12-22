@@ -105,6 +105,10 @@ pub fn started(web: &WKWebView, download: &WKDownload) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*pages::delegate(mtm)))) };
     let tab = app(|app| app.id_of(web)).unwrap_or_default();
+    // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+    if crate::agents::owns(&tab) {
+        return unsafe { download.cancel(None) };
+    }
     let url = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
     let count = COUNT.with(|count| count.replace_with(|count| *count + 1));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);

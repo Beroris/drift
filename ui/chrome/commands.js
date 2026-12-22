@@ -554,7 +554,7 @@ const word = (action, called) => {
   const names = commandsOf(action, S.settings);
   return `/${names.find((name) => name === called) ?? names.find((name) => name.startsWith(called)) ?? names[0]}`;
 };
-const row = (action, called, more) => ({ kind: 'command', glyph: action.icon, word: word(action, called), keys: keysOf(action, S.settings).slice(0, 1).map(sayKey)[0] ?? '', ...more });
+const row = (action, called, more) => ({ kind: 'command', glyph: action.icon, word: word(action, called), keys: keysOf(action, S.settings).slice(0, 1).map((key) => sayKey(key, action))[0] ?? '', ...more });
 
 /** The rows for one command, `called` by one of its names, with what's been typed after it. */
 function rowsFor(action, called, text) {

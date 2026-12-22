@@ -6,7 +6,7 @@ import { S, space, current, changed, watch } from './model.js';
 import { $, draw, report, reportWhileMoving, overlay, toast, copy, percent } from './view.js';
 import { icons } from './icons.js';
 import { openBar, closeBar, barOpen, goTo } from './bar.js';
-import { pressed, given, lend, sitesFirst } from './keys.js';
+import { pressed, chosen, given, lend, sitesFirst } from './keys.js';
 import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
 import { closePopup, extensionShortcut, extensionKey } from './ext.js';
@@ -297,6 +297,7 @@ let keys = Promise.resolve();
 on('key', (message) => {
   keys = keys.then(async () => {
     if (given(message.key) || typedHere(message.key, message.id)) return;
+    if (message.menu && chosen(message.key)) return;
     const tab = S.tabs.get(message.id);
     if (!switching() && !message.menu && !extensionKey(message.key) && sitesFirst(message.key, tab) && (await took(tab, message.key, message.press ?? message.key))) return;
     shortcut(message.key);

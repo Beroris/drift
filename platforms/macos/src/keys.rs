@@ -9,6 +9,11 @@
 //! A few shortcuts move to keys a Mac leaves free, because the Windows ones belong to the
 //! system: Command+M minimises and Command+H hides, so mute is Shift+Command+M and history is
 //! Command+Y, as in Safari and Chrome.
+//!
+//! A key the person gives to something is kept by its Windows name too, and settings sync takes it
+//! to their other computers, so every one of those has one key here: Ctrl is Command, Alt on its
+//! own is Control+Option (Option alone types), and a key macOS or Drift already has a use for is
+//! pressed with Control and Option as well. `shortcut` in ui/shared/platform.js shows them so.
 
 /// A key pressed, as AppKit reports it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -125,8 +130,19 @@ const COMMAND: &[(&str, &str)] = &[
     ("9", "ctrl+9"),
 ];
 
-/// Command with these is macOS's, whatever the Shortcuts page is told.
-const SYSTEM: &[&str] = &["ctrl+q", "ctrl+h", "ctrl+m", "ctrl+e", "ctrl+alt+h", "ctrl+`", "ctrl+shift+q"];
+/// Keys by their Windows names that can't be pressed with Command for Ctrl: macOS has a use for
+/// those, or Drift keeps another shortcut there. They are pressed with Control, Option and Command.
+/// The same list is in ui/shared/platform.js.
+const ELSEWHERE: &[&str] = &[
+    "ctrl+q", "ctrl+m", "ctrl+e", "ctrl+`", "ctrl+space", "ctrl+shift+q", "ctrl+shift+w", "ctrl+shift+/", "ctrl+shift+3", "ctrl+shift+4", "ctrl+shift+5", "ctrl+alt+d", "ctrl+alt+shift+v",
+    "ctrl+[", "ctrl+]", "ctrl+shift+[", "ctrl+shift+]", "ctrl+shift+l", "ctrl+shift+backspace", "ctrl+alt+i", "ctrl+alt+p", "ctrl+alt+s",
+];
+
+/// Command with these is macOS's too, and what they're called on Windows has a key of its own here.
+const SYSTEM: &[&str] = &["ctrl+h", "ctrl+alt+h"];
+
+/// These do what the same key does without Shift until they're given to something.
+const SPARE: &[&str] = &["ctrl+shift+r", "ctrl+shift+="];
 
 /// The shortcut a key press stands for, if it's one of Drift's: its name, and whether the view
 /// that has the keyboard should be kept from seeing the key.
@@ -138,34 +154,37 @@ pub fn shortcut(press: Press, state: State) -> Option<(String, bool)> {
     if !state.recording && state.taken.is_empty() && state.freed.is_empty() {
         return began;
     }
-    let plain = plain_name(press).filter(|name| !SYSTEM.contains(&name.as_str()));
+    let plain = plain_name(press);
     if state.recording {
         return match began {
-            Some((name, _)) => Some((name, true)),
-            None => plain.map(|name| (name, true)),
+            Some((name, _)) if !plain.as_ref().is_some_and(|plain| SPARE.contains(&plain.as_str())) => Some((name, true)),
+            _ => plain.map(|name| (name, true)),
         };
     }
-    match began {
-        Some((name, swallow)) if !state.freed.contains(&name) || state.taken.contains(&name) || state.extensions.contains(&name) => Some((name, swallow)),
-        _ => plain.filter(|name| state.taken.contains(name)).map(|name| (name, true)),
+    if let Some(name) = plain.filter(|name| state.taken.contains(name)) {
+        return Some((name, true));
     }
+    began.filter(|(name, _)| !state.freed.contains(name) || state.taken.contains(name) || state.extensions.contains(name))
 }
 
 /// The function keys, F1 to F12, by their codes.
 const FUNCTION: &[u16] = &[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
 
 /// What a key is called with what's held, in the interface's names (`comboOf` in
-/// ui/shared/actions.js) with Command for Ctrl: "ctrl+shift+x". Only keys something could be given
-/// to have one: with Command, or F1 and on, and Escape, which stops the Shortcuts page waiting.
-/// Option alone types letters and Control belongs to text fields, so neither counts by itself.
+/// ui/shared/actions.js): "ctrl+shift+x" for Shift+Command+X, "alt+x" for Control+Option+X. Only
+/// keys something could be given to have one: with Command, with Control and Option, or F1 and on,
+/// and Escape, which stops the Shortcuts page waiting. Option alone types letters and Control
+/// belongs to text fields, so neither counts by itself.
 fn plain_name(press: Press) -> Option<String> {
     let Press { code, chars, cmd, ctrl, alt, shift } = press;
     if code == ESCAPE && !cmd && !ctrl && !alt {
         return Some("escape".to_string());
     }
     let function = FUNCTION.iter().position(|each| *each == code).map(|at| format!("f{}", at + 1));
-    if ctrl || !(cmd || function.is_some()) {
-        return None;
+    match (cmd, ctrl, alt) {
+        (true, false, _) | (_, true, true) => {}
+        (false, false, _) if function.is_some() => {}
+        _ => return None,
     }
     let first = chars.chars().next()?.to_ascii_lowercase();
     let name = match code {
@@ -201,7 +220,12 @@ fn plain_name(press: Press) -> Option<String> {
             digit.to_string()
         },
     };
-    Some(format!("{}{}{}{name}", if cmd { "ctrl+" } else { "" }, if alt { "alt+" } else { "" }, if shift { "shift+" } else { "" }))
+    let shift = if shift { "shift+" } else { "" };
+    if cmd && ctrl {
+        return [format!("ctrl+{shift}{name}"), format!("ctrl+alt+{shift}{name}")].into_iter().find(|name| ELSEWHERE.contains(&name.as_str()));
+    }
+    let name = format!("{}{}{shift}{name}", if cmd { "ctrl+" } else { "" }, if alt { "alt+" } else { "" });
+    Some(name).filter(|name| !ELSEWHERE.contains(&name.as_str()) && !SYSTEM.contains(&name.as_str()))
 }
 
 /// The shortcut a key press stands for as Drift begins, before anyone has changed any.
@@ -385,9 +409,43 @@ mod tests {
         let told = |press| shortcut(press, waiting).map(|(name, _)| name);
         assert_eq!(told(Press { code: 38, alt: true, ..cmd("j") }).as_deref(), Some("ctrl+alt+j"));
         assert_eq!(told(cmd("y")).as_deref(), Some("ctrl+h"));
-        assert_eq!(told(Press { code: 20, shift: true, ..cmd("#") }).as_deref(), Some("ctrl+shift+3"));
+        assert_eq!(told(Press { code: 22, shift: true, ..cmd("^") }).as_deref(), Some("ctrl+shift+6"));
         assert_eq!(told(cmd("q")), None);
         assert_eq!(told(Press { chars: "x", ..Default::default() }), None);
+    }
+
+    // What was given a key on Windows has one here, and pressed for the Shortcuts page it goes
+    // back by the same name.
+    #[test]
+    fn keys_from_windows() {
+        let there: Vec<String> = ["alt+x", "alt+shift+j", "alt+3", "ctrl+q", "ctrl+m", "ctrl+alt+s", "ctrl+shift+l", "ctrl+shift+r", "alt+f8", "ctrl+alt+j", "ctrl+h"].iter().map(|name| name.to_string()).collect();
+        let state = State { page: true, taken: &there, ..Default::default() };
+        let waiting = State { page: true, recording: true, ..Default::default() };
+        let held = |chars, code, signs: &str| Press { code, chars, cmd: signs.contains('m'), ctrl: signs.contains('c'), alt: signs.contains('a'), shift: signs.contains('s') };
+        for (press, name) in [
+            (held("x", 7, "ca"), "alt+x"),
+            (held("J", 38, "cas"), "alt+shift+j"),
+            (held("3", 20, "c"), "alt+3"),
+            (held("q", 12, "cam"), "ctrl+q"),
+            (held("m", 46, "cam"), "ctrl+m"),
+            (held("s", 1, "cam"), "ctrl+alt+s"),
+            (held("L", 37, "cams"), "ctrl+shift+l"),
+            (held("R", 15, "ms"), "ctrl+shift+r"),
+            (held("\u{f70b}", 100, "a"), "alt+f8"),
+            (held("j", 38, "am"), "ctrl+alt+j"),
+            (held("y", 16, "m"), "ctrl+h"),
+        ] {
+            assert_eq!(shortcut(press, state), Some((name.to_string(), true)));
+            assert_eq!(shortcut(press, waiting), Some((name.to_string(), true)));
+        }
+        // The Mac's own keys stay its own, and Drift's stay where they are.
+        assert_eq!(shortcut(held("q", 12, "m"), state), None);
+        assert_eq!(shortcut(held("m", 46, "m"), state), None);
+        assert_eq!(shortcut(held("x", 7, "a"), state), None);
+        assert_eq!(shortcut(held("s", 1, "am"), state), Some(("ctrl+alt+h".to_string(), true)));
+        assert_eq!(shortcut(held("L", 37, "ms"), state), Some(("alt+shift+l".to_string(), true)));
+        assert_eq!(shortcut(held("f", 3, "cm"), waiting), None);
+        assert_eq!(shortcut(held("R", 15, "ms"), State::default()), Some(("ctrl+r".to_string(), true)));
     }
 
     // Option alone types: é, ñ, —. None of it is Drift's.

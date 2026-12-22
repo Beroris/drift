@@ -10,11 +10,15 @@ use objc2::{AnyThread, define_class, msg_send};
 use objc2_foundation::{NSData, NSError, NSHTTPURLResponse, NSMutableURLRequest, NSURLRequest, NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionDataTask, NSURLSessionDelegate, NSURLSessionTask, NSURLSessionTaskDelegate};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 /// What a server said.
 #[derive(Default)]
 pub struct Reply {
     pub status: isize,
+    /// Its `Sync-Revision` header, for settings sync.
+    pub revision: String,
     pub location: String,
     pub etag: String,
     pub modified: String,
@@ -39,8 +43,14 @@ define_class!(
 );
 
 fn start(address: &str, headers: &[(&str, String)], follow: bool, limit: usize, then: impl FnOnce(Result<Reply, String>) + 'static) -> Option<Retained<NSURLSessionDataTask>> {
+    let parcel = Parcel::new(then);
+    send("GET", address, headers, None, follow, limit, move |reply| from_worker(move || parcel.open()(reply)))
+}
+
+/// Asks a server for something. `done` is called on a thread of the system's own.
+fn send(verb: &str, address: &str, headers: &[(&str, String)], body: Option<&[u8]>, follow: bool, limit: usize, done: impl FnOnce(Result<Reply, String>) + Send + 'static) -> Option<Retained<NSURLSessionDataTask>> {
     let Some(url) = util::url(address) else {
-        then(Err("Not a web address.".into()));
+        done(Err("Not a web address.".into()));
         return None;
     };
     let config = NSURLSessionConfiguration::ephemeralSessionConfiguration();
@@ -54,10 +64,14 @@ fn start(address: &str, headers: &[(&str, String)], follow: bool, limit: usize, 
         unsafe { NSURLSession::sessionWithConfiguration_delegate_delegateQueue(&config, Some(ProtocolObject::from_ref(&*stay)), None) }
     };
     let request = NSMutableURLRequest::requestWithURL(&url);
+    request.setHTTPMethod(&ns(verb));
+    if let Some(body) = body {
+        request.setHTTPBody(Some(&NSData::with_bytes(body)));
+    }
     for (name, value) in headers {
         request.setValue_forHTTPHeaderField(Some(&ns(value)), &ns(name));
     }
-    let parcel = std::sync::Mutex::new(Some(Parcel::new(then)));
+    let waiting = std::sync::Mutex::new(Some(done));
     let done = RcBlock::new(move |data: *mut NSData, response: *mut NSURLResponse, error: *mut NSError| {
         let http = unsafe { response.as_ref() }.and_then(|response| response.downcast_ref::<NSHTTPURLResponse>());
         let result = match (http, unsafe { error.as_ref() }) {
@@ -69,12 +83,12 @@ fn start(address: &str, headers: &[(&str, String)], follow: bool, limit: usize, 
                 if body.len() > limit {
                     Err("The answer is too big.".to_string())
                 } else {
-                    Ok(Reply { status: http.statusCode(), location: header("Location"), etag: header("ETag"), modified: header("Last-Modified"), kind: header("Content-Type"), body })
+                    Ok(Reply { status: http.statusCode(), revision: header("Sync-Revision"), location: header("Location"), etag: header("ETag"), modified: header("Last-Modified"), kind: header("Content-Type"), body })
                 }
             }
         };
-        if let Some(then) = parcel.lock().ok().and_then(|mut parcel| parcel.take()) {
-            from_worker(move || then.open()(result));
+        if let Some(done) = waiting.lock().ok().and_then(|mut waiting| waiting.take()) {
+            done(result);
         }
     });
     let task = unsafe { session.dataTaskWithRequest_completionHandler(&request, &done) };
@@ -113,4 +127,30 @@ pub fn get_telling(address: &str, limit: usize, so_far: impl Fn(usize) + 'static
 /// Asks once, with these headers, and hands over what the server said, redirects and all.
 pub fn exchange(address: &str, headers: &[(&str, String)], limit: usize, then: impl FnOnce(Result<Reply, String>) + 'static) {
     start(address, headers, false, limit, then);
+}
+
+/// How long a whole request may take, for [`request`].
+const WHOLE: Duration = Duration::from_secs(60);
+
+/// Asks a server for something and waits for the answer, redirects and all. Never for the main
+/// thread.
+pub fn request(verb: &str, address: &str, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize) -> Result<Reply, String> {
+    let (tell, heard) = std::sync::mpsc::channel();
+    let task = send(verb, address, headers, body, false, limit, move |reply| drop(tell.send(reply)));
+    let begun = Instant::now();
+    loop {
+        match heard.recv_timeout(Duration::from_millis(500)) {
+            Ok(reply) => return reply,
+            Err(RecvTimeoutError::Disconnected) => return Err("No answer.".into()),
+            // A server that goes on and on is hung up on.
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(task) = &task
+                    && (begun.elapsed() > WHOLE || task.countOfBytesReceived() > limit as i64)
+                {
+                    task.cancel();
+                    return Err("The answer took too long, or is too big.".into());
+                }
+            }
+        }
+    }
 }

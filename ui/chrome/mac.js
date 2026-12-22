@@ -57,7 +57,7 @@ function start() {
   const relabel = (element) => {
     if (element.hasAttribute?.('title')) {
       const title = element.getAttribute('title');
-      const mac = keys(title);
+      const mac = keys(say(title));
       if (mac !== title) element.setAttribute('title', mac);
     }
     if (element.matches?.(HINTS) && !element.childElementCount) {
