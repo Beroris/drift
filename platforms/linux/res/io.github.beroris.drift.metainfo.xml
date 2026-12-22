@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.beroris.drift</id>
+  <name>Drift</name>
+  <summary>A light web browser with its tabs down the side</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <developer id="io.github.beroris"><name>Beroris</name></developer>
+  <description>
+    <p>Drift keeps everything in one sidebar: tabs, the address, back and forward, and the window's own buttons. Pages get the full height of the window.</p>
+    <p>It has workspaces with their own sign-ins, split view, folders, translation that runs on your computer, and ad blocking. It uses WebKitGTK, the browser engine GNOME's own apps use.</p>
+  </description>
+  <launchable type="desktop-id">io.github.beroris.drift.desktop</launchable>
+  <url type="homepage">https://github.com/Beroris/drift</url>
+  <url type="bugtracker">https://github.com/Beroris/drift/issues</url>
+  <provides><binary>drift</binary></provides>
+  <content_rating type="oars-1.1"/>
+</component>

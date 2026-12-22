@@ -2,9 +2,10 @@
 
 # Drift
 
-A light web browser for Windows with its tabs down the side. It runs on the browser engine
-Windows already has, so the download is a few megabytes and your Chrome extensions still work.
-There's a Mac version too, on the engine in Safari: see [On a Mac](#on-a-mac).
+A light web browser for Windows, macOS and Linux with its tabs down the side. It runs on a browser
+engine your system already has or can install by itself, so the download is a few megabytes. On
+Windows and the Mac your Chrome extensions still work. A few things differ [on a Mac](#on-a-mac)
+and [on Linux](#what-differs-on-linux).
 
 ## Install
 
@@ -24,10 +25,28 @@ Settings, General later on.
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
-On a Mac, open `Drift-<version>-Mac.dmg` and drag Drift to Applications. The app runs on Apple
-silicon and Intel Macs with macOS 14 or later, and extensions need macOS 15.4. It isn't notarised
-by Apple, so the first time, open it from Finder with Control-click, Open, or allow it in System
-Settings, Privacy & Security.
+### On a Mac
+
+Open `Drift-<version>-Mac.dmg` and drag Drift to Applications. The app runs on Apple silicon and
+Intel Macs with macOS 14 or later, and extensions need macOS 15.4. It isn't notarised by Apple, so
+macOS stops it the first time. Open it once, then go to System Settings, Privacy & Security, and
+press Open Anyway beside Drift's name.
+
+### On Linux
+
+Build a package as [below](#build-it-yourself), then:
+
+```
+sudo apt install ./dist/drift_<version>_amd64.deb
+```
+
+On a system without `.deb` packages, unpack `Drift-<version>-linux-x86_64.tar.gz` and copy its `bin`
+and `share` folders into `~/.local`. Drift needs GTK 4.14 and WebKitGTK 6.0 at version 2.52 or later,
+which Ubuntu 26.04 has. Videos in some formats also need GStreamer's `libav` plugins. It runs on
+Wayland and X11.
+
+Settings, tabs and history are in `~/.config/drift` and `~/.local/share/drift`, and what can be made
+again is in `~/.cache/drift`.
 
 ## What it does
 
@@ -221,6 +240,44 @@ codex mcp add drift -- "%LOCALAPPDATA%\Programs\Drift\Drift.exe" mcp
 Any other tool that takes a local MCP server can run `Drift.exe mcp`. Drift has to be open for it
 to work.
 
+## What differs on Linux
+
+The interface is the same page, and nearly everything above works the same way. These differ:
+
+- **No extensions.** WebKitGTK can't run Chrome extensions, so Drift doesn't offer any.
+- **1Password is built in.** Drift fills user names, passwords and one-time codes from the 1Password
+  app. See [1Password on Linux](#1password-on-linux). Other password managers have to be used from
+  their own apps.
+- **Ad blocking is built in.** Drift blocks ads and trackers with the EasyList, EasyPrivacy and
+  uBlock Origin lists, and closes pop-ups that lead to ad sites. Settings, Privacy turns it off, and
+  the button in the address box turns it off for one site. It doesn't touch the ads inside YouTube
+  videos, and some sites notice it that uBlock Origin itself would get past.
+- **The lock takes a PIN only.** It locks when the screen does.
+- **No popping a video out** into a window of its own, and no saved passwords or form details.
+- **Media keys** act on the page that's playing through the desktop's own media controls.
+- **Updates** go in as Drift closes if you unpacked it into your home folder. The `.deb` belongs to the
+  system, so Drift fetches the new one and waits for you to press Restart, and the system asks for
+  your password.
+- Drift follows the desktop's dark or light setting, and asks for files and folders with the
+  desktop's own dialogs.
+
+### 1Password on Linux
+
+1. Install the 1Password app from 1Password's own `.deb` or `.rpm`, not the Snap or Flatpak, and sign
+   in to it.
+2. In the app, open Settings, Developer, and turn on "Integrate with other apps".
+3. In Drift, open Settings, Privacy, type your account's name as it's shown at the top of the app's
+   sidebar, and press Connect. 1Password asks you to approve Drift.
+
+Click in a sign-in box and press the key that shows beside it, or press `Ctrl+Shift+X`. If you have
+several sign-ins for the site, Drift asks which. 1Password asks you to approve Drift again after it has
+been locked, or after ten minutes of not being used.
+
+Drift only offers a sign-in on the website it was saved for, and doesn't put one saved for `https` in a
+page that isn't. It asks 1Password for a password when it's about to fill it and keeps no copy. It
+doesn't save new sign-ins to 1Password, use passkeys, or fill a sign-in form that a page shows inside a
+frame from another site, or one in a mini window.
+
 ## Keys
 
 | Keys | Does |
@@ -239,6 +296,7 @@ to work.
 | `Ctrl+Alt+Shift+C` | Copy it as a Markdown link |
 | `Ctrl` or `Shift` + click a tab | Select several tabs. The keys that copy, pin and close then act on them all |
 | `Ctrl+Shift+S` | Take a screenshot |
+| `Ctrl+Shift+X` | Fill the sign-in form from 1Password, on Linux |
 | `Ctrl+B` | Tuck the sidebar away, or bring it back |
 | `Ctrl+D` | Pin or unpin the tab |
 | `Ctrl+Shift+D` | Make the tab an essential |
@@ -316,6 +374,8 @@ engine in Safari, and the window has the Mac's own buttons at the top of the sid
 
 ## Build it yourself
 
+### For Windows
+
 You need [Rust](https://rustup.rs) with the MSVC toolchain.
 
 ```
@@ -331,9 +391,24 @@ pwsh scripts/package-windows.ps1
 
 Copies of Drift learn of a new version from one small file, `update.json`, at the address in
 `platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
-it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with.
+it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with. If the Linux files from
+`scripts/package-linux.sh` are in `dist/` too, the same file tells copies on Linux about them.
 
-On a Mac you need Rust and Xcode's command line tools (`xcode-select --install`). `cargo build`
+### For Linux
+
+You need [Rust](https://rustup.rs) and the headers for GTK and WebKitGTK. On Ubuntu:
+
+```
+sudo apt install build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+cargo run --release -p drift-linux
+```
+
+`scripts/package-linux.sh` builds the `.deb` and the `.tar.gz` into `dist/`. They run on systems with a
+C library at least as new as the one they were built on.
+
+### For macOS
+
+You need Rust and Xcode's command line tools (`xcode-select --install`). `cargo build`
 builds only the Windows version, so name the Mac one:
 
 ```
@@ -350,11 +425,14 @@ It builds for Apple silicon, and for Intel too when that Rust target is installe
 (`rustup target add x86_64-apple-darwin`), and joins the two. The app is signed with a Developer
 ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
 
+### Working on it
+
 The interface is plain HTML, CSS and JavaScript in `ui/`, built into the exe or the app. While working on it,
 set `DRIFT_DEV` to the `ui` folder and Drift reads the files from disk, so a reload shows a change.
 `DRIFT_DATA_DIR` gives a copy its own settings and profile, apart from the installed one. With that
 set, `DRIFT_UPDATE_FROM` is another address to look for updates at, and `DRIFT_IMPORT_FROM` a folder
-with `Roaming` and `Local` in it to look for other browsers in.
+with `Roaming` and `Local` in it to look for other browsers in. On Linux that folder stands in for
+the home folder.
 
 Everything with a key or a command is listed in `ui/shared/actions.js`; its first lines say how to
 add one. `node scripts/sync-bangs.mjs` fetches the latest list of bangs.
@@ -366,4 +444,5 @@ License (`assets/fonts/Geist-LICENSE.txt`). Translation uses Mozilla's Bergamot 
 (`ui/chrome/bergamot.js`, from [mozilla/translations](https://github.com/mozilla/translations)),
 under the [Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/). The site marks in the welcome are from
 [Simple Icons](https://simpleicons.org), under CC0. The list of bangs is made from Kagi's and Unduck's, both under the
-MIT License (`ui/shared/bangs-LICENSE.txt`).
+MIT License (`ui/shared/bangs-LICENSE.txt`). The Linux version carries ad lists by others, under the
+licences in [their folder](platforms/linux/lists/README.md).

@@ -1,0 +1,21 @@
+[package]
+name = "drift-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Drift for Linux: a GTK window around WebKitGTK."
+
+[[bin]]
+name = "drift"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+serde_json.workspace = true
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+webkit = { package = "webkit6", version = "0.6", features = ["v2_52"] }
+soup = { package = "soup3", version = "0.9" }
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
+sha2 = { version = "0.10", default-features = false }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+whatlang = "0.16"

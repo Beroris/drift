@@ -17,6 +17,8 @@ import { unloadRest } from './spaces.js';
 import { jobOf, start as translate, stop as stopTranslating } from './translate.js';
 import { zapCurrent } from './boost.js';
 import { openShot } from './shot.js';
+import { fillIn } from './pass.js';
+import { linux, system } from '../shared/platform.js';
 
 const MOST = 20;
 
@@ -61,7 +63,7 @@ const list = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} an
 const SECTIONS = { general: 'General', tabs: 'Tabs', spaces: 'Workspaces', links: 'Split view and Glance', live: 'Live', search: 'Search', privacy: 'Privacy', translation: 'Translation', media: 'Media and downloads', engine: 'Engine', shortcuts: 'Shortcuts' };
 const sectionOf = (words) => (words ? Object.entries(SECTIONS).find(([id, name]) => id.startsWith(words.toLowerCase()) || name.toLowerCase().startsWith(words.toLowerCase())) : null);
 const SHOTS = { part: 'Take a screenshot of a part of the page', visible: 'Take a screenshot of the visible part', whole: 'Take a screenshot of the whole page' };
-const THEMES = { dark: 'dark', light: 'light', windows: 'system', system: 'system' };
+const THEMES = { dark: 'dark', light: 'light', ...(linux ? {} : { windows: 'system' }), system: 'system' };
 const engines = () => [...ENGINES, ...(S.settings.bangs ?? []).filter((bang) => bang.url.includes('%s'))];
 const engineNamed = (words) => engines().find((engine) => engine.name.toLowerCase().startsWith(words.toLowerCase()));
 /** A number within bounds, or null: "40", "40%". */
@@ -267,6 +269,7 @@ export const DO = {
     say: () => (!/^https?:/.test(current()?.url ?? '') ? no('This page can’t be translated') : jobOf(current()) ? 'Show the page as it was' : 'Translate this page'),
     run: () => (jobOf(current()) ? stopTranslating(current()) : translate(current())),
   },
+  'page.fill': { say: () => (/^https?:/.test(S.tabs.get(front())?.url ?? '') ? '' : no('Nothing here to sign in to')), run: () => fillIn() },
   'page.zap': { say: () => (/^https?:/.test(current()?.url ?? '') ? '' : no('Nothing here to hide')), run: () => zapCurrent() },
   'page.shot': {
     say: ({ words }) => {
@@ -346,7 +349,7 @@ export const DO = {
     pick: (words) => ['dark', 'light', 'windows'].filter((each) => each.startsWith(words) && THEMES[each] !== S.settings.theme),
     say: ({ words }) => {
       const to = starting(Object.keys(THEMES), words || 'none');
-      return !words ? `Change to ${document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'}` : to ? (THEMES[to] === 'system' ? 'Match Windows' : `Change to ${to}`) : no('dark, light or windows');
+      return !words ? `Change to ${document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'}` : to ? (THEMES[to] === 'system' ? `Match ${system}` : `Change to ${to}`) : no(`dark, light or ${linux ? 'system' : 'windows'}`);
     },
     run: ({ words }) => {
       settings({ theme: words ? THEMES[starting(Object.keys(THEMES), words)] : document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' });

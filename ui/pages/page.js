@@ -44,11 +44,12 @@ export const DEFAULTS = {
 };
 
 // Dark or light is the interface's to say: it knows the setting, and what Windows is set to.
-// Until it has answered, the page goes by what it's told websites should look like.
+// Until it has answered, the page goes by what the host wrote in it, or by what it's told websites
+// should look like.
 function paint(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
 }
-paint(window.matchMedia('(prefers-color-scheme: dark)').matches);
+if (!document.documentElement.dataset.theme) paint(window.matchMedia('(prefers-color-scheme: dark)').matches);
 ask('theme.get').then((dark) => {
   if (typeof dark === 'boolean') paint(dark);
 });

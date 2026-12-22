@@ -9,11 +9,12 @@ import { S, watch, changed, newTab, saveSettings } from './model.js';
 import { $, toast, report } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
+import { linux } from '../shared/platform.js';
 
 /** How things stand, as the host last said: { version, kind, offer: { version, notes }, ready,
  *  failed, from }. */
 let state = null;
-/** What the card says, when it's out: 'offer', 'fetching' or 'busy'. */
+/** What the card says, when it's out: 'offer', 'fetching', 'busy' or 'putting'. */
 let card = '';
 let goes = 0;
 let looked = 0;
@@ -90,7 +91,7 @@ function show(what) {
 
 /** Takes the new version: fetches it if it isn't here yet, then starts Drift again on it. */
 export async function run({ sure = false } = {}) {
-  if (!state?.offer || card === 'fetching') return;
+  if (!state?.offer || card === 'fetching' || card === 'putting') return;
   if (state.failed) {
     show('');
     return newTab(state.offer.notes);
@@ -103,7 +104,13 @@ export async function run({ sure = false } = {}) {
     show('');
     if (!state.ready) return toast(state.error ?? 'The update couldn\u2019t be fetched', 5000, 'close');
   }
-  send('update.install');
+  if (!linux) return send('update.install');
+  // Here it goes in before the window closes, and there's an answer only if it didn't.
+  show('putting');
+  state = (await ask('update.install')) ?? state;
+  show('');
+  if (state.error) toast(state.error, 5000, 'close');
+  tellPages();
 }
 
 /** The menu's line for it, when there is one. */
@@ -127,6 +134,7 @@ function draw() {
   const words = {
     offer: state.failed ? [`Drift ${version} couldn\u2019t be put in`, 'Get it'] : state.ready ? [`Drift ${version} is ready`, 'Restart'] : [`Drift ${version} is out`, 'Update and restart'],
     fetching: [`Fetching Drift ${version}\u2026`, ''],
+    putting: [`Putting in Drift ${version}\u2026`, ''],
     busy: ['A download is still running', 'Restart anyway'],
   }[card];
   const key = words.join('|');

@@ -2,6 +2,8 @@
 // is doing, and what a button does, are the interface's to know (see mini.js).
 
 import { icons } from './icons.js';
+import { linux } from '../shared/platform.js';
+import { dragged } from './dragged.js';
 
 const $ = (id) => document.getElementById(id);
 const id = location.hash.slice(1);
@@ -57,5 +59,6 @@ for (const [button, what] of Object.entries({ back: 'back', address: 'copy', kee
   $(button).addEventListener('click', () => ours.act(id, what));
 }
 window.addEventListener('resize', measure);
+if (linux) dragged((target) => target.closest('#bar') && !target.closest('button'), { move: () => ours.act(id, 'drag'), max: () => ours.act(id, 'max'), menu: () => ours.act(id, 'menu') });
 window.addEventListener('contextmenu', (event) => event.preventDefault());
 ours?.join(id, draw);

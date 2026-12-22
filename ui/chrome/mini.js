@@ -85,6 +85,7 @@ function act(id, what) {
     case 'copy': copy(mini); break;
     case 'keep': keep(mini); break;
     case 'min': case 'max': case 'full': send(`mini.${what}`, { id }); break;
+    case 'drag': case 'menu': send(`mini.${what}`, { id }); break;
     case 'close': close(id); break;
     case 'new':
       send('win.front');

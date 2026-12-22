@@ -1,0 +1,63 @@
+/* What's drawn only on Linux: see linux.js. */
+
+/* WebKit only goes by the older name. */
+body { -webkit-user-select: none; }
+input, textarea { -webkit-user-select: text; }
+
+#find, #wants {
+  position: fixed;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: rise 0.14s var(--ease);
+}
+#find { gap: 2px; padding: 5px 5px 5px 12px; }
+#find input { width: 190px; height: 28px; padding: 0; border: 0; outline: 0; background: none; user-select: text; }
+#find input::placeholder { color: var(--faint); }
+#find .count { padding: 0 8px; color: var(--faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+#find.none .count { color: var(--danger); }
+#find .icon, #wants .icon { width: 28px; height: 28px; }
+
+#wants { gap: 6px; padding: 8px 8px 8px 14px; max-width: min(560px, calc(100vw - 36px)); }
+#wants .text { min-width: 0; margin-right: 10px; }
+#wants .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#wants .hint { color: var(--muted); }
+#wants .plain { height: 28px; padding: 0 12px; flex: none; border-radius: 7px; background: var(--field); }
+#wants .plain:hover { background: var(--selected); }
+
+#hover {
+  position: fixed;
+  z-index: 1;
+  pointer-events: none;
+  padding: 4px 9px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+#hover.on { opacity: 1; }
+
+/* The key beside a sign-in box: see pass.js. */
+#fill {
+  position: fixed;
+  z-index: 6;
+  width: 28px;
+  height: 28px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  color: var(--text);
+  animation: rise 0.14s var(--ease);
+}
+#fill:hover { background: var(--selected); }

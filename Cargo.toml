@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mcp", "crates/sync", "platforms/windows", "platforms/macos"]
+members = ["crates/mcp", "crates/sync", "platforms/windows", "platforms/macos", "platforms/linux"]
 # A plain `cargo build` builds the Windows one; the others are named with -p on their own systems.
 default-members = ["platforms/windows"]
 

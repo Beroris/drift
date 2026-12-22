@@ -72,6 +72,8 @@ export const S = {
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
     hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [], aiTools: false,
+    // The 1Password account sign-ins are filled from, on Linux: see pass.js.
+    onePassword: '',
   },
   /** Whether Windows itself is set to dark. */
   systemDark: true,

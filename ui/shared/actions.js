@@ -26,6 +26,10 @@
 //
 // `engine` marks keys the engine answers by itself while a page has the keyboard. Drift leaves
 // them to it until they're changed.
+//
+// `not` names a system that has no such thing, and `only` the one system that has it.
+
+import { linux } from './platform.js';
 
 export const ACTIONS = [
   { id: 'tab.new', group: 'Tabs', name: 'New tab', icon: 'newtab', keys: ['ctrl+t', 'ctrl+n'], command: 'n', takes: { words: 'an address or a search' } },
@@ -49,7 +53,7 @@ export const ACTIONS = [
   { id: 'tab.closeothers', group: 'Tabs', name: 'Close other tabs', icon: 'close', command: 'xo', takes: { t: true, lone: 't' } },
   { id: 'tab.closebelow', group: 'Tabs', name: 'Close tabs below', icon: 'close', command: 'xb', takes: { t: true, lone: 't' } },
   { id: 'tab.clear', group: 'Tabs', name: 'Clear the tabs that aren’t pinned', icon: 'close', command: 'xa', also: 'close all clean' },
-  { id: 'tab.pop', group: 'Tabs', name: 'Pop video out', icon: 'pip', keys: ['alt+p'], command: 'pop', also: 'picture pip back' },
+  { id: 'tab.pop', group: 'Tabs', name: 'Pop video out', icon: 'pip', keys: ['alt+p'], command: 'pop', also: 'picture pip back', not: 'linux' },
   { id: 'tab.move', group: 'Tabs', name: 'Move tab to a workspace', icon: 'move', command: 'mv', takes: { t: true, w: true, many: true, lone: 'w', needs: 'w' }, also: 'send' },
 
   { id: 'page.address', group: 'Pages', name: 'Address bar', icon: 'search', keys: ['ctrl+l', 'alt+d', 'f6', 'ctrl+k', 'ctrl+e'] },
@@ -57,6 +61,7 @@ export const ACTIONS = [
   { id: 'page.copymd', group: 'Pages', name: 'Copy the address as Markdown', icon: 'markdown', keys: ['ctrl+alt+shift+c'], command: 'md', also: 'url link' },
   { id: 'page.shot', group: 'Pages', name: 'Take a screenshot', icon: 'shot', keys: ['ctrl+shift+s'], command: 'shot', takes: { words: 'part, visible or whole' }, also: 'picture capture' },
   { id: 'page.translate', group: 'Pages', name: 'Translate page', icon: 'translate', command: 'tr', also: 'language original' },
+  { id: 'page.fill', group: 'Pages', name: 'Fill from 1Password', icon: 'key', keys: ['ctrl+shift+x'], command: 'fill', also: 'password sign in login', only: 'linux' },
   { id: 'page.zap', group: 'Pages', name: 'Hide parts of the page', icon: 'zap', command: 'zap', also: 'remove restyle' },
   { id: 'page.back', group: 'Pages', name: 'Back', icon: 'back', keys: ['alt+left'], engine: true, command: 'b' },
   { id: 'page.forward', group: 'Pages', name: 'Forward', icon: 'forward', keys: ['alt+right'], engine: true, command: 'f' },
@@ -92,10 +97,10 @@ export const ACTIONS = [
   { id: 'drift.history', group: 'Drift', name: 'Library', icon: 'library', keys: ['ctrl+h', 'alt+shift+l'], command: 'h', also: 'history lib pages closed played' },
   { id: 'drift.private', group: 'Drift', name: 'New private window', icon: 'private', keys: ['ctrl+shift+p', 'ctrl+shift+n'], command: 'private', also: 'incognito' },
   { id: 'drift.downloads', group: 'Drift', name: 'Downloads', icon: 'download', keys: ['ctrl+j'], command: 'dl' },
-  { id: 'drift.extensions', group: 'Drift', name: 'Extensions', icon: 'puzzle', keys: ['ctrl+shift+a'], command: 'ext' },
+  { id: 'drift.extensions', group: 'Drift', name: 'Extensions', icon: 'puzzle', keys: ['ctrl+shift+a'], command: 'ext', not: 'linux' },
   { id: 'drift.settings', group: 'Drift', name: 'Settings', icon: 'settings', keys: ['ctrl+,'], command: 'set', takes: { words: 'a section, such as tabs' }, also: 'options preferences' },
   { id: 'drift.clear', group: 'Drift', name: 'Clear browsing data', icon: 'trash', keys: ['ctrl+shift+delete'], command: 'clear', takes: { words: 'what, and from when: cache cookies day' }, also: 'cookies cache' },
-  { id: 'drift.theme', group: 'Drift', name: 'Change the theme', icon: 'image', command: 'theme', takes: { words: 'dark, light or windows' }, also: 'dark light' },
+  { id: 'drift.theme', group: 'Drift', name: 'Change the theme', icon: 'image', command: 'theme', takes: { words: `dark, light or ${linux ? 'system' : 'windows'}` }, also: 'dark light' },
   { id: 'drift.engine', group: 'Drift', name: 'Change the search engine', icon: 'search', command: 'engine', takes: { words: 'its name', needs: 'words' }, also: 'google duckduckgo' },
   { id: 'drift.bang', group: 'Drift', name: 'Make a bang for this site', icon: 'search', command: 'bang', takes: { words: 'a word, and an address if not this one', needs: 'words' }, also: 'add own keyword' },
   { id: 'drift.name', group: 'Drift', name: 'Give a command another name', icon: 'text', command: 'name', takes: { words: 'a command, then its new name', needs: 'words' }, also: 'alias own' },
@@ -105,7 +110,7 @@ export const ACTIONS = [
   { id: 'drift.outlook', group: 'Drift', name: 'Copy what Outlook has said', icon: 'copy', command: 'outlook', also: 'mail calendar live report' },
   { id: 'drift.restart', group: 'Drift', name: 'Restart Drift', icon: 'reload', command: 'restart' },
   { id: 'drift.quit', group: 'Drift', name: 'Close Drift', icon: 'close', command: 'quit', also: 'exit' },
-];
+].filter((action) => (linux ? action.not !== 'linux' : action.only !== 'linux'));
 
 /** The keys an action has now: the owner's, or the ones it began with. */
 export const keysOf = (action, settings) => settings.shortcuts?.[action.id] ?? action.keys ?? [];
@@ -154,7 +159,7 @@ export function refused(combo) {
   const bare = !combo.startsWith('ctrl+') && !combo.startsWith('alt+');
   if (bare && !/^f\d+$/.test(key)) return 'Hold Ctrl or Alt with it, or use a function key.';
   if (EDITING.includes(combo)) return `${sayKey(combo)} is for editing text.`;
-  if (['alt+f4', 'alt+space', 'alt+tab', 'alt+shift+tab', 'ctrl+shift+escape', 'ctrl+alt+delete', 'alt+escape'].includes(combo)) return `Windows keeps ${sayKey(combo)} for itself.`;
+  if (['alt+f4', 'alt+space', 'alt+tab', 'alt+shift+tab', 'ctrl+shift+escape', 'ctrl+alt+delete', 'alt+escape'].includes(combo)) return `${linux ? 'The desktop' : 'Windows'} keeps ${sayKey(combo)} for itself.`;
   return '';
 }
 

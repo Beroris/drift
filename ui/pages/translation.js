@@ -2,6 +2,7 @@
 // and the languages kept on this PC.
 
 import { ask, on, el } from './page.js';
+import { system } from '../shared/platform.js';
 import { engine, nameOf, own, sources, targets } from '../shared/languages.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,7 @@ export function translation(kept, set) {
     const { always, never, to: chosen } = rules();
     const options = (codes) => codes.map((code) => new Option(nameOf(code), code));
     const mine = own();
-    to.replaceChildren(new Option(`${nameOf(mine)}, like Windows`, ''), ...options(targets(list).filter((code) => code !== mine)));
+    to.replaceChildren(new Option(`${nameOf(mine)}, like ${system}`, ''), ...options(targets(list).filter((code) => code !== mine)));
     to.value = chosen;
     add.replaceChildren(new Option('Add a language', ''), ...options(sources(list).filter((code) => !always.includes(code) && code !== (chosen || mine))));
     add.disabled = !list;

@@ -36,7 +36,9 @@ import { newFolderItems } from './livefolders.js';
 import { spaceItems, newSpaceItems, routeItem, tellSpaces } from './spaces.js';
 import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
-import { mac, typed as typedHere } from '../shared/platform.js';
+import { mac, linux, typed as typedHere } from '../shared/platform.js';
+import './linux.js';
+import { fillIn, lendFill } from './pass.js';
 
 const app = $('app');
 
@@ -411,6 +413,7 @@ function vimKey(event) {
 }
 
 lend({ fixed: (combo) => shortcut(combo, true) });
+lendFill({ settings: () => openPage('settings', 'privacy') });
 lendMore({ openBar, openPage, goTo, applyTheme });
 
 /** Does what a shortcut stands for. True if it was one of ours. A key may have been changed, so
@@ -490,8 +493,10 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+alt+o': model.keepGlance(); return true;
     case 'ctrl+h': case 'alt+shift+l': openLibrary(); return true;
     case 'ctrl+j': openLibrary('file'); return true;
-    case 'alt+p': if (tab) pop(tab.id); return true;
-    case 'ctrl+shift+a': openPage('extensions'); return true;
+    case 'alt+p': if (tab && !linux) pop(tab.id); return true;
+    // Elsewhere it's an extension's to have: 1Password's own uses it.
+    case 'ctrl+shift+x': if (!linux) break; fillIn(); return true;
+    case 'ctrl+shift+a': if (!linux) openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;
     case 'f11': send('win.fullscreen', { on: !S.window.fullscreen }); return true;
@@ -697,7 +702,7 @@ $('menu').addEventListener('click', () => {
     null,
     { label: 'Library', icon: 'library', keys: 'Ctrl+H', run: () => openLibrary() },
     { label: 'Downloads', icon: 'download', keys: 'Ctrl+J', run: () => openLibrary('file') },
-    !S.private && { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
+    !S.private && !linux && { label: 'Extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => openPage('extensions') },
     null,
     { label: 'Print', icon: 'print', keys: 'Ctrl+P', disabled: !tab, run: () => send('view.print', { id: tab.id }) },
     { label: 'Developer tools', icon: 'inspect', keys: 'F12', disabled: !tab, run: () => send('view.devtools', { id: tab.id }) },

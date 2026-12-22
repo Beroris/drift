@@ -3,6 +3,7 @@
 
 import { tell, on, el } from './page.js';
 import { dress } from '../shared/looks.js';
+import { linux } from '../shared/platform.js';
 
 const $ = (id) => document.getElementById(id);
 const MINUTES = [[1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [0, 'Never']];
@@ -51,8 +52,8 @@ function drawLock({ spaces, locked, lockWith, lockAfter }) {
     const now = el('button.button', {}, 'Lock');
     now.addEventListener('click', () => tell('lock.now'));
     rows.push(
-      el('div.row', {}, text('Unlock with', 'One unlock opens every locked workspace.'), el('div.buttons', {}, lockWith === 'pin' && change, choice([['hello', 'Windows Hello'], ['pin', 'A PIN']], lockWith, (how) => tell('lock.with', { with: how }), 'Unlock with'))),
-      el('div.row', {}, text('Lock when you’re away', 'After this long without the mouse or keyboard. It also locks when Windows does, when the PC sleeps and when Drift closes.'), choice(minutes, lockAfter, (after) => tell('settings.set', { key: 'lockAfter', value: Number(after) }), 'Lock when you’re away')),
+      el('div.row', {}, text('Unlock with', 'One unlock opens every locked workspace.'), el('div.buttons', {}, lockWith === 'pin' && change, linux ? 'A PIN' : choice([['hello', 'Windows Hello'], ['pin', 'A PIN']], lockWith, (how) => tell('lock.with', { with: how }), 'Unlock with'))),
+      el('div.row', {}, text('Lock when you’re away', `After this long without the mouse or keyboard. It also locks when ${linux ? 'the screen' : 'Windows'} does, when the PC sleeps and when Drift closes.`), choice(minutes, lockAfter, (after) => tell('settings.set', { key: 'lockAfter', value: Number(after) }), 'Lock when you’re away')),
       el('div.row', {}, text('Lock now', 'Ctrl+Alt+L does it from anywhere in Drift.'), now),
     );
   }

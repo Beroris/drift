@@ -69,6 +69,7 @@ export const icons = {
   shot: line('<path d="M5.5 2.75h-1a1.75 1.75 0 0 0-1.75 1.75v1M10.5 2.75h1a1.75 1.75 0 0 1 1.75 1.75v1M2.75 10.5v1a1.75 1.75 0 0 0 1.75 1.75h1M13.25 10.5v1a1.75 1.75 0 0 1-1.75 1.75h-1"/><circle cx="8" cy="8" r="2"/>'),
   // A tab drawn in dashes: one that won't be remembered.
   private: line('<rect x="2.5" y="3.5" width="11" height="9" rx="2.25" stroke-dasharray="2.1 2.35"/>'),
+  key: line('<circle cx="5.25" cy="10.75" r="2.75"/><path d="m7.25 8.75 5.5-5.5M10.5 5.5l2 2"/>'),
   keys: line('<rect x="2" y="4" width="12" height="8" rx="2"/><path d="M4.75 6.75h.01M7 6.75h.01M9.25 6.75h.01M11.5 6.75h.01M5.5 9.5h5"/>'),
   // Live previews and live folders: mail, pull requests, issues, feeds, calendars.
   mail: line('<rect x="2" y="3.5" width="12" height="9" rx="2"/><path d="m2.75 5.25 4.1 3.1a1.9 1.9 0 0 0 2.3 0l4.1-3.1"/>'),

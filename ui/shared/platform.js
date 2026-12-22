@@ -8,6 +8,14 @@ const agent = navigator.userAgent;
 
 /** Drift for macOS, in WebKit. WebView2 on Windows says Windows and Chrome. */
 export const mac = /Macintosh/.test(agent) && !/Chrome\//.test(agent);
+/** Drift for Linux, in WebKit. With nothing to say otherwise it's Windows. */
+export const linux = /Linux/.test(agent) && !/Android/.test(agent);
+
+/** What the settings Drift can follow belong to, as it's written in a sentence. A Mac's own words
+ *  are put in afterwards, by macwords.js. */
+export const system = linux ? 'your desktop' : 'Windows';
+
+if (linux) document.documentElement.dataset.platform = 'linux';
 
 if (mac) {
   document.documentElement.dataset.platform = 'mac';

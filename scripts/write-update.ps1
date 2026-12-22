@@ -8,6 +8,10 @@
 #
 # -Files is the address the two files can be fetched from, and -Notes the page about the release.
 # With a key made by scripts/update-key.ps1, the file is signed.
+#
+# The Linux version has a part of its own, with its own version and signature. It's written when the
+# two files from scripts/package-linux.sh are in dist/ as well. Without them, what the last file said
+# about Linux stays, so Windows can have a release without one.
 param(
     [string]$Version,
     [string]$Files,
@@ -27,6 +31,18 @@ foreach ($kind in "Setup", "Portable") {
     $hash = (Get-FileHash (Join-Path $Dist $name) -Algorithm SHA256).Hash.ToLower()
     $page[$kind.ToLower()] = [ordered]@{ url = "$Files/$name"; sha256 = $hash }
 }
+$linux = $null
+$deb, $tar = "drift_${Version}_amd64.deb", "Drift-$Version-linux-x86_64.tar.gz"
+$there = @($deb, $tar | Where-Object { Test-Path (Join-Path $Dist $_) })
+if ($there.Count -eq 1) { throw "only $there is in $Dist, and a Linux release needs both $deb and $tar" }
+if ($there.Count -eq 2) {
+    $linux = [ordered]@{ version = $Version; notes = $Notes }
+    foreach ($file in @{ kind = "deb"; name = $deb }, @{ kind = "tar"; name = $tar }) {
+        $linux[$file.kind] = [ordered]@{ url = "$Files/$($file.name)"; sha256 = (Get-FileHash (Join-Path $Dist $file.name) -Algorithm SHA256).Hash.ToLower() }
+    }
+} elseif (Test-Path $Out) {
+    $kept = (Get-Content $Out -Raw | ConvertFrom-Json).'linux-x86_64'
+}
 if (Test-Path $Key) {
     $secret = (Get-Content $Key -Raw).Trim() | ConvertTo-SecureString
     $signer = [Security.Cryptography.ECDsa]::Create()
@@ -34,6 +50,12 @@ if (Test-Path $Key) {
     # The same text Drift puts together before it checks: see `offered` in update.rs.
     $text = "Drift $Version`nsetup $($page.setup.sha256)`nportable $($page.portable.sha256)`n"
     $page.signature = [Convert]::ToBase64String($signer.SignData([Text.Encoding]::ASCII.GetBytes($text), [Security.Cryptography.HashAlgorithmName]::SHA256))
+    if ($linux) {
+        # And the same as `signed_text` in the Linux host's update.rs.
+        $text = "Drift $Version linux-x86_64`ndeb $($linux.deb.sha256)`ntar $($linux.tar.sha256)`n"
+        $linux.signature = [Convert]::ToBase64String($signer.SignData([Text.Encoding]::ASCII.GetBytes($text), [Security.Cryptography.HashAlgorithmName]::SHA256))
+    }
 }
+if ($linux) { $page.'linux-x86_64' = $linux } elseif ($kept) { $page.'linux-x86_64' = $kept }
 [IO.File]::WriteAllText($Out, (($page | ConvertTo-Json) -replace "`r`n", "`n") + "`n")
 Write-Host "wrote $Out$(if (-not $page.signature) { ', not signed: there is no key' })"

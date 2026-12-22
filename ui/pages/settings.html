@@ -613,6 +613,8 @@
 </div>
 <script type="module" src="mac.js"></script>
 <script type="module">
+import './linux.js';
+import { linux } from '../shared/platform.js';
 import { ask, tell, on, settings, send, el } from './page.js';
 import { showSpaces } from './spaces.js';
 import { translation } from './translation.js';
@@ -640,7 +642,7 @@ const SHORTCUTS = [
     ['Mute or unmute', 'Ctrl+M'],
     ['Select several tabs', 'Ctrl+Click'],
     ['Select a run of tabs', 'Shift+Click'],
-    ['Pop the page\u2019s video out, or put it back', 'Alt+P'],
+    ...(linux ? [] : [['Pop the page\u2019s video out, or put it back', 'Alt+P']]),
   ]],
   ['Pages', [
     ['Address bar', 'Ctrl+L'],
@@ -676,7 +678,7 @@ const SHORTCUTS = [
   ['Drift', [
     ['Library: pages, downloads, closed tabs', 'Ctrl+H', 'Alt+Shift+L'],
     ['Downloads', 'Ctrl+J'],
-    ['Extensions', 'Ctrl+Shift+A'],
+    ...(linux ? [] : [['Extensions', 'Ctrl+Shift+A']]),
     ['Settings', 'Ctrl+,'],
     ['Clear browsing data', 'Ctrl+Shift+Del'],
     ['Developer tools', 'F12'],
@@ -822,6 +824,11 @@ let update = null;
 function showUpdate(note = '') {
   const { offer, ready, failed, kind, checked } = update ?? {};
   const how = { auto: 'Drift looks once a day, fetches a new version quietly, and puts it in when you close it.', ask: 'Drift looks once a day, and says when there\u2019s one. Nothing is fetched until you say so.', off: 'Drift only looks when you press Check now.' };
+  // A copy the system put in takes the administrator's password to replace.
+  if (kind === 'deb') {
+    how.auto = 'Drift looks once a day and fetches a new version quietly. Putting it in takes your password, so it waits for you to press Restart.';
+    $('updates').querySelector('[value="auto"]').textContent = 'Fetch them for me';
+  }
   $('update-how').textContent = how[kept.updates] ?? how.auto;
   const at = checked ? new Date(checked) : null;
   const when = at && (at.toDateString() === new Date().toDateString() ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : at.toLocaleDateString([], { day: 'numeric', month: 'long' }));
@@ -1136,7 +1143,7 @@ document.querySelector('[data-key="vimKeys"]').addEventListener('click', drawSho
 
 if (about.version) {
   $('about').textContent = `Drift ${about.version}`;
-  $('engine-about').textContent = `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
+  $('engine-about').textContent = linux ? `Drift shows pages with WebKitGTK ${about.engine}, which is updated with your system.` : `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
 on('settings', (message) => {

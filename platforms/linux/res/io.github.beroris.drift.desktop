@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Drift
+GenericName=Web Browser
+Comment=A light web browser with its tabs down the side
+Exec=drift %U
+Icon=io.github.beroris.drift
+Terminal=false
+StartupNotify=true
+Categories=Network;WebBrowser;
+Keywords=internet;www;browser;web;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;application/xhtml+xml;
+Actions=private;
+
+[Desktop Action private]
+Name=New private window
+Exec=drift --private

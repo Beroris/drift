@@ -135,7 +135,7 @@ export function pick(mode) {
   const style = new CSSStyleSheet();
   style.replaceSync(`
     :host { border: 0; padding: 0; margin: 0; width: auto; height: auto; background: none; }
-    .sheet { position: absolute; inset: 0; cursor: ${mode === 'shot' ? 'crosshair' : 'default'}; overflow: hidden; touch-action: none; user-select: none;
+    .sheet { position: absolute; inset: 0; cursor: ${mode === 'shot' ? 'crosshair' : 'default'}; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none;
       background: ${mode === 'shot' ? 'rgba(0, 0, 0, 0.28)' : 'transparent'}; transition: background 0.16s ease-out; }
     .sheet.over { background: transparent; }
     .box { position: absolute; left: 0; top: 0; box-sizing: border-box; border-radius: 4px; opacity: 0; pointer-events: none;
