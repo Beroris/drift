@@ -291,13 +291,38 @@ pub fn turn_wheel(id: &str, sideways: bool, turned: i32, ctrl: bool, at: POINT, 
     pass
 }
 
-/// Runs `task` on the window's thread once `ms` milliseconds have gone by.
-pub fn after(ms: u64, task: impl FnOnce() + 'static) {
-    let task = Parcel::new(task);
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        from_worker(move || task.open()());
-    });
+thread_local! {
+    /// What [`after`] has waiting, by its timer's number.
+    static TIMED: RefCell<HashMap<usize, Box<dyn FnOnce()>>> = RefCell::new(HashMap::new());
+}
+
+/// Runs `task` on the window's thread once `ms` milliseconds have gone by, unless it's called off
+/// first with [`call_off`] and the number this gives. It's one of Windows's own timers, so waiting
+/// takes no thread and no processor time.
+pub fn after(ms: u64, task: impl FnOnce() + 'static) -> usize {
+    let timer = unsafe { SetTimer(None, 0, ms.min(i32::MAX as u64) as u32, Some(timed)) };
+    TIMED.with(|timed| timed.borrow_mut().insert(timer, Box::new(task)));
+    timer
+}
+
+/// Calls off what [`after`] was to run, if it hasn't yet.
+pub fn call_off(timer: usize) {
+    // Dropped once the list is let go of: what the task holds may call something off itself.
+    let task = TIMED.with(|timed| timed.borrow_mut().remove(&timer));
+    if task.is_some() {
+        unsafe {
+            let _ = KillTimer(None, timer);
+        }
+    }
+}
+
+extern "system" fn timed(_: HWND, _: u32, timer: usize, _: u32) {
+    unsafe {
+        let _ = KillTimer(None, timer);
+    }
+    if let Some(task) = TIMED.with(|timed| timed.borrow_mut().remove(&timer)) {
+        task();
+    }
 }
 
 /// Hands back `answer` to be called once: with whatever comes first, or with `late` if nothing
@@ -305,13 +330,16 @@ pub fn after(ms: u64, task: impl FnOnce() + 'static) {
 pub fn in_time<T: 'static>(ms: u64, late: T, answer: impl FnOnce(T) + 'static) -> impl FnOnce(T) + 'static {
     let answer: std::rc::Rc<RefCell<Option<Box<dyn FnOnce(T)>>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(answer))));
     let waiting = answer.clone();
-    after(ms, move || {
-        if let Some(answer) = waiting.borrow_mut().take() {
+    let timer = after(ms, move || {
+        let answer = waiting.borrow_mut().take();
+        if let Some(answer) = answer {
             answer(late);
         }
     });
     move |value| {
-        if let Some(answer) = answer.borrow_mut().take() {
+        call_off(timer);
+        let answer = answer.borrow_mut().take();
+        if let Some(answer) = answer {
             answer(value);
         }
     }

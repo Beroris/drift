@@ -17,7 +17,7 @@ use crate::{agents, log};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -28,6 +28,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PR
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::*;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 use windows::core::{PCWSTR, PWSTR};
 
 /// The longest line the tool's side may send. Nothing it has to say comes near this.
@@ -36,8 +37,8 @@ const MOST_IN: usize = 1024 * 1024;
 /// Each tool has a shorter limit of its own in Drift; this catches a Drift that has stopped.
 const CALL_LIMIT: Duration = Duration::from_secs(150);
 
-/// What every copy of Drift and `drift mcp` agree to call one data folder's pipe and its sign
-/// that Drift is running: the folder's path, folded into a number.
+/// What every copy of Drift and `drift mcp` agree to call one data folder's pipe: the folder's
+/// path, folded into a number.
 fn key() -> String {
     // Written either way round, a folder is the same folder.
     let folder = util::data_folder().to_string_lossy().replace('/', "\\").trim_start_matches(r"\\?\").trim_end_matches('\\').to_lowercase();
@@ -53,29 +54,45 @@ fn pipe_name() -> String {
     format!(r"\\.\pipe\drift-mcp-{}", key())
 }
 
-fn running_name() -> String {
-    format!(r"Local\drift-running-{}", key())
-}
-
-/// Puts up the sign that this Drift is running, so `drift mcp` can tell "not running" from
-/// "AI tools are off". It costs nothing, and goes when Drift does.
-pub fn say_running() {
-    unsafe {
-        // Never closed: it's kept for as long as Drift runs.
-        let _ = CreateEventW(None, true, false, PCWSTR(wide(&running_name()).as_ptr()));
+/// Whether a Drift started from this same file has its window up, so `drift mcp` can tell "not
+/// running" from "AI tools are off". Drift itself does nothing for this while they're off.
+fn running() -> bool {
+    let own = std::env::current_exe().unwrap_or_default();
+    let mut last = None;
+    while let Ok(window) = unsafe { FindWindowExW(None, last, crate::app::CLASS, None) } {
+        last = Some(window);
+        let mut process = 0u32;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+        if program_of(process).is_some_and(|exe| same_file(&exe, &own)) {
+            return true;
+        }
     }
+    false
 }
 
 // ---------------------------------------------------------------------------------------------
 // Drift's side
 // ---------------------------------------------------------------------------------------------
 
-/// The pipe while it's open: the sign to stop waiting for connections, and each connection's sign
-/// to stop, by its number.
+/// The pipe while it's open: the end waiting for the next tool to connect, and each connection's
+/// sign to stop, by its number.
 struct Open {
-    stop: isize,
+    waiting: Option<End>,
     cuts: HashMap<u64, isize>,
 }
+
+/// An end of the pipe that nobody has connected to yet. Windows watches it and calls
+/// [`connected`] when someone does, so waiting takes no thread.
+struct End {
+    number: u64,
+    pipe: HANDLE,
+    ready: HANDLE,
+    wait: PTP_WAIT,
+    overlapped: Box<OVERLAPPED>,
+}
+
+// Whoever takes it out of `OPEN` has it to itself, on whichever thread that is.
+unsafe impl Send for End {}
 
 static OPEN: Mutex<Option<Open>> = Mutex::new(None);
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -90,20 +107,28 @@ pub fn open() {
     if open.is_some() {
         return;
     }
-    let Some(stop) = event() else { return };
-    *open = Some(Open { stop: stop.0 as isize, cuts: HashMap::new() });
-    let stop = stop.0 as isize;
-    std::thread::spawn(move || listen(HANDLE(stop as *mut _)));
+    let Some(waiting) = listen(true) else { return };
+    *open = Some(Open { waiting: Some(waiting), cuts: HashMap::new() });
     log!("ai tools: pipe open");
 }
 
 /// Closes the pipe and every connection on it, at once. Calls under way are answered that AI
 /// tools were turned off.
 pub fn close() {
+    // Taken out first: a connection arriving at this moment finds nothing, and leaves it all be.
     let open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
     let Some(open) = open else { return };
     unsafe {
-        let _ = SetEvent(HANDLE(open.stop as *mut _));
+        if let Some(end) = open.waiting {
+            SetThreadpoolWait(end.wait, None, None);
+            WaitForThreadpoolWaitCallbacks(end.wait, true);
+            let _ = CancelIoEx(end.pipe, Some(&*end.overlapped));
+            let mut got = 0u32;
+            let _ = GetOverlappedResult(end.pipe, &*end.overlapped, &mut got, true);
+            CloseThreadpoolWait(end.wait);
+            let _ = CloseHandle(end.ready);
+            let _ = CloseHandle(end.pipe);
+        }
         for cut in open.cuts.values() {
             let _ = SetEvent(HANDLE(*cut as *mut _));
         }
@@ -123,7 +148,14 @@ pub fn cut(connection: u64) {
 }
 
 /// Who may open the pipe: this Windows user, and nobody else, not even an administrator.
+/// Worked out once and kept for as long as Drift runs: every new end of the pipe is made with it.
 fn only_this_user() -> Option<SECURITY_ATTRIBUTES> {
+    static RULES: OnceLock<Option<isize>> = OnceLock::new();
+    let rules = (*RULES.get_or_init(rules_for_user))?;
+    Some(SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: rules as *mut _, bInheritHandle: false.into() })
+}
+
+fn rules_for_user() -> Option<isize> {
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
@@ -141,95 +173,82 @@ fn only_this_user() -> Option<SECURITY_ATTRIBUTES> {
         let rules = wide(&format!("D:P(A;;GA;;;{sid})(D;;GA;;;NU)"));
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(rules.as_ptr()), 1, &mut descriptor, None).ok()?;
-        // Kept for as long as Drift runs: every new end of the pipe is made with it.
-        Some(SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: descriptor.0, bInheritHandle: false.into() })
+        Some(descriptor.0 as isize)
     }
 }
 
-/// Waits for connections, each on an end of the pipe of its own, until told to stop.
-fn listen(stop: HANDLE) {
+/// Makes an end of the pipe and has Windows call [`connected`] once someone is on it.
+fn listen(first: bool) -> Option<End> {
     let Some(security) = only_this_user() else {
         log!("ai tools: no way to keep the pipe private, so it stays shut");
-        return;
+        return None;
     };
     let name = wide(&pipe_name());
-    let mut first = true;
-    loop {
-        let flags = FILE_FLAG_OVERLAPPED | PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { FILE_FLAGS_AND_ATTRIBUTES(0) };
-        let end = unsafe { CreateNamedPipeW(PCWSTR(name.as_ptr()), flags, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, Some(&security)) };
-        if end.is_invalid() {
+    let flags = FILE_FLAG_OVERLAPPED | PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { FILE_FLAGS_AND_ATTRIBUTES(0) };
+    let ready = event()?;
+    unsafe {
+        let pipe = CreateNamedPipeW(PCWSTR(name.as_ptr()), flags, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, Some(&security));
+        if pipe.is_invalid() {
             // Another program holds the name: it could be pretending to be Drift, so nothing of
             // Drift's goes near it.
-            log!("ai tools: can't open the pipe: {:?}", unsafe { GetLastError() });
-            return;
+            log!("ai tools: can't open the pipe: {:?}", GetLastError());
+            let _ = CloseHandle(ready);
+            return None;
         }
-        first = false;
-        match wait_for_connection(end, stop) {
-            Some(true) => {
-                let number = NEXT.fetch_add(1, Ordering::Relaxed);
-                let Some(cut) = event() else {
-                    unsafe {
-                        let _ = CloseHandle(end);
-                    }
-                    continue;
-                };
-                let still = OPEN.lock().ok().and_then(|mut open| {
-                    open.as_mut().map(|open| {
-                        open.cuts.insert(number, cut.0 as isize);
-                    })
-                });
-                if still.is_none() {
-                    unsafe {
-                        let _ = CloseHandle(end);
-                        let _ = CloseHandle(cut);
-                    }
-                    return;
-                }
-                let (end, cut) = (end.0 as isize, cut.0 as isize);
-                std::thread::spawn(move || serve(number, HANDLE(end as *mut _), HANDLE(cut as *mut _)));
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut overlapped = Box::new(OVERLAPPED { hEvent: ready, ..Default::default() });
+        let started = match ConnectNamedPipe(pipe, Some(&mut *overlapped)) {
+            Err(error) if error.code() == ERROR_IO_PENDING.to_hresult() => true,
+            // Someone was quicker than the wait: they're on it already.
+            Err(error) if error.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
+                overlapped.Internal = 0;
+                SetEvent(ready).is_ok()
             }
-            Some(false) => unsafe {
-                let _ = CloseHandle(end);
-            },
-            None => {
-                unsafe {
-                    let _ = CloseHandle(end);
-                    let _ = CloseHandle(stop);
-                }
-                return;
-            }
-        }
+            other => other.is_ok(),
+        };
+        let wait = if started { CreateThreadpoolWait(Some(connected), Some(number as usize as *mut _), None).ok() } else { None };
+        let Some(wait) = wait else {
+            log!("ai tools: can't wait on the pipe");
+            let _ = CloseHandle(pipe);
+            let _ = CloseHandle(ready);
+            // Closing the pipe ends the wait for a connection, but only soon: it's left what it
+            // writes to.
+            std::mem::forget(overlapped);
+            return None;
+        };
+        SetThreadpoolWait(wait, Some(ready), None);
+        Some(End { number, pipe, ready, wait, overlapped })
     }
 }
 
-/// Waits for someone to connect to `end`. `Some(false)` for a connection that failed, `None` once
-/// told to stop.
-fn wait_for_connection(end: HANDLE, stop: HANDLE) -> Option<bool> {
-    let Some(ready) = event() else { return Some(false) };
-    let mut overlapped = OVERLAPPED { hEvent: ready, ..Default::default() };
-    let connected = unsafe {
-        match ConnectNamedPipe(end, Some(&mut overlapped)) {
-            Ok(()) => Some(true),
-            Err(error) if error.code() == ERROR_PIPE_CONNECTED.to_hresult() => Some(true),
-            Err(error) if error.code() == ERROR_IO_PENDING.to_hresult() => match WaitForMultipleObjects(&[ready, stop], false, INFINITE) {
-                WAIT_OBJECT_0 => {
-                    let mut got = 0u32;
-                    Some(GetOverlappedResult(end, &overlapped, &mut got, false).is_ok())
-                }
-                _ => {
-                    let _ = CancelIoEx(end, Some(&overlapped));
-                    let mut got = 0u32;
-                    let _ = GetOverlappedResult(end, &overlapped, &mut got, true);
-                    None
-                }
-            },
-            Err(_) => Some(false),
-        }
-    };
+/// Someone has connected to the end numbered `number`, or trying to failed. Another end takes its
+/// place, and this one is looked after on a thread of its own until it's done with.
+extern "system" fn connected(_: PTP_CALLBACK_INSTANCE, number: *mut core::ffi::c_void, _: PTP_WAIT, _: u32) {
+    let number = number as usize as u64;
+    let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Closed meanwhile: whoever closed it sees to the end too.
+    let Some(open) = open.as_mut() else { return };
+    let Some(end) = open.waiting.take_if(|end| end.number == number) else { return };
     unsafe {
-        let _ = CloseHandle(ready);
+        let mut got = 0u32;
+        let there = GetOverlappedResult(end.pipe, &*end.overlapped, &mut got, false).is_ok();
+        CloseThreadpoolWait(end.wait);
+        let _ = CloseHandle(end.ready);
+        open.waiting = listen(false);
+        let Some(cut) = event().filter(|_| there) else {
+            let _ = CloseHandle(end.pipe);
+            return;
+        };
+        open.cuts.insert(number, cut.0 as isize);
+        let (pipe, cut) = (end.pipe.0 as isize, cut.0 as isize);
+        // It waits for most of its life, and never goes deep.
+        let started = std::thread::Builder::new().stack_size(128 * 1024).spawn(move || serve(number, HANDLE(pipe as *mut _), HANDLE(cut as *mut _)));
+        if started.is_err() {
+            open.cuts.remove(&number);
+            let _ = CloseHandle(HANDLE(pipe as *mut _));
+            let _ = CloseHandle(HANDLE(cut as *mut _));
+        }
     }
-    connected
 }
 
 /// Why reading or writing stopped.
@@ -296,6 +315,10 @@ impl Lines {
         loop {
             if let Some(end) = self.have.iter().position(|byte| *byte == b'\n') {
                 let line: Vec<u8> = self.have.drain(..=end).collect();
+                // A picture is megabytes: the room it took isn't kept.
+                if self.have.is_empty() {
+                    self.have = Vec::new();
+                }
                 return Ok(String::from_utf8_lossy(&line[..end]).trim_end_matches('\r').to_string());
             }
             if self.have.len() > most {
@@ -305,7 +328,8 @@ impl Lines {
             if left.is_some_and(|left| left.is_zero()) {
                 return Err(Stopped::Late);
             }
-            let mut buffer = vec![0u8; 64 * 1024];
+            // Small while nothing has come: a tool is quiet for most of the time it's connected.
+            let mut buffer = vec![0u8; if self.have.is_empty() { 4 * 1024 } else { 64 * 1024 }];
             let got = io(self.handle, cut, left, None, Some(&mut buffer))?;
             if got == 0 {
                 continue;
@@ -546,15 +570,10 @@ impl Link {
                     let _ = WaitNamedPipeW(PCWSTR(name.as_ptr()), 2_000);
                 },
                 Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
-                    let running = unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, PCWSTR(wide(&running_name()).as_ptr())) };
-                    return Err(match running {
-                        Ok(sign) => {
-                            unsafe {
-                                let _ = CloseHandle(sign);
-                            }
-                            "Drift is running, but AI tools are turned off. The owner can turn them on in Drift: Settings, AI tools.".into()
-                        }
-                        Err(_) => "Drift isn't running. Ask the owner to start Drift, then try again.".into(),
+                    return Err(if running() {
+                        "Drift is running, but AI tools are turned off. The owner can turn them on in Drift: Settings, AI tools.".into()
+                    } else {
+                        "Drift isn't running. Ask the owner to start Drift, then try again.".into()
                     });
                 }
                 Err(_) => return Err("Drift refused the connection.".into()),
