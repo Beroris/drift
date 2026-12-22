@@ -16,9 +16,13 @@
     const secret = new WeakSet();
     // By its name, as one in a frame is of that frame's own kind.
     const isSecret = (element) => element.localName === 'input' && (element.type === 'password' || secret.has(element) || /(current|new)-password/i.test(element.autocomplete));
-    /** The password fields of the page, noted, and those of its frames that can be seen into. */
+    /** The password fields of the page, noted, and those of its frames and shadow roots that can be seen into. */
     const passwords = (page = document) => {
       const found = [...page.querySelectorAll('input')].filter((each) => isSecret(each) && secret.add(each));
+      for (const each of page.querySelectorAll('*')) {
+        // Not a field's own shadow root, which is the browser's.
+        if (each.shadowRoot && each.localName !== 'input') found.push(...passwords(each.shadowRoot));
+      }
       for (const frame of page.querySelectorAll('iframe, frame')) {
         try {
           if (frame.contentDocument) found.push(...passwords(frame.contentDocument));
