@@ -1044,9 +1044,7 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
 fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
     let Some(page) = web::web(id) else { return then(Err("The tab has no page.".into())) };
-    // Both parts begin with words of their own on what they are, so each has lines to itself.
-    let code = format!("({}\n,\n{}\n)", web::guard(&format!(".check({}, {args})", json!(act))), drift_mcp::page_script(act, &args).trim_end());
-    web::ask_frame(&page, None, World::Tools, &code, move |answer| {
+    web::ask_frame(&page, None, World::Tools, &drift_mcp::page_script(act, &args), move |answer| {
         // The message, without where in Drift's own script it was raised.
         then(answer.map_err(|why| why.lines().next().unwrap_or("").trim_start_matches("Error: ").to_string()));
     });
@@ -1520,7 +1518,7 @@ fn may_type(id: &str, then: impl FnOnce(Result<(), String>) + 'static) {
             let Some(main) = said.first().map(word) else { return then(Err(REFUSED.into())) };
             // The page's frames only matter when the keyboard is in one.
             let all: Vec<String> = if main == "frame" { said.iter().skip(1).map(word).collect() } else { vec![main.clone()] };
-            if (main == "frame" && all.is_empty()) || all.iter().any(|kind| kind == "password" || kind == "unsure") {
+            if (main == "frame" && all.is_empty()) || all.iter().any(|kind| kind == "unsure") {
                 return then(Err(REFUSED.into()));
             }
             if all.iter().any(|kind| kind == "picker") {

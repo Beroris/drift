@@ -14,8 +14,18 @@
     // A password field's value is kept from every way a tool has of reading it. A field that has
     // been one stays one: a page's "show password" makes it a plain one.
     const secret = new WeakSet();
-    const isSecret = (element) => element instanceof HTMLInputElement && (element.type === 'password' || secret.has(element) || /(current|new)-password/i.test(element.autocomplete));
-    const passwords = () => [...document.querySelectorAll('input')].filter((each) => isSecret(each) && secret.add(each));
+    // By its name, as one in a frame is of that frame's own kind.
+    const isSecret = (element) => element.localName === 'input' && (element.type === 'password' || secret.has(element) || /(current|new)-password/i.test(element.autocomplete));
+    /** The password fields of the page, noted, and those of its frames that can be seen into. */
+    const passwords = (page = document) => {
+      const found = [...page.querySelectorAll('input')].filter((each) => isSecret(each) && secret.add(each));
+      for (const frame of page.querySelectorAll('iframe, frame')) {
+        try {
+          if (frame.contentDocument) found.push(...passwords(frame.contentDocument));
+        } catch {}
+      }
+      return found;
+    };
     // In this world alone: the page and the owner's extensions have this untouched.
     const real = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
     Object.defineProperty(HTMLInputElement.prototype, 'value', {
@@ -218,7 +228,8 @@
         // it counts: a frame from another site, or an element of the page's own making.
         let at = document.activeElement;
         while (at) {
-          if (at.shadowRoot) {
+          // On a Mac this world sees the browser's own shadow root in a field too.
+          if (at.shadowRoot && at.localName !== 'input') {
             if (!at.shadowRoot.activeElement) return false;
             at = at.shadowRoot.activeElement;
           } else if (/^(iframe|frame|object|embed)$/.test(at.localName)) {
@@ -231,8 +242,7 @@
           } else break;
         }
         if (!at) return false;
-        // Asked by what it says it is: one in a frame is of that frame's own kind.
-        return at.type === 'password' || isSecret(at) || (at.localName === 'input' && /(current|new)-password/i.test(at.autocomplete)) || (at.localName.includes('-') && !at.shadowRoot && !at.isContentEditable);
+        return isSecret(at) || (at.localName.includes('-') && !at.shadowRoot && !at.isContentEditable);
       },
       fill({ fields }) {
         const done = [];
