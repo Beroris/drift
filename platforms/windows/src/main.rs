@@ -168,6 +168,7 @@ fn main() {
         util::log(&format!("PANIC {panic}"));
     }));
     log!("start {}", env!("CARGO_PKG_VERSION"));
+    sync::init();
     unsafe {
         let _ = OleInitialize(None);
         let hwnd = match app::create_window(system_dark()) {

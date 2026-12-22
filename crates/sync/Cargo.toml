@@ -1,0 +1,9 @@
+[package]
+name = "drift-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Drift's settings sync: what travels, how two copies are put together, and when, kept apart from any one platform."
+
+[dependencies]
+serde_json.workspace = true
