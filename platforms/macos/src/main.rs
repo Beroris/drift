@@ -54,6 +54,8 @@ mod rest;
 #[cfg(target_os = "macos")]
 mod secure;
 #[cfg(target_os = "macos")]
+mod sync;
+#[cfg(target_os = "macos")]
 mod util;
 #[cfg(target_os = "macos")]
 mod web;

@@ -244,6 +244,54 @@ pub fn after(ms: u64, task: impl FnOnce() + 'static) {
     let _ = dispatch2::DispatchQueue::main().after(when, move || parcel.open()());
 }
 
+thread_local! {
+    /// What's to be done later unless it's called off, by number, and the last number given.
+    static TIMERS: RefCell<(usize, HashMap<usize, Box<dyn FnOnce()>>)> = RefCell::new((0, HashMap::new()));
+}
+
+/// The same as [`after`], for something that may be called off: gives the number to do that with.
+pub fn timer(ms: u64, task: impl FnOnce() + 'static) -> usize {
+    let number = TIMERS.with_borrow_mut(|(last, timers)| {
+        *last += 1;
+        timers.insert(*last, Box::new(task));
+        *last
+    });
+    after(ms, move || {
+        let task = TIMERS.with_borrow_mut(|(_, timers)| timers.remove(&number));
+        if let Some(task) = task {
+            task();
+        }
+    });
+    number
+}
+
+/// Calls off what [`timer`] was given, if it hasn't been done.
+pub fn call_off(number: usize) {
+    // Let go of outside the borrow: dropping it may drop something that has a timer of its own.
+    let task = TIMERS.with_borrow_mut(|(_, timers)| timers.remove(&number));
+    drop(task);
+}
+
+/// Hands back `answer` to be called once: with whatever comes first, or with `late` if nothing
+/// has come within `ms` milliseconds. Anything that comes after that is dropped.
+pub fn in_time<T: 'static>(ms: u64, late: T, answer: impl FnOnce(T) + 'static) -> impl FnOnce(T) + 'static {
+    let answer: std::rc::Rc<RefCell<Option<Box<dyn FnOnce(T)>>>> = std::rc::Rc::new(RefCell::new(Some(Box::new(answer))));
+    let waiting = answer.clone();
+    let timer = timer(ms, move || {
+        let answer = waiting.borrow_mut().take();
+        if let Some(answer) = answer {
+            answer(late);
+        }
+    });
+    move |value| {
+        call_off(timer);
+        let answer = answer.borrow_mut().take();
+        if let Some(answer) = answer {
+            answer(value);
+        }
+    }
+}
+
 /// Runs `task` on the main thread. For a worker thread with a result to hand back.
 pub fn from_worker(task: impl FnOnce() + Send + 'static) {
     dispatch2::DispatchQueue::main().exec_async(task);

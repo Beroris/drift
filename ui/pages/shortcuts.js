@@ -95,7 +95,7 @@ export function shortcuts({ box, kept, set, fixed }) {
     const others = owners(combo, kept).filter((other) => other !== action);
     const extension = extensions.find((each) => extensionKey(each.keys) === combo);
     if (!why && !others.length && !extension) return give(combo);
-    asking.problem = why ? { text: why } : { combo, text: others.length ? `${sayKey(combo)} is ${quoted(others[0].name)}.` : `${sayKey(combo)} opens ${extension.title || extension.name}.` };
+    asking.problem = why ? { text: why } : { combo, text: others.length ? `${sayKey(combo, others[0])} is ${quoted(others[0].name)}.` : `${sayKey(combo)} opens ${extension.title || extension.name}.` };
     drawRow(action);
     rows.get(action.id).querySelector(why ? '.recording' : '.hint .button').focus();
   }
@@ -185,7 +185,7 @@ export function shortcuts({ box, kept, set, fixed }) {
     const parts = keys.map((key, at) => {
       if (here === at) return waiting(action, at);
       const other = owners(key, kept).find((each) => each !== action && keysOf(each, kept).includes(key));
-      const made = el(`button.key${other ? '.clashing' : ''}`, { title: other ? `Also ${quoted(other.name)}` : 'Change this key' }, sayKey(key));
+      const made = el(`button.key${other ? '.clashing' : ''}`, { title: other ? `Also ${quoted(other.name)}` : 'Change this key' }, sayKey(key, action));
       made.addEventListener('click', () => wait(action, at));
       return made;
     });

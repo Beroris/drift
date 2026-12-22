@@ -16,7 +16,7 @@ use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
 use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
-use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -248,7 +248,7 @@ pub fn create_frame(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> R
 /// The scripts a page has, from what Drift knows of it now: the port for Drift's own pages,
 /// Drift's page script, and the volume and Vim keys scripts if they're wanted.
 fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMarker) {
-    let (level, vim, address) = app(|app| (app.volumes.get(id).copied(), app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false), app.views.get(id).map(|view| view.suited.clone()).unwrap_or_default()));
+    let (level, vim, address) = app(|app| (app.volumes.get(id).copied(), vim_binds(&app.settings), app.views.get(id).map(|view| view.suited.clone()).unwrap_or_default()));
     let clicks = if id.starts_with('~') { json!({}) } else { crate::links::clicks() };
     unsafe {
         content.removeAllUserScripts();
@@ -267,8 +267,8 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
         if let Some(level) = level.filter(|level| *level < 1.0) {
             content.addUserScript(&script(&sound_script(level), true, false, mtm));
         }
-        if vim && !id.starts_with('~') {
-            content.addUserScript(&script(&keys_script(), false, false, mtm));
+        if let Some(binds) = vim.filter(|_| !id.starts_with('~')) {
+            content.addUserScript(&script(&keys_script(&binds), false, false, mtm));
         }
         if id.starts_with("~popup") {
             content.addUserScript(&script(POPUP_SCRIPT, false, true, mtm));
@@ -462,7 +462,7 @@ pub enum World {
 
 /// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
 /// that over. WebKit takes it for something the person did, so it may start sound.
-pub fn ask_frame(web: &WKWebView, frame: Option<&objc2_web_kit::WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
+pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
     if crate::rest::sleeping(web) {
         let (page, inside, code) = (web.retain(), frame.map(|frame| frame.retain()), code.to_string());
         return crate::rest::awake(web, move || ask_frame(&page, inside.as_deref(), world, &code, then));
@@ -762,9 +762,36 @@ fn keys_words() -> &'static (String, String) {
     WORDS.get_or_init(|| (random_word(), format!("drift-{}", random_word())))
 }
 
-fn keys_script() -> String {
+fn keys_script(binds: &str) -> String {
     let (key, switch) = keys_words();
-    VIM.replace("__KEY__", key).replace("__SWITCH__", switch)
+    VIM.replace("__KEY__", key).replace("__SWITCH__", switch).replace("__BINDS__", &json!(binds).to_string())
+}
+
+/// Every Vim key there is, which the interface reads too: see ui/shared/vim.js.
+fn vim_list() -> &'static [Value] {
+    static LIST: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    LIST.get_or_init(|| serde_json::from_str(include_str!("../../../ui/shared/vim.json")).unwrap_or_default())
+}
+
+/// What each Vim key does with these settings, as `{ "j": "down" }`, or nothing with them off. The
+/// same as `vimBinds` in ui/shared/vim.js.
+pub fn vim_binds(settings: &Value) -> Option<String> {
+    if !settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    let off = settings.get("vimOff").and_then(Value::as_array);
+    let mut binds = serde_json::Map::new();
+    for each in vim_list() {
+        let id = &each["id"];
+        if off.is_some_and(|off| off.contains(id)) {
+            continue;
+        }
+        let own = settings.get("vimBinds").and_then(|own| own.get(id.as_str()?)).and_then(Value::as_array);
+        for key in own.or(each["keys"].as_array()).into_iter().flatten().filter_map(Value::as_str) {
+            binds.entry(key).or_insert_with(|| id.clone());
+        }
+    }
+    Some(Value::Object(binds).to_string())
 }
 
 /// What the Vim keys script asked for, by opening a window at `address`: the interface is told,
@@ -781,34 +808,79 @@ pub fn keys_asked(id: &str, address: &str) -> bool {
     true
 }
 
-fn keys_say(web: &WKWebView, detail: &str) {
-    run_in_drift(web, &format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {} }}))", json!(keys_words().1), json!(detail)));
+/// What says `detail` to the Vim keys script, in a document that has it.
+fn keys_saying(detail: &str) -> String {
+    format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {} }}))", json!(keys_words().1), json!(detail))
 }
 
-/// Passes a key to the Vim keys script in a page's main frame.
-pub fn keys_press(id: &str, key: &str) {
-    if !setting_bool("vimKeys", false) || key.len() != 1 || !key.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+/// Has the Vim keys script in a page's main frame do something, for a key pressed in a frame
+/// inside it that had no use for it, or in the interface. Only what's done in a page: scrolling
+/// and link hints.
+pub fn keys_press(id: &str, what: &str) {
+    if !setting_bool("vimKeys", false) || !vim_list().iter().any(|each| each["id"] == what && each["page"] == true) {
         return;
     }
     if let Some(web) = web(id) {
-        keys_say(&web, &format!("k{key}"));
+        run_in_drift(&web, &keys_saying(&format!("k{what}")));
     }
 }
 
-/// Turns the Vim keys on or off in the pages that are showing now.
-pub fn apply_keys(was: bool) {
-    let wanted = setting_bool("vimKeys", false);
+/// Turns the Vim keys on, off or to what they've been changed to in the pages that are showing
+/// now, the frames inside them included. `was` is what each did before.
+pub fn apply_keys(was: Option<String>) {
+    let wanted = app(|app| vim_binds(&app.settings));
     if was == wanted {
         return;
     }
+    // The script itself sees to a document that has it already, and only needs telling.
+    let script = wanted.map_or_else(|| keys_saying("0"), |binds| keys_script(&binds));
     let pages: Vec<Retained<WebView>> = app(|app| app.views.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, view)| view.web.clone()).collect());
     for web in pages {
-        if wanted {
-            let live = format!("if (dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: '1' }}))) {{ {} }}", json!(keys_words().1), keys_script());
-            run_in_drift(&web, &live);
-        } else {
-            keys_say(&web, "0");
+        let script = script.clone();
+        each_frame(&web.clone(), move |frames| {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            for frame in frames {
+                unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), frame.as_deref(), &drift_world(mtm), None) };
+            }
+        });
+    }
+}
+
+/// Finds the documents a page is showing: none for the page itself, then each frame inside it.
+/// They're only good for what's done with them at once.
+pub fn each_frame(web: &WKWebView, then: impl FnOnce(Vec<Option<Retained<WKFrameInfo>>>) + 'static) {
+    if crate::rest::sleeping(web) {
+        let page = web.retain();
+        return crate::rest::awake(web, move || each_frame(&page, then));
+    }
+    if !responds(web, sel!(_frames:)) {
+        return then(vec![None]);
+    }
+    let then = RefCell::new(Some(then));
+    let found = block2::RcBlock::new(move |tree: *mut AnyObject| {
+        let mut frames = vec![None];
+        if let Some(tree) = unsafe { tree.as_ref() } {
+            inside(tree, &mut frames);
         }
+        let then = then.borrow_mut().take();
+        if let Some(then) = then {
+            then(frames);
+        }
+    });
+    unsafe {
+        let _: () = msg_send![web, _frames: &*found];
+    }
+}
+
+/// Gathers what's inside one of WebKit's `_WKFrameTreeNode`s.
+fn inside(node: &AnyObject, frames: &mut Vec<Option<Retained<WKFrameInfo>>>) {
+    let children: Option<Retained<objc2_foundation::NSArray<AnyObject>>> = unsafe { msg_send![node, childFrames] };
+    for child in children.iter().flat_map(|children| children.iter()) {
+        let info: Option<Retained<WKFrameInfo>> = unsafe { msg_send![&*child, info] };
+        if info.is_some() {
+            frames.push(info);
+        }
+        inside(&child, frames);
     }
 }
 
@@ -994,4 +1066,36 @@ pub fn menu_item(title: &str, act: Value, mtm: MainThreadMarker) -> Retained<NSM
         item.setRepresentedObject(Some(&ns(&act.to_string())));
     }
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binds(settings: Value) -> Value {
+        vim_binds(&settings).map_or(Value::Null, |binds| serde_json::from_str(&binds).unwrap())
+    }
+
+    #[test]
+    fn vim_keys_are_off_until_turned_on() {
+        assert_eq!(binds(json!({})), Value::Null);
+        assert_eq!(binds(json!({ "vimKeys": false, "vimBinds": { "down": ["s"] } })), Value::Null);
+        let begun = binds(json!({ "vimKeys": true }));
+        assert_eq!((&begun["j"], &begun["gg"], &begun["O"], &begun["?"]), (&json!("down"), &json!("top"), &json!("new"), &json!("help")));
+    }
+
+    #[test]
+    fn vim_keys_can_be_changed_one_by_one() {
+        let changed = binds(json!({ "vimKeys": true, "vimOff": ["close", "gone"], "vimBinds": { "down": ["s", "zj"], "up": [], "next": "nonsense" } }));
+        assert_eq!((&changed["s"], &changed["zj"]), (&json!("down"), &json!("down")));
+        assert!(["j", "k", "x"].iter().all(|key| changed.get(key).is_none()));
+        // What isn't a list of keys is passed over.
+        assert_eq!(changed["J"], json!("next"));
+    }
+
+    #[test]
+    fn the_vim_script_is_whole() {
+        let script = keys_script(&vim_binds(&json!({ "vimKeys": true })).unwrap());
+        assert!(!script.contains("__BINDS__") && !script.contains("__KEY__") && !script.contains("__SWITCH__"));
+    }
 }

@@ -25,8 +25,8 @@ const WORDS = new Map([
   ["The keyboard's media keys, videos that start themselves, and where files go.", 'Videos that start themselves, and where files go.'],
   ['With two fingers on a touchpad, or one on a touch screen.', 'With two fingers on the trackpad.'],
   ['This copy wasn\u2019t installed, so it doesn\u2019t update itself.', 'Drift doesn\u2019t update itself on a Mac yet. A new version goes in by hand, over the old one.'],
-  ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or use a function key.'],
-  ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command: it stands for them all.'],
+  ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or Control and Option, or use a function key.'],
+  ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command or Control: it stands for them all.'],
   // Locked workspaces.
   ['Windows Hello', 'Touch ID or password'],
   ['Your face, your fingerprint or your Windows PIN', 'Your fingerprint, or your Mac\u2019s password'],

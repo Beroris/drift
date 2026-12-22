@@ -75,6 +75,9 @@ pub fn save(key: &str, value: &Value) {
         return;
     }
     let Some(path) = store_path(key) else { return };
+    if key == "settings" {
+        crate::sync::saved(value);
+    }
     let beside = path.with_extension("json.new");
     if std::fs::write(&beside, value.to_string()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
@@ -125,7 +128,8 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
 const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset",
-    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings"];
+    "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings",
+    "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -421,7 +425,7 @@ pub fn command(from: &Target, message: Value) {
         }
         "theme.get" => answer(json!(app(|app| app.dark))),
         "settings.apply" => {
-            let was = app(|app| app.settings.get("vimKeys").and_then(Value::as_bool).unwrap_or(false));
+            let was = app(|app| web::vim_binds(&app.settings));
             app(|app| app.settings = message.get("settings").cloned().unwrap_or(Value::Null));
             web::apply_everywhere();
             web::apply_keys(was);
@@ -501,6 +505,14 @@ pub fn command(from: &Target, message: Value) {
         // The interface has drawn the lock. The Mac shows the window as it is, so nothing waits.
         "lock.shut" => {}
         _ if name.starts_with("mini.") => answer(crate::mini::command(&name, &id, &message)),
+        "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
+        "sync.state" => answer(crate::sync::state()),
+        "sync.connect" => {
+            let (server, token) = (word(&message, "server").to_string(), word(&message, "token").to_string());
+            elsewhere(move || crate::sync::connect(&server, &token), answer);
+        }
+        "sync.now" => crate::sync::now_please(),
+        "sync.off" => crate::sync::off(),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.get" => {
@@ -523,6 +535,7 @@ pub fn command(from: &Target, message: Value) {
             "version": env!("CARGO_PKG_VERSION"),
             "engine": engine(),
             "platform": "mac",
+            "sync": !crate::private::is(),
             "started": {},
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),
