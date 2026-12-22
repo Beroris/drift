@@ -82,6 +82,9 @@ pub fn save(key: &str, value: &Value) {
         return;
     }
     let Some(path) = store_path(key) else { return };
+    if key == "settings" {
+        crate::sync::saved(value);
+    }
     let beside = path.with_extension("json.new");
     if util::write(&beside, value.to_string().as_bytes()).is_ok() {
         let _ = std::fs::rename(&beside, &path);
@@ -160,7 +163,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect", "news.allowed", "news.settings"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -433,6 +436,15 @@ pub fn command(from: &Target, message: Value) {
         "context.pick" => crate::menu::picked(message.get("serial").and_then(Value::as_u64).unwrap_or(0) as u32, message.get("command").and_then(Value::as_u64).map(|command| command as usize)),
         "keys.watch" => crate::keys::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
+        "sync.state" => answer(crate::sync::state()),
+        "sync.connect" => {
+            let (server, token) = (word(&message, "server").to_string(), word(&message, "token").to_string());
+            // The keyring may ask for its password first.
+            elsewhere(move || crate::sync::connect(&server, &token), answer);
+        }
+        "sync.now" => crate::sync::now_please(),
+        "sync.off" => elsewhere(crate::sync::off, |()| {}),
         "store.get" => {
             let key = word(&message, "key");
             // A private window knows the settings, and nothing of where the ordinary one has been.
@@ -452,6 +464,7 @@ pub fn command(from: &Target, message: Value) {
             "platform": "linux",
             "version": env!("CARGO_PKG_VERSION"),
             "engine": util::engine(),
+            "sync": !private::is(),
             "started": app(|app| app.started.clone()),
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
         })),

@@ -35,6 +35,7 @@ mod private;
 mod rest;
 mod secure;
 mod stage;
+mod sync;
 mod update;
 mod util;
 mod view;
@@ -158,6 +159,7 @@ fn main() -> glib::ExitCode {
             app::create_window(application);
             view::start();
             door::open();
+            sync::start();
             bridge::show_window();
             if !private::is() {
                 update::tidy();

@@ -29,6 +29,8 @@ if (linux && document.body.classList.contains('settings')) {
   find('[data-key="clearOnExit"]').closest('.row').querySelector('.hint').textContent = 'You pick what goes. Your tabs, pins and settings always stay.';
   find('#media .lede').textContent = 'Videos that start themselves, and where files go.';
 
+  find('#sync-token-hint').textContent = 'Made on the server for this computer alone. Drift keeps it in your desktop\u2019s keyring, and never shows it again.';
+
   // News.
   const note = live('notify');
   note.querySelector('.name').textContent = 'A notification from your desktop';

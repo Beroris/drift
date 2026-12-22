@@ -67,7 +67,7 @@ pub struct Reply {
     pub etag: String,
     pub modified: String,
     /// Which version of a synced document it is, from the sync service.
-    pub revision: Option<u64>,
+    pub revision: String,
     pub body: Vec<u8>,
 }
 
@@ -101,7 +101,7 @@ pub fn request(verb: &str, url: &str, agent: Option<&str>, headers: &[(&str, Str
         location: header("Location"),
         etag: header("ETag"),
         modified: header("Last-Modified"),
-        revision: header("Sync-Revision").parse().ok(),
+        revision: header("Sync-Revision"),
         body: read(&stream, limit, offline, |_| {})?,
     })
 }

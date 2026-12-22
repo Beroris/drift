@@ -913,7 +913,7 @@ if (about.sync) {
       bad: 'That isn\u2019t a server\u2019s address. It starts with https://.',
       insecure: 'The address has to start with https://, since the token goes with every request.',
       token: 'Paste this device\u2019s token. It\u2019s letters, digits, - and _.',
-      store: 'The token couldn\u2019t be saved on this PC.',
+      store: linux ? 'The token couldn\u2019t be saved. Drift keeps it in your desktop\u2019s keyring, such as GNOME Keyring or KWallet, and none answered or it stayed locked. Nothing was written down.' : 'The token couldn\u2019t be saved on this PC.',
       private: 'A private window doesn\u2019t sync.',
     };
     if (!done.ok) return say(why[done.error] ?? 'That didn\u2019t work.');

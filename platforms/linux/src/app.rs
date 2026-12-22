@@ -447,9 +447,13 @@ pub fn create_window(application: &gtk::Application) {
                 let full = window.is_fullscreen();
                 app(|app| app.fullscreen = full);
             }
+            if property == "is-active" && window.is_active() {
+                crate::sync::front();
+            }
             later(report_window);
         });
     }
+    window.connect_notify_local(Some("suspended"), |window, _| crate::sync::seen(!window.is_suspended()));
     let sized = |window: &gtk::Window, _: &glib::ParamSpec| {
         if !window.is_maximized() && !window.is_fullscreen() {
             let size = window.default_size();
