@@ -15,7 +15,7 @@ pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {
 /// The same, telling `so_far` how many bytes have come each time more do.
 pub fn get_telling(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>, String> {
     let offline = "Couldn't reach the server. Check your connection.";
-    let message = asked(url)?;
+    let message = asked("GET", url)?;
     // Something asked for securely isn't taken from a server that isn't.
     let secure = url.starts_with("https://");
     let stream = session(AGENT, 30).send(&message, gio::Cancellable::NONE).map_err(|_| offline.to_string())?;
@@ -34,11 +34,11 @@ fn session(agent: &str, patience: u32) -> soup::Session {
     soup::Session::builder().user_agent(agent).timeout(patience).build()
 }
 
-fn asked(url: &str) -> Result<soup::Message, String> {
+fn asked(verb: &str, url: &str) -> Result<soup::Message, String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("Not a web address.".into());
     }
-    soup::Message::new("GET", url).map_err(|_| "Not a web address.".to_string())
+    soup::Message::new(verb, url).map_err(|_| "Not a web address.".to_string())
 }
 
 fn read(stream: &gio::InputStream, limit: usize, broken: &str, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>, String> {
@@ -66,14 +66,26 @@ pub struct Reply {
     pub location: String,
     pub etag: String,
     pub modified: String,
+    /// Which version of a synced document it is, from the sync service.
+    pub revision: Option<u64>,
     pub body: Vec<u8>,
 }
 
-/// GETs `url` once, with `headers` of the caller's own. Redirects are handed back rather than
-/// followed, and no cookies are kept: what's sent is what's in `headers`.
-pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limit: usize) -> Result<Reply, String> {
+/// GETs `url` once, with `headers` of the caller's own, or POSTs `body` to it if there is one.
+/// Redirects are handed back rather than followed, and no cookies are kept: what's sent is what's
+/// in `headers`.
+pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize) -> Result<Reply, String> {
+    request(if body.is_some() { "POST" } else { "GET" }, url, agent, headers, body, limit)
+}
+
+/// The same, with a `verb` of the caller's.
+pub fn request(verb: &str, url: &str, agent: Option<&str>, headers: &[(&str, String)], body: Option<&[u8]>, limit: usize) -> Result<Reply, String> {
     let offline = "Couldn't reach the server.";
-    let message = asked(url.split('#').next().unwrap_or(url))?;
+    let message = asked(verb, url.split('#').next().unwrap_or(url))?;
+    if let Some(body) = body {
+        // What kind of thing it is, is among the headers.
+        message.set_request_body_from_bytes(None, Some(&gtk::glib::Bytes::from(body)));
+    }
     message.set_flags(soup::MessageFlags::NO_REDIRECT);
     if let Some(asking) = message.request_headers() {
         for (name, value) in headers {
@@ -89,6 +101,7 @@ pub fn exchange(url: &str, agent: Option<&str>, headers: &[(&str, String)], limi
         location: header("Location"),
         etag: header("ETag"),
         modified: header("Last-Modified"),
+        revision: header("Sync-Revision").parse().ok(),
         body: read(&stream, limit, offline, |_| {})?,
     })
 }

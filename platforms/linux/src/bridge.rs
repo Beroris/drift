@@ -160,7 +160,7 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "pass.connect", "news.allowed", "news.settings"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
 
@@ -181,7 +181,7 @@ const OPENS: &[&str] = &["x-scheme-handler/https", "x-scheme-handler/http", "tex
 /// Drift as the desktop knows it, if this copy is the one that's installed. It's looked for among
 /// every program, as the list by type is a cache that nobody brings up to date after Drift is
 /// unpacked into a home folder.
-fn installed() -> Option<gio::AppInfo> {
+pub fn installed() -> Option<gio::AppInfo> {
     let here = util::exe();
     let name = format!("{}.desktop", crate::ID);
     gio::AppInfo::all().into_iter().find(|entry| {
@@ -237,7 +237,10 @@ pub fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     for kind in &kinds {
         known = true;
         match kind.as_str() {
-            "cookies" => types |= sites_keep(),
+            "cookies" => {
+                types |= sites_keep();
+                crate::outlook::forget_all();
+            }
             "cache" => types |= Kinds::MEMORY_CACHE | Kinds::DISK_CACHE,
             "history" => jars::forget_icons(),
             "permissions" => permit::clear(),
@@ -385,6 +388,7 @@ pub fn command(from: &Target, message: Value) {
             view::apply_keys();
             onepassword::apply();
             leave::changed();
+            crate::outlook::changed();
         }
         "link.under" => crate::links::under(&id, answer),
         "tabs.kept" => crate::links::keep(list(&message, "ids").into_iter().collect()),
@@ -455,6 +459,11 @@ pub fn command(from: &Target, message: Value) {
         "pass.fill" => onepassword::fill(&id, message.get("item").and_then(Value::as_str).map(str::to_string), answer),
         "pass.connect" => onepassword::connect(word(&message, "account"), answer),
         "live.ask" => crate::live::ask(&message, answer),
+        "outlook.said" => answer(json!(crate::outlook::report())),
+        "news.notify" => crate::notify::show(word(&message, "key"), word(&message, "title"), word(&message, "body")),
+        "news.seen" => crate::notify::seen(word(&message, "key")),
+        "news.allowed" => answer(json!(crate::notify::allowed())),
+        "news.settings" => crate::notify::settings(),
         "tell" => tell_all(message.get("message").cloned().unwrap_or(Value::Null)),
         "secure.trust" => answer(json!(view::trust(word(&message, "url")))),
         "page.run" => crate::page::run(&id, word(&message, "code"), answer),
@@ -553,6 +562,7 @@ fn finish() {
         return;
     }
     save_window();
+    crate::notify::clear();
     leave::finish(|| {
         let window = app::window();
         let application = window.as_ref().and_then(|window| window.application());

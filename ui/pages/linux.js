@@ -8,6 +8,7 @@ import { DEFAULTS, ask, el, on, settings, tell } from './page.js';
 if (linux && document.body.classList.contains('settings')) {
   const find = (selector) => document.querySelector(selector);
   const row = (key) => find(`[data-key="${key}"]`)?.closest('.row');
+  const live = (key) => find(`[data-live="${key}"]`).closest('.row');
   const hint = (key, words) => (row(key).querySelector('.hint').textContent = words);
   const gone = (...rows) => rows.forEach((each) => each?.remove());
 
@@ -27,6 +28,15 @@ if (linux && document.body.classList.contains('settings')) {
   find('#spaces-own + .note').textContent = 'A workspace with its own sign-ins has its own cookies. It uses some more memory while its tabs are open.';
   find('[data-key="clearOnExit"]').closest('.row').querySelector('.hint').textContent = 'You pick what goes. Your tabs, pins and settings always stay.';
   find('#media .lede').textContent = 'Videos that start themselves, and where files go.';
+
+  // News.
+  const note = live('notify');
+  note.querySelector('.name').textContent = 'A notification from your desktop';
+  note.querySelector('.switch').ariaLabel = 'A notification from your desktop';
+  const [name, why] = find('#notify-off').querySelectorAll('.name, .hint');
+  name.textContent = 'Your desktop has notifications turned off';
+  why.textContent = 'It won\u2019t show Drift\u2019s until they\u2019re turned on there, for everything and for Drift.';
+  live('every').querySelector('.hint').textContent = 'Live folders only look in the workspace you\u2019re in. Nothing looks while Drift is out of sight, unless your desktop is to tell you.';
 
   // Tracking and ads.
   hint('tracking', 'Keeps sites from following you with cookies from one to the next. Strict also blocks every cookie from other sites, which can break signing in.');

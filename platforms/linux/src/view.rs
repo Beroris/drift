@@ -276,6 +276,11 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     }
     stage.add_page(&sheet, ui.as_ref());
     app(|app| app.views.insert(id.to_string(), View::new(sheet.clone(), manager, String::new())));
+    // A page out of sight that's only there to be signed in: no tab, so the interface never hears of it.
+    if crate::outlook::dress(id, &sheet) {
+        app::arrange();
+        return Some(sheet);
+    }
     listen(id, &sheet);
     crate::block::going(id, "");
     put_script(id, "tongues", Some(crate::fonts::TONGUES.to_string()));
@@ -291,6 +296,11 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     }
     app::arrange();
     Some(sheet)
+}
+
+/// Makes a page that isn't a tab.
+pub fn make(id: &str) -> Option<Sheet> {
+    if app(|app| app.leaving) { None } else { make_page(id, None) }
 }
 
 /// Makes a page that goes to `address`.
@@ -506,6 +516,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             }
             crate::block::going(id, &there);
             crate::page::going(id, &there);
+            crate::outlook::going(id, sheet, &there);
             emit(json!({ "e": "view", "id": id, "loading": true, "pending": there, "crashed": false }));
         }
         LoadEvent::Committed => {
@@ -1195,6 +1206,7 @@ pub fn close(id: &str) {
     crate::block::closed(id);
     crate::onepassword::closed(id);
     crate::rest::forget(id);
+    crate::outlook::closed(id);
     secure::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
