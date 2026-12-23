@@ -6,6 +6,7 @@ import { S, current, space, titleOf, host, isPinned, isEssential } from './model
 import { send, ask } from './host.js';
 import { toast, copy } from './view.js';
 import * as history from './history.js';
+import { forgetStills } from './stills.js';
 import { press, lend } from './keys.js';
 import { ACTIONS, commandsOf, keysOf, lettersOf, sayKey, badCommand } from '../shared/actions.js';
 import { ENGINES, engineOf, bangAddress } from '../shared/engines.js';
@@ -340,7 +341,10 @@ export const DO = {
       const asked = clearing(words);
       if (!asked) return lent.openPage('settings', 'privacy');
       const since = SINCE[asked.since][0];
-      if (asked.kinds.includes('history')) history.clear(since);
+      if (asked.kinds.includes('history')) {
+        history.clear(since);
+        forgetStills();
+      }
       const done = await ask('data.clear', { kinds: asked.kinds.map((kind) => (kind === 'forms' ? 'autofill' : kind)), since });
       toast(done ? `Cleared ${SINCE[asked.since][1]}` : 'That couldn’t be cleared', done ? 2200 : 3500, done ? 'trash' : 'close');
     },

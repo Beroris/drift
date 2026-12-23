@@ -99,6 +99,11 @@ fn wipe(settings: &Value, patience: u32, then: Then) {
     log!("leaving: wiping {kinds:?}, keeping {} origins", kept.len());
     if kinds.iter().any(|kind| kind == "history") {
         bridge::keep("history", &json!({ "v": 1, "visits": [] }));
+        // The last picture of each tab goes with it.
+        for id in words(&bridge::stored("stills"), "tabs") {
+            bridge::discard(&format!("still-{id}"));
+        }
+        bridge::discard("stills");
     }
     state(|state| {
         state.left = 1 + 2 * u32::from(apart) + u32::from(!rest.is_empty());

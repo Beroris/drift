@@ -80,6 +80,11 @@ fn wipe(settings: &Value, patience: u64, then: Then) {
     log!("leaving: wiping {kinds:?}, keeping {} sites", sites.len());
     if kinds.iter().any(|kind| kind == "history") {
         bridge::save("history", &json!({ "v": 1, "visits": [] }));
+        // The last picture of each tab goes with it.
+        for id in words(&bridge::stored("stills"), "tabs") {
+            bridge::discard(&format!("still-{id}"));
+        }
+        bridge::discard("stills");
     }
     let stores = if apart { [vec![web::data_store(mtm)], jars::all(mtm)].concat() } else { Vec::new() };
     let turn = state(|state| {

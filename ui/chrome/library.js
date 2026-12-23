@@ -12,6 +12,7 @@ import { titled } from './keys.js';
 import { menu, menuOpen } from './menu.js';
 import { GLIDE, still, leave, stay, highlight } from './motion.js';
 import * as history from './history.js';
+import { forgetStills } from './stills.js';
 import * as files from './downloads.js';
 import { forgetSites } from './media.js';
 import { linux } from '../shared/platform.js';
@@ -415,6 +416,7 @@ function clear(which, since) {
   const from = since ? Date.now() - since * 1000 : 0;
   if (which === 'all' || which === 'page') {
     history.clear(since);
+    forgetStills();
     forgetSites();
   }
   if (which === 'all' || which === 'file') files.clear(since);

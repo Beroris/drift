@@ -1035,7 +1035,9 @@ let mouse = false;
 let wheeled = 0;
 /** Which it is, from a host that can tell. A Mac's mouse sends a click as anything from a tenth of one up. */
 let told = null;
-on('wheel', (message) => (told = message.mouse));
+/** Whether that host's wheels say how much of a click a turn is. A fine one takes several to a click. */
+let parts = false;
+on('wheel', (message) => ({ mouse: told, parts = false } = message));
 root.addEventListener('wheel', (event) => {
   event.preventDefault();
   if (open?.phase !== 'open') return;
@@ -1046,7 +1048,7 @@ root.addEventListener('wheel', (event) => {
   wheeled = event.timeStamp;
   const zooms = event.ctrlKey || event.metaKey || (mouse && !event.shiftKey);
   if (!zooms) return mouse ? pan(-(dx || dy), 0) : pan(-dx, -dy);
-  const turn = told ? Math.sign(dy) * TURN : Math.max(-TURN, Math.min(TURN, dy));
+  const turn = told ? Math.sign(dy) * TURN * (parts ? Math.min(1, Math.abs(event.wheelDeltaY) / 120) : 1) : Math.max(-TURN, Math.min(TURN, dy));
   if (dy) zoomBy(Math.exp(-turn * 0.01), { x: event.clientX, y: event.clientY }, Math.abs(turn) < TURN);
 }, { passive: false });
 

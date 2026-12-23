@@ -49,6 +49,11 @@ fn wipe(settings: &Value, patience: u64, then: Then) {
     log!("leaving: wiping {kinds:?}, keeping {} sites", sites.len());
     if kinds.iter().any(|kind| kind == "history") {
         bridge::keep("history", &json!({ "v": 1, "visits": [] }));
+        // The last picture of each tab goes with it.
+        for id in words(&bridge::stored("stills"), "tabs") {
+            bridge::discard(&format!("still-{id}"));
+        }
+        bridge::discard("stills");
     }
     let timer = app::after(patience, || {
         log!("leaving: not everything answered in time");

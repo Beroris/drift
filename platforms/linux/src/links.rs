@@ -68,6 +68,8 @@ struct State {
     serial: u32,
     /// How far a wheel or two fingers have turned with Ctrl held, towards the next zoom step.
     turned: f64,
+    /// When something last scrolled, and whether it was a mouse's wheel.
+    wheel: Option<(Instant, bool)>,
 }
 
 thread_local! {
@@ -236,19 +238,20 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
         }
         gdk::EventType::MotionNotify if app::place(window, event).is_some_and(|at| crate::grab::moved(window, at)) => glib::Propagation::Stop,
         gdk::EventType::MotionNotify if state(|state| state.held.is_some()) => glib::Propagation::Stop,
-        gdk::EventType::Scroll if event.modifier_state().contains(ModifierType::CONTROL_MASK) => {
-            let Some((x, y)) = app::place(window, event) else { return glib::Propagation::Proceed };
+        gdk::EventType::Scroll => {
             let Some(scroll) = event.downcast_ref::<gdk::ScrollEvent>() else { return glib::Propagation::Proceed };
+            let Target::Page(id) = beneath(window) else {
+                tell_wheel(event);
+                return glib::Propagation::Proceed;
+            };
+            if !event.modifier_state().contains(ModifierType::CONTROL_MASK) {
+                return glib::Propagation::Proceed;
+            }
             let by = match scroll.direction() {
                 gdk::ScrollDirection::Up => -1.0,
                 gdk::ScrollDirection::Down => 1.0,
                 gdk::ScrollDirection::Smooth => scroll.deltas().1 * if scroll.unit() == gdk::ScrollUnit::Surface { 0.02 } else { 1.0 },
                 _ => 0.0,
-            };
-            let over = if app(|app| app.window.as_ref() == Some(window)) { app(|app| app.at(x, y)) } else { crate::mini::page_in(window).map_or(Target::Ui, Target::Page) };
-            let Target::Page(id) = over else {
-                // The interface keeps its size.
-                return glib::Propagation::Stop;
             };
             let steps = state(|state| {
                 state.turned += by;
@@ -261,8 +264,49 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             }
             glib::Propagation::Stop
         }
+        gdk::EventType::TouchpadPinch if beneath(window) == Target::Ui => {
+            if let Some(pinch) = event.downcast_ref::<gdk::TouchpadEvent>() {
+                pinched(pinch);
+            }
+            // The interface keeps its size.
+            glib::Propagation::Stop
+        }
         _ => glib::Propagation::Proceed,
     }
+}
+
+/// What's under the mouse. A turn of the wheel doesn't say where it was, so it's where the mouse was
+/// last seen.
+fn beneath(window: &gtk::Window) -> Target {
+    if app(|app| app.window.as_ref() == Some(window)) { app(|app| app.mouse.map_or(Target::Ui, |(x, y)| app.at(x, y))) } else { crate::mini::page_in(window).map_or(Target::Ui, Target::Page) }
+}
+
+/// WebKit doesn't tell a page whether a mouse's wheel or a touchpad is turning, so the interface is
+/// told as each run of turns starts, ahead of the turn itself. X11 doesn't say either, and there the
+/// interface judges by how the turns look.
+fn tell_wheel(event: &gdk::Event) {
+    /// Turns closer together than this are one run.
+    const RUN: Duration = Duration::from_millis(250);
+    let Some(device) = event.device().filter(|device| device.display().backend().is_wayland()) else { return };
+    let mouse = device.source() == gdk::InputSource::Mouse;
+    let last = state(|state| state.wheel.replace((Instant::now(), mouse)));
+    if last.is_none_or(|(at, was)| was != mouse || at.elapsed() > RUN) {
+        // `parts`: a wheel that turns by less than a click says how much less.
+        emit(json!({ "e": "wheel", "mouse": mouse, "parts": true }));
+    }
+}
+
+/// Fingers pinch over the interface. WebKit for GTK would only make all of it larger, so the
+/// interface is told as WebKit on a Mac tells a page.
+fn pinched(pinch: &gdk::TouchpadEvent) {
+    let name = match pinch.gesture_phase() {
+        gdk::TouchpadGesturePhase::Begin => "gesturestart",
+        gdk::TouchpadGesturePhase::Update => "gesturechange",
+        _ => return,
+    };
+    let Some((ui, (x, y))) = app(|app| app.ui.as_ref().map(|ui| ui.sheet.clone()).zip(app.mouse)) else { return };
+    let about = json!({ "scale": pinch.pinch_scale(), "clientX": x, "clientY": y });
+    view::run(&ui, &format!("document.elementFromPoint({x}, {y})?.dispatchEvent(Object.assign(new Event('{name}', {{ bubbles: true, cancelable: true }}), {about})), 0"), None, |_| {});
 }
 
 // ---------- Where a page goes ----------

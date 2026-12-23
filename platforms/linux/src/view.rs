@@ -573,12 +573,17 @@ fn tell_history(id: &str) {
 }
 
 fn tell_icon(id: &str, sheet: &Sheet) {
-    let page = sheet.uri().unwrap_or_default();
-    let icons = jars::session(&jars::of(id)).website_data_manager().and_then(|data| data.favicon_database());
-    let icon = icons.and_then(|icons| icons.favicon_uri(&page)).unwrap_or_default();
-    if icon.starts_with("http") || icon.starts_with("data:") {
-        emit(json!({ "e": "view", "id": id, "icon": icon.as_str() }));
-    }
+    let (id, sheet) = (id.to_string(), sheet.clone());
+    // In a private window the engine says an icon has come while it holds its icons locked, and
+    // asking for one there and then would wait for ever.
+    app::later(move || {
+        let page = sheet.uri().unwrap_or_default();
+        let icons = jars::session(&jars::of(&id)).website_data_manager().and_then(|data| data.favicon_database());
+        let icon = icons.and_then(|icons| icons.favicon_uri(&page)).unwrap_or_default();
+        if icon.starts_with("http") || icon.starts_with("data:") {
+            emit(json!({ "e": "view", "id": id, "icon": icon.as_str() }));
+        }
+    });
 }
 
 /// An address in a jar has an icon now: the tabs that are at it show it.
