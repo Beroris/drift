@@ -401,13 +401,15 @@ function drawSidebar(fixed = false) {
   }
 }
 
-/** The stage is drawn by panes.js, and the glance over it by glance.js. They put their own
+/** The stage is drawn by panes.js, the glance over it by glance.js and the view of every tab by
+ *  brain.js. They put their own
  *  functions here. */
 export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
 
 function drawStage() {
   stage.draw();
   stage.glance();
+  stage.brain?.draw();
 }
 
 /** Reasons the interface needs every click, such as the address bar or a menu being open. */
@@ -430,11 +432,13 @@ export function report() {
     const y = Math.round(rect.top * scale);
     return { x, y, w: Math.round(rect.right * scale) - x, h: Math.round(rect.bottom * scale) - y };
   };
+  // The brain view has the pages to itself while it's there: see brain.js.
+  const brain = stage.brain?.on();
   const message = {
-    panes: [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
+    panes: brain ? stage.brain.panes(scale) : [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
-    only: (S.popup?.w ? S.popup.view : null) ?? stage.over(),
+    only: (S.popup?.w ? S.popup.view : null) ?? (brain ? null : stage.over()),
     // What the numbers were multiplied by, and on a Mac where the window's buttons go.
     scale,
     lights: lights(scale),

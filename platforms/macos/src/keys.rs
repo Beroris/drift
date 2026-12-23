@@ -84,6 +84,7 @@ const COMMAND: &[(&str, &str)] = &[
     ("l", "ctrl+l"),
     ("k", "ctrl+k"),
     ("b", "ctrl+b"),
+    ("shift+b", "ctrl+shift+b"),
     ("shift+c", "ctrl+shift+c"),
     ("d", "ctrl+d"),
     ("shift+d", "ctrl+shift+d"),

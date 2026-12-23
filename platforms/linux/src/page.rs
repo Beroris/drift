@@ -240,6 +240,16 @@ pub fn picture(id: &str, part: Option<[f64; 4]>, size: (i32, i32), jpeg: bool, a
     });
 }
 
+/// How long a small picture for the brain view may take, in milliseconds.
+const STILL_LIMIT: u64 = 3000;
+
+/// Takes a small picture of what's showing in a page that's being drawn, for the brain view to
+/// show while the page rests. Answers its address, or null.
+pub fn still(id: &str, size: (i32, i32), answer: impl FnOnce(Value) + 'static) {
+    let answer = app::in_time(STILL_LIMIT, Value::Null, answer);
+    picture(id, None, size, true, move |taken| answer(taken.map_or(Value::Null, |taken| json!(format!("data:image/jpeg;base64,{}", crate::util::base64(&taken))))));
+}
+
 /// A picture as a file, `size` pixels large. A page has nothing behind it but white.
 fn packed(picture: &gdk::Texture, (w, h): (i32, i32), jpeg: bool) -> Option<Vec<u8>> {
     use gtk::gdk_pixbuf::{Colorspace, InterpType, Pixbuf};

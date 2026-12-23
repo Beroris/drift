@@ -340,6 +340,16 @@ pub fn picture(id: &str, clip: Option<[f64; 4]>, (wide, tall): (f64, f64), jpeg:
     });
 }
 
+/// How long a small picture for the brain view may take, in milliseconds.
+const STILL_LIMIT: u64 = 3000;
+
+/// Takes a small picture of what's showing in a page that's being drawn, for the brain view to
+/// show while the page rests. Answers its address, or null.
+pub fn still(id: &str, size: (f64, f64), answer: impl FnOnce(Value) + 'static) {
+    let answer = crate::app::in_time(STILL_LIMIT, Value::Null, answer);
+    picture(id, None, size, true, move |taken| answer(taken.map_or(Value::Null, |taken| json!(format!("data:image/jpeg;base64,{}", util::base64(&taken))))));
+}
+
 /// Draws a picture at its size in pixels and keeps it as a PNG, for the interface.
 fn finish(image: &NSImage, size: NSSize, scale: f64, answer: Answer) {
     let (w, h) = ((size.width * scale).round().max(1.0), (size.height * scale).round().max(1.0));

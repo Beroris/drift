@@ -72,6 +72,9 @@ export const S = {
     // workspaces, 'hello' or 'pin', and after how many minutes alone they lock; 0 for never.
     routes: [], lockWith: '', lockAfter: 5,
     hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [], aiTools: false,
+    // How the brain view groups tabs, 'topic', 'site' or 'space', and the topics of sites that were
+    // moved from the one they'd have had: see brain.js.
+    brainBy: 'topic', brainKinds: {},
     // The 1Password account sign-ins are filled from, on Linux: see pass.js.
     onePassword: '',
   },

@@ -1,0 +1,97 @@
+/* The brain view: every tab at once, in groups. Where each thing goes is worked out in brain.js, in
+   the window's own coordinates. The pages are under the interface, seen through holes. */
+
+/* The panes keep their places, for going back to. */
+#app.brained :is(#panes, #glance, .glance-out) { visibility: hidden; }
+
+#brain { position: fixed; inset: 0; overflow: hidden; }
+#brain .ground { position: absolute; inset: 0; width: 100%; height: 100%; }
+#brain .ground .cover { fill: var(--bg); }
+#brain .field { position: absolute; inset: 0; }
+#brain .none { position: absolute; inset: 0 0 0 var(--side); display: grid; place-items: center; color: var(--faint); }
+#app.compact #brain .none { left: 0; }
+
+/* ---------- The groups ---------- */
+
+#brain .lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+#brain .lines path {
+  fill: none;
+  stroke: color-mix(in oklab, var(--bg), var(--tone, var(--faint)) 55%);
+  stroke-width: 1.5;
+  transition: stroke 0.14s var(--ease), stroke-width 0.14s var(--ease);
+}
+#brain .lines path.aimed { stroke: var(--tone, var(--muted)); stroke-width: 3; }
+/* A name sits on its group's line, which stops for it. */
+#brain .name {
+  position: absolute;
+  display: flex;
+  gap: 6px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0 7px;
+  align-items: center;
+  background: var(--bg);
+  color: color-mix(in oklab, var(--text), var(--tone, var(--muted)) 72%);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#brain .name span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#brain .name .count { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+#brain .name .count:empty { display: none; }
+
+/* ---------- The cards ---------- */
+
+#brain .card { position: absolute; border-radius: 9px; box-shadow: 0 0 0 1px var(--line-strong); transition: box-shadow 0.12s; }
+#brain .card:hover { box-shadow: 0 0 0 1.5px var(--faint); }
+#brain .card.front { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 75%, transparent); }
+#brain .card.picked:not(.front) { box-shadow: 0 0 0 2px var(--muted); }
+#brain .card.picked.front { box-shadow: 0 0 0 2.5px var(--accent); }
+#brain .card.held { z-index: 3; }
+
+/* What's there while there's no page to draw. */
+#brain .sheet { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: inherit; background: var(--field); color: var(--faint); font-size: 12px; transition: background 0.12s; }
+#brain .card:hover .sheet { background: var(--press); }
+#brain .card.live .sheet { visibility: hidden; }
+/* The last picture of its page, while the page rests. */
+#brain .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; border-radius: inherit; background: var(--field); pointer-events: none; }
+#brain .card.live .still { visibility: hidden; }
+#brain .card.asleep .still { opacity: 0.4; }
+#brain .card.going { z-index: 3; }
+#brain .card.going .caption { opacity: 0; }
+#brain .sheet .why:empty { display: none; }
+#brain .sheet .favicon { width: 28px; height: 28px; border-radius: 6px; opacity: 0.75; }
+#brain .sheet .favicon.letter { font-size: 14px; }
+#brain .sheet .favicon.mark { font-size: 22px; display: grid; place-items: center; }
+
+#brain .caption { position: absolute; left: 1px; right: 1px; top: 100%; height: 28px; display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+#brain .caption .label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#brain .caption .favicon { width: 14px; height: 14px; }
+#brain .caption .sound { flex: none; display: grid; color: var(--faint); }
+#brain .card:is(:hover, .front, .picked) .caption { color: var(--text); }
+
+/* While its page is travelling, its name would trail over the others. */
+#brain .caption { transition: opacity 0.12s; }
+#brain .card.lifted .caption { opacity: 0; }
+
+#brain .shut { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; background: var(--raised); color: var(--muted); box-shadow: 0 0 0 1px var(--line-strong), 0 2px 8px rgba(0, 0, 0, 0.2); opacity: 0; transition: opacity 0.12s, color 0.12s, background 0.12s; }
+#brain .card:hover .shut, #brain .shut:focus-visible { opacity: 1; }
+#brain .shut:hover { background: var(--raised-2); color: var(--text); }
+#brain .card.held .shut { opacity: 0; }
+
+/* ---------- The row at the top ---------- */
+
+/* The window can be dragged by it. The cards scroll under it. */
+#brain .top { position: absolute; top: 0; left: var(--side); right: 0; height: 46px; padding: 0 10px 0 15px; display: flex; align-items: center; gap: 2px; background: var(--bg); app-region: drag; }
+#app:is(.compact, .fullscreen) #brain .top { left: 0; }
+#brain .top > :not(.grow) { app-region: no-drag; }
+#brain .ways { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--field); }
+#brain .ways button { height: 26px; padding: 0 11px; border-radius: 7px; color: var(--muted); font-size: 12.5px; transition: background 0.12s, color 0.12s; }
+#brain .ways button:hover { color: var(--text); }
+#brain .ways button.on { background: var(--selected); color: var(--text); }
+#brain .load { height: 28px; margin-right: 8px; padding: 0 11px; border-radius: 7px; background: var(--field); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; transition: background 0.12s, color 0.12s; }
+#brain .load:hover { background: var(--press); color: var(--text); }
+
+/* How far down it is, when there's more than fits. */
+#brain .thumb { position: absolute; top: 0; right: 3px; width: 4px; border-radius: 2px; background: var(--line-strong); pointer-events: none; }

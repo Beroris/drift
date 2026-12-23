@@ -93,6 +93,13 @@ function inset(cell, box) {
 
 /** The whole of where pages show, which a glance is centred in and dims. */
 export const pageArea = () => inset(stage(), stage());
+/** The whole of the stage, and where a tab's page goes in it when the tab is gone to. */
+export const stageBox = stage;
+export function homeOf(id) {
+  const box = stage();
+  const cell = measure(splitOf(id, model.spaceOf(id))?.tree ?? id, box).cells.get(id);
+  return inset(cell ?? box, box);
+}
 /** Whether a tab is being carried over the pages now. */
 export const carrying = () => !!plan;
 
@@ -468,7 +475,8 @@ function show(next) {
 /** A tab is carried over the page at `point`: the panes slide aside to open the place it would
  *  land in. False if it isn't over anywhere it could go. */
 export function carryOver(point, id) {
-  const next = aim(point, id);
+  // Over the brain view there are no panes to put it beside.
+  const next = drawing.brain?.on() ? null : aim(point, id);
   if (!next) last = null;
   show(next);
   return !!next;

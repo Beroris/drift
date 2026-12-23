@@ -498,6 +498,10 @@ pub fn command(from: &Target, message: Value) {
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
             crate::page::shoot(&id, clip, answer);
         }
+        "still" => {
+            let side = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0) as i32;
+            crate::page::still(&id, (side("w"), side("h")), answer);
+        }
         "shot.copy" => answer(json!(crate::page::copy_shot())),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
         "shot.drop" => crate::page::forget_shot(),

@@ -14,6 +14,7 @@ import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
+import { brainOpen, closeBrain, inBrain, lendBrain, toggleBrain } from './brain.js';
 import { failed } from './failed.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
@@ -42,7 +43,7 @@ import { fillIn, lendFill } from './pass.js';
 
 const app = $('app');
 
-for (const [id, icon] of Object.entries({ site: 'rows', toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
+for (const [id, icon] of Object.entries({ site: 'rows', toggle: 'sidebar', back: 'back', forward: 'forward', reload: 'reload', menu: 'more', 'brain-toggle': 'brain', 'add-space': 'plus', 'win-min': 'min', 'win-max': 'max', 'win-close': 'shut' })) {
   $(id).innerHTML = icons[icon];
 }
 for (const slot of document.querySelectorAll('[data-icon]')) slot.innerHTML = icons[slot.dataset.icon];
@@ -86,7 +87,7 @@ on('init', (message) => {
   S.private = !!message.private;
   document.documentElement.toggleAttribute('data-private', S.private);
   // For poking at from the developer tools.
-  if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow };
+  if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow, toggleBrain, closeBrain };
   applyTheme();
   if (S.settings.aiTools && !S.private) import('./agents.js');
   model.restore(message.session);
@@ -264,7 +265,7 @@ setInterval(() => {
     // answer isn't about that one.
     // It also watches the page for a while first, so the answer can take minutes, and a page in
     // the middle of something is left as it is.
-    else if (model.keptAwake(tab)) continue;
+    else if (model.keptAwake(tab) || inBrain(tab.id)) continue;
     else if (wait && now - tab.seen > wait) {
       const made = tab.made;
       ask('view.unload', { id: tab.id, look: true }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
@@ -386,7 +387,7 @@ let typedAt = 0;
  *  that scroll or pick out links are the page's, so the page is handed them, and the keyboard.
  *  True if the key was one of them. */
 function vimKey(event) {
-  if (!S.settings.vimKeys || event.key.length !== 1 || event.metaKey || barOpen() || menuOpen() || switching() || S.popup) return false;
+  if (!S.settings.vimKeys || event.key.length !== 1 || event.metaKey || barOpen() || menuOpen() || switching() || S.popup || brainOpen()) return false;
   if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return false;
   if (performance.now() - typedAt > 1000) typed = '';
   const keys = typed + event.key;
@@ -453,6 +454,7 @@ function shortcut(combo, asItBegan = false) {
       else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
       else if (hideCard()) return true;
+      else if (brainOpen()) closeBrain();
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -472,6 +474,7 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+shift+pagedown': if (tab) model.shift(tab.id, 1); return true;
     case 'ctrl+shift+pageup': if (tab) model.shift(tab.id, -1); return true;
     case 'ctrl+b': case 'ctrl+alt+c': toggleCompact(); return true;
+    case 'ctrl+shift+b': toggleBrain(); return true;
     case 'ctrl+shift+c': copyAddress(); return true;
     case 'ctrl+shift+s': closeBar(); openShot(); return true;
     case 'ctrl+alt+shift+c': copyAddress(true); return true;
@@ -591,7 +594,8 @@ const RESTS = {
   typed: 'Kept: you left something in it', notify: 'Awake: may have news for you', engine: 'Awake: in use by the page',
 };
 
-function tabMenu(id, x, y) {
+/** `more` goes at the top. */
+function tabMenu(id, x, y, more = []) {
   const tab = S.tabs.get(id);
   if (!tab) return;
   const here = space();
@@ -599,6 +603,7 @@ function tabMenu(id, x, y) {
   const essential = model.isEssential(id);
   const listed = here.tabs.indexOf(id);
   menu(x, y, [
+    ...more,
     ...playing(id),
     { label: 'New tab below', icon: 'newtab', run: () => openBar('new', id) },
     null,
@@ -628,6 +633,8 @@ function tabMenu(id, x, y) {
     listed >= 0 && { label: 'Close tabs below', disabled: listed === here.tabs.length - 1, run: () => model.closeOthers(id, { below: true }) },
   ]);
 }
+
+lendBrain({ menu: tabMenu });
 
 function spaceMenu(id, x, y) {
   const items = spaceItems(id);
@@ -690,6 +697,7 @@ $('reload').addEventListener('click', () => {
 });
 $('toggle').addEventListener('click', toggleCompact);
 $('add-space').addEventListener('click', newSpace);
+$('brain-toggle').addEventListener('click', toggleBrain);
 $('menu').addEventListener('click', () => {
   const from = $('menu').getBoundingClientRect();
   const tab = current();

@@ -11,6 +11,9 @@ export const icons = {
   forward: line('<path d="M6.25 3.5 10.75 8l-4.5 4.5"/>'),
   reload: line('<path d="M13 8a5 5 0 1 1-1.47-3.54"/><path d="M13.1 2.6v2.9h-2.9"/>'),
   close: line('<path d="m4.25 4.25 7.5 7.5M11.75 4.25l-7.5 7.5"/>'),
+  minus: line('<path d="M3.25 8h9.5"/>'),
+  // One group's outline, bent round another's.
+  brain: line('<rect x="2.5" y="2.75" width="4.75" height="4.25" rx="1.4"/><path d="M11.25 2.75h.75A1.5 1.5 0 0 1 13.5 4.25v7.5a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5V11A1.25 1.25 0 0 1 3.75 9.75h4.75A1.25 1.25 0 0 0 9.75 8.5V4.25a1.5 1.5 0 0 1 1.5-1.5Z"/>'),
   plus: line('<path d="M8 3.25v9.5M3.25 8h9.5"/>'),
   lock: line('<rect x="3.5" y="7" width="9" height="6.5" rx="1.75"/><path d="M5.5 7V5.25a2.5 2.5 0 0 1 5 0V7"/>'),
   open: line('<rect x="3.5" y="7" width="9" height="6.5" rx="1.75"/><path d="M5.5 7V5.25a2.5 2.5 0 0 1 4.6-1.35"/>'),

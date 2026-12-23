@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="library.css">
 <link rel="stylesheet" href="pagetools.css">
 <link rel="stylesheet" href="welcome.css">
+<link rel="stylesheet" href="brain.css">
 <link rel="stylesheet" href="mac.css">
 <script type="module" src="../shared/platform.js"></script>
 <link rel="stylesheet" href="linux.css">
@@ -62,6 +63,7 @@
     </div>
     <div class="row bottom">
       <button class="icon" id="menu" title="Menu"></button>
+      <button class="icon" id="brain-toggle" title="Brain view (Ctrl+Shift+B)"></button>
       <div id="spaces"></div>
       <button class="icon" id="add-space" title="New workspace"></button>
     </div>
@@ -70,6 +72,7 @@
   <main id="stage">
     <div id="panes"></div>
     <div id="glance" hidden></div>
+    <div id="brain" hidden></div>
   </main>
 </div>
 <section id="welcome" data-cover aria-label="Welcome to Drift" hidden></section>

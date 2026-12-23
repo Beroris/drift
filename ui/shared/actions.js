@@ -93,6 +93,7 @@ export const ACTIONS = [
   { id: 'layout.grid', group: 'Workspaces and layout', name: 'Split with the next tab, in a grid', icon: 'quarters', keys: ['ctrl+alt+g'], command: 'spg', also: 'four' },
   { id: 'layout.unsplit', group: 'Workspaces and layout', name: 'Leave split view', icon: 'split', keys: ['ctrl+alt+u'], command: 'us' },
   { id: 'layout.sidebar', group: 'Workspaces and layout', name: 'Hide or show the sidebar', icon: 'sidebar', keys: ['ctrl+b', 'ctrl+alt+c'], command: 'sb', also: 'compact' },
+  { id: 'layout.brain', group: 'Workspaces and layout', name: 'Brain view: every tab at once', icon: 'brain', keys: ['ctrl+shift+b'], command: 'brain', also: 'overview preview all tabs groups map' },
 
   { id: 'drift.history', group: 'Drift', name: 'Library', icon: 'library', keys: ['ctrl+h', 'alt+shift+l'], command: 'h', also: 'history lib pages closed played' },
   { id: 'drift.private', group: 'Drift', name: 'New private window', icon: 'private', keys: ['ctrl+shift+p', 'ctrl+shift+n'], command: 'private', also: 'incognito' },

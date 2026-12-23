@@ -823,6 +823,7 @@ pub fn command(from: &Target, message: Value) {
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
             crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), message.get("quick").and_then(Value::as_bool) == Some(true), answer);
         }
+        "still" => crate::page::still(&id, message.get("w").and_then(Value::as_f64).unwrap_or(320.0), answer),
         "shot.copy" => crate::page::copy_shot(hwnd, answer),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
         "shot.drop" => crate::page::forget_shot(),

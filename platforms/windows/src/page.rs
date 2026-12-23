@@ -376,6 +376,34 @@ pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, quick: bool, answer: 
     gather(webview, pieces.into_iter(), clip.is_some(), dropped, Vec::new(), Box::new(answer));
 }
 
+/// How long a small picture for the brain view may take, in milliseconds.
+const STILL_LIMIT: u64 = 3000;
+
+/// Takes a small picture of what's showing in a page that's being drawn, `wide` pixels across, for
+/// the brain view to show while the page rests. Answers its address, or null.
+pub fn still(id: &str, wide: f64, answer: impl FnOnce(Value) + 'static) {
+    let Some(webview) = view::webview(id) else { return answer(Value::Null) };
+    let answer = crate::app::in_time(STILL_LIMIT, Value::Null, answer);
+    let page = webview.clone();
+    call(&webview, "Page.getLayoutMetrics", &json!({}), move |found| {
+        let Ok(found) = found else { return answer(Value::Null) };
+        let side = |name: &str| found["cssVisualViewport"][name].as_f64().unwrap_or(0.0);
+        // The page measures itself in its own units, and the picture is cut in the window's.
+        let near = Some(side("zoom")).filter(|near| *near > 0.0).unwrap_or(1.0);
+        let (w, h) = (side("clientWidth") * near, side("clientHeight") * near);
+        if w < 1.0 || h < 1.0 {
+            return answer(Value::Null);
+        }
+        let clip = json!({ "x": side("pageX") * near, "y": side("pageY") * near, "width": w, "height": h, "scale": (wide / w).clamp(0.05, 1.0) });
+        call(&page, "Page.captureScreenshot", &json!({ "format": "jpeg", "quality": 80, "optimizeForSpeed": true, "clip": clip }), move |taken| {
+            answer(match taken {
+                Ok(taken) => taken["data"].as_str().map_or(Value::Null, |data| json!(format!("data:image/jpeg;base64,{data}"))),
+                Err(_) => Value::Null,
+            });
+        });
+    });
+}
+
 /// A picture, or a piece of one that's still to be joined to the rest.
 enum Piece {
     Picture(Vec<u8>),

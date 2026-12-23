@@ -476,6 +476,10 @@ pub fn command(from: &Target, message: Value) {
             let clip = message.get("clip").filter(|clip| clip.is_object()).map(|clip| ["x", "y", "w", "h"].map(|name| clip.get(name).and_then(Value::as_f64).unwrap_or(0.0)));
             crate::page::shoot(&id, clip, answer);
         }
+        "still" => {
+            let side = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0);
+            crate::page::still(&id, (side("w"), side("h")), answer);
+        }
         "shot.copy" => crate::page::copy_shot(answer),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
         "shot.drop" => crate::page::forget_shot(),
