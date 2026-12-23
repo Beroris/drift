@@ -119,6 +119,8 @@ const ready = new Map();
 const waited = new Map();
 let drag = null;
 let ticking = 0;
+/** What the holes were last cut from. */
+let cutAs = '';
 /** The last picture of each tab's page: `{ src, url, w, at }`. `src` is empty if there wasn't one. */
 const stills = new Map();
 
@@ -278,6 +280,7 @@ function newCard(id) {
   cardsBox.append(el);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
   const card = { id, el, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
+  cutAs = '';
   if (stills.get(id)?.src) picture(card, stills.get(id).src);
   return card;
 }
@@ -391,6 +394,11 @@ const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.ma
 /** Cuts a hole for each page that's drawn, and fills in the rest. */
 function cut() {
   const live = new Set(drawnNow().filter(through));
+  const area = stageBox();
+  // Writing the same again would have the whole window drawn again, several times a second.
+  const now = JSON.stringify([open.scroll, open.over, area, [...open.cards.values()].map((card) => [card.id, card.lifted, live.has(card) && [card.at, filled(card)]])]);
+  if (now === cutAs) return;
+  cutAs = now;
   for (const card of open.cards.values()) {
     const on = live.has(card);
     card.el.classList.toggle('live', on);
@@ -400,7 +408,6 @@ function cut() {
   }
   holes.setAttribute('transform', `translate(0 ${-open.scroll})`);
   field.style.transform = `translateY(${-open.scroll}px)`;
-  const area = stageBox();
   const room = area.h - BAR - PAD;
   thumb.hidden = open.over < 1;
   if (!thumb.hidden) {
@@ -638,6 +645,8 @@ export function closeBrain(to = null) {
     // One that's resting is woken under its picture, which does the travelling for it.
     card.lifted = through(card) && alive(card.id);
     card.woken ??= performance.now();
+    // Its page may be drawn before it arrives, but seen through the card it would be under the others.
+    card.looked = card.lifted;
     card.el.classList.toggle('going', !card.lifted);
     card.size = device(home);
     card.to = { ...home, y: home.y + open.scroll };
