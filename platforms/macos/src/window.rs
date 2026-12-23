@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSAppearanceCustomization, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility};
-use objc2_foundation::{NSComparisonResult, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSComparisonResult, NSNumber, NSPoint, NSRect, NSSize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -254,7 +254,8 @@ pub fn arrange() {
         round: Option<f64>,
         /// What of it shows, when it's held at a size other than its pane's. None shows it all.
         clip: Option<Option<(f64, f64)>>,
-        /// The size it's laid out at, drawn to fit its pane, or None to draw it as it is.
+        /// How much smaller it's drawn than it's laid out, across and down, or None to draw it as
+        /// it is.
         fit: Option<Option<(f64, f64)>>,
         fade: Option<f64>,
         reload: bool,
@@ -290,7 +291,8 @@ pub fn arrange() {
             // On its way out of a link, a glance is laid out at its full size and drawn smaller.
             let fitted = pane.filter(|pane| pane.fit && sized.is_none()).and(held);
             let held = held.filter(|_| fitted.is_none());
-            let place = pane.map(|pane| held.map_or(pane.rect, |(w, h)| Rect { w, h, ..pane.rect }));
+            let place = pane.map(|pane| held.or(fitted).map_or(pane.rect, |(w, h)| Rect { w, h, ..pane.rect }));
+            let fitted = pane.zip(fitted).map(|(pane, (w, h))| (pane.rect.w / w.max(1.0), pane.rect.h / h.max(1.0)));
             let shows = pane.filter(|_| held.is_some()).map(|pane| (pane.rect.w, pane.rect.h));
             let clip = (view.held != shows).then_some(shows);
             view.held = shows;
@@ -306,7 +308,8 @@ pub fn arrange() {
                 view.bounds = bounds;
             }
             view.shown = shown;
-            let round = pane.map_or(0.0, |pane| pane.round);
+            // The corners are drawn smaller with the page.
+            let round = pane.map_or(0.0, |pane| pane.round) / fitted.map_or(1.0, |(across, _)| across.max(0.01));
             // A glance at rest lies under the interface, with the tabs' pages.
             let floating = shown && round > 0.0 && !pane.is_some_and(|pane| pane.under);
             let changed_round = (round != view.round || floating != view.floating).then_some(round);
@@ -335,13 +338,13 @@ pub fn arrange() {
         if let Some(bounds) = change.bounds {
             view.setFrame(NSRect::new(NSPoint::new(bounds.x, bounds.y), NSSize::new(bounds.w.max(0.0), bounds.h.max(0.0))));
         }
-        // Bounds of another size than the frame: the page is laid out at the one and drawn at
-        // the other.
+        // WebKit lays a page out to its view's frame, whatever its bounds, so the frame keeps the
+        // page's full size and only the layer is made smaller. Moving the view undoes that.
         if let Some(fit) = change.fit {
-            let frame = view.frame().size;
-            let (w, h) = fit.unwrap_or((frame.width, frame.height));
-            view.setBoundsOrigin(NSPoint::new(0.0, 0.0));
-            view.setBoundsSize(NSSize::new(w.max(1.0), h.max(1.0)));
+            view.setWantsLayer(true);
+            if let Some(layer) = view.layer() {
+                shrink(&layer, fit.unwrap_or((1.0, 1.0)));
+            }
         }
         if let Some(fade) = change.fade {
             view.setAlphaValue(fade);
@@ -407,6 +410,13 @@ pub fn set_size(id: &str, size: Option<(f64, f64)>) {
         view.setFrame(NSRect::new(NSPoint::new(place.x, place.y), NSSize::new(place.w, place.h)));
     }
     arrange();
+}
+
+/// Draws a layer smaller, from its top left corner.
+fn shrink(layer: &AnyObject, (across, down): (f64, f64)) {
+    for (name, by) in [("transform.scale.x", across), ("transform.scale.y", down)] {
+        let _: () = unsafe { msg_send![layer, setValue: &*NSNumber::new_f64(by), forKeyPath: &*util::ns(name)] };
+    }
 }
 
 /// Core Graphics' colour, which is only passed on.

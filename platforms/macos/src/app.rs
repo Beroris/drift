@@ -56,7 +56,7 @@ pub struct View {
     pub suited: String,
     /// The size it's held at while its pane slides, if that isn't the pane's.
     pub held: Option<(f64, f64)>,
-    /// The size it's laid out at while drawn smaller to fit its pane, if it is.
+    /// How much smaller it's drawn than it's laid out, across and down, to fit its pane, if it is.
     pub fitted: Option<(f64, f64)>,
     /// How solid it's drawn.
     pub fade: f64,
