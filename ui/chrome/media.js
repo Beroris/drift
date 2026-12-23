@@ -9,7 +9,7 @@
 import { send, ask, on } from './host.js';
 import * as model from './model.js';
 import { S, space, changed, watch, titleOf, host, showing } from './model.js';
-import { $, face, hold, toast } from './view.js';
+import { $, face, hold, toast, stage } from './view.js';
 import { icons } from './icons.js';
 import * as history from './history.js';
 import { linux } from '../shared/platform.js';
@@ -305,6 +305,8 @@ sidebar.addEventListener('pointerenter', () => {
 let before = [];
 
 function follow() {
+  // In the brain view the tabs gone between are all still in sight. It's asked again once that closes.
+  if (stage.brain?.on()) return;
   const front = showing();
   if (front.join() === before.join()) return;
   const left = before.filter((id) => !front.includes(id));

@@ -9,14 +9,14 @@ import { openBar, closeBar, barOpen, goTo } from './bar.js';
 import { pressed, chosen, given, lend, sitesFirst } from './keys.js';
 import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
-import { closePopup, extensionShortcut, extensionKey } from './ext.js';
+import { closePopup, extensionShortcut, extensionKey, volumeItem } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
 import { forgetStills } from './stills.js';
 import { hushed } from './hush.js';
-import { brainOpen, closeBrain, inBrain, lendBrain, toggleBrain } from './brain.js';
+import { brainOpen, closeBrain, stepOut, inBrain, lendBrain, toggleBrain } from './brain.js';
 import { failed } from './failed.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
@@ -461,7 +461,7 @@ function shortcut(combo, asItBegan = false) {
       else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
       else if (hideCard()) return true;
-      else if (brainOpen()) closeBrain();
+      else if (brainOpen()) stepOut();
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -641,7 +641,7 @@ function tabMenu(id, x, y, more = []) {
   ]);
 }
 
-lendBrain({ menu: tabMenu });
+lendBrain({ menu: tabMenu, volume: volumeItem });
 
 function spaceMenu(id, x, y) {
   const items = spaceItems(id);

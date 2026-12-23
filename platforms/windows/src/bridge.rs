@@ -542,7 +542,8 @@ pub fn command(from: &Target, message: Value) {
                 })
                 .unwrap_or_default();
             let overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
-            let only = message.get("only").and_then(Value::as_str).map(str::to_string);
+            let named = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_string);
+            let (only, using) = (named("only"), named("using"));
             app(|app| {
                 if let Some(area) = message.get("area").filter(|area| number(area, "w") > 0 && number(area, "h") > 0) {
                     let (x, y) = (number(area, "x"), number(area, "y"));
@@ -552,6 +553,7 @@ pub fn command(from: &Target, message: Value) {
                 app.covers = covers;
                 app.overlay = overlay;
                 app.only = only;
+                app.using = using;
             });
             app::arrange();
         }

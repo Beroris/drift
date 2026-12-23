@@ -1070,8 +1070,8 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         // A page lying over the interface would hide a menu drawn by it: it keeps the engine's.
-        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
-        let Some(origin) = place else { return Ok(()) };
+        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| (POINT { x: view.bounds.left, y: view.bounds.top }, app.drawn_at(&name))));
+        let Some((origin, by)) = place else { return Ok(()) };
         // The menu opens where the mouse was let go, which the window knows to the pixel. Asked
         // for from the keyboard, it opens where the engine says.
         let clicked = app(|app| app.right_click.take()).filter(|(on, _, when)| *on == Target::Page(name.clone()) && when.elapsed().as_millis() < 700).map(|(_, at, _)| at);
@@ -1104,7 +1104,7 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
                 let _ = old.deferral.Complete();
             }
             emit(json!({
-                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + at.x, |at| at.x), "y": clicked.map_or(origin.y + at.y, |at| at.y), "kind": kind, "editable": editable,
+                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + (at.x as f32 * by) as i32, |at| at.x), "y": clicked.map_or(origin.y + (at.y as f32 * by) as i32, |at| at.y), "kind": kind, "editable": editable,
                 "page": page, "link": link, "source": source, "selection": selection, "items": items,
             }));
         }

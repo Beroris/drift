@@ -278,9 +278,10 @@ fn link_in(answer: &Value) -> Option<String> {
     answer["url"].as_str().filter(|url| !url.is_empty()).map(str::to_string)
 }
 
-/// Where a page said its link is, in the window: what shows of it in the page's own part of it.
-fn spot_in(answer: &Value, page: RECT) -> Option<RECT> {
-    let side = |at: usize| answer["spot"][at].as_f64().map(|side| side.round() as i32);
+/// Where a page said its link is, in the window: what shows of it in the page's own part of it. `by` is
+/// how large the page is drawn there.
+fn spot_in(answer: &Value, page: RECT, by: f32) -> Option<RECT> {
+    let side = |at: usize| answer["spot"][at].as_f64().map(|side| (side * f64::from(by)).round() as i32);
     let (left, top) = (page.left + side(0)?, page.top + side(1)?);
     let spot = RECT { left: left.max(page.left), top: top.max(page.top), right: (left + side(2)?).min(page.right), bottom: (top + side(3)?).min(page.bottom) };
     (spot.right > spot.left && spot.bottom > spot.top).then_some(spot)
@@ -288,14 +289,14 @@ fn spot_in(answer: &Value, page: RECT) -> Option<RECT> {
 
 /// Asks a page for the link at `at` (in the window), or with none, the one the keyboard is on.
 fn ask(id: &str, at: Option<POINT>, then: impl FnOnce(Found) + 'static) {
-    let page = app(|app| app.views.get(id).map(|view| (view.webview.clone(), view.frames.clone(), view.bounds)));
-    let Some((webview, frames, bounds)) = page else { return then(Found::default()) };
-    let script = at.map_or_else(script_focused, |at| script_at(at.x - bounds.left, at.y - bounds.top));
+    let page = app(|app| app.views.get(id).map(|view| (view.webview.clone(), view.frames.clone(), view.bounds, app.drawn_at(id), at.map(|at| app.inside(&Target::Page(id.to_string()), at)))));
+    let Some((webview, frames, bounds, by, inside)) = page else { return then(Found::default()) };
+    let script = inside.map_or_else(script_focused, |inside| script_at(inside.x, inside.y));
     let place = Place::Page(webview);
     run(&place.clone(), &script, move |answer| {
         let history = answer["history"].as_i64().unwrap_or(0);
         if let Some(url) = link_in(&answer) {
-            return then(Found { link: Some((url, place)), spot: spot_in(&answer, bounds), history });
+            return then(Found { link: Some((url, place)), spot: spot_in(&answer, bounds, by), history });
         }
         let frames: Vec<_> = frames.into_iter().filter(|frame| !flag(|value| unsafe { frame.IsDestroyed(value) })).collect();
         if answer["frame"] != json!(true) || frames.is_empty() {

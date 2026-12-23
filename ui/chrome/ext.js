@@ -87,6 +87,26 @@ function sound(tab) {
   };
 }
 
+/** A tab's volume, as an item in a menu: a button to mute it and a slider. */
+export function volumeItem(id) {
+  const tab = S.tabs.get(id);
+  return {
+    range: tab.volume ?? 1,
+    name: 'Volume',
+    ...sound(tab),
+    press: () => {
+      toggleMute(id);
+      return sound(tab);
+    },
+    // Moving the slider is asking to hear it.
+    change: (level, settled) => {
+      if (tab.muted) toggleMute(id);
+      setVolume(id, level, settled);
+      return sound(tab);
+    },
+  };
+}
+
 /** Opens the panel under the address box: the page in front, how loud it plays, and the
  *  extensions, each of which opens its pop-up. */
 function openPanel() {
@@ -104,21 +124,7 @@ function openPanel() {
       { icon: 'markdown', label: 'Copy as Markdown (Ctrl+Alt+Shift+C)', run: () => copy(markdown(tab), 'Copied as Markdown', 'markdown') },
       { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(tab.url, 'Address copied', 'link') },
     ] : [] },
-    plays && {
-      range: tab.volume ?? 1,
-      name: 'Volume',
-      ...sound(tab),
-      press: () => {
-        toggleMute(id);
-        return sound(tab);
-      },
-      // Moving the slider is asking to hear it.
-      change: (level, settled) => {
-        if (tab.muted) toggleMute(id);
-        setVolume(id, level, settled);
-        return sound(tab);
-      },
-    },
+    plays && volumeItem(id),
     ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),
     null,
     !linux && tab?.play?.video && { label: tab.play.popped ? 'Put video back' : 'Pop video out', icon: 'pip', keys: 'Alt+P', run: () => pop(id) },
