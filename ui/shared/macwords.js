@@ -24,14 +24,16 @@ const WORDS = new Map([
   ['Languages on this PC', 'Languages on this Mac'],
   ["The keyboard's media keys, videos that start themselves, and where files go.", 'Videos that start themselves, and where files go.'],
   ['With two fingers on a touchpad, or one on a touch screen.', 'With two fingers on the trackpad.'],
-  ['This copy wasn\u2019t installed, so it doesn\u2019t update itself.', 'Drift doesn\u2019t update itself on a Mac yet. A new version goes in by hand, over the old one.'],
+  ['This copy wasn\u2019t installed, so it doesn\u2019t update itself.', 'This copy can\u2019t update itself. Drag Drift to your Applications folder and open it there, and it will.'],
+  ['Drift looks once a day, fetches a new version quietly, and puts it in when you close it.', 'Drift looks once a day, fetches a new version quietly, and puts it in when you quit Drift.'],
+  ['Put in when Drift closes', 'Put in when Drift quits'],
   ['Hold Ctrl or Alt with it, or use a function key.', 'Hold Command with it, or Control and Option, or use a function key.'],
   ['Press any digit from 1 to 9 with Ctrl or Alt: it stands for them all.', 'Press any digit from 1 to 9 with Command or Control: it stands for them all.'],
   // Sync.
   ['Off. Settings stay on this PC.', 'Off. Settings stay on this Mac.'],
   ['Made on the server for this PC alone. Drift keeps it encrypted for your Windows account, and never shows it again.', 'Made on the server for this Mac alone. Drift keeps it in your keychain, and never shows it again.'],
   ['Forgets the token. Your settings stay as they are on this PC.', 'Forgets the token. Your settings stay as they are on this Mac.'],
-  ['Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this PC: the download folder, graphics, extra switches, updates, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.', 'Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this Mac: the download folder, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.'],
+  ['Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this PC: the download folder, graphics, extra switches, updates, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.', 'Synced: how Drift looks, tabs, Split view and Glance, search, privacy, media and shortcuts. Kept on this Mac: the download folder, updates, the workspace lock, Live sources and which sites open in which workspace. Joining, a device takes what the server already has.'],
   ['The server refused this device\u2019s token. Make a new one for this PC on the server, and enter it below.', 'The server refused this device\u2019s token. Make a new one for this Mac on the server, and enter it below.'],
   ['The token couldn\u2019t be saved on this PC.', 'The token couldn\u2019t be saved in your keychain.'],
   // AI tools.

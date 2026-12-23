@@ -122,6 +122,8 @@ pub struct App {
     pub closing: Option<Closing>,
     /// Start again once Drift has quit.
     pub restart: bool,
+    /// Somebody asked for the new version, so it goes in as Drift quits.
+    pub update: bool,
     /// Addresses asked for before the interface was ready.
     pub waiting: Vec<String>,
     tasks: Vec<Box<dyn FnOnce()>>,
@@ -164,6 +166,7 @@ thread_local! {
         pressed: None,
         closing: None,
         restart: false,
+        update: false,
         waiting: Vec::new(),
         tasks: Vec::new(),
     });

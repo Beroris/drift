@@ -69,6 +69,14 @@ define_class!(
             window::save_frame();
             crate::pipe::close();
             crate::private::leave();
+            let (asked, settings) = app(|app| (app.update, app.settings.clone()));
+            if !crate::private::is() && crate::update::wanted(asked, &settings) {
+                // It takes a moment, and nothing in the window would answer.
+                if let Some(window) = app(|app| app.window.clone()) {
+                    window.orderOut(None);
+                }
+                crate::update::put_in();
+            }
             if app(|app| app.restart) {
                 restart();
             }
@@ -182,6 +190,7 @@ fn started(mtm: MainThreadMarker) {
     if !crate::private::is() {
         crate::ext::start(mtm);
         crate::sync::start();
+        crate::update::tidy();
     }
     crate::private::listen();
     open_interface(mtm);
@@ -302,7 +311,8 @@ fn should_terminate() -> NSApplicationTerminateReply {
         return NSApplicationTerminateReply::TerminateCancel;
     }
     let (ready, running) = (app(|app| app.ui_ready), crate::downloads::running());
-    if running > 0 && !util::quiet()
+    // Whoever asked for a new version has been told of the downloads already.
+    if running > 0 && !util::quiet() && !app(|app| app.update)
         && let Some(mtm) = MainThreadMarker::new() {
             let alert = NSAlert::new(mtm);
             alert.setMessageText(&ns(if running == 1 { "A download is in progress. Quit anyway?" } else { "Downloads are in progress. Quit anyway?" }));
@@ -365,7 +375,9 @@ pub fn interface_done() {
 /// Starts Drift again, once this one has gone: the same program, with the same settings.
 fn restart() {
     let bundle = objc2_foundation::NSBundle::mainBundle().bundlePath().to_string();
-    let result = if bundle.ends_with(".app") {
+    // A copy with a data folder of its own has been told so by its surroundings, which `open`
+    // doesn't pass on.
+    let result = if bundle.ends_with(".app") && !util::own_profile() {
         std::process::Command::new("/usr/bin/open").args(["-n", &bundle]).spawn()
     } else {
         match std::env::current_exe() {

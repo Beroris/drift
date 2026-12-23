@@ -240,6 +240,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-security",
  "objc2-web-kit",
+ "p256",
  "ruzstd",
  "serde_json",
  "zip",

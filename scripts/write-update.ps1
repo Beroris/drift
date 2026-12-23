@@ -11,7 +11,8 @@
 #
 # The Linux version has a part of its own, with its own version and signature. It's written when the
 # two files from scripts/package-linux.sh are in dist/ as well. Without them, what the last file said
-# about Linux stays, so Windows can have a release without one.
+# about Linux stays, so Windows can have a release without one. The Mac's part works the same way, with
+# the disk image from scripts/package-macos.sh.
 param(
     [string]$Version,
     [string]$Files,
@@ -40,9 +41,13 @@ if ($there.Count -eq 2) {
     foreach ($file in @{ kind = "deb"; name = $deb }, @{ kind = "tar"; name = $tar }) {
         $linux[$file.kind] = [ordered]@{ url = "$Files/$($file.name)"; sha256 = (Get-FileHash (Join-Path $Dist $file.name) -Algorithm SHA256).Hash.ToLower() }
     }
-} elseif (Test-Path $Out) {
-    $kept = (Get-Content $Out -Raw | ConvertFrom-Json).'linux-x86_64'
 }
+$mac = $null
+$dmg = "Drift-$Version-Mac.dmg"
+if (Test-Path (Join-Path $Dist $dmg)) {
+    $mac = [ordered]@{ version = $Version; notes = $Notes; dmg = [ordered]@{ url = "$Files/$dmg"; sha256 = (Get-FileHash (Join-Path $Dist $dmg) -Algorithm SHA256).Hash.ToLower() } }
+}
+$kept = if (Test-Path $Out) { Get-Content $Out -Raw | ConvertFrom-Json }
 if (Test-Path $Key) {
     $secret = (Get-Content $Key -Raw).Trim() | ConvertTo-SecureString
     $signer = [Security.Cryptography.ECDsa]::Create()
@@ -55,7 +60,13 @@ if (Test-Path $Key) {
         $text = "Drift $Version linux-x86_64`ndeb $($linux.deb.sha256)`ntar $($linux.tar.sha256)`n"
         $linux.signature = [Convert]::ToBase64String($signer.SignData([Text.Encoding]::ASCII.GetBytes($text), [Security.Cryptography.HashAlgorithmName]::SHA256))
     }
+    if ($mac) {
+        # And the same as `signed_text` in the Mac host's update.rs.
+        $text = "Drift $Version macos`ndmg $($mac.dmg.sha256)`n"
+        $mac.signature = [Convert]::ToBase64String($signer.SignData([Text.Encoding]::ASCII.GetBytes($text), [Security.Cryptography.HashAlgorithmName]::SHA256))
+    }
 }
-if ($linux) { $page.'linux-x86_64' = $linux } elseif ($kept) { $page.'linux-x86_64' = $kept }
+if ($linux) { $page.'linux-x86_64' = $linux } elseif ($kept.'linux-x86_64') { $page.'linux-x86_64' = $kept.'linux-x86_64' }
+if ($mac) { $page.macos = $mac } elseif ($kept.macos) { $page.macos = $kept.macos }
 [IO.File]::WriteAllText($Out, (($page | ConvertTo-Json) -replace "`r`n", "`n") + "`n")
 Write-Host "wrote $Out$(if (-not $page.signature) { ', not signed: there is no key' })"

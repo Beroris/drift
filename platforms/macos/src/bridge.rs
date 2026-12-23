@@ -279,11 +279,6 @@ fn words(message: &Value, name: &str) -> Vec<String> {
     message.get(name).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
 }
 
-/// How updates stand. Drift for the Mac doesn't fetch its own yet, so there's never one to offer.
-fn updates() -> Value {
-    json!({ "version": env!("CARGO_PKG_VERSION"), "kind": null, "offer": null, "ready": false })
-}
-
 /// What the engine is, for the settings page: WebKit and Safari's version.
 pub fn engine() -> String {
     let agent = web::agent_name();
@@ -464,8 +459,16 @@ pub fn command(from: &Target, message: Value) {
         "media.act" => crate::media::act(&id, &message, answer),
         "media.known" => crate::media::known(&message),
         "dl.pause" | "dl.resume" | "dl.cancel" | "dl.there" | "dl.open" | "dl.show" => crate::downloads::command(&name, &message, answer),
-        "update.state" | "update.check" | "update.fetch" => answer(updates()),
-        "update.said" | "update.install" => {}
+        "update.state" => answer(crate::update::state()),
+        "update.said" => crate::update::said(),
+        // The interface asks whenever its window comes back. Once a day is enough.
+        "update.check" if flag(&message, "due", false) && !crate::update::due() => answer(crate::update::state()),
+        "update.check" => crate::update::check(answer),
+        "update.fetch" => crate::update::fetch(answer),
+        "update.install" => {
+            app(|app| (app.update, app.restart) = (true, true));
+            crate::host::quit_app();
+        }
         "import.sources" => elsewhere(crate::import::sources, answer),
         "import.read" => elsewhere(move || crate::import::read(&id), answer),
         "default.state" => answer(default_state()),

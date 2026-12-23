@@ -31,8 +31,8 @@ Open `Drift-<version>-Mac.dmg` from the [latest release](https://github.com/Bero
 and drag Drift to Applications. The app runs on Apple silicon and
 Intel Macs with macOS 14.2 or later, and extensions need macOS 15.4. It isn't notarised by Apple, so
 macOS stops it the first time. Open it once, then go to System Settings, Privacy & Security, and
-press Open Anyway beside Drift's name. Drift doesn't update itself on a Mac: a new version goes in
-by hand, over the old one.
+press Open Anyway beside Drift's name. After 1.12.0 it updates itself from the Applications folder: it
+looks once a day and puts a new version in when you quit it. Settings, General changes that.
 
 ### On Linux
 
@@ -461,7 +461,8 @@ pwsh scripts/package-windows.ps1
 Copies of Drift learn of a new version from one small file, `update.json`, at the address in
 `platforms/windows/src/update.rs`. After a release is up, `pwsh scripts/write-update.ps1` writes
 it, and it goes up last. `scripts/update-key.ps1` makes a key to sign it with. If the Linux files from
-`scripts/package-linux.sh` are in `dist/` too, the same file tells copies on Linux about them.
+`scripts/package-linux.sh`, or the disk image from `scripts/package-macos.sh`, are in `dist/` too, the
+same file tells copies on Linux and on Macs about them.
 
 ### For Linux
 

@@ -63,6 +63,8 @@ mod secure;
 #[cfg(target_os = "macos")]
 mod sync;
 #[cfg(target_os = "macos")]
+mod update;
+#[cfg(target_os = "macos")]
 mod util;
 #[cfg(target_os = "macos")]
 mod web;
@@ -78,6 +80,10 @@ fn main() {
     // For AI tools: words in and out, and no window or Dock icon.
     if std::env::args().nth(1).is_some_and(|first| first == "mcp") {
         return pipe::mcp();
+    }
+    // An update asks this of a new version before it goes in.
+    if std::env::args().nth(1).is_some_and(|first| first == "--version") {
+        return println!("Drift {}", env!("CARGO_PKG_VERSION"));
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
     if handed_over() {

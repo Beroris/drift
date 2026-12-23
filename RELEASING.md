@@ -33,8 +33,7 @@ Those five files are the whole release.
    app is notarised they also say that macOS stops it the first time, and where Open Anyway is.
 5. **Tell the copies that are out there, last**: `pwsh scripts/write-update.ps1` writes and signs
    `update.json`. Commit and push it once the files can be downloaded.
-6. **Check** each system: that a copy of the last version is offered the new one, or on a Mac that it
-   isn't offered anything.
+6. **Check** each system: that a copy of the last version is offered the new one, and takes it.
 
 ## What update.json tells whom
 
@@ -42,7 +41,8 @@ Those five files are the whole release.
   mustn't move or change shape: every Windows copy already out there reads them.
 - **Linux** reads only the part called `linux-x86_64`, which has its own version and signature. A
   release without Linux files leaves that part as it was.
-- **macOS** reads nothing. A Mac copy is replaced by hand, from the new disk image.
+- **macOS** reads only the part called `macos`, which works the same way: its own version and signature,
+  over the disk image. Copies up to 1.12.0 read nothing, and are replaced by hand.
 
 If one system has to be left out of a release, leave its files out and say so in the notes. Never put
 up a file built from another commit under the same version.
