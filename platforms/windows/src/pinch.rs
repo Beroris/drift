@@ -21,6 +21,10 @@ const STEP: f64 = 0.0019;
 /// How fast the engine is asked to pinch, in the pixels a second it reckons in. A step is over in
 /// a frame or two.
 const SPEED: u32 = 2400;
+/// How fast for a large step, which some touchpads take a pinch in: slow enough to be seen moving.
+const GLIDE: u32 = 700;
+/// What counts as one: most of a wheel's click.
+const LARGE: f64 = 0.15;
 /// The engine not having answered for this long is the engine not going to.
 const LOST: Duration = Duration::from_millis(1200);
 /// A pinch the engine is asked for that ends with the page less than a twentieth larger, it takes
@@ -116,7 +120,7 @@ fn step() {
             by = 0.9 / scale;
         }
         let place = |at: i32, of: i32, shown: f64| (f64::from(at) * shown / f64::from(of)).clamp(0.0, (shown - 1.0).max(0.0));
-        let asked = json!({ "x": place(at.x, wide, across), "y": place(at.y, high, down), "scaleFactor": by, "relativeSpeed": SPEED, "gestureSourceType": "mouse" });
+        let asked = json!({ "x": place(at.x, wide, across), "y": place(at.y, high, down), "scaleFactor": by, "relativeSpeed": if due.abs() > LARGE { GLIDE } else { SPEED }, "gestureSourceType": "mouse" });
         page::tool(&name, "Input.synthesizePinchGesture", &asked, move |answer| {
             if let Err(error) = answer {
                 crate::log!("pinch: refused: {error}");

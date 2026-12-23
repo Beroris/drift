@@ -1036,6 +1036,10 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
         match message {
             WM_NCCALCSIZE if wparam.0 != 0 => no_title_bar(hwnd, wparam, lparam),
             WM_NCHITTEST => hit_test(hwnd, wparam, lparam),
+            WM_INPUT => {
+                crate::mice::heard(lparam);
+                DefWindowProcW(hwnd, message, wparam, lparam)
+            }
             WM_SIZE => {
                 arrange();
                 report_window();

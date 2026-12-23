@@ -20,6 +20,7 @@ mod links;
 mod live;
 mod lock;
 mod media;
+mod mice;
 mod mini;
 mod net;
 mod notify;

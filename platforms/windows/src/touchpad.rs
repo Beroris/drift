@@ -8,12 +8,14 @@
 //!
 //! Windows doesn't always say a turn is a touchpad's, and a touchpad's maker may have Windows told
 //! of a pinch in its own way. So a turn with Ctrl is taken for a pinch unless it's plainly a
-//! person holding Ctrl and turning a mouse's wheel: see `pinched`.
+//! person holding Ctrl and turning a mouse's wheel: see `pinched`. Some touchpads' pinches look like
+//! just that, so where there's a touchpad mice.rs is asked whether a mouse's wheel really turned.
 //!
 //! The last few hundred turns are kept, with what was made of each, so that a touchpad that isn't
 //! doing what it should can be asked about. The `/touchpad` command copies them.
 
-use crate::{pinch, swipe, util};
+use crate::app::app;
+use crate::{mice, pinch, swipe, util};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -40,6 +42,8 @@ struct State {
     pad: Option<Instant>,
     /// Windows has said what a turn of the wheel came from, at least once since Drift started.
     told: bool,
+    /// Whether there's a touchpad, and when that was looked at.
+    has: Option<(Instant, bool)>,
 }
 
 thread_local! {
@@ -85,12 +89,33 @@ fn pinched(source: INPUT_MESSAGE_SOURCE, pad: bool, held: bool, told: bool) -> b
     }
 }
 
+fn posed() -> bool {
+    util::dev() && std::env::var_os("DRIFT_TOUCHPAD").is_some()
+}
+
+/// Whether the computer has a touchpad. One is as good as always there, so it's only looked for
+/// again every so often.
+fn has_pad() -> bool {
+    let kept = STATE.with(|state| state.borrow().has).filter(|(at, _)| at.elapsed() < Duration::from_secs(60));
+    if let Some((_, has)) = kept {
+        return has;
+    }
+    let has = mice::has_pad() || posed();
+    STATE.with(|state| state.borrow_mut().has = Some((Instant::now(), has)));
+    has
+}
+
 /// A wheel has turned over the page `id`, at a place inside it in pixels: sideways or not, how
 /// far, and whether Windows says Ctrl is down. `known` says whether it's a touchpad's without
 /// asking Windows, for tests. Returns whether the page is to be told.
 pub fn wheel(id: &str, sideways: bool, delta: i32, ctrl: bool, at: POINT, known: Option<bool>) -> bool {
     let mut source = INPUT_MESSAGE_SOURCE::default();
     let _ = unsafe { GetCurrentInputMessageSource(&mut source) };
+    // A test's turns pose as a mouse's, with Ctrl held, as some touchpads' do.
+    let posed = posed();
+    if posed {
+        source = INPUT_MESSAGE_SOURCE { deviceType: IMDT_MOUSE, originId: IMO_HARDWARE };
+    }
     let now = Instant::now();
     let (pad, told) = STATE.with(|state| {
         let mut state = state.borrow_mut();
@@ -103,7 +128,16 @@ pub fn wheel(id: &str, sideways: bool, delta: i32, ctrl: bool, at: POINT, known:
     // Ctrl as the turn says it, as it was when the turn was made, and as it is now.
     let keys = unsafe { [ctrl, GetKeyState(VK_CONTROL.0.into()) < 0, GetAsyncKeyState(VK_CONTROL.0.into()) < 0] };
     // A test's mouse is a mouse with Ctrl held.
-    let pinch = !sideways && (ctrl || keys[1]) && if known == Some(false) { pad } else { pinched(source, pad, keys[1] || keys[2], told) };
+    let zoom = !sideways && (ctrl || keys[1]);
+    let mut pinch = zoom && if known == Some(false) { pad } else { pinched(source, pad, keys[1] || keys[2] || posed, told) };
+    if zoom && !pinch && known.is_none() && has_pad() {
+        match mice::turned(app(|app| app.hwnd)) {
+            mice::Turn::Pinch => pinch = true,
+            mice::Turn::Mouse => {}
+            // What it had been taken for is taken back.
+            mice::Turn::MouseAfterAll => pinch::undo(id),
+        }
+    }
     let (pass, did) = if pinch {
         pinch::turn(id, delta, at);
         (false, "pinch")
@@ -143,6 +177,7 @@ mod tests {
 /// What has been heard lately, a line for each turn of the wheel, for somebody to read.
 pub fn report(scale: u32) -> String {
     let mut text = format!("Drift {}, touchpad report\nengine {}, screen at {scale}%\n", env!("CARGO_PKG_VERSION"), util::engine());
+    text.push_str(&mice::list());
     text.push_str("ms since the last, across or down, how far, what from, Ctrl (m in the message, k the key, h held), what Drift did\n");
     STATE.with(|state| {
         let state = state.borrow();
