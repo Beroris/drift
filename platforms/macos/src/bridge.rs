@@ -383,7 +383,8 @@ pub fn command(from: &Target, message: Value) {
                 let on = flag(&message, "on", false);
                 app(|app| app.muted.insert(id.clone(), on));
                 web::set_muted(&web, on);
-                emit(json!({ "e": "view", "id": id, "muted": web::is_muted(&web) }));
+                let muted = if crate::rest::resting(&web) { on } else { web::is_muted(&web) };
+                emit(json!({ "e": "view", "id": id, "muted": muted }));
             }
         }
         "view.zoom" => web::set_zoom(&id, message.get("factor").and_then(Value::as_f64).unwrap_or(1.0)),

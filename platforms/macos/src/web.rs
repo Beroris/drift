@@ -15,7 +15,7 @@ use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
 use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventModifierFlags, NSEventPhase, NSMenu, NSMenuItem, NSView};
-use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
+use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -424,13 +424,12 @@ pub fn listen(id: &str, on: bool) {
     give_scripts(id, &scripts, mtm);
     each_frame(&web.clone(), move |frames| {
         let Some(mtm) = MainThreadMarker::new() else { return };
+        let world = unsafe { WKContentWorld::pageWorld(mtm) };
         let (page, drift) = if on { console_scripts() } else { (String::new(), "globalThis.__driftHeard?.stop()".to_string()) };
         for frame in frames {
-            unsafe {
-                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&drift), frame.as_deref(), &drift_world(mtm), None);
-                if on {
-                    web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&page), frame.as_deref(), &WKContentWorld::pageWorld(mtm), None);
-                }
+            run_quietly(&web, &drift, frame.as_deref(), &drift_world(mtm));
+            if on {
+                run_quietly(&web, &page, frame.as_deref(), &world);
             }
         }
     });
@@ -681,11 +680,18 @@ pub enum World {
 }
 
 /// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
-/// that over. WebKit takes it for something the person did, so it may start sound.
+/// that over. The page doesn't take it for something the person did.
 pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
+    ask_as(web, frame, world, false, code, then);
+}
+
+/// The same. With `touch` the page takes it for a click, which is what lets a video leave the page
+/// or start with its sound on, and counts from then on. WebKit's public calls always do that; the
+/// ones that don't came with macOS 15.4 and, for [`run_quietly`], 15.0.
+pub fn ask_as(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, touch: bool, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
     if crate::rest::sleeping(web) {
         let (page, inside, code) = (web.retain(), frame.map(|frame| frame.retain()), code.to_string());
-        return crate::rest::awake(web, move || ask_frame(&page, inside.as_deref(), world, &code, then));
+        return crate::rest::awake(web, move || ask_as(&page, inside.as_deref(), world, touch, &code, then));
     }
     let Some(mtm) = MainThreadMarker::new() else { return then(Err("not now".into())) };
     let body = format!("const it = await (\n{}\n);\nreturn it === undefined ? null : JSON.stringify(it);", code.trim_end().trim_end_matches(';'));
@@ -704,7 +710,13 @@ pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, cod
         World::Drift => drift_world(mtm),
         World::Tools => tools_world(mtm).0,
     };
-    unsafe { web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done)) };
+    unsafe {
+        if !touch && responds(web, sel!(_callAsyncJavaScript:arguments:inFrame:inContentWorld:withUserGesture:completionHandler:)) {
+            let _: () = msg_send![web, _callAsyncJavaScript: &*ns(&body), arguments: None::<&AnyObject>, inFrame: frame, inContentWorld: &*world, withUserGesture: false, completionHandler: &*done];
+        } else {
+            web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done));
+        }
+    }
 }
 
 /// The same in Drift's own world in the main frame, with null for whatever goes wrong.
@@ -712,7 +724,21 @@ pub fn ask(web: &WKWebView, code: &str, then: impl FnOnce(Value) + 'static) {
     ask_frame(web, None, World::Drift, code, move |answer| then(answer.unwrap_or(Value::Null)));
 }
 
-/// Runs a script in a web view's main frame, in the page's world, and forgets it.
+/// Runs a script in a page that's awake, or in a frame of it, and forgets it. The page doesn't take
+/// it for a click.
+fn run_quietly(web: &WKWebView, script: &str, frame: Option<&WKFrameInfo>, world: &WKContentWorld) {
+    unsafe {
+        if responds(web, sel!(_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:)) {
+            let done = None::<&block2::Block<dyn Fn(*mut AnyObject, *mut objc2_foundation::NSError)>>;
+            let _: () = msg_send![web, _evaluateJavaScript: &*ns(script), withSourceURL: None::<&NSURL>, inFrame: frame, inContentWorld: world, withUserGesture: false, completionHandler: done];
+        } else {
+            web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), frame, world, None);
+        }
+    }
+}
+
+/// Runs a script in the interface, or another web view that's no website, in the page's world, and
+/// forgets it.
 pub fn run_script(web: &WKWebView, script: &str) {
     if crate::rest::sleeping(web) {
         let (page, script) = (web.retain(), script.to_string());
@@ -728,7 +754,7 @@ pub fn run_in_drift(web: &WKWebView, script: &str) {
         return crate::rest::awake(web, move || run_in_drift(&page, &script));
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
-    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), None, &drift_world(mtm), None) };
+    run_quietly(web, script, None, &drift_world(mtm));
 }
 
 /// Loads a page whose web content process ended while it was out of sight, now it's shown.
@@ -869,7 +895,10 @@ pub fn apply_everywhere() {
     for (id, web) in &pages {
         apply_theme(id, web);
         unsafe {
-            web.setAllowsBackForwardNavigationGestures(swipe);
+            // One that's asleep is told once it's woken.
+            if !crate::rest::resting(web) {
+                web.setAllowsBackForwardNavigationGestures(swipe);
+            }
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
             set_keep_pages(&config.preferences());
@@ -881,6 +910,15 @@ pub fn apply_everywhere() {
         }
     }
     crate::links::tell(&pages.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, web)| web.clone()).collect::<Vec<_>>());
+}
+
+/// A page isn't asleep any more: it's told what it couldn't be meanwhile, as WebKit stops Drift if
+/// it's said to one that is.
+pub fn woken(web: &WKWebView) {
+    unsafe { web.setAllowsBackForwardNavigationGestures(setting_bool("swipe", true)) };
+    if let Some(on) = app(|app| app.id_of(web).and_then(|id| app.muted.get(&id).copied())) {
+        set_muted(web, on);
+    }
 }
 
 /// Instant back and forward: WebKit keeps the pages a tab has just left, ready to show again.
@@ -914,9 +952,9 @@ pub fn responds(object: &AnyObject, selector: objc2::runtime::Sel) -> bool {
 
 // ---------- Sound ----------
 
-/// Mutes a page, or lets it play.
+/// Mutes a page, or lets it play. One that's asleep is told once it's woken: see [`woken`].
 pub fn set_muted(web: &WKWebView, on: bool) {
-    if responds(web, sel!(_setPageMuted:)) {
+    if !crate::rest::resting(web) && responds(web, sel!(_setPageMuted:)) {
         unsafe {
             let _: () = msg_send![web, _setPageMuted: if on { 1usize } else { 0usize }];
         }
@@ -972,11 +1010,9 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
         let live = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
         let world = unsafe { WKContentWorld::pageWorld(mtm) };
-        unsafe {
-            web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), None, &world, None);
-            for frame in frames.iter().filter(|frame| !frame.isMainFrame()) {
-                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), Some(frame), &world, None);
-            }
+        run_quietly(&web, &live, None, &world);
+        for frame in frames.iter().filter(|frame| !unsafe { frame.isMainFrame() }) {
+            run_quietly(&web, &live, Some(frame), &world);
         }
     }
     if settled {
@@ -1045,13 +1081,14 @@ fn keys_saying(detail: &str) -> String {
 
 /// Has the Vim keys script in a page's main frame do something, for a key pressed in a frame
 /// inside it that had no use for it, or in the interface. Only what's done in a page: scrolling
-/// and link hints.
+/// and link hints. It's a key the person pressed, so the page may take it for one: a hint has to be
+/// able to open a link.
 pub fn keys_press(id: &str, what: &str) {
     if !setting_bool("vimKeys", false) || !vim_list().iter().any(|each| each["id"] == what && each["page"] == true) {
         return;
     }
     if let Some(web) = web(id) {
-        run_in_drift(&web, &keys_saying(&format!("k{what}")));
+        ask_as(&web, None, World::Drift, true, &keys_saying(&format!("k{what}")), |_| {});
     }
 }
 
@@ -1070,7 +1107,7 @@ pub fn apply_keys(was: Option<String>) {
         each_frame(&web.clone(), move |frames| {
             let Some(mtm) = MainThreadMarker::new() else { return };
             for frame in frames {
-                unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), frame.as_deref(), &drift_world(mtm), None) };
+                run_quietly(&web, &script, frame.as_deref(), &drift_world(mtm));
             }
         });
     }
@@ -1180,21 +1217,13 @@ pub fn find(id: &str, text: &str, back: bool, answer: impl FnOnce(Value) + 'stat
 
 /// How many times the text is in the page, counted in Drift's own script world.
 fn count_matches(web: &WKWebView, text: &str, found: bool, answer: impl FnOnce(Value) + 'static) {
-    let Some(mtm) = MainThreadMarker::new() else { return answer(json!({ "found": found })) };
     let script = format!(
         "(() => {{ const q = {}.toLowerCase(); if (!q || !document.body) return 0; let n = 0; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); \
          while (walk.nextNode() && n < 1000) {{ const node = walk.currentNode; const parent = node.parentElement; if (parent && (parent.closest('script,style,noscript') || !parent.getClientRects().length)) continue; \
          const t = node.data.toLowerCase(); let i = t.indexOf(q); while (i >= 0 && n < 1000) {{ n++; i = t.indexOf(q, i + q.length); }} }} return n; }})()",
         json!(text)
     );
-    let answer = RefCell::new(Some(answer));
-    let done = block2::RcBlock::new(move |value: *mut AnyObject, _error: *mut objc2_foundation::NSError| {
-        let count = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<NSNumber>()).map_or(0, |number| number.integerValue());
-        if let Some(answer) = answer.borrow_mut().take() {
-            answer(json!({ "found": found, "count": count.max(i64::from(found) as isize) }));
-        }
-    });
-    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), None, &drift_world(mtm), Some(&done)) };
+    ask(web, &script, move |count| answer(json!({ "found": found, "count": count.as_i64().unwrap_or(0).max(i64::from(found)) })));
 }
 
 /// Takes away what finding left selected.
