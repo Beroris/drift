@@ -85,7 +85,7 @@
    one that's in use has more of it. */
 #brain .tag.front { box-shadow: 0 0 0 1.5px var(--muted); }
 #brain .tag.chosen { box-shadow: 0 0 0 2.5px var(--accent); }
-#brain .tag.used { box-shadow: 0 0 0 3px var(--accent), 0 0 0 8px color-mix(in srgb, var(--accent) 24%, transparent); }
+#brain .tag.used { box-shadow: 0 0 0 3px var(--accent), 0 0 0 6px color-mix(in srgb, var(--accent) 26%, transparent); }
 
 /* What's there while there's no page to draw. */
 #brain .sheet { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border-radius: inherit; background: var(--field); color: var(--faint); font-size: 14px; transition: background 0.12s; }

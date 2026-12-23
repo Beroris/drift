@@ -20,7 +20,7 @@
 // Which group a tab is in is kinds.js's to say, or the owner's, who can carry a card to another. How
 // the groups lie is regions.js's, until the owner moves one by its name: then they're remembered.
 //
-// A click on a card puts its page in use where it is: the camera goes near enough for it, and it has the
+// A click on a card puts its page in use where it is and as large as it is: it has the
 // mouse and the keyboard until the canvas is clicked. It's the host that hands it the mouse: see `using`
 // in view.js. A double click opens it, as does one on its name once it's in use.
 //
@@ -106,10 +106,6 @@ const PATIENCE = 5000;
  *  page that was clicked isn't given the mouse. */
 const TWICE = 450;
 const NEAR = 8;
-/** How much of the view a page takes up when it's put in use, and the least it may for the camera to
- *  leave it as it is. */
-const USED = 0.8;
-const USABLE = 0.5;
 
 const WAYS = [['topic', 'Topic'], ['site', 'Site'], ['space', 'Workspace']];
 
@@ -189,8 +185,8 @@ ground.append(mask, dots, ...shades, solid);
 root.prepend(ground);
 
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
- *  hover, using, back, queue, loading }`. `using` is the tab whose page is in use, and `back` the camera to go
- *  back to after, as `{ cam, free, aim }` with where it was sent instead. `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
+ *  hover, using, queue, loading }`. `using` is the tab whose page is in use.
+ *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
  *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
  *  spot is `{ at, from, to, line, land, name }`. A card is `{ id, el, hole, at, from, to, size, lifted,
  *  held, woken, looked, wanted, taking }`, with `size` its page's own in the screen's pixels.
@@ -753,7 +749,7 @@ function dress() {
     const tab = S.tabs.get(card.id);
     const { el, tag } = card;
     const title = titleOf(tab);
-    tag.classList.toggle('front', card.id === here?.active);
+    tag.classList.toggle('front', card.id === here?.active && open.picked !== null);
     tag.classList.toggle('chosen', card.id === open.picked);
     tag.classList.toggle('used', card.id === open.using);
     el.setAttribute('aria-selected', String(card.id === open.picked));
@@ -919,7 +915,7 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, back: null, tapped: null, queue: [], loading: new Map() };
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, tapped: null, queue: [], loading: new Map() };
   hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
@@ -986,7 +982,6 @@ export function openBrain() {
 function use(id) {
   const card = open.cards.get(id);
   if (!card || open.phase !== 'open') return;
-  const { back, using, free } = open;
   open.using = open.picked = id;
   open.ripe = false;
   clearTimeout(open.ripens);
@@ -997,41 +992,20 @@ function use(id) {
   }, TWICE);
   quietly(() => model.activate(id));
   unhush(id);
-  // Near enough to use, if it isn't: where the camera was is gone back to after.
-  const was = using && back ? back : { cam: { ...open.aim }, free };
-  const box = sight();
-  const { x, y, z } = open.aim;
-  const wide = card.to.w * z >= box.w * USABLE || card.to.h * z >= box.h * USABLE;
-  if (!wide) {
-    const near = Math.min(nearest(), (box.w * USED) / card.to.w, (box.h * USED) / card.to.h);
-    // A little above the middle, for the name under it.
-    open.free = true;
-    look(within({ x: box.x + box.w / 2 - (card.to.x + card.to.w / 2) * near, y: box.y + box.h / 2 - 12 - (card.to.y + card.to.h / 2) * near, z: near }));
-  } else show(card);
-  const moved = open.aim.x !== x || open.aim.y !== y || open.aim.z !== z;
-  open.back = moved || (using && back) ? { ...was, aim: { ...open.aim } } : null;
   dress();
   staff();
 }
 
-/** The camera to go back to from the page in use: none if it has been moved since. */
-const backTo = () => (open.back && ['x', 'y', 'z'].every((each) => open.back.aim[each] === open.aim[each]) ? open.back : null);
-
 /** The page is no longer in use. */
 function stopUsing() {
   clearTimeout(open.ripens);
-  Object.assign(open, { using: null, back: null, ripe: false });
+  Object.assign(open, { using: null, ripe: false });
 }
 
-/** Leaves the page that's in use, for the canvas, seen from where it was unless it has been moved since. */
+/** Leaves the page that's in use, for the canvas. */
 function leaveIt() {
-  const back = backTo();
   stopUsing();
   send('ui.focus');
-  if (back) {
-    open.free = back.free;
-    look(within(back.cam));
-  }
   dress();
   staff();
   report();
@@ -1053,8 +1027,7 @@ on('view', (message) => {
 export function closeBrain(to = null) {
   if (!brainOpen()) return;
   if (drag) letGo(false);
-  const { free, cam } = backTo() ?? { free: open.free, cam: open.aim };
-  kept = free ? { way: way(), cam: { ...cam } } : null;
+  kept = open.free ? { way: way(), cam: { ...open.aim } } : null;
   stopUsing();
   if (to) quietly(() => model.activate(to));
   else if (S.glance || showing().length) send('view.focus', { id: S.glance?.id ?? space().active });
@@ -1165,7 +1138,10 @@ function redraw() {
     cut();
     report();
   }
-  if (next && open.cards.has(next)) use(next);
+  if (next && open.cards.has(next)) {
+    use(next);
+    show(open.cards.get(next));
+  }
 }
 
 drawing.brain = { on: () => !!open, panes, using: usingNow, draw: redraw };
@@ -1233,8 +1209,11 @@ root.addEventListener('click', (event) => {
     return;
   }
   if (event.target.closest('.top, .zoom, .naming')) return;
-  if (open.using) leaveIt();
   const group = open.groups.find((each) => each.key === event.target.closest('.name')?.dataset.key);
+  // Open ground: no card is marked any more.
+  if (!group) open.picked = null;
+  if (open.using) leaveIt();
+  else dress();
   if (!group) return;
   open.free = true;
   look(fitted(bounds([group]), 1.6));
@@ -1603,7 +1582,7 @@ window.addEventListener('pointercancel', (event) => drag?.pointer === event.poin
 function beside(dx, dy) {
   const cards = [...open.cards.values()];
   const from = open.cards.get(open.picked)?.to;
-  if (!from) return cards[0];
+  if (!from) return open.cards.get(space()?.active) ?? cards[0];
   let best = null;
   for (const card of cards) {
     const [x, y] = [card.to.x - from.x, card.to.y - from.y];
