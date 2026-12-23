@@ -53,11 +53,15 @@ const NAME = 34;
 const EDGE = 36;
 /** The view doesn't open further off than this, where there'd be little to see on a card. */
 const READ = 0.34;
-/** How much larger than the canvas the words may be drawn, to be read from further off: the names of
- *  groups, and of tabs. The tabs' go where they'd still be too small. */
-const NAMED = 3;
-const LABELLED = 1.8;
-const FAR = 0.42;
+/** The words are one size from anywhere, and from nearer than 100% they grow a little, by this power of
+ *  the zoom, so they don't look lost beside what they name. Further off than FAINT the tabs' names
+ *  begin to go, and at FAR they're gone. They get a little smaller from CLOSE on, where the cards
+ *  stand near each other, and the groups' from SMALL on. */
+const GROW = 0.3;
+const FAINT = 0.48;
+const FAR = 0.38;
+const CLOSE = 0.6;
+const SMALL = 0.3;
 /** How far round itself the camera's movement eases, in ms: when it's sent somewhere, and when it's
  *  let go of while moving. */
 const EASE = 65;
@@ -101,7 +105,7 @@ const root = $('brain');
 const app = $('app');
 
 root.innerHTML = `
-  <div class="view"><div class="field"><svg class="lines" aria-hidden="true"><g></g><path class="ghost" hidden /></svg><div class="names"></div><div class="cards" role="listbox" aria-label="Every tab"></div></div></div>
+  <div class="view"><svg class="lines" aria-hidden="true"><g><g></g><path class="ghost" hidden /></g></svg><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div></div>
   <div class="none" hidden>No tabs open</div>
   <div class="top">
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
@@ -118,7 +122,14 @@ root.innerHTML = `
     <button class="icon" data-brain="tidy" title="Put the groups back where they were" hidden>${icons.undo}</button>
   </div>`;
 const field = root.querySelector('.field');
-const lines = root.querySelector('.lines g');
+// What's held, over the words of the rest.
+const hand = root.querySelector('.hand');
+const drawn = root.querySelector('.lines > g');
+const lines = drawn.firstChild;
+// What isn't made larger and smaller with the canvas, but put in its place in the window each time:
+// it's as sharp while the canvas moves as when it's still.
+const words = root.querySelector('.words');
+const tags = root.querySelector('.tags');
 const ghost = root.querySelector('.ghost');
 const cardsBox = root.querySelector('.cards');
 const names = root.querySelector('.names');
@@ -443,10 +454,14 @@ function newCard(id) {
   const el = make('div', 'card');
   el.dataset.id = id;
   el.setAttribute('role', 'option');
-  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden><button class="icon shut" data-brain="shut">${icons.close}</button><div class="caption"><span class="face"></span><span class="label"></span><span class="sound"></span></div>`;
+  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden>`;
+  const tag = make('div', 'tag');
+  tag.dataset.id = id;
+  tag.innerHTML = `<button class="icon shut" data-brain="shut">${icons.close}</button><div class="caption"><span class="face"></span><span class="label"></span><span class="sound"></span></div>`;
   cardsBox.append(el);
+  tags.append(tag);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
-  const card = { id, el, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
+  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
   cutAs = '';
   if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
@@ -465,6 +480,7 @@ function newSpot(key) {
 
 function drop(card) {
   card.el.remove();
+  card.tag.remove();
   card.hole.remove();
   open.cards.delete(card.id);
 }
@@ -576,12 +592,41 @@ function tick() {
 function put(card) {
   const { x, y, w, h } = card.at;
   Object.assign(card.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  putTag(card);
 }
 
-function putSpot({ at, line, land, name }) {
+function putSpot(spot) {
+  const { at, line, land } = spot;
   for (const each of [line, land]) each.setAttribute('transform', `translate(${at.x} ${at.y})`);
-  Object.assign(name.style, { left: `${at.x}px`, top: `${at.y}px` });
+  putName(spot);
 }
+
+/** How large the words are, against their size at 100%. */
+const wordy = () => Math.max(1, open.cam.z) ** GROW;
+
+/** Puts a tab's name, the line round its card and its button where the card is in the window. */
+function putTag(card) {
+  const { tag, at } = card;
+  const { z } = open.cam;
+  const { x, y } = screenOf(at);
+  const [w, h, size] = [at.w * z, at.h * z, wordy() * Math.min(1, z / CLOSE) ** 0.5];
+  const box = sight();
+  tag.hidden = x > box.x + box.w + 9 || x + w < box.x - 9 || y > box.y + box.h + 9 || y + h + 30 * size < box.y;
+  if (tag.hidden) return;
+  Object.assign(tag.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px`, borderRadius: `${ROUND * z}px` });
+  Object.assign(tag.lastChild.style, { transform: `scale(${size})`, width: `${(w - 2) / size}px` });
+}
+
+/** Puts a group's name over it. */
+function putName({ at, name, wide }) {
+  const { z } = open.cam;
+  const { x, y } = screenOf(at);
+  const size = wordy() * Math.min(1, z / SMALL);
+  Object.assign(name.style, { transform: `translate(${x}px, ${y - 5 * size}px) scale(${size}) translateY(-100%)`, maxWidth: `${((wide + 100) * z) / size}px` });
+}
+
+/** Has a card over the words of the others, or back among them. */
+const inHand = (card, on) => (on ? hand : cardsBox).append(card.el);
 
 /** The part of a card its page fills: all of it, but for a page that's wider than the card is. */
 const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.max(1, card.size.w));
@@ -597,14 +642,16 @@ function cut() {
   for (const card of open.cards.values()) {
     const on = live.has(card);
     card.el.classList.toggle('live', on);
-    card.el.classList.toggle('lifted', card.lifted);
+    card.tag.classList.toggle('lifted', card.lifted);
     if (on !== card.hole.isConnected) on ? holes.append(card.hole) : card.hole.remove();
     if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card) })) card.hole.setAttribute(name, value);
   }
   const { x, y, z } = open.cam;
-  for (const each of [holes, land]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
+  for (const each of [holes, land, drawn]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
   beyond.setAttribute('width', area.x);
-  field.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  for (const each of [field, hand]) each.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  for (const card of open.cards.values()) if (card.at) putTag(card);
+  for (const spot of open.spots.values()) if (spot.at) putName(spot);
   const step = DOTS * 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
   for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
   dot.setAttribute('cx', step / 2);
@@ -612,12 +659,10 @@ function cut() {
   fade(area);
   much.textContent = `${Math.round(z * 100)}%`;
   field.classList.toggle('zooming', z !== open.aim.z);
-  // The words stay the size they are, or near it. While it's zooming that's seen to every so often,
-  // since every one of them has to be laid out again.
-  if (cutAt === z || (z !== open.aim.z && Math.abs(Math.log(z / cutAt)) < 0.07)) return;
+  if (cutAt === z) return;
   cutAt = z;
-  for (const [name, value] of [['--px', 1 / z], ['--named', Math.min(NAMED, 1 / z)], ['--labelled', Math.min(LABELLED, 1 / z)]]) field.style.setProperty(name, value);
-  field.classList.toggle('far', z < FAR);
+  words.style.setProperty('--seen', Math.max(0, Math.min(1, (z - FAR) / (FAINT - FAR))).toFixed(3));
+  root.classList.toggle('far', z <= FAR);
 }
 
 /** Puts the shades along the edges of the canvas. */
@@ -656,37 +701,39 @@ function dress() {
   const here = space();
   for (const card of open.cards.values()) {
     const tab = S.tabs.get(card.id);
-    const { el } = card;
+    const { el, tag } = card;
     const title = titleOf(tab);
-    el.classList.toggle('front', card.id === here?.active);
-    el.classList.toggle('picked', card.id === open.picked);
+    tag.classList.toggle('front', card.id === here?.active);
+    tag.classList.toggle('chosen', card.id === open.picked);
     el.setAttribute('aria-selected', String(card.id === open.picked));
     el.setAttribute('aria-label', title);
     el.classList.toggle('asleep', !tab.loaded || !!tab.crashed);
-    for (const slot of el.querySelectorAll('.face')) face(slot, slot.parentElement.className === 'sheet' ? tab : { ...tab, loading: false });
+    face(el.querySelector('.face'), tab);
+    face(tag.querySelector('.face'), { ...tab, loading: false });
     const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : awaited(card.id) ? 'Fetching a preview' : 'Not loaded';
     const bare = !!tab.crashed || !stillOf(card.id)?.src;
     if (bare) el.querySelector('.still').hidden = true;
     el.classList.toggle('pictured', !bare);
     if (el.querySelector('.why').textContent !== why) el.querySelector('.why').textContent = why;
-    const label = el.querySelector('.label');
+    const label = tag.querySelector('.label');
     if (label.textContent !== title) label.textContent = title;
     label.title = `${title}\n${shown(tab.url)}`;
-    const sound = el.querySelector('.sound');
+    const sound = tag.querySelector('.sound');
     const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
     if ((sound.dataset.state ?? '') !== noisy) {
       sound.dataset.state = noisy;
       sound.innerHTML = noisy ? icons[noisy] : '';
     }
-    el.querySelector('.shut').title = keeps(card.id) ? 'Unload tab' : 'Close tab';
+    tag.querySelector('.shut').title = keeps(card.id) ? 'Unload tab' : 'Close tab';
   }
 
   for (const group of open.groups) {
-    const { line, land, name } = open.spots.get(group.key);
+    const spot = open.spots.get(group.key);
+    const { line, land, name } = spot;
     for (const each of [line, land]) each.setAttribute('d', group.path);
     name.firstChild.textContent = group.name;
     name.lastChild.textContent = group.ids.length > 1 ? group.ids.length : '';
-    name.style.setProperty('--wide', `${group.columns * open.cell.w}px`);
+    spot.wide = group.columns * open.cell.w;
     for (const each of [line, land, name]) {
       tone(each, group.hue);
       each.classList.toggle('aimed', drag?.over === group.key || drag?.key === group.key);
@@ -865,7 +912,7 @@ export function openBrain() {
     root.hidden = false;
     app.classList.add('brained');
     cut();
-    if (!quiet()) for (const each of [field, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    if (!quiet()) for (const each of [field, root.querySelector('.lines'), words, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
     glide();
   };
   if (quiet()) show();
@@ -895,7 +942,8 @@ export function closeBrain(to = null) {
     card.woken ??= performance.now();
     // Its page may be drawn before it arrives, but seen through the card it would be under the others.
     card.looked = card.lifted;
-    card.el.classList.toggle('going', !card.lifted);
+    card.tag.classList.toggle('going', !card.lifted);
+    if (!card.lifted) inHand(card, true);
     card.size = device(home);
     card.to = toWorld(home);
   }
@@ -922,7 +970,7 @@ function over() {
     open = null;
     lines.replaceChildren();
     names.replaceChildren();
-    cardsBox.replaceChildren();
+    for (const each of [cardsBox, tags, hand]) each.replaceChildren();
     holes.replaceChildren();
     land.replaceChildren();
     overlay('brain', false);
@@ -1018,7 +1066,7 @@ root.addEventListener('click', (event) => {
   if (!brainOpen()) return;
   const chosen = event.target.closest('[data-way]')?.dataset.way;
   if (chosen) return regroup(chosen);
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   switch (event.target.closest('[data-brain]')?.dataset.brain) {
     case 'close': return closeBrain();
     case 'out': return zoomBy(1 / STEP);
@@ -1034,22 +1082,31 @@ root.addEventListener('click', (event) => {
   open.free = true;
   look(fitted(bounds([group]), 1.6));
 });
-root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .name, .top, .zoom') && showAll());
-root.addEventListener('mousemove', (event) => {
-  const id = event.target.closest('.card')?.dataset.id ?? null;
-  if (!open || open.hover === id || drag?.going) return;
+root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .tag, .name, .top, .zoom') && showAll());
+/** Notes which card the mouse is over, by itself or by its name. */
+function hover(id) {
+  for (const each of [open.hover, id]) {
+    const card = open.cards.get(each);
+    if (card) for (const part of [card.el, card.tag]) part.classList.toggle('over', each === id);
+  }
   open.hover = id;
+}
+
+root.addEventListener('mousemove', (event) => {
+  const id = event.target.closest('.card, .tag')?.dataset.id ?? null;
+  if (!open || open.hover === id || drag?.going) return;
+  hover(id);
   staff();
 });
-root.addEventListener('mouseleave', () => open && (open.hover = null));
+root.addEventListener('mouseleave', () => open && hover(null));
 root.addEventListener('auxclick', (event) => {
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   if (event.button === 1 && id && brainOpen()) quietly(() => model.closeTab(id));
 });
 root.addEventListener('mousedown', (event) => event.button === 1 && event.preventDefault());
 root.addEventListener('contextmenu', (event) => {
   event.preventDefault();
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   if (id) lent.menu(id, event.clientX, event.clientY, [{ label: 'Group under', icon: 'move', items: kindItems(id) }, null]);
 });
 
@@ -1175,7 +1232,7 @@ root.addEventListener('pointerdown', (event) => {
   const place = { x: event.clientX, y: event.clientY };
   drag = { what: 'canvas', from: place, last: place, pointer: event.pointerId, over: null, going: false, trail: [] };
   if (middle) return;
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   const key = event.target.closest('.name')?.dataset.key;
   if (id && way() !== 'site') Object.assign(drag, { what: 'card', card: open.cards.get(id) });
   else if (key) Object.assign(drag, { what: 'group', group: key });
@@ -1194,12 +1251,16 @@ function takeHold() {
     const spot = open.spots.get((drag.key = drag.group));
     drag.grip = { x: at.x - spot.at.x, y: at.y - spot.at.y };
     drag.cards = open.groups.find((group) => group.key === drag.key).ids.map((id) => open.cards.get(id));
-    for (const each of drag.cards) each.held = true;
+    for (const each of drag.cards) {
+      each.held = true;
+      inHand(each, true);
+    }
     dress();
   } else {
     card.held = true;
     card.lifted = through(card);
-    card.el.classList.add('held');
+    card.tag.classList.add('held');
+    inHand(card, true);
     // A little smaller in the hand, so the groups under it can be seen, and held where it was taken.
     const by = Math.min(1, 220 / (card.at.w * open.cam.z));
     drag.grip = { x: (at.x - card.at.x) * by, y: (at.y - card.at.y) * by };
@@ -1289,13 +1350,17 @@ function letGo(keep, time = 0) {
     return look(within({ ...open.cam, x: open.cam.x + (last.x - first.x) * by, y: open.cam.y + (last.y - first.y) * by }), COAST);
   }
   if (what === 'group') {
-    for (const each of cards) each.held = false;
+    for (const each of cards) {
+      each.held = false;
+      inHand(each, false);
+    }
     if (!keep) return dress(), glide();
     const { x, y } = open.spots.get(key).at;
     return moveGroup(key, x, y);
   }
   card.held = false;
-  card.el.classList.remove('held');
+  card.tag.classList.remove('held');
+  inHand(card, false);
   if (keep && to) regroupTab(card.id, to);
   else if (keep && own?.moves) return moveGroup(own.key, own.x, own.y);
   else if (keep && own) {
