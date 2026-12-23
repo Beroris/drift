@@ -316,6 +316,32 @@ pub fn call_off(timer: usize) {
     }
 }
 
+/// Lets go of everything that belongs to the browser engine or to Windows's own objects, and of
+/// what was still waiting to be done with them. Called once the window has closed and before COM
+/// is shut down: what a thread's own variables hold is otherwise dropped as the process ends, when
+/// the code those objects live in can no longer be called, and Drift would end in a fault.
+///
+/// Anything new that keeps such an object in a `thread_local!` has to be let go of here too.
+pub fn ending() {
+    crate::agents::ending();
+    crate::downloads::ending();
+    crate::jars::ending();
+    crate::leave::ending();
+    crate::notify::ending();
+    crate::outlook::ending();
+    crate::page::ending();
+    crate::work::ending();
+    drop(TIMED.with(|timed| timed.take()));
+    // Last, as the others may have left something for later. The rest of the state is plain, and
+    // is still asked about: whether to start again, and whether an update goes in.
+    let held = app(|app| {
+        let views = (app.ui.take(), std::mem::take(&mut app.views), app.context.take());
+        let drawing = (app.pages.take(), app.root.take(), app.composition.take(), app.device.take());
+        (views, drawing, app.environment.take(), std::mem::take(&mut app.tasks))
+    });
+    drop(held);
+}
+
 extern "system" fn timed(_: HWND, _: u32, timer: usize, _: u32) {
     unsafe {
         let _ = KillTimer(None, timer);

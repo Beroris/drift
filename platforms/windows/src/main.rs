@@ -193,6 +193,7 @@ fn main() {
         }
         let _ = PCWSTR::null();
         let _ = HWND::default();
+        app::ending();
         OleUninitialize();
     }
     // A new version goes in now that the window has closed, unless it was the installer that

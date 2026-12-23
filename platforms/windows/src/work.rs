@@ -89,6 +89,12 @@ thread_local! {
     static WATCHES: RefCell<HashMap<String, Watch>> = RefCell::new(HashMap::new());
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    let held = WATCHES.with(|watches| watches.take());
+    drop(held);
+}
+
 fn with<T>(id: &str, act: impl FnOnce(&mut Watch) -> T) -> Option<T> {
     WATCHES.with(|watches| watches.borrow_mut().get_mut(id).map(act))
 }

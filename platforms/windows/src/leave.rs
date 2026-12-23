@@ -44,6 +44,13 @@ fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| act(&mut state.borrow_mut()))
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    // Let go of outside `state`, as what's waiting may look at it on its way out.
+    let held = state(std::mem::take);
+    drop(held);
+}
+
 fn words(settings: &Value, name: &str) -> Vec<String> {
     settings.get(name).and_then(Value::as_array).map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
