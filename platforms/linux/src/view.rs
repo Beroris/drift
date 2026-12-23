@@ -851,6 +851,9 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     if action.frame_name().as_deref() == Some(KEYS) || address.starts_with(&format!("{}:", bridge::SCHEME)) {
         return None;
     }
+    if crate::agents::glimpse(opener) {
+        return None;
+    }
     let tools = crate::agents::owns(opener);
     if tools && !address.is_empty() && !drift_mcp::address::web(&address) || !tools && links::window(opener, &address, by_user, !ctrl && !shift) {
         return None;

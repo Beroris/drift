@@ -272,7 +272,7 @@ function keepJar(tab, jar) {
 }
 
 /** The engine's name for what a page is made with. */
-const jarName = (jar) => (jar ? { jar: `space-${jar}` } : {});
+export const jarName = (jar) => (jar ? { jar: `space-${jar}` } : {});
 
 /** Makes a tab's page again, with the sign-ins it has now. One that isn't showing waits until it's opened. */
 function remake(tab) {

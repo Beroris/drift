@@ -80,7 +80,7 @@ pub struct App {
     pub order: Vec<String>,
     /// What the interface last said about the window.
     pub layout: Layout,
-    /// Where the interface last put an ordinary page. A page that has no place of its own yet is
+    /// Where the interface puts a page that has the window to itself. A page that has no place of its own yet is
     /// made this size, so it's laid out once, not again when it's first shown.
     pub stage: Rect,
     /// What has the keyboard.

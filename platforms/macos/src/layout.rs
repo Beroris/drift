@@ -67,6 +67,8 @@ pub struct Layout {
     /// Where the window's three buttons go: the left end and the middle of the interface's top
     /// row, in points. None hides them.
     pub lights: Option<(f64, f64)>,
+    /// Where a page goes when it has the window to itself.
+    pub area: Option<Rect>,
 }
 
 fn number(value: &Value, name: &str) -> f64 {
@@ -106,6 +108,7 @@ impl Layout {
             overlay: message.get("overlay").and_then(Value::as_bool).unwrap_or(false),
             only: message.get("only").and_then(Value::as_str).map(str::to_string),
             lights,
+            area: message.get("area").filter(|area| area.is_object()).map(|area| rect(area, scale)).filter(|area| !area.is_empty()),
         }
     }
 

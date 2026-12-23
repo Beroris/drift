@@ -139,7 +139,7 @@ pub struct App {
     pub order: Vec<String>,
     /// The pages the interface has put on the screen, the last on top.
     pub panes: Vec<Pane>,
-    /// Where the interface last put an ordinary page, or nowhere yet. A page that has no place
+    /// Where the interface puts a page that has the window to itself, or nowhere yet. A page that has no place
     /// of its own yet is made this size, so it's laid out once, not again when it's first shown.
     pub stage: RECT,
     /// The interface has something open over the pages and gets every click.

@@ -404,7 +404,7 @@ function drawSidebar(fixed = false) {
 /** The stage is drawn by panes.js, the glance over it by glance.js and the view of every tab by
  *  brain.js, and stills.js keeps a picture of the pages that leave it. They put their own functions
  *  here. */
-export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null, area: () => null };
 
 function drawStage() {
   stage.draw();
@@ -440,6 +440,8 @@ export function report() {
     covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
     only: (S.popup?.w ? S.popup.view : null) ?? (brain ? null : stage.over()),
+    // Where a page goes when it has the stage to itself, for one that isn't shown yet.
+    area: stage.area(scale),
     // What the numbers were multiplied by, and on a Mac where the window's buttons go.
     scale,
     lights: lights(scale),

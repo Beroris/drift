@@ -1442,6 +1442,9 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     emit(json!({ "e": "open", "urls": [address], "popup": true }));
                     return Ok(());
                 }
+                if crate::agents::glimpse(&opener) {
+                    return arguments.SetHandled(true);
+                }
                 if links::window(&opener, &arguments, &address, by_user, !key_held(VK_CONTROL) && !key_held(VK_SHIFT)) {
                     return arguments.SetHandled(true);
                 }

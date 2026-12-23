@@ -544,8 +544,9 @@ pub fn command(from: &Target, message: Value) {
             let overlay = message.get("overlay").and_then(Value::as_bool).unwrap_or(false);
             let only = message.get("only").and_then(Value::as_str).map(str::to_string);
             app(|app| {
-                if let Some(pane) = panes.iter().find(|pane| pane.round == 0) {
-                    app.stage = pane.rect;
+                if let Some(area) = message.get("area").filter(|area| number(area, "w") > 0 && number(area, "h") > 0) {
+                    let (x, y) = (number(area, "x"), number(area, "y"));
+                    app.stage = RECT { left: x, top: y, right: x + number(area, "w"), bottom: y + number(area, "h") };
                 }
                 app.panes = panes;
                 app.covers = covers;
@@ -823,6 +824,17 @@ pub fn command(from: &Target, message: Value) {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
             crate::page::shoot(&id, clip, message.get("scale").and_then(Value::as_f64).unwrap_or(1.0), message.get("quick").and_then(Value::as_bool) == Some(true), answer);
+        }
+        // With `wait`, the page is drawn out of sight for that long first: many put off what's on
+        // them until they can be seen.
+        "still" if message.get("wait").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+            let then = message.clone();
+            let wait = then.get("wait").and_then(Value::as_u64).unwrap_or(0).min(10_000);
+            crate::peek::hold(&id);
+            app::after(wait, move || {
+                crate::page::still(&id, then.get("w").and_then(Value::as_f64).unwrap_or(320.0), answer);
+                crate::peek::release(&id);
+            });
         }
         "still" => crate::page::still(&id, message.get("w").and_then(Value::as_f64).unwrap_or(320.0), answer),
         "shot.copy" => crate::page::copy_shot(hwnd, answer),

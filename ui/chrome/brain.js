@@ -32,7 +32,7 @@ import { titled } from './keys.js';
 import { $, face, overlay, report, toast, stage as drawing } from './view.js';
 import { homeOf, stageBox, pageArea, device } from './panes.js';
 import { KINDS, kindOf } from './kinds.js';
-import { stillOf, noteStill, sweepStills, bringStills } from './stills.js';
+import { stillOf, noteStill, sweepStills, bringStills, wantStills, awaited } from './stills.js';
 import { shape, settle, outline } from './regions.js';
 import { HUES, tone } from '../shared/looks.js';
 
@@ -633,7 +633,7 @@ function dress() {
     el.setAttribute('aria-label', title);
     el.classList.toggle('asleep', !tab.loaded || !!tab.crashed);
     for (const slot of el.querySelectorAll('.face')) face(slot, slot.parentElement.className === 'sheet' ? tab : { ...tab, loading: false });
-    const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : 'Not loaded';
+    const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : awaited(card.id) ? 'Fetching a preview' : 'Not loaded';
     const bare = !!tab.crashed || !stillOf(card.id)?.src;
     if (bare) el.querySelector('.still').hidden = true;
     el.classList.toggle('pictured', !bare);
@@ -671,7 +671,7 @@ function dress() {
   const out = [...open.cards.keys()].filter((id) => !S.tabs.get(id).loaded).length;
   loadAll.hidden = !out;
   if (out) loadAll.textContent = open.queue.length ? `Loading, ${out} to go` : `Load ${out} more`;
-  loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded, so there’s nothing to preview`;
+  loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded. Loading shows the page as it is now`;
 }
 
 // ---------- Moving ----------
@@ -802,6 +802,17 @@ export function openBrain() {
   mark();
   const mine = open;
   bringStills(open.cards.keys(), (id) => open === mine && open.cards.has(id) && picture(open.cards.get(id), stillOf(id).src));
+  // Those with none are fetched, the ones in the middle of the view first.
+  const from = { x: sight().x + sight().w / 2, y: sight().y + sight().h / 2 };
+  const far = ({ to }) => {
+    const { x, y } = screenOf({ x: to.x + to.w / 2, y: to.y + to.h / 2 });
+    return Math.hypot(x - from.x, y - from.y);
+  };
+  wantStills([...open.cards.values()].sort((a, b) => far(a) - far(b)).map((card) => card.id), (id) => {
+    if (open !== mine || !brainOpen()) return;
+    if (open.cards.has(id) && stillOf(id)?.src) picture(open.cards.get(id), stillOf(id).src);
+    dress();
+  });
   const coming = new Set(quiet() ? [] : showing());
   for (const card of open.cards.values()) {
     const from = coming.has(card.id) ? homeOf(card.id) : null;
@@ -865,6 +876,7 @@ export const toggleBrain = () => (brainOpen() ? closeBrain() : openBrain());
 function over() {
   const mine = open;
   mine.phase = 'leaving';
+  wantStills();
   clearTimeout(ticking);
   cancelAnimationFrame(frame);
   frame = 0;

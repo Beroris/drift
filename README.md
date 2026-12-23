@@ -120,9 +120,10 @@ again is in `~/.cache/drift`.
   else, and it stays there. Drag a card to another group, or onto open ground for a group of its own, and
   Drift remembers where that site goes. Click a card and its page grows out of it. The tab you point at, the
   one in front and any making a sound run live, and the others are pictured again every few seconds. A tab
-  that's unloaded shows the last thing that was in it, greyed out. Those pictures are kept on your computer,
-  and go when the tab is closed or the history is cleared; none is kept from a private window or a workspace
-  that locks. Topics are worked out from a tab's address on your computer. Open it with the button at the
+  that's unloaded shows the last thing that was in it, greyed out. One you haven't opened yet gets its
+  picture by itself: Drift opens its address once, out of sight and muted, and leaves the tab unloaded.
+  Those pictures are kept on your computer, and go when the tab is closed or the history is cleared; none
+  is kept from a private window or a workspace that locks. Topics are worked out from a tab's address on your computer. Open it with the button at the
   foot of the sidebar or `Ctrl+Shift+B`.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. It grows out of the link and
   stays with its tab: switch away and it is there when you come back, and the glanced site's

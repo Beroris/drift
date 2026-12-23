@@ -309,8 +309,8 @@ pub fn command(from: &Target, message: Value) {
             let panes: Vec<Pane> = all("panes").iter().map(|pane| Pane { id: word(pane, "id").to_string(), rect: place(pane, scale), round: side(pane, "r").unwrap_or(0.0), size: side(pane, "sw").zip(side(pane, "sh")).filter(|(w, h)| *w > 0.0 && *h > 0.0), fit: on(pane, "fit", false), fade: pane.get("fade").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.0, 1.0), under: on(pane, "under", false) }).collect();
             let covers: Vec<Rect> = all("covers").iter().map(|cover| place(cover, scale)).collect();
             app(|app| {
-                if let Some(pane) = panes.iter().find(|pane| pane.round == 0.0) {
-                    app.usual = pane.rect;
+                if let Some(area) = message.get("area").map(|area| place(area, scale)).filter(|area| area.w > 0.0 && area.h > 0.0) {
+                    app.usual = area;
                 }
                 (app.panes, app.covers, app.scale) = (panes, covers, scale);
                 app.overlay = on(&message, "overlay", false);
@@ -498,6 +498,18 @@ pub fn command(from: &Target, message: Value) {
             let side = |name: &str| message.get("clip").and_then(|clip| clip.get(name)).and_then(Value::as_f64);
             let clip = side("w").filter(|w| *w > 0.0).zip(side("h").filter(|h| *h > 0.0)).map(|(w, h)| [side("x").unwrap_or(0.0), side("y").unwrap_or(0.0), w, h]);
             crate::page::shoot(&id, clip, answer);
+        }
+        // With `wait`, the page is drawn out of sight for that long first: many put off what's on
+        // them until they can be seen.
+        "still" if message.get("wait").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+            let then = message.clone();
+            let wait = then.get("wait").and_then(Value::as_u64).unwrap_or(0).min(10_000);
+            crate::peek::hold(&id);
+            app::after(wait, move || {
+                let side = |name: &str| then.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0) as i32;
+                crate::page::still(&id, (side("w"), side("h")), answer);
+                crate::peek::release(&id);
+            });
         }
         "still" => {
             let side = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0) as i32;
