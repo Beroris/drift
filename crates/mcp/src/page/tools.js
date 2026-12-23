@@ -138,12 +138,17 @@
       return null;
     };
 
+    // A form can be called baseURI, and stand in for the page's own.
+    const baseOf = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI').get;
+    const autofill = new Set('on off name honorific-prefix given-name additional-name family-name honorific-suffix nickname username new-password current-password one-time-code organization-title organization street-address address-line1 address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp webauthn shipping billing home work mobile fax pager'.split(' '));
+
     /** What an element is, whatever its page calls it: its tag, a field's type, what the browser would fill in there, and the site its form goes to when that is another one. */
     const facts = (element, buttons) => {
       const tag = element.localName;
       let said = tag.replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'x';
       if (/^(input|button)$/.test(tag)) said += ` type=${element.type}`;
-      const auto = tag === 'input' || tag === 'textarea' || tag === 'select' ? (element.getAttribute('autocomplete') ?? '').toLowerCase().replace(/[^a-z0-9 -]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
+      // Only the words browsers know, so a page can't write a note here.
+      const auto = /^(input|textarea|select)$/.test(tag) ? (element.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).filter((each) => autofill.has(each)).join(' ') : '';
       // The end of it is what says which field it is.
       if (auto) said += ` autocomplete=${auto.slice(-60).trim()}`;
       const form = /^(input|button|textarea|select)$/.test(tag) ? element.form : null;
@@ -151,9 +156,13 @@
         // Enter goes the way of the form's first submit button, which can have an address of its own.
         const button = /^(submit|image)$/.test(element.type) ? element : buttons.find((each) => each.form === form);
         try {
-          const to = new URL(button?.getAttribute('formaction') || attribute(form, 'action') || location.href, document.baseURI);
+          const to = new URL(button?.getAttribute('formaction') || attribute(form, 'action') || location.href, baseOf.call(document));
           if (to.host !== location.host) said += ` to=${to.host || to.protocol.replace(/[^a-z0-9.-]/g, '')}`;
-        } catch {}
+          // The same site, but sent where anyone on the way can read it.
+          else if (to.protocol === 'http:' && location.protocol === 'https:') said += ` to=http:${to.host}`;
+        } catch {
+          said += ' to=unknown';
+        }
       }
       return `{${said}}`;
     };
