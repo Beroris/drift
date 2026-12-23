@@ -45,7 +45,9 @@
   // A call isn't something to pause, and neither is a ping.
   const fit = [...all].filter((each) => !(each.srcObject instanceof MediaStream) && !(Number.isFinite(each.duration) && each.duration < 4));
   const weigh = (each) => (going(each) ? 8 : 0) + (!each.muted && each.volume > 0 ? 4 : 0) + (each.currentTime > 0 ? 2 : 0);
-  const best = fit.filter((each) => going(each) || each.currentTime > 0).sort((a, b) => weigh(b) - weigh(a) || area(b) - area(a))[0];
+  // One that was paused as it began is still at nought, so it's only looked for to be played.
+  const unbegun = what === 'play' ? fit.filter((each) => !each.muted && each.readyState > 1).sort((a, b) => area(b) - area(a))[0] : undefined;
+  const best = fit.filter((each) => going(each) || each.currentTime > 0).sort((a, b) => weigh(b) - weigh(a) || area(b) - area(a))[0] ?? unbegun;
   const films = fit.filter((each) => shape(each));
   const film = best && shape(best) ? best : films.sort((a, b) => Number(going(b)) - Number(going(a)) || area(b) - area(a))[0];
   const popped = () => [...all].some((each) => each.ownerDocument.pictureInPictureElement === each);
