@@ -5,7 +5,7 @@
 //! expects (see `pages.rs`). Drift's own pages (settings, history, extensions) talk to it through
 //! that world too, and only they may.
 
-use crate::app::{View, app, emit, later};
+use crate::app::{View, app, emit, flush_outbox, later};
 use crate::layout::Target;
 use crate::util::{self, ns};
 use crate::{log, pages};
@@ -14,7 +14,7 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
-use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventPhase, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
 use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
@@ -64,6 +64,20 @@ define_class!(
             }
             unsafe {
                 let _: () = msg_send![super(self), mouseDown: event];
+            }
+        }
+
+        /// WebKit doesn't tell a page whether a mouse's wheel or a touchpad is turning, so the
+        /// interface is told as each turn starts, ahead of the turn itself.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let starts = event.momentumPhase().is_empty() && (event.phase().is_empty() || event.phase().contains(NSEventPhase::Began));
+            if self.ivars().ui && starts {
+                emit(json!({ "e": "wheel", "mouse": !event.hasPreciseScrollingDeltas() }));
+                flush_outbox();
+            }
+            unsafe {
+                let _: () = msg_send![super(self), scrollWheel: event];
             }
         }
 

@@ -22,7 +22,7 @@
 
 import * as model from './model.js';
 import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, changed } from './model.js';
-import { ask, send } from './host.js';
+import { ask, on, send } from './host.js';
 import { icons } from './icons.js';
 import { flat } from './tree.js';
 import { eased, still } from './motion.js';
@@ -1033,16 +1033,21 @@ function tidyUp() {
 // of a run of turns looks: a mouse's come in whole clicks, straight up or down.
 let mouse = false;
 let wheeled = 0;
+/** Which it is, from a host that can tell. A Mac's mouse sends a click as anything from a tenth of one up. */
+let told = null;
+on('wheel', (message) => (told = message.mouse));
 root.addEventListener('wheel', (event) => {
   event.preventDefault();
   if (open?.phase !== 'open') return;
   const line = event.deltaMode === 1 ? 32 : 1;
   const [dx, dy] = [event.deltaX * line, event.deltaY * line];
-  if (event.timeStamp - wheeled > 250) mouse = event.deltaMode === 1 || (!dx && Math.abs(dy) >= 40 && event.wheelDeltaY % 120 === 0);
+  if (told !== null) mouse = told;
+  else if (event.timeStamp - wheeled > 250) mouse = event.deltaMode === 1 || (!dx && Math.abs(dy) >= 40 && event.wheelDeltaY % 120 === 0);
   wheeled = event.timeStamp;
   const zooms = event.ctrlKey || event.metaKey || (mouse && !event.shiftKey);
   if (!zooms) return mouse ? pan(-(dx || dy), 0) : pan(-dx, -dy);
-  if (dy) zoomBy(Math.exp(-Math.max(-TURN, Math.min(TURN, dy)) * 0.01), { x: event.clientX, y: event.clientY }, Math.abs(dy) < TURN);
+  const turn = told ? Math.sign(dy) * TURN : Math.max(-TURN, Math.min(TURN, dy));
+  if (dy) zoomBy(Math.exp(-turn * 0.01), { x: event.clientX, y: event.clientY }, Math.abs(turn) < TURN);
 }, { passive: false });
 
 // A pinch as WebKit tells of it.
