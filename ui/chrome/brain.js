@@ -1,20 +1,24 @@
-// The brain view: every tab at once where the page was, in groups, each a live page drawn small.
+// The brain view: every tab at once where the page was, each a live page drawn small, in groups that
+// lie about a canvas like islands. The canvas can be dragged, and seen from nearer or further off.
+//
+// Where things are is said in the canvas's own units. The camera, `{ x, y, z }`, says what's seen of
+// it: a place is drawn at itself times `z`, and moved by `x` and `y`.
 //
 // A few of the pages run, each drawn live: a card is a hole in the interface, as a pane is, and the
 // host is told to draw the tab's own page under it, laid out at its full size and made smaller to
 // fit. So a page isn't laid out again for this, and going to one only makes it larger. The ones that
 // run are the ones being looked at, or making a sound. Twenty busy pages at once take several
 // processor cores, so the rest show a small picture each, and take turns to wake and be pictured
-// afresh. The pictures are kept in memory only, and stay in this window.
+// afresh. The pictures are stills.js's to keep.
 //
-// A tab whose page isn't loaded has nothing to draw: it's a plain card, or its last picture faded,
+// A tab whose page isn't loaded has nothing to draw: it's its last picture without its colours, or a plain card,
 // until it's loaded from here or gone to.
 //
 // Coming and going, the pages that were in front, or are about to be, are lifted over the interface
 // while they travel, so nothing drawn for the cards shows through them.
 //
 // Which group a tab is in is kinds.js's to say, or the owner's, who can carry a card to another. How
-// the groups lie is regions.js's.
+// the groups lie is regions.js's, until the owner moves one by its name: then they're remembered.
 
 import * as model from './model.js';
 import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, changed } from './model.js';
@@ -28,22 +32,40 @@ import { titled } from './keys.js';
 import { $, face, overlay, report, toast, stage as drawing } from './view.js';
 import { homeOf, stageBox, pageArea, device } from './panes.js';
 import { KINDS, kindOf } from './kinds.js';
-import { pack, outline } from './regions.js';
+import { stillOf, noteStill, sweepStills, bringStills } from './stills.js';
+import { shape, settle, outline } from './regions.js';
 import { HUES, tone } from '../shared/looks.js';
 
 const TIME = 260;
 const ROUND = 9;
-const BAR = 52;
-const PAD = 10;
-/** The room a cell has round its card: at the sides, over it for the group's name, and under it for
- *  the tab's. The line round a group runs INSET in from the cells' edges. */
-const SIDE = 15;
-const OVER = 24;
-const UNDER = 38;
-const INSET = 5;
-/** Cards smaller than this say too little: past it the view scrolls. Nor are a few made huge. */
-const LEAST = 190;
-const LARGEST = 520;
+const BAR = 46;
+/** How wide a card is on the canvas, and the room its cell has round it: at the sides, over it, and
+ *  under it for the tab's name. */
+const WIDE = 300;
+const SIDE = 18;
+const OVER = 18;
+const UNDER = 46;
+/** The room between groups, and over each for its name. */
+const GAP = 150;
+const NAME = 34;
+/** What's left round everything when all of it is shown, in the window's pixels. */
+const EDGE = 36;
+/** The view doesn't open further off than this, where there'd be little to see on a card. */
+const READ = 0.34;
+/** How much larger than the canvas the words may be drawn, to be read from further off: the names of
+ *  groups, and of tabs. The tabs' go where they'd still be too small. */
+const NAMED = 3;
+const LABELLED = 1.8;
+const FAR = 0.42;
+/** How far round itself the camera's movement eases, in ms: when it's sent somewhere, and when it's
+ *  let go of while moving. */
+const EASE = 65;
+const COAST = 170;
+/** A step of zoom, by button or key, and the most a turn of the wheel counts for. */
+const STEP = 1.3;
+const TURN = 24;
+/** The dots on the canvas are this far apart, or up to twice it, however near it's seen from. */
+const DOTS = 22;
 /** The most pages that run at once for being looked at or heard. With no more in sight than this,
  *  they all do. */
 const LIVE = 6;
@@ -76,53 +98,76 @@ const root = $('brain');
 const app = $('app');
 
 root.innerHTML = `
-  <div class="field"><svg class="lines" aria-hidden="true"></svg><div class="cards" role="listbox" aria-label="Every tab"></div><div class="names"></div></div>
+  <div class="view"><div class="field"><svg class="lines" aria-hidden="true"><g></g><path class="ghost" hidden /></svg><div class="names"></div><div class="cards" role="listbox" aria-label="Every tab"></div></div></div>
   <div class="none" hidden>No tabs open</div>
   <div class="top">
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
     <span class="grow"></span>
     <button class="load" hidden></button>
-    <button class="icon" data-brain="smaller" title="Smaller previews">${icons.minus}</button>
-    <button class="icon" data-brain="larger" title="Larger previews">${icons.plus}</button>
     <button class="icon" data-brain="close" title="Close (Esc)">${icons.close}</button>
   </div>
-  <div class="thumb" hidden></div>`;
+  <div class="zoom">
+    <button class="icon" data-brain="out" title="Zoom out (−)">${icons.minus}</button>
+    <button class="much" data-brain="actual" title="Zoom to 100%"></button>
+    <button class="icon" data-brain="in" title="Zoom in (+)">${icons.plus}</button>
+    <i></i>
+    <button class="icon" data-brain="fit" title="Show everything (0)">${icons.expand}</button>
+    <button class="icon" data-brain="tidy" title="Put the groups back where they were" hidden>${icons.undo}</button>
+  </div>`;
 const field = root.querySelector('.field');
-const lines = root.querySelector('.lines');
+const lines = root.querySelector('.lines g');
+const ghost = root.querySelector('.ghost');
 const cardsBox = root.querySelector('.cards');
 const names = root.querySelector('.names');
 const loadAll = root.querySelector('.load');
-const thumb = root.querySelector('.thumb');
+const much = root.querySelector('.much');
+const tidy = root.querySelector('[data-brain=tidy]');
 
-// The window's colour, with a hole for each page: as the ground in panes.js.
+// The window's colour, with the canvas's dots and the groups' ground, and a hole for each page: as the
+// ground in panes.js. Nothing is cut out of the part under the sidebar.
 const ground = svg('svg', { class: 'ground', 'aria-hidden': 'true' });
 const mask = svg('mask', { id: 'brain-holes', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
 const holes = svg('g');
-mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes);
-ground.append(mask, svg('rect', { class: 'cover', width: '100%', height: '100%', mask: 'url(#brain-holes)' }));
+const beyond = svg('rect', { height: '100%', fill: '#fff' });
+mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes, beyond);
+const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse' });
+const dot = svg('circle', { r: 0.9 });
+dots.append(dot);
+const land = svg('g');
+const solid = svg('g', { mask: 'url(#brain-holes)' });
+solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), land);
+ground.append(mask, dots, solid);
 root.prepend(ground);
 
-/** The view while it's there: `{ phase, cards, groups, scroll, wanted, tall, front, picked, queue }`.
- *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. A card is `{ id, el, hole, at,
- *  from, to, size, lifted, held, woken, looked, wanted, taking }`, with `size` its page's own in the screen's pixels.
+/** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
+ *  hover, queue, loading }`. `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
+ *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
+ *  spot is `{ at, from, to, line, land, name }`. A card is `{ id, el, hole, at, from, to, size, lifted,
+ *  held, woken, looked, wanted, taking }`, with `size` its page's own in the screen's pixels.
  *  `woken` is when its page began to run, or null while it rests. One that's `looked` at is seen
  *  through its card; one that isn't runs behind its picture, to be pictured again. */
 let open = null;
 let frame = 0;
 let since = 0;
 let moving = false;
-/** Fewer or more columns than would fit best, as the buttons ask for. */
-let zoom = 0;
+/** When the camera was last moved on. */
+let stepped = 0;
+/** Where the groups lie, as `{ way, shape, places }`, with `places` by group: kept while the window's
+ *  open once the camera has been moved, and in the settings once a group has. */
+let laid = null;
+/** The camera as it was left, as `{ way, cam }`. */
+let kept = null;
+/** What's being dragged: `{ what, from, last, pointer, going, … }`, with `what` 'card', 'group' or 'canvas'. */
+let drag = null;
 /** Which of a tab's pages has been drawn whole, so one that's only now loading isn't shown blank. */
 const ready = new Map();
 /** The pages that were still loading when they were first looked at: `{ made, at }`, by tab. */
 const waited = new Map();
-let drag = null;
 let ticking = 0;
 /** What the holes were last cut from. */
 let cutAs = '';
-/** The last picture of each tab's page: `{ src, url, w, at }`. `src` is empty if there wasn't one. */
-const stills = new Map();
+/** And how near they were drawn for. */
+let cutAt = 1e-9;
 
 const quiet = () => still() || document.hidden;
 const frames = (done) => requestAnimationFrame(() => requestAnimationFrame(done));
@@ -195,79 +240,184 @@ function grouped() {
 
 // ---------- Where they go ----------
 
-/** The grid that gives the largest cards with everything in sight, or failing that the smallest
- *  cards worth having, and a view that scrolls. */
-function plan(counts, box, aspect) {
-  const all = counts.reduce((sum, count) => sum + count, 0);
-  const high = (card) => OVER + card * aspect + UNDER;
-  const fits = (columns) => {
-    const { rows, columns: used } = pack(counts, columns);
-    return { columns, card: Math.min(LARGEST, box.w / used - 2 * SIDE, (box.h / rows - OVER - UNDER) / aspect) };
-  };
-  const widest = Math.max(1, Math.floor(box.w / (LEAST + 2 * SIDE)));
-  let best = null;
-  for (let columns = 1; columns <= Math.min(all, widest); columns++) {
-    const next = fits(columns);
-    if (!best || next.card > best.card + 0.5) best = next;
-  }
-  const natural = best && best.card >= LEAST ? best.columns : Math.min(all, widest);
-  const columns = Math.max(1, Math.min(natural - zoom, Math.floor(box.w / (110 + 2 * SIDE))));
-  zoom = natural - columns;
-  const packed = pack(counts, columns);
-  const across = Math.max(packed.columns, zoom ? columns : 0);
-  let card = Math.min(zoom > 0 ? 900 : LARGEST, box.w / across - 2 * SIDE);
-  if (!zoom && best?.card >= LEAST) card = Math.min(card, best.card);
-  return { ...packed, w: card + 2 * SIDE, h: high(card), card };
-}
+const pinned = () => S.settings.brainPlaces?.[way()];
 
-let planned = { key: '' };
+/** The part of the window the canvas is seen through. */
+function sight() {
+  const { x, w, h } = stageBox();
+  return { x, y: BAR, w, h: h - BAR };
+}
 
 /** Works out where everything goes, and says whether anything did. */
 function arrange() {
   const groups = grouped();
-  const area = stageBox();
   const page = pageArea();
-  const box = { x: area.x + PAD, y: BAR, w: area.w - 2 * PAD, h: area.h - BAR - PAD };
+  const { w, h } = sight();
   const aspect = page.h / Math.max(1, page.w);
-  const counts = groups.map((group) => group.ids.length);
-  const key = [counts, zoom, area.x, area.w, area.h].join('|');
-  if (planned.key !== key) {
-    const grid = counts.length ? plan(counts, box, aspect) : { groups: [], rows: 0, columns: 0, w: 0, h: 0, card: 0 };
-    planned = { key: [counts, zoom, area.x, area.w, area.h].join('|'), grid };
-  }
-  const { grid } = planned;
-  const wide = grid.columns * grid.w;
-  const tall = grid.rows * grid.h;
-  const x = box.x + Math.max(0, (box.w - wide) / 2);
-  const y = box.y + Math.max(0, (box.h - tall) / 2);
+  const cell = (open.cell = { w: WIDE + 2 * SIDE, h: OVER + WIDE * aspect + UNDER, high: WIDE * aspect });
+  const wide = Math.max(0.6, w / Math.max(1, h));
+  const about = [wide.toFixed(2), aspect.toFixed(3)].join();
+  if (laid?.way !== way()) laid = { way: way(), about, places: new Map(Object.entries(pinned() ?? {})) };
+  // Until somebody has found their way about, they lie as suits the window best.
+  if (laid.about !== about && !pinned() && !open.free) laid.places.clear();
+  laid.about = about;
 
-  open.over = Math.max(0, tall - box.h);
-  open.wanted = Math.max(0, Math.min(open.over, open.wanted));
-  open.scroll = Math.max(0, Math.min(open.over, open.scroll));
+  for (const group of groups) {
+    Object.assign(group, shape(group.ids.length));
+    const place = laid.places.get(group.key);
+    group.box = { key: group.key, w: group.columns * cell.w, h: group.rows * cell.h + NAME, ...(place && { x: place[0], y: place[1] - NAME }) };
+  }
+  // The one just put down stays where it was put, and the nearest to it make way first. Ones that
+  // have no place yet go round the rest, the largest first.
+  const fixed = groups.find((group) => group.key === open.fixed)?.box;
+  if (fixed) open.fixed = null;
+  const middle = (box) => [box.x + box.w / 2, box.y + box.h / 2];
+  const [x, y] = fixed ? middle(fixed) : [0, 0];
+  const off = (box) => (box === fixed ? -1 : Math.hypot(middle(box)[0] - x, middle(box)[1] - y));
+  const boxes = groups.map((group) => group.box);
+  const settled = settle([
+    ...boxes.filter((box) => box.x !== undefined).sort((a, b) => off(a) - off(b)),
+    ...boxes.filter((box) => box.x === undefined).sort((a, b) => b.w * b.h - a.w * a.h),
+  ], { gap: GAP, wide });
+  for (const box of settled) laid.places.set(box.key, [box.x, box.y + NAME]);
 
   let changed = false;
-  const kept = new Set();
-  groups.forEach((group, index) => {
-    group.cells = grid.groups[index];
-    group.path = outline(group.cells, { w: grid.w, h: grid.h, inset: INSET, round: 14 });
-    group.x = x;
-    group.y = y;
-    group.ids.forEach((id, place) => {
-      const [column, row] = group.cells[place];
-      const to = { x: x + column * grid.w + SIDE, y: y + row * grid.h + OVER, w: grid.card, h: grid.card * aspect };
+  const here = new Set();
+  for (const group of groups) {
+    const [left, top] = laid.places.get(group.key);
+    group.path = outline(group.cells, { w: cell.w, h: cell.h, inset: 0, round: 22 });
+    let spot = open.spots.get(group.key);
+    if (!spot) open.spots.set(group.key, (spot = newSpot(group.key)));
+    if (spot.to?.x !== left || spot.to?.y !== top) changed = true;
+    spot.to = { x: left, y: top };
+    group.ids.forEach((id, index) => {
+      const [column, row] = group.cells[index];
+      const to = { x: left + column * cell.w + SIDE, y: top + row * cell.h + OVER, w: WIDE, h: cell.high };
       let card = open.cards.get(id);
       if (!card) open.cards.set(id, (card = newCard(id)));
-      kept.add(id);
+      here.add(id);
       card.size = device(homeOf(id));
       card.group = group.key;
       if (!card.to || ['x', 'y', 'w', 'h'].some((each) => Math.abs(card.to[each] - to[each]) > 0.1)) changed = true;
       card.to = to;
     });
-  });
-  for (const card of open.cards.values()) if (!kept.has(card.id)) drop(card);
+  }
+  for (const card of open.cards.values()) if (!here.has(card.id)) drop(card);
+  for (const [key, spot] of open.spots) {
+    if (groups.some((group) => group.key === key)) continue;
+    for (const each of [spot.line, spot.land, spot.name]) each.remove();
+    open.spots.delete(key);
+  }
   open.groups = groups;
-  open.grid = { x, y, ...grid };
   return changed;
+}
+
+/** Remembers where the groups lie, now that one has been put somewhere. */
+function keepPlaces() {
+  const places = [...laid.places].slice(-200).map(([key, place]) => [key, place.map(Math.round)]);
+  S.settings.brainPlaces = { ...S.settings.brainPlaces, [way()]: Object.fromEntries(places) };
+  model.saveSettings();
+}
+
+/** Puts a group's corner at a place on the canvas, and has the others make way. */
+function moveGroup(key, x, y) {
+  laid.places.set(key, [x, y]);
+  open.fixed = key;
+  arrange();
+  keepPlaces();
+  dress();
+  glide();
+}
+
+// ---------- The camera ----------
+
+const screenOf = ({ x, y }) => ({ x: x * open.cam.z + open.cam.x, y: y * open.cam.z + open.cam.y });
+const worldOf = (x, y) => ({ x: (x - open.cam.x) / open.cam.z, y: (y - open.cam.y) / open.cam.z });
+const toWorld = (box) => ({ ...worldOf(box.x, box.y), w: box.w / open.cam.z, h: box.h / open.cam.z });
+
+/** What some groups cover, with their names. */
+function bounds(groups = open.groups) {
+  const boxes = groups.map((group) => ({ ...open.spots.get(group.key).to, w: group.columns * open.cell.w, h: group.rows * open.cell.h }));
+  if (!boxes.length) return { x: 0, y: 0, w: 1, h: 1 };
+  const x = Math.min(...boxes.map((box) => box.x));
+  const y = Math.min(...boxes.map((box) => box.y)) - NAME;
+  return { x, y, w: Math.max(...boxes.map((box) => box.x + box.w)) - x, h: Math.max(...boxes.map((box) => box.y + box.h)) - y };
+}
+
+/** The camera that has a part of the canvas in the middle, as large as it goes but no more than `most`. */
+function fitted(part, most = 1) {
+  const box = sight();
+  const z = Math.max(0.02, Math.min(most, (box.w - 2 * EDGE) / part.w, (box.h - 2 * EDGE) / part.h));
+  return { x: box.x + box.w / 2 - (part.x + part.w / 2) * z, y: box.y + box.h / 2 - (part.y + part.h / 2) * z, z };
+}
+
+/** How near and how far it can be seen from: until a card fills the window, and a little further than
+ *  all of it takes. */
+const nearest = () => Math.max(1, (sight().w * 0.9) / WIDE);
+const furthest = () => Math.min(0.25, fitted(bounds()).z * 0.7);
+
+/** Keeps a camera where there's something to see: the middle of the window stays on the groups. */
+function within(cam) {
+  const z = Math.max(furthest(), Math.min(nearest(), cam.z));
+  const all = bounds();
+  const box = sight();
+  const [x, y] = [box.x + box.w / 2, box.y + box.h / 2];
+  return {
+    x: x - Math.max(all.x, Math.min(all.x + all.w, (x - cam.x) / z)) * z,
+    y: y - Math.max(all.y, Math.min(all.y + all.h, (y - cam.y) / z)) * z,
+    z,
+  };
+}
+
+/** The camera to begin with: all of it, or if that would be too small to read, the part with the tab
+ *  in front, and no empty ground at an edge that could be filled. */
+function overlook() {
+  const all = bounds();
+  const cam = fitted(all);
+  if (cam.z >= READ) return cam;
+  const box = sight();
+  const z = READ;
+  const card = open.cards.get(open.picked) ?? open.cards.values().next().value;
+  const along = (from, room, start, size, middle) => {
+    if (size * z + 2 * EDGE <= room) return from + room / 2 - (start + size / 2) * z;
+    return Math.max(from + room - EDGE - (start + size) * z, Math.min(from + EDGE - start * z, from + room / 2 - middle * z));
+  };
+  return { x: along(box.x, box.w, all.x, all.w, card.to.x + card.to.w / 2), y: along(box.y, box.h, all.y, all.h, card.to.y + card.to.h / 2), z };
+}
+
+/** Sends the camera somewhere. */
+function look(cam, slow = EASE) {
+  open.aim = cam;
+  open.slow = slow;
+  if (quiet()) open.cam = { ...cam };
+  run();
+}
+
+/** Moves it as a hand does: at once. */
+function pan(dx, dy) {
+  open.free = true;
+  open.aim = within({ ...open.cam, x: open.cam.x + dx, y: open.cam.y + dy });
+  open.cam = { ...open.aim };
+  run();
+}
+
+/** Zooms with a place in the window staying where it is: the middle, if none is named. */
+function zoomBy(by, place = null, once = false) {
+  const box = sight();
+  const { x, y } = place ?? { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const z = Math.max(furthest(), Math.min(nearest(), open.aim.z * by));
+  const times = z / open.aim.z;
+  open.free = true;
+  look(within({ x: x - (x - open.aim.x) * times, y: y - (y - open.aim.y) * times, z }));
+  if (once) open.cam = { ...open.aim };
+}
+
+const settledCam = () => ['x', 'y', 'z'].every((each) => open.cam[each] === open.aim[each]);
+
+/** Shows all of it. */
+function showAll() {
+  open.free = true;
+  look(fitted(bounds()));
 }
 
 // ---------- Drawing ----------
@@ -281,8 +431,19 @@ function newCard(id) {
   const hole = svg('rect', { fill: '#000', rx: ROUND });
   const card = { id, el, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
   cutAs = '';
-  if (stills.get(id)?.src) picture(card, stills.get(id).src);
+  if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
+}
+
+function newSpot(key) {
+  const spot = { at: null, from: null, to: null, line: svg('path'), land: svg('path'), name: make('div', 'name') };
+  spot.name.dataset.key = key;
+  spot.name.title = 'Click to zoom in, drag to move';
+  spot.name.append(make('span'), make('span', 'count'));
+  lines.append(spot.line);
+  land.append(spot.land);
+  names.append(spot.name);
+  return spot;
 }
 
 function drop(card) {
@@ -303,7 +464,16 @@ function alive(id) {
   return ready.has(id) && ready.get(id) === tab.made;
 }
 
-const inSight = (card) => !!card.at && card.at.y - open.scroll < stageBox().h && card.at.y + card.at.h - open.scroll > BAR - 8;
+function inSight(card) {
+  if (!card.at) return false;
+  const { x, y } = screenOf(card.at);
+  const box = sight();
+  return x < box.x + box.w && x + card.at.w * open.cam.z > box.x && y < box.y + box.h && y + card.at.h * open.cam.z > box.y;
+}
+
+/** How wide a card's picture is wanted, in the window's pixels: from far off, larger than the card, so
+ *  that there's something to see on the way nearer. */
+const wideOf = (card) => Math.max(WIDE * 0.8, card.at.w * open.cam.z);
 
 /** The cards whose pages are drawn now, the lifted ones last and so in front. */
 function drawnNow() {
@@ -318,6 +488,7 @@ function picture(card, src) {
   const img = card.el.querySelector('.still');
   img.src = src;
   img.hidden = false;
+  card.el.classList.add('pictured');
   return img.decode().catch(() => {});
 }
 
@@ -328,14 +499,16 @@ const rest = (card) => Object.assign(card, { woken: null, looked: false });
 async function take(card) {
   const mine = open;
   const tab = S.tabs.get(card.id);
-  const about = { url: tab.url, w: card.at.w };
+  const w = wideOf(card);
+  const about = { url: tab.url, w };
   card.taking = true;
-  const by = SHARP * (window.devicePixelRatio || 1);
-  const src = (await ask('still', { id: card.id, w: Math.round(card.at.w * by), h: Math.round(filled(card) * by) })) || '';
+  // No larger than the page is itself.
+  const wide = Math.min(card.size.w, w * SHARP * (window.devicePixelRatio || 1));
+  const src = (await ask('still', { id: card.id, w: Math.round(wide), h: Math.round((wide * filled(card)) / card.at.w) })) || '';
   if (src && open === mine && open.cards.get(card.id) === card) await picture(card, src);
   card.taking = false;
   if (open !== mine || open.cards.get(card.id) !== card) return;
-  stills.set(card.id, { ...about, src: src || stills.get(card.id)?.src || '', at: performance.now() });
+  noteStill(card.id, { ...about, src: src || stillOf(card.id)?.src || '' });
   if (open.phase !== 'open' || card.wanted) return;
   rest(card);
   staff();
@@ -347,7 +520,7 @@ function staff() {
   const now = performance.now();
   const seen = [...open.cards.values()].filter((card) => alive(card.id) && inSight(card));
   const here = showing();
-  const wants = (card) => (card.id === open.hover || card.held ? 4 : S.tabs.get(card.id).audible ? 3 : here.includes(card.id) ? 2 : card.id === open.picked ? 1 : 0);
+  const wants = (card) => (card.id === open.hover || drag?.card === card ? 4 : S.tabs.get(card.id).audible ? 3 : here.includes(card.id) ? 2 : card.id === open.picked ? 1 : 0);
   const chosen = new Set(seen.length <= LIVE ? seen : seen.filter((card) => card.lifted || wants(card)).sort((a, b) => wants(b) - wants(a)).slice(0, LIVE));
   for (const card of open.cards.values()) {
     card.wanted = chosen.has(card);
@@ -355,7 +528,7 @@ function staff() {
       card.looked = true;
       card.woken ??= now;
       // One that was carried off before its page was drawn.
-      if (card.held && through(card)) card.lifted = true;
+      if (card.held && drag?.card === card && through(card)) card.lifted = true;
     } else if (card.woken !== null) {
       // One nobody can see isn't kept drawing for its picture.
       if (!alive(card.id) || !inSight(card)) rest(card);
@@ -364,10 +537,10 @@ function staff() {
   }
   // The rest take turns: first the ones with no picture, or one of another page, then the oldest.
   const age = (card) => {
-    const still = stills.get(card.id);
-    return !still ? Infinity : still.url !== S.tabs.get(card.id).url || still.w < card.at.w * 0.7 ? 1e9 + now - still.at : now - still.at;
+    const still = stillOf(card.id);
+    return !still ? Infinity : still.url !== S.tabs.get(card.id).url || still.w < wideOf(card) * 0.7 ? 1e9 + now - still.at : now - still.at;
   };
-  const resting = open.wanted === open.scroll ? seen.filter((card) => card.woken === null && age(card) > STALE).sort((a, b) => age(b) - age(a)) : [];
+  const resting = settledCam() && !drag?.going ? seen.filter((card) => card.woken === null && age(card) > STALE).sort((a, b) => age(b) - age(a)) : [];
   const room = (resting.some((card) => age(card) === Infinity) ? FIRST_TURNS : TURNS) - [...open.cards.values()].filter((card) => card.woken !== null && !card.looked).length;
   for (const card of resting.slice(0, Math.max(0, room))) {
     card.woken = now;
@@ -388,6 +561,11 @@ function put(card) {
   Object.assign(card.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
 }
 
+function putSpot({ at, line, land, name }) {
+  for (const each of [line, land]) each.setAttribute('transform', `translate(${at.x} ${at.y})`);
+  Object.assign(name.style, { left: `${at.x}px`, top: `${at.y}px` });
+}
+
 /** The part of a card its page fills: all of it, but for a page that's wider than the card is. */
 const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.max(1, card.size.w));
 
@@ -396,7 +574,7 @@ function cut() {
   const live = new Set(drawnNow().filter(through));
   const area = stageBox();
   // Writing the same again would have the whole window drawn again, several times a second.
-  const now = JSON.stringify([open.scroll, open.over, area, [...open.cards.values()].map((card) => [card.id, card.lifted, live.has(card) && [card.at, filled(card)]])]);
+  const now = JSON.stringify([open.cam, area, [...open.cards.values()].map((card) => [card.id, card.lifted, live.has(card) && [card.at, filled(card)]])]);
   if (now === cutAs) return;
   cutAs = now;
   for (const card of open.cards.values()) {
@@ -406,27 +584,38 @@ function cut() {
     if (on !== card.hole.isConnected) on ? holes.append(card.hole) : card.hole.remove();
     if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card) })) card.hole.setAttribute(name, value);
   }
-  holes.setAttribute('transform', `translate(0 ${-open.scroll})`);
-  field.style.transform = `translateY(${-open.scroll}px)`;
-  const room = area.h - BAR - PAD;
-  thumb.hidden = open.over < 1;
-  if (!thumb.hidden) {
-    const long = Math.max(36, (room * room) / (room + open.over));
-    Object.assign(thumb.style, { height: `${long}px`, transform: `translateY(${BAR + ((room - long) * open.scroll) / open.over}px)` });
-  }
+  const { x, y, z } = open.cam;
+  for (const each of [holes, land]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
+  beyond.setAttribute('width', area.x);
+  field.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  const step = DOTS * 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
+  for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
+  dot.setAttribute('cx', step / 2);
+  dot.setAttribute('cy', step / 2);
+  much.textContent = `${Math.round(z * 100)}%`;
+  field.classList.toggle('zooming', z !== open.aim.z);
+  // The words stay the size they are, or near it. While it's zooming that's seen to every so often,
+  // since every one of them has to be laid out again.
+  if (cutAt === z || (z !== open.aim.z && Math.abs(Math.log(z / cutAt)) < 0.07)) return;
+  cutAt = z;
+  for (const [name, value] of [['--px', 1 / z], ['--named', Math.min(NAMED, 1 / z)], ['--labelled', Math.min(LABELLED, 1 / z)]]) field.style.setProperty(name, value);
+  field.classList.toggle('far', z < FAR);
 }
 
 /** What the host is told is on the screen while this is: see `report` in view.js. */
 function panes(scale) {
+  const { z } = open.cam;
   return drawnNow().map((card) => {
-    const x = Math.round(card.at.x * scale);
-    const y = Math.round((card.at.y - open.scroll) * scale);
+    // One under the interface is a little larger than its hole, never smaller. Its corners are cut by it.
+    const [down, up] = card.lifted ? [Math.round, Math.round] : [Math.floor, Math.ceil];
+    const at = screenOf(card.at);
+    const x = down(at.x * scale);
+    const y = down(at.y * scale);
     return {
       id: card.id, x, y,
-      w: Math.round((card.at.x + card.at.w) * scale) - x,
-      h: Math.round((card.at.y - open.scroll + filled(card)) * scale) - y,
-      // One under the interface has its corners cut by the hole it's seen through.
-      r: card.lifted ? Math.max(1, Math.round(ROUND * scale)) : 0, sw: card.size.w, sh: card.size.h, fit: true, ...(card.lifted ? {} : { under: true }),
+      w: up((at.x + card.at.w * z) * scale) - x,
+      h: up((at.y + filled(card) * z) * scale) - y,
+      r: card.lifted ? Math.max(1, Math.round(ROUND * z * scale)) : 0, sw: card.size.w, sh: card.size.h, fit: true, ...(card.lifted ? {} : { under: true }),
     };
   });
 }
@@ -445,7 +634,9 @@ function dress() {
     el.classList.toggle('asleep', !tab.loaded || !!tab.crashed);
     for (const slot of el.querySelectorAll('.face')) face(slot, slot.parentElement.className === 'sheet' ? tab : { ...tab, loading: false });
     const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : 'Not loaded';
-    if (tab.crashed || !stills.get(card.id)?.src) el.querySelector('.still').hidden = true;
+    const bare = !!tab.crashed || !stillOf(card.id)?.src;
+    if (bare) el.querySelector('.still').hidden = true;
+    el.classList.toggle('pictured', !bare);
     if (el.querySelector('.why').textContent !== why) el.querySelector('.why').textContent = why;
     const label = el.querySelector('.label');
     if (label.textContent !== title) label.textContent = title;
@@ -459,37 +650,18 @@ function dress() {
     el.querySelector('.shut').title = keeps(card.id) ? 'Unload tab' : 'Close tab';
   }
 
-  // One line and one name for each group, kept from one drawing to the next.
-  const lineOf = new Map([...lines.children].map((each) => [each.dataset.key, each]));
-  const nameOf = new Map([...names.children].map((each) => [each.dataset.key, each]));
   for (const group of open.groups) {
-    let line = lineOf.get(group.key);
-    let name = nameOf.get(group.key);
-    if (!line) {
-      line = svg('path');
-      name = make('div', 'name');
-      line.dataset.key = name.dataset.key = group.key;
-      name.append(make('span'), make('span', 'count'));
-      lines.append(line);
-      names.append(name);
-    }
-    lineOf.delete(group.key);
-    nameOf.delete(group.key);
-    line.setAttribute('d', group.path);
-    line.setAttribute('transform', `translate(${group.x} ${group.y})`);
+    const { line, land, name } = open.spots.get(group.key);
+    for (const each of [line, land]) each.setAttribute('d', group.path);
     name.firstChild.textContent = group.name;
     name.lastChild.textContent = group.ids.length > 1 ? group.ids.length : '';
-    // On the line, at the start of the group's first row.
-    const [column, row] = group.cells[0];
-    let across = 1;
-    while (group.cells.some(([a, b]) => b === row && a === column + across)) across++;
-    Object.assign(name.style, { left: `${group.x + column * open.grid.w + INSET + 12}px`, top: `${group.y + row * open.grid.h + INSET}px`, maxWidth: `${across * open.grid.w - 2 * INSET - 24}px` });
-    for (const each of [line, name]) {
+    name.style.setProperty('--wide', `${group.columns * open.cell.w}px`);
+    for (const each of [line, land, name]) {
       tone(each, group.hue);
-      each.classList.toggle('aimed', drag?.over === group.key);
+      each.classList.toggle('aimed', drag?.over === group.key || drag?.key === group.key);
     }
   }
-  for (const each of [...lineOf.values(), ...nameOf.values()]) each.remove();
+  tidy.hidden = !pinned();
 
   root.querySelector('.none').hidden = open.cards.size > 0;
   for (const button of root.querySelectorAll('[data-way]')) {
@@ -512,23 +684,34 @@ function step() {
   frame = 0;
   if (!open) return;
   let more = false;
+  const now = performance.now();
+  const gone = Math.min(50, stepped ? now - stepped : 8);
+  if (drag?.going && drag.what !== 'canvas') more = nudge(gone);
   if (moving) {
-    const time = Math.min(1, (performance.now() - since) / TIME);
+    const time = Math.min(1, (now - since) / TIME);
     const by = eased(time);
     for (const card of open.cards.values()) {
       if (card.held) continue;
       for (const key of ['x', 'y', 'w', 'h']) card.at[key] = card.from[key] + (card.to[key] - card.from[key]) * by;
       put(card);
     }
+    for (const [key, spot] of open.spots) {
+      if (drag?.key === key) continue;
+      for (const each of ['x', 'y']) spot.at[each] = spot.from[each] + (spot.to[each] - spot.from[each]) * by;
+      putSpot(spot);
+    }
     if (time >= 1) arrived();
     else more = true;
   }
   if (!open) return;
-  const left = open.wanted - open.scroll;
-  if (Math.abs(left) > 0.5) {
-    open.scroll += left * 0.24;
+  if (!settledCam()) {
+    const { cam, aim } = open;
+    const by = 1 - Math.exp(-gone / open.slow);
+    for (const each of ['x', 'y', 'z']) cam[each] += (aim[each] - cam[each]) * by;
+    if (Math.abs(aim.x - cam.x) < 0.3 && Math.abs(aim.y - cam.y) < 0.3 && Math.abs(aim.z / cam.z - 1) < 0.0005) open.cam = { ...aim };
     more = true;
-  } else open.scroll = open.wanted;
+  }
+  stepped = more ? now : 0;
   cut();
   report();
   if (more) run();
@@ -540,6 +723,11 @@ function glide() {
     // One that has just come starts where it's going.
     card.at ??= { ...card.to };
     card.from = { ...card.at };
+  }
+  for (const spot of open.spots.values()) {
+    spot.at ??= { ...spot.to };
+    spot.from = { ...spot.at };
+    putSpot(spot);
   }
   if (quiet()) return jump();
   moving = true;
@@ -553,6 +741,10 @@ function jump() {
     if (card.held) continue;
     card.at = { ...card.to };
     put(card);
+  }
+  for (const spot of open.spots.values()) {
+    spot.at = { ...spot.to };
+    putSpot(spot);
   }
   arrived();
   if (!open) return;
@@ -589,20 +781,33 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], scroll: 0, wanted: 0, over: 0, front: stamp(), picked: space()?.active ?? null, hover: null, queue: [], loading: new Map() };
-  zoom = 0;
-  planned = { key: '' };
-  // A tab that has gone, or been locked away, leaves no picture behind.
-  for (const id of stills.keys()) if (!S.tabs.has(id) || veiled(id)) stills.delete(id);
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, queue: [], loading: new Map() };
+  // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
+  if (kept?.way !== way()) kept = null;
+  if (kept) open.free = true;
+  else laid = null;
+  cutAs = '';
+  cutAt = 1e-9;
+  sweepStills();
   arrange();
   const front = open.cards.get(open.picked);
-  if (front && open.over) open.scroll = open.wanted = Math.max(0, Math.min(open.over, front.to.y + front.to.h + UNDER - stageBox().h + PAD));
+  open.cam = kept ? within(kept.cam) : overlook();
+  if (kept && front) {
+    const { x, y } = screenOf({ x: front.to.x + front.to.w / 2, y: front.to.y + front.to.h / 2 });
+    const box = sight();
+    if (x < box.x || x > box.x + box.w || y < box.y || y > box.y + box.h) open.cam = within({ ...open.cam, x: open.cam.x + box.x + box.w / 2 - x, y: open.cam.y + box.y + box.h / 2 - y });
+  }
+  open.aim = { ...open.cam };
+  open.way = way();
+  mark();
+  const mine = open;
+  bringStills(open.cards.keys(), (id) => open === mine && open.cards.has(id) && picture(open.cards.get(id), stillOf(id).src));
   const coming = new Set(quiet() ? [] : showing());
   for (const card of open.cards.values()) {
     const from = coming.has(card.id) ? homeOf(card.id) : null;
     card.lifted = !!from;
     if (showing().includes(card.id)) Object.assign(card, { woken: 0, looked: true });
-    card.at = from ? { ...from, y: from.y + open.scroll } : { ...card.to };
+    card.at = from ? toWorld(from) : { ...card.to };
     put(card);
   }
   dress();
@@ -611,14 +816,13 @@ export function openBrain() {
   $('brain-toggle').classList.add('on');
   // The pages that travel are lifted first, where they stand. Only then is the rest drawn, under
   // them, or it would be over them for a moment.
-  const mine = open;
   const show = () => {
     if (open !== mine || open.phase !== 'arming') return;
     open.phase = 'open';
     root.hidden = false;
     app.classList.add('brained');
     cut();
-    if (!quiet()) for (const each of [field, root.querySelector('.top')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    if (!quiet()) for (const each of [field, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
     glide();
   };
   if (quiet()) show();
@@ -629,17 +833,18 @@ export function openBrain() {
 export function closeBrain(to = null) {
   if (!brainOpen()) return;
   if (drag) letGo(false);
+  kept = open.free ? { way: way(), cam: { ...open.aim } } : null;
   if (to) quietly(() => model.activate(to));
   else if (S.glance || showing().length) send('view.focus', { id: S.glance?.id ?? space().active });
   if (open.phase === 'arming') return over();
   open.phase = 'leaving';
   open.queue = [];
-  open.wanted = open.scroll;
+  open.aim = { ...open.cam };
   $('brain-toggle').classList.remove('on');
   clearTimeout(ticking);
   const going = showing().map((id) => open.cards.get(id)).filter((card) => card?.at);
   if (quiet() || !going.length) return over();
-  for (const card of open.cards.values()) card.to = { ...card.at };
+  for (const each of [...open.cards.values(), ...open.spots.values()]) each.to = { ...(each.at ?? each.to) };
   for (const card of going) {
     const home = homeOf(card.id);
     // One that's resting is woken under its picture, which does the travelling for it.
@@ -649,7 +854,7 @@ export function closeBrain(to = null) {
     card.looked = card.lifted;
     card.el.classList.toggle('going', !card.lifted);
     card.size = device(home);
-    card.to = { ...home, y: home.y + open.scroll };
+    card.to = toWorld(home);
   }
   glide();
 }
@@ -674,6 +879,7 @@ function over() {
     names.replaceChildren();
     cardsBox.replaceChildren();
     holes.replaceChildren();
+    land.replaceChildren();
     overlay('brain', false);
   };
   if (quiet()) done();
@@ -681,11 +887,28 @@ function over() {
 }
 
 let sized = '';
+let middle = null;
+
+/** Keeps what was in the middle of the window there, when the window or the sidebar has changed. */
+function follow() {
+  const box = sight();
+  const now = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const { cam } = open;
+  open.cam = open.free && middle ? within({ ...cam, x: cam.x + now.x - middle.x, y: cam.y + now.y - middle.y }) : overlook();
+  open.aim = { ...open.cam };
+  mark();
+}
+
+/** Notes how large the view is. */
+function mark() {
+  const box = sight();
+  sized = Object.values(box).join();
+  middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+}
 
 /** Something has changed: a tab came, went or moved, or another was gone to. */
 function redraw() {
   if (!brainOpen()) return;
-  for (const id of stills.keys()) if (!S.tabs.has(id) || veiled(id)) stills.delete(id);
   for (const id of waited.keys()) if (!S.tabs.has(id)) ready.delete(id), waited.delete(id);
   const was = open.front;
   const now = stamp();
@@ -696,12 +919,14 @@ function redraw() {
   if (now.space !== was.space && left) return closeBrain();
   if (!open.cards.has(open.picked)) open.picked = null;
   loadNext();
-  const area = Object.values(stageBox()).join();
-  const same = sized === area;
-  sized = area;
+  const same = sized === Object.values(sight()).join();
+  const by = way();
   const shifted = arrange();
   dress();
   if (open.phase === 'arming') return;
+  if (!same) follow();
+  else if (by !== open.way || (shifted && !open.free)) look(open.free ? within(open.aim) : overlook());
+  open.way = by;
   if (!same) jump();
   else if (shifted) glide();
   else {
@@ -715,7 +940,9 @@ document.addEventListener('visibilitychange', () => document.hidden ? open && mo
 window.addEventListener('resize', () => {
   if (!open) return;
   if (open.phase !== 'open') return over();
+  if (drag) letGo(false);
   arrange();
+  follow();
   dress();
   jump();
 });
@@ -748,15 +975,23 @@ root.addEventListener('click', (event) => {
   const id = event.target.closest('.card')?.dataset.id;
   switch (event.target.closest('[data-brain]')?.dataset.brain) {
     case 'close': return closeBrain();
-    case 'smaller': return resize(-1);
-    case 'larger': return resize(1);
+    case 'out': return zoomBy(1 / STEP);
+    case 'in': return zoomBy(STEP);
+    case 'actual': return zoomBy(1 / open.aim.z);
+    case 'fit': return showAll();
+    case 'tidy': return tidyUp();
     case 'shut': return quietly(() => model.closeTab(id));
   }
-  if (id) closeBrain(id);
+  if (id) return closeBrain(id);
+  const group = open.groups.find((each) => each.key === event.target.closest('.name')?.dataset.key);
+  if (!group) return;
+  open.free = true;
+  look(fitted(bounds([group]), 1.6));
 });
+root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .name, .top, .zoom') && showAll());
 root.addEventListener('mousemove', (event) => {
   const id = event.target.closest('.card')?.dataset.id ?? null;
-  if (!open || open.hover === id) return;
+  if (!open || open.hover === id || drag?.going) return;
   open.hover = id;
   staff();
 });
@@ -776,40 +1011,54 @@ function regroup(by) {
   if (by === way()) return;
   S.settings.brainBy = by;
   model.saveSettings();
+  open.free = false;
   changed();
 }
 
-function resize(by) {
-  const was = zoom;
-  zoom += by;
-  if (arrange()) {
-    dress();
-    glide();
-  } else zoom = was;
+/** Forgets where the groups were put, and lays them out afresh. */
+function tidyUp() {
+  const { [way()]: _, ...places } = S.settings.brainPlaces;
+  S.settings.brainPlaces = places;
+  model.saveSettings();
+  laid = null;
+  open.free = false;
+  arrange();
+  dress();
+  glide();
+  look(overlook());
 }
 
-let turned = 0;
+// A mouse's wheel zooms, since dragging is what moves the canvas. Two fingers on a touchpad move it, and
+// a pinch, which comes as a wheel with Ctrl down, zooms. Which of them it is, is told by how the first
+// of a run of turns looks: a mouse's come in whole clicks, straight up or down.
+let mouse = false;
+let wheeled = 0;
 root.addEventListener('wheel', (event) => {
   event.preventDefault();
   if (open?.phase !== 'open') return;
-  const by = event.deltaMode === 1 ? event.deltaY * 32 : event.deltaY;
-  if (event.ctrlKey) {
-    turned += by;
-    if (Math.abs(turned) < 60) return;
-    resize(turned < 0 ? 1 : -1);
-    turned = 0;
-    return;
-  }
-  scrollTo(open.wanted + by);
+  const line = event.deltaMode === 1 ? 32 : 1;
+  const [dx, dy] = [event.deltaX * line, event.deltaY * line];
+  if (event.timeStamp - wheeled > 250) mouse = event.deltaMode === 1 || (!dx && Math.abs(dy) >= 40 && event.wheelDeltaY % 120 === 0);
+  wheeled = event.timeStamp;
+  const zooms = event.ctrlKey || event.metaKey || (mouse && !event.shiftKey);
+  if (!zooms) return mouse ? pan(-(dx || dy), 0) : pan(-dx, -dy);
+  if (dy) zoomBy(Math.exp(-Math.max(-TURN, Math.min(TURN, dy)) * 0.01), { x: event.clientX, y: event.clientY }, Math.abs(dy) < TURN);
 }, { passive: false });
 
-function scrollTo(place) {
-  open.wanted = Math.max(0, Math.min(open.over, place));
-  if (still()) open.scroll = open.wanted;
-  run();
-}
+// A pinch as WebKit tells of it.
+let pinched = 1;
+root.addEventListener('gesturestart', (event) => {
+  event.preventDefault();
+  pinched = 1;
+});
+root.addEventListener('gesturechange', (event) => {
+  event.preventDefault();
+  if (open?.phase !== 'open') return;
+  zoomBy(event.scale / pinched, { x: event.clientX, y: event.clientY }, true);
+  pinched = event.scale;
+});
 
-// ---------- Carrying a card to another group ----------
+// ---------- Dragging: the canvas, a group by its name, or a card to another group ----------
 
 /** Puts a tab in a group: by topic it's the tab's whole site that goes, and stays; by workspace,
  *  the tab is moved. */
@@ -847,57 +1096,162 @@ function kindItems(id) {
 
 /** The group whose cells a place in the window is in. */
 function groupAt(x, y) {
-  const { x: left, y: top, w, h } = open.grid;
-  const column = Math.floor((x - left) / w);
-  const row = Math.floor((y + open.scroll - top) / h);
-  return open.groups.find((group) => group.cells.some(([a, b]) => a === column && b === row))?.key ?? null;
+  const at = worldOf(x, y);
+  return open.groups.find((group) => {
+    const { to } = open.spots.get(group.key);
+    const column = Math.floor((at.x - to.x) / open.cell.w);
+    const row = Math.floor((at.y - to.y) / open.cell.h);
+    return group.cells.some(([a, b]) => a === column && b === row);
+  })?.key ?? null;
+}
+
+/** What a card let go of on open ground does: its group goes there if there's nothing else in it, or
+ *  by topic its site becomes a group of its own. `{ key, moves }`, or null if it goes back. */
+function ownGround(card) {
+  const group = open.groups.find((each) => each.key === card.group);
+  const site = siteOf(S.tabs.get(card.id).url);
+  const alone = way() === 'topic' ? group.ids.every((id) => siteOf(S.tabs.get(id).url) === site) : group.ids.length === 1;
+  if (alone) return { key: group.key, moves: true };
+  return way() === 'topic' && site ? { key: `site:${site}`, moves: false } : null;
 }
 
 root.addEventListener('pointerdown', (event) => {
+  if (open?.phase !== 'open' || drag || event.target.closest('button, .top, .zoom')) return;
+  const middle = event.button === 1;
+  if (event.button !== 0 && !middle) return;
+  const place = { x: event.clientX, y: event.clientY };
+  drag = { what: 'canvas', from: place, last: place, pointer: event.pointerId, over: null, going: false, trail: [] };
+  if (middle) return;
   const id = event.target.closest('.card')?.dataset.id;
-  if (!id || event.button !== 0 || event.target.closest('button') || way() === 'site' || open?.phase !== 'open') return;
-  const card = open.cards.get(id);
-  drag = { card, from: { x: event.clientX, y: event.clientY }, pointer: event.pointerId, over: null, going: false };
+  const key = event.target.closest('.name')?.dataset.key;
+  if (id && way() !== 'site') Object.assign(drag, { what: 'card', card: open.cards.get(id) });
+  else if (key) Object.assign(drag, { what: 'group', group: key });
 });
-window.addEventListener('pointermove', (event) => {
-  if (!drag) return;
-  const { card, from } = drag;
-  if (!drag.going) {
-    if (Math.hypot(event.clientX - from.x, event.clientY - from.y) < 6 || moving) return;
-    drag.going = true;
-    root.setPointerCapture(drag.pointer);
+
+/** Takes hold of what's to be dragged, once it's plain that it is. */
+function takeHold() {
+  const { what, card, from } = drag;
+  drag.going = true;
+  open.free = true;
+  root.setPointerCapture(drag.pointer);
+  document.body.classList.add('dragging');
+  const at = worldOf(from.x, from.y);
+  if (what === 'canvas') root.classList.add('panning');
+  else if (what === 'group') {
+    const spot = open.spots.get((drag.key = drag.group));
+    drag.grip = { x: at.x - spot.at.x, y: at.y - spot.at.y };
+    drag.cards = open.groups.find((group) => group.key === drag.key).ids.map((id) => open.cards.get(id));
+    for (const each of drag.cards) each.held = true;
+    dress();
+  } else {
     card.held = true;
     card.lifted = through(card);
     card.el.classList.add('held');
-    document.body.classList.add('dragging');
     // A little smaller in the hand, so the groups under it can be seen, and held where it was taken.
-    const by = Math.min(1, 220 / card.at.w);
-    drag.grip = { x: (from.x - card.at.x) * by, y: (from.y + open.scroll - card.at.y) * by };
+    const by = Math.min(1, 220 / (card.at.w * open.cam.z));
+    drag.grip = { x: (at.x - card.at.x) * by, y: (at.y - card.at.y) * by };
     card.at = { ...card.at, w: card.at.w * by, h: card.at.h * by };
   }
-  card.at.x = event.clientX - drag.grip.x;
-  card.at.y = event.clientY + open.scroll - drag.grip.y;
+}
+
+/** Has what's held be where the hand is. */
+function carry() {
+  const { what, card, last, grip } = drag;
+  const at = worldOf(last.x, last.y);
+  if (what === 'group') {
+    const spot = open.spots.get(drag.key);
+    const [dx, dy] = [at.x - grip.x - spot.at.x, at.y - grip.y - spot.at.y];
+    for (const each of [spot, ...drag.cards]) {
+      each.at.x += dx;
+      each.at.y += dy;
+    }
+    putSpot(spot);
+    drag.cards.forEach(put);
+    return;
+  }
+  card.at.x = at.x - grip.x;
+  card.at.y = at.y - grip.y;
   put(card);
-  const over = groupAt(event.clientX, event.clientY);
+  const over = groupAt(last.x, last.y);
+  // Where it would lie by itself is drawn on open ground.
+  const own = over || last.x < sight().x || last.y < BAR ? null : ownGround(card);
+  drag.own = own && { ...own, x: at.x - open.cell.w / 2, y: at.y - open.cell.h / 2 };
+  ghost.toggleAttribute('hidden', !own);
+  if (own) {
+    ghost.setAttribute('d', outline([[0, 0]], { w: open.cell.w, h: open.cell.h, inset: 0, round: 22 }));
+    ghost.setAttribute('transform', `translate(${drag.own.x} ${drag.own.y})`);
+  }
   const aimed = over === card.group ? null : over;
   if (aimed !== drag.over) {
     drag.over = aimed;
     dress();
   }
+}
+
+/** Moves the canvas along under something held at the window's edge. Says whether it did. */
+function nudge(gone) {
+  const box = sight();
+  const { x, y } = drag.last;
+  const push = (place, from, room) => Math.max(0, 48 - (place - from)) - Math.max(0, 48 - (from + room - place));
+  const [dx, dy] = [push(x, box.x, box.w), push(y, box.y, box.h)].map((by) => Math.max(-48, Math.min(48, by)) * gone * 0.018);
+  if (!dx && !dy) return false;
+  const was = open.cam;
+  pan(dx, dy);
+  carry();
+  return was.x !== open.cam.x || was.y !== open.cam.y;
+}
+
+window.addEventListener('pointermove', (event) => {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const { from, last } = drag;
+  if (!drag.going) {
+    if (Math.hypot(event.clientX - from.x, event.clientY - from.y) < 6 || (moving && drag.what !== 'canvas')) return;
+    takeHold();
+  }
+  drag.last = { x: event.clientX, y: event.clientY };
+  if (drag.what === 'canvas') {
+    pan(event.clientX - last.x, event.clientY - last.y);
+    drag.trail = [...drag.trail.filter((each) => event.timeStamp - each.time < 80), { ...drag.last, time: event.timeStamp }];
+  } else carry();
   run();
 });
 
-function letGo(keep) {
-  const { card, over: to, going } = drag;
-  drag = null;
-  if (!going) return;
+function letGo(keep, time = 0) {
+  const { what, card, cards, over: to, own, going, trail, key } = drag;
+  if (!going) return (drag = null);
   document.body.classList.remove('dragging');
+  root.classList.remove('panning');
+  ghost.toggleAttribute('hidden', true);
+  // The click that ends a drag isn't one.
+  for (const each of ['click', 'auxclick']) {
+    window.addEventListener(each, swallow, true);
+    setTimeout(() => window.removeEventListener(each, swallow, true), 0);
+  }
+  drag = null;
+  if (what === 'canvas') {
+    // It goes on a little way, if it was moving when it was let go of.
+    const [first, last] = [trail[0], trail.at(-1)];
+    if (!keep || trail.length < 2 || time - last.time > 40 || last.time - first.time < 8) return;
+    const by = COAST / (last.time - first.time);
+    return look(within({ ...open.cam, x: open.cam.x + (last.x - first.x) * by, y: open.cam.y + (last.y - first.y) * by }), COAST);
+  }
+  if (what === 'group') {
+    for (const each of cards) each.held = false;
+    if (!keep) return dress(), glide();
+    const { x, y } = open.spots.get(key).at;
+    return moveGroup(key, x, y);
+  }
   card.held = false;
   card.el.classList.remove('held');
-  // The click that ends a drag isn't one.
-  window.addEventListener('click', swallow, true);
-  setTimeout(() => window.removeEventListener('click', swallow, true), 0);
   if (keep && to) regroupTab(card.id, to);
+  else if (keep && own?.moves) return moveGroup(own.key, own.x, own.y);
+  else if (keep && own) {
+    laid.places.set(own.key, [own.x, own.y]);
+    open.fixed = own.key;
+    regroupTab(card.id, own.key);
+    arrange();
+    keepPlaces();
+  }
   dress();
   // Where it goes now may only be known once the change has been drawn, which sends it on from here.
   glide();
@@ -906,8 +1260,8 @@ const swallow = (event) => {
   event.stopPropagation();
   event.preventDefault();
 };
-window.addEventListener('pointerup', () => drag && letGo(true));
-window.addEventListener('pointercancel', () => drag && letGo(false));
+window.addEventListener('pointerup', (event) => drag?.pointer === event.pointerId && letGo(true, event.timeStamp));
+window.addEventListener('pointercancel', (event) => drag?.pointer === event.pointerId && letGo(false));
 
 // ---------- The keyboard ----------
 
@@ -927,6 +1281,18 @@ function beside(dx, dy) {
   return best?.card;
 }
 
+/** Moves the canvas just enough to have a card in sight. */
+function show(card) {
+  const box = sight();
+  const { x, y, z } = open.aim;
+  const by = (from, to, start, room) => (from < start + EDGE ? start + EDGE - from : to > start + room - EDGE ? start + room - EDGE - to : 0);
+  const dx = by(card.to.x * z + x, (card.to.x + card.to.w) * z + x, box.x, box.w);
+  const dy = by(card.to.y * z + y, (card.to.y + card.to.h + UNDER) * z + y, box.y, box.h);
+  if (!dx && !dy) return;
+  open.free = true;
+  look({ x: x + dx, y: y + dy, z });
+}
+
 window.addEventListener('keydown', (event) => {
   if (!brainOpen() || barOpen() || menuOpen() || event.ctrlKey || event.altKey || event.metaKey || event.target instanceof HTMLInputElement) return;
   const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
@@ -934,9 +1300,7 @@ window.addEventListener('keydown', (event) => {
     const card = beside(...way);
     if (card) {
       open.picked = card.id;
-      const area = stageBox();
-      if (card.to.y - OVER - open.wanted < BAR) scrollTo(card.to.y - OVER - BAR);
-      else if (card.to.y + card.to.h + UNDER - open.wanted > area.h - PAD) scrollTo(card.to.y + card.to.h + UNDER - area.h + PAD);
+      show(card);
       dress();
     }
   } else if (event.key === 'Enter' && !event.target.closest?.('#brain button')) {
@@ -947,7 +1311,10 @@ window.addEventListener('keydown', (event) => {
       open.picked = (beside(1, 0) ?? beside(-1, 0) ?? beside(0, 1) ?? beside(0, -1))?.id ?? null;
       quietly(() => model.closeTab(id));
     }
-  } else if (event.key === 'Escape' && drag?.going) letGo(false);
+  } else if (event.key === '+' || event.key === '=') zoomBy(STEP);
+  else if (event.key === '-') zoomBy(1 / STEP);
+  else if (event.key === '0') showAll();
+  else if (event.key === 'Escape' && drag?.going) letGo(false);
   else return;
   event.preventDefault();
   event.stopImmediatePropagation();

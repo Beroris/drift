@@ -1,54 +1,41 @@
-// Laying groups of cells out on one grid so that each group's cells touch, and drawing a line round
-// each. A group needn't be a rectangle: one of three can be a cell at the end of a row and two under
-// it, which is what lets groups of any size sit close together. Nothing in here knows about tabs.
+// The islands of the brain view: the shape a group of cells takes, the line round it, and where the
+// groups lie on the canvas so that there's room between them. Nothing in here knows about tabs.
 
-/** The shapes `count` cells can take: full rows, with the first or the last one short at either
- *  end. Each is `{ w, h, cells: [[column, row]] }`, in reading order. */
-function shapes(count, columns) {
-  const made = [];
-  for (let w = 1; w <= Math.min(columns, count); w++) {
-    const h = Math.ceil(count / w);
-    const over = w * h - count;
-    const rest = w - over;
-    // Which cells of the box are left out.
-    const cuts = over ? [[h - 1, rest, w], [h - 1, 0, over], [0, 0, over], [0, rest, w]] : [[-1, 0, 0]];
-    for (const [row, from, to] of cuts) {
-      const cells = [];
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (y !== row || x < from || x >= to) cells.push([x, y]);
-      made.push({ w, h, cells });
-    }
-  }
-  return made;
+/** The cells of a group of this many, in reading order: rather wider than tall, with the last row
+ *  short if it has to be. */
+export function shape(count) {
+  const columns = Math.max(1, Math.round(Math.sqrt(count * 1.5)));
+  return {
+    columns: Math.min(columns, count),
+    rows: Math.ceil(count / columns),
+    cells: Array.from({ length: count }, (_, index) => [index % columns, Math.floor(index / columns)]),
+  };
 }
 
-/** Places groups of these sizes, in order, on a grid this many columns wide. Gives back the cells of
- *  each, and how many rows and columns came to be used. */
-export function pack(counts, columns) {
-  const taken = new Set();
-  let rows = 0;
-  let wide = 0;
-  const groups = counts.map((count) => {
-    let best = null;
-    for (const shape of shapes(count, columns)) {
-      for (let y = 0; y <= rows; y++) {
-        for (let x = 0; x + shape.w <= columns; x++) {
-          if (shape.cells.some(([a, b]) => taken.has((y + b) * columns + x + a))) continue;
-          const bottom = Math.max(rows, y + shape.h);
-          // First, few rows. Then a compact shape, and near the top left so that nothing's left
-          // empty above it.
-          const cost = bottom * 100 + Math.abs(shape.w - shape.h * 1.2) * 6 + y * 14 + x + (shape.w * shape.h - count) * 3;
-          if (!best || cost < best.cost) best = { cost, cells: shape.cells.map(([a, b]) => [x + a, y + b]) };
-        }
-      }
+const meets = (a, b, gap) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+
+/** Gives each box a place at least `gap` from every other. They're seen to in order: one that has a
+ *  place keeps it, or takes the nearest that's free of those before it; one without goes as near the
+ *  middle as it can, on ground this many times as `wide` as it's tall. */
+export function settle(boxes, { gap, wide }) {
+  const set = [];
+  for (const box of boxes) {
+    const { w, h } = box;
+    const placed = box.x !== undefined;
+    const at = placed ? box : { x: -w / 2, y: -h / 2 };
+    const far = ({ x, y }) => ((x - at.x) / (placed ? 1 : wide)) ** 2 + (y - at.y) ** 2;
+    let best = { x: at.x, y: at.y };
+    if (set.some((other) => meets({ ...best, w, h }, other, gap))) {
+      // The nearest free place touches the ones in its way, so only the lines along their edges matter.
+      const xs = [at.x, ...set.flatMap((other) => [other.x - w - gap, other.x + other.w + gap])];
+      const ys = [at.y, ...set.flatMap((other) => [other.y - h - gap, other.y + other.h + gap])];
+      best = xs.flatMap((x) => ys.map((y) => ({ x, y })))
+        .sort((a, b) => far(a) - far(b))
+        .find((each) => !set.some((other) => meets({ ...each, w, h }, other, gap - 0.01)));
     }
-    for (const [x, y] of best.cells) {
-      taken.add(y * columns + x);
-      rows = Math.max(rows, y + 1);
-      wide = Math.max(wide, x + 1);
-    }
-    return best.cells;
-  });
-  return { groups, rows, columns: wide };
+    set.push({ ...box, ...best });
+  }
+  return set;
 }
 
 /** The line round a group of cells, as an SVG path: `w` and `h` are a cell's size, `inset` how far

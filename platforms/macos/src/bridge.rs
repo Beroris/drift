@@ -532,6 +532,7 @@ pub fn command(from: &Target, message: Value) {
         "ai.gone" => crate::agents::closed(&id),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "store.drop" => discard(word(&message, "key")),
         "store.get" => {
             let key = word(&message, "key");
             // A private window knows the settings, and nothing of where the ordinary one has been.

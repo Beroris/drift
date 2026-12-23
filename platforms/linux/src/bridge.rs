@@ -448,6 +448,7 @@ pub fn command(from: &Target, message: Value) {
         "context.pick" => crate::menu::picked(message.get("serial").and_then(Value::as_u64).unwrap_or(0) as u32, message.get("command").and_then(Value::as_u64).map(|command| command as usize)),
         "keys.watch" => crate::keys::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "store.drop" => discard(word(&message, "key")),
         "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
         "sync.state" => answer(crate::sync::state()),
         "sync.connect" => {

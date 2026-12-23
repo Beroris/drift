@@ -379,11 +379,18 @@ pub fn shoot(id: &str, clip: Option<[f64; 4]>, scale: f64, quick: bool, answer: 
 /// How long a small picture for the brain view may take, in milliseconds.
 const STILL_LIMIT: u64 = 3000;
 
-/// Takes a small picture of what's showing in a page that's being drawn, `wide` pixels across, for
+/// Takes a small picture of what a page shows, seen or not, `wide` pixels across, for
 /// the brain view to show while the page rests. Answers its address, or null.
 pub fn still(id: &str, wide: f64, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(Value::Null) };
-    let answer = crate::app::in_time(STILL_LIMIT, Value::Null, answer);
+    crate::rest::wake(id);
+    // One out of sight is drawn for it.
+    crate::peek::hold(id);
+    let name = id.to_string();
+    let answer = crate::app::in_time(STILL_LIMIT, Value::Null, move |value| {
+        crate::peek::release(&name);
+        answer(value);
+    });
     let page = webview.clone();
     call(&webview, "Page.getLayoutMetrics", &json!({}), move |found| {
         let Ok(found) = found else { return answer(Value::Null) };

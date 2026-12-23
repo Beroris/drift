@@ -114,11 +114,16 @@ again is in `~/.cache/drift`.
   page and the others slide aside to show where it will land. Drag the dividers to share the room
   out, and drag a page by the line at its top to move it or take it out. `Ctrl+Alt` and a click
   opens a link beside the page.
-- **Brain view.** Every tab at once, from every workspace, as previews sorted into outlined groups: by topic,
-  by site or by workspace. The tab you point at, the one in front and any making a sound run live, and the
-  others are pictured again every few seconds. Click one and its page grows out of its card. Drag a card to
-  another group and Drift remembers where that site goes. Topics are worked out from a tab's address on your
-  computer. Open it with the button at the foot of the sidebar or `Ctrl+Shift+B`.
+- **Brain view.** Every tab at once, from every workspace, as previews on a canvas, in groups: by topic, by
+  site or by workspace. Drag the canvas to move about it, and zoom with the mouse wheel; on a touchpad, use
+  two fingers and a pinch. Click a group's name to zoom to it, or drag the name to put the group somewhere
+  else, and it stays there. Drag a card to another group, or onto open ground for a group of its own, and
+  Drift remembers where that site goes. Click a card and its page grows out of it. The tab you point at, the
+  one in front and any making a sound run live, and the others are pictured again every few seconds. A tab
+  that's unloaded shows the last thing that was in it, greyed out. Those pictures are kept on your computer,
+  and go when the tab is closed or the history is cleared; none is kept from a private window or a workspace
+  that locks. Topics are worked out from a tab's address on your computer. Open it with the button at the
+  foot of the sidebar or `Ctrl+Shift+B`.
 - **Glance.** Hold `Alt` and click a link to open it over the page you're on. It grows out of the link and
   stays with its tab: switch away and it is there when you come back, and the glanced site's
   icon sits on the corner of the tab's own to say it's waiting. Close it, or keep it

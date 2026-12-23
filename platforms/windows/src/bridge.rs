@@ -741,6 +741,7 @@ pub fn command(from: &Target, message: Value) {
             SetTimer(Some(hwnd), 2, 25, Some(ctrl_watch));
         },
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
+        "store.drop" => discard(word(&message, "key")),
         "sync.known" => crate::sync::known(message.get("settings").unwrap_or(&Value::Null)),
         "sync.state" => answer(crate::sync::state()),
         "sync.connect" => {

@@ -14,6 +14,7 @@ import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
+import { forgetStills } from './stills.js';
 import { brainOpen, closeBrain, inBrain, lendBrain, toggleBrain } from './brain.js';
 import { failed } from './failed.js';
 import * as history from './history.js';
@@ -242,7 +243,10 @@ on('page', (message) => {
     case 'update.run': updates.run(); break;
     case 'update.changed': updates.refresh(); break;
     case 'history.forget': history.forget(message.url); break;
-    case 'history.clear': history.clear(Number(message.since) || 0); break;
+    case 'history.clear':
+      history.clear(Number(message.since) || 0);
+      forgetStills();
+      break;
     case 'restart': send('restart'); break;
     case 'open': model.newTab(model.toAddress(String(message.url ?? '')), { opener: message.from }); break;
   }
@@ -268,7 +272,7 @@ setInterval(() => {
     else if (model.keptAwake(tab) || inBrain(tab.id)) continue;
     else if (wait && now - tab.seen > wait) {
       const made = tab.made;
-      ask('view.unload', { id: tab.id, look: true }).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
+      Promise.resolve(model.aboutToUnload(tab.id)).then(() => ask('view.unload', { id: tab.id, look: true })).then((done) => done && S.tabs.get(tab.id)?.made === made && model.unload(tab.id, { closed: true }));
     }
     // Asked every minute, and the host passes over one that's asleep or was busy just now.
     else if (sleep && now - tab.seen > sleep && /^https?:/.test(tab.url)) send('view.sleep', { id: tab.id });

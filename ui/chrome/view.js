@@ -402,14 +402,15 @@ function drawSidebar(fixed = false) {
 }
 
 /** The stage is drawn by panes.js, the glance over it by glance.js and the view of every tab by
- *  brain.js. They put their own
- *  functions here. */
+ *  brain.js, and stills.js keeps a picture of the pages that leave it. They put their own functions
+ *  here. */
 export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
 
 function drawStage() {
   stage.draw();
   stage.glance();
   stage.brain?.draw();
+  stage.stills?.();
 }
 
 /** Reasons the interface needs every click, such as the address bar or a menu being open. */

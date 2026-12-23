@@ -73,8 +73,8 @@ export const S = {
     routes: [], lockWith: '', lockAfter: 5,
     hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [], aiTools: false,
     // How the brain view groups tabs, 'topic', 'site' or 'space', and the topics of sites that were
-    // moved from the one they'd have had: see brain.js.
-    brainBy: 'topic', brainKinds: {},
+    // moved from the one they'd have had, and where the groups were put: see brain.js.
+    brainBy: 'topic', brainKinds: {}, brainPlaces: {},
     // The 1Password account sign-ins are filled from, on Linux: see pass.js.
     onePassword: '',
   },
@@ -515,6 +515,11 @@ export function activate(id) {
   changed();
 }
 
+/** Something to do before a page is freed, for stills.js: gives back what to wait for, or null. */
+let before = () => null;
+export const beforeUnload = (act) => void (before = act);
+export const aboutToUnload = (id) => before(id);
+
 /**
  * Frees a tab's page. The tab stays in the list and loads again when it's next opened, at the
  * address it was left at: a pinned tab doesn't go back to its own unless it's asked to. `closed`
@@ -524,6 +529,17 @@ export function activate(id) {
 export function unload(id, { closed = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab?.loaded) return;
+  const wait = closed ? null : before(id);
+  if (wait) {
+    // Unless it's gone to again, or has been given another page, meanwhile.
+    const { made } = tab;
+    wait.then(() => S.tabs.get(id)?.made === made && !showing().includes(id) && free(id));
+  } else free(id, closed);
+}
+
+function free(id, closed = false) {
+  const tab = S.tabs.get(id);
+  if (!tab.loaded) return;
   if (!closed) send('view.close', { id });
   Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false, rest: '' });
   if (closed && showing().includes(id)) load(tab);
@@ -864,6 +880,7 @@ export async function unloadOthers() {
   const open = S.spaces.filter((each) => each !== here).flatMap((each) => [...each.pinned, ...each.tabs]).map((id) => S.tabs.get(id)).filter((tab) => tab?.loaded);
   const done = await Promise.all(open.map(async (tab) => {
     const made = tab.made;
+    await before(tab.id);
     const gone = !tab.loading && (await ask('view.unload', { id: tab.id }));
     if (gone && S.tabs.get(tab.id)?.made === made) unload(tab.id, { closed: true });
     return !!gone;
