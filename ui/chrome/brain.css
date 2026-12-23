@@ -55,7 +55,9 @@
   white-space: nowrap;
 }
 #brain .name:is(:hover, .aimed) { background: var(--press); }
-#brain .name span:first-child { overflow: hidden; text-overflow: ellipsis; }
+#brain .name .what { overflow: hidden; text-overflow: ellipsis; }
+#brain .name .glyph { display: grid; margin-right: -2px; }
+#brain .name .glyph svg { width: 13px; height: 13px; }
 #brain .name .count { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
 #brain .name .count:empty { display: none; }
 
@@ -112,6 +114,11 @@
 #brain .ways button { height: 26px; padding: 0 11px; border-radius: 7px; color: var(--muted); font-size: 12.5px; transition: background 0.12s, color 0.12s; }
 #brain .ways button:hover { color: var(--text); }
 #brain .ways button.on { background: var(--selected); color: var(--text); }
+#brain .tools { height: 30px; margin-left: 6px; padding: 0 11px 0 9px; display: flex; align-items: center; gap: 6px; border-radius: 9px; color: var(--faint); font-size: 12.5px; white-space: nowrap; transition: background 0.12s, color 0.12s; }
+#brain .tools[hidden] { display: none; }
+#brain .tools svg { width: 13px; height: 13px; }
+#brain .tools:hover { background: var(--field); color: var(--text); }
+#brain .tools.on { background: var(--field); color: var(--text); }
 #brain .load { height: 28px; margin-right: 8px; padding: 0 11px; border-radius: 7px; background: var(--field); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; transition: background 0.12s, color 0.12s; }
 #brain .load:hover { background: var(--press); color: var(--text); }
 

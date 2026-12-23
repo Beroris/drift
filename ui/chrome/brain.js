@@ -19,6 +19,9 @@
 //
 // Which group a tab is in is kinds.js's to say, or the owner's, who can carry a card to another. How
 // the groups lie is regions.js's, until the owner moves one by its name: then they're remembered.
+//
+// The tabs an AI tool opened are here too, each tool's in a group of its own, unless the owner would
+// rather not. They can be looked at and gone to, but not sorted: they're the tool's, not the owner's.
 
 import * as model from './model.js';
 import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, changed } from './model.js';
@@ -109,6 +112,7 @@ root.innerHTML = `
   <div class="none" hidden>No tabs open</div>
   <div class="top">
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
+    <button class="tools" data-brain="tools" hidden>${icons.agent}AI tabs</button>
     <span class="grow"></span>
     <button class="load" hidden></button>
     <button class="icon" data-brain="close" title="Close (Esc)">${icons.close}</button>
@@ -136,6 +140,7 @@ const names = root.querySelector('.names');
 const loadAll = root.querySelector('.load');
 const much = root.querySelector('.much');
 const tidy = root.querySelector('[data-brain=tidy]');
+const tools = root.querySelector('.tools');
 
 // The window's colour, with the canvas's dots and the groups' ground, and a hole for each page: as the
 // ground in panes.js. Nothing is cut out of the part under the sidebar.
@@ -212,6 +217,12 @@ export const lendBrain = (more) => Object.assign(lent, more);
 
 const way = () => (WAYS.some(([each]) => each === S.settings.brainBy) ? S.settings.brainBy : 'topic');
 
+/** The tabs that AI tools opened. They're in no workspace's lists. */
+const toolTabs = () => [...S.tabs.values()].filter((tab) => tab.ai);
+/** Whether a group is an AI tool's. One tool may be connected several times: it's one group. */
+const isTool = (key) => !!key?.startsWith('ai:');
+const toolOf = (tab) => S.ai?.clients.find((each) => each.client === tab.ai)?.name || 'AI tool';
+
 /** Every tab but those behind a lock and those an AI tool opened, in the order they're listed. */
 function everyTab() {
   const ids = [...S.essentials, ...S.spaces.flatMap((each) => [...each.pinned, ...each.tabs])];
@@ -263,7 +274,9 @@ function grouped() {
       put(key, KINDS.get(key) ?? siteGroup(key.slice(5)), tab);
     }
   }
-  return [...groups.values()].sort((a, b) => (a.key === 'other') - (b.key === 'other'));
+  const late = (group) => (isTool(group.key) ? 2 : group.key === 'other' ? 1 : 0);
+  if (S.settings.brainAi) for (const tab of toolTabs()) put(`ai:${toolOf(tab)}`, { name: toolOf(tab), hue: '' }, tab);
+  return [...groups.values()].sort((a, b) => late(a) - late(b));
 }
 
 // ---------- Where they go ----------
@@ -471,7 +484,11 @@ function newSpot(key) {
   const spot = { at: null, from: null, to: null, line: svg('path'), land: svg('path'), name: make('div', 'name') };
   spot.name.dataset.key = key;
   spot.name.title = 'Click to zoom in, drag to move';
-  spot.name.append(make('span'), make('span', 'count'));
+  spot.name.append(make('span', 'what'), make('span', 'count'));
+  if (isTool(key)) {
+    spot.name.prepend(make('span', 'glyph'));
+    spot.name.firstChild.innerHTML = icons.agent;
+  }
   lines.append(spot.line);
   land.append(spot.land);
   names.append(spot.name);
@@ -696,6 +713,9 @@ function panes(scale) {
   });
 }
 
+/** Whether a tab is one to be loaded with the others. When a tool's are is the tool's to say. */
+const unloaded = (id) => !S.tabs.get(id).loaded && !S.tabs.get(id).ai;
+
 /** The words, pictures and lines. */
 function dress() {
   const here = space();
@@ -731,7 +751,7 @@ function dress() {
     const spot = open.spots.get(group.key);
     const { line, land, name } = spot;
     for (const each of [line, land]) each.setAttribute('d', group.path);
-    name.firstChild.textContent = group.name;
+    name.querySelector('.what').textContent = group.name;
     name.lastChild.textContent = group.ids.length > 1 ? group.ids.length : '';
     spot.wide = group.columns * open.cell.w;
     for (const each of [line, land, name]) {
@@ -740,13 +760,17 @@ function dress() {
     }
   }
   tidy.hidden = !pinned();
+  tools.hidden = !toolTabs().length;
+  tools.classList.toggle('on', !!S.settings.brainAi);
+  tools.setAttribute('aria-pressed', String(!!S.settings.brainAi));
+  tools.title = S.settings.brainAi ? 'Hide the tabs AI tools opened' : 'Show the tabs AI tools opened';
 
   root.querySelector('.none').hidden = open.cards.size > 0;
   for (const button of root.querySelectorAll('[data-way]')) {
     button.classList.toggle('on', button.dataset.way === way());
     button.setAttribute('aria-selected', String(button.dataset.way === way()));
   }
-  const out = [...open.cards.keys()].filter((id) => !S.tabs.get(id).loaded).length;
+  const out = [...open.cards.keys()].filter(unloaded).length;
   loadAll.hidden = !out;
   if (out) loadAll.textContent = open.queue.length ? `Loading, ${out} to go` : `Load ${out} more`;
   loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded. Loading shows the page as it is now`;
@@ -1055,7 +1079,7 @@ function loadNext() {
 }
 
 loadAll.addEventListener('click', () => {
-  open.queue = open.queue.length ? [] : open.groups.flatMap((group) => group.ids).filter((id) => !S.tabs.get(id).loaded);
+  open.queue = open.queue.length ? [] : open.groups.flatMap((group) => group.ids).filter(unloaded);
   loadNext();
   changed();
 });
@@ -1074,6 +1098,10 @@ root.addEventListener('click', (event) => {
     case 'actual': return zoomBy(1 / open.aim.z);
     case 'fit': return showAll();
     case 'tidy': return tidyUp();
+    case 'tools':
+      S.settings.brainAi = !S.settings.brainAi;
+      model.saveSettings();
+      return changed();
     case 'shut': return quietly(() => model.closeTab(id));
   }
   if (id) return closeBrain(id);
@@ -1107,7 +1135,7 @@ root.addEventListener('mousedown', (event) => event.button === 1 && event.preven
 root.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   const id = event.target.closest('.card, .tag')?.dataset.id;
-  if (id) lent.menu(id, event.clientX, event.clientY, [{ label: 'Group under', icon: 'move', items: kindItems(id) }, null]);
+  if (id) lent.menu(id, event.clientX, event.clientY, S.tabs.get(id).ai ? [] : [{ label: 'Group under', icon: 'move', items: kindItems(id) }, null]);
 });
 
 function regroup(by) {
@@ -1234,7 +1262,7 @@ root.addEventListener('pointerdown', (event) => {
   if (middle) return;
   const id = event.target.closest('.card, .tag')?.dataset.id;
   const key = event.target.closest('.name')?.dataset.key;
-  if (id && way() !== 'site') Object.assign(drag, { what: 'card', card: open.cards.get(id) });
+  if (id && way() !== 'site' && !S.tabs.get(id).ai) Object.assign(drag, { what: 'card', card: open.cards.get(id) });
   else if (key) Object.assign(drag, { what: 'group', group: key });
 });
 
@@ -1286,9 +1314,11 @@ function carry() {
   card.at.x = at.x - grip.x;
   card.at.y = at.y - grip.y;
   put(card);
-  const over = groupAt(last.x, last.y);
+  const under = groupAt(last.x, last.y);
+  // Nothing of the owner's can be put among a tool's tabs: let go of there, it goes back.
+  const over = isTool(under) ? null : under;
   // Where it would lie by itself is drawn on open ground.
-  const own = over || last.x < sight().x || last.y < BAR ? null : ownGround(card);
+  const own = under || last.x < sight().x || last.y < BAR ? null : ownGround(card);
   drag.own = own && { ...own, x: at.x - open.cell.w / 2, y: at.y - open.cell.h / 2 };
   ghost.toggleAttribute('hidden', !own);
   if (own) {
