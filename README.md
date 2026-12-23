@@ -25,9 +25,6 @@ Settings, General later on.
 Drift needs Windows 10 or 11 with the Microsoft Edge WebView2 Runtime, which Windows 11 has from
 the start.
 
-The Mac and Linux files are there from the first release after 1.10.1. Until then,
-[build them yourself](#build-it-yourself).
-
 ### On a Mac
 
 Open `Drift-<version>-Mac.dmg` from the [latest release](https://github.com/Beroris/drift/releases/latest)

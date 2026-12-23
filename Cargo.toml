@@ -5,7 +5,7 @@ members = ["crates/mcp", "crates/sync", "platforms/windows", "platforms/macos", 
 default-members = ["platforms/windows"]
 
 [workspace.package]
-version = "1.10.1"
+version = "1.11.0"
 edition = "2024"
 rust-version = "1.88"
 license = "GPL-3.0-only"
