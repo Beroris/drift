@@ -14,6 +14,7 @@ use crate::app::{Parcel, from_worker};
 use crate::{bridge, crx, log, net, util};
 use objc2_foundation::{NSBundle, NSData, NSDataBase64DecodingOptions, NSOperatingSystemVersion, NSProcessInfo, NSString};
 use serde_json::{Value, json};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -341,6 +342,13 @@ fn tool(command: &mut Command) -> Result<String, String> {
     Ok(said)
 }
 
+/// Closes a disk image that's still open at `mount`.
+fn let_go(mount: &Path) {
+    if mount.join("Drift.app").exists() {
+        let _ = tool(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(mount));
+    }
+}
+
 /// Puts the app in the disk image in the place of `app`.
 fn replace(file: &Path, version: &str, app: &Path) -> Result<(), String> {
     let mount = folder().join("image");
@@ -348,11 +356,13 @@ fn replace(file: &Path, version: &str, app: &Path) -> Result<(), String> {
     // In the same folder as the old one, so that they can change places in one step.
     let beside = app.with_file_name(BESIDE);
     let _ = std::fs::remove_dir_all(&beside);
-    tool(Command::new("/usr/bin/hdiutil").args(["attach", "-quiet", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(&mount).arg(file))?;
+    let_go(&mount);
+    // What the image hashes to has just been checked, so hdiutil needn't read it all through again.
+    tool(Command::new("/usr/bin/hdiutil").args(["attach", "-quiet", "-noverify", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint"]).arg(&mount).arg(file))?;
     let copied = tool(Command::new("/usr/bin/ditto").arg(mount.join("Drift.app")).arg(&beside));
-    if tool(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet"]).arg(&mount)).is_err() {
-        let _ = tool(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount));
-    }
+    // On a busy Mac this can take half a minute, so it's left to end by itself, in a group of its own
+    // as macOS stops what an app leaves behind. If it fails, `tidy` sees to it.
+    let _ = Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
     let done = copied.and_then(|_| fits(&beside, version)).and_then(|()| swap(&beside, app).map_err(|error| format!("changing places: {error}")));
     // The old app by now, or a new one that didn't go in.
     let _ = std::fs::remove_dir_all(&beside);
@@ -405,19 +415,16 @@ fn swap(one: &Path, other: &Path) -> std::io::Result<()> {
 /// Clears away the image an update came from, once it's in, and what's left of one that was cut
 /// short.
 pub fn tidy() {
-    let waiting = ready(&kept()).is_some();
     let beside = bundle().map(|app| app.with_file_name(BESIDE));
     std::thread::spawn(move || {
-        if !waiting {
-            // One that's still open from a run that was cut short.
-            let mount = folder().join("image");
-            if mount.join("Drift.app").exists() {
-                let _ = tool(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(&mount));
-            }
-            let _ = std::fs::remove_dir_all(folder());
-        }
         if let Some(beside) = beside {
             let _ = std::fs::remove_dir_all(beside);
+        }
+        // One that's still open from the last run, which would be in the way of the next try.
+        let_go(&folder().join("image"));
+        // Asked only now, as one may have been fetched meanwhile.
+        if ready(&kept()).is_none() {
+            let _ = std::fs::remove_dir_all(folder());
         }
     });
 }
