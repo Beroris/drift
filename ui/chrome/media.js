@@ -13,6 +13,7 @@ import { $, face, hold, toast } from './view.js';
 import { icons } from './icons.js';
 import * as history from './history.js';
 import { linux } from '../shared/platform.js';
+import { hushed, unhush } from './hush.js';
 
 /** How long one that's paused keeps its button. */
 const LINGER = 10 * 60_000;
@@ -33,7 +34,7 @@ function look(id, wait = 250) {
   waiting.set(id, setTimeout(async () => {
     waiting.delete(id);
     const tab = S.tabs.get(id);
-    if (!tab?.loaded) return;
+    if (!tab?.loaded || hushed(id)) return;
     const page = pages.get(id);
     const deep = !!tab.audible && !tab.play && !searched.has(id);
     if (deep) searched.add(id);
@@ -127,6 +128,8 @@ function learn(url, offers) {
 async function act(id, what, value) {
   const tab = S.tabs.get(id);
   if (!tab?.loaded) return null;
+  // Asked for by hand, so it may be heard.
+  if (what !== 'pause') unhush(id);
   const answer = await ask('media.act', { id, do: what, value });
   if (tab.play && answer?.found) {
     tab.play.popped = answer.popped;

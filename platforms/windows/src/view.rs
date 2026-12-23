@@ -61,6 +61,9 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
     if !autoplay {
         off.push("MediaEngagementBypassAutoplayPolicies".into());
         rest.push("--autoplay-policy=document-user-activation-required".into());
+    } else {
+        // Said outright: left to itself, the engine lets only sites that are "often played" start.
+        rest.push("--autoplay-policy=no-user-gesture-required".into());
     }
     if !gpu {
         rest.push("--disable-gpu".into());
@@ -1196,7 +1199,7 @@ fn vim_wanted() -> Option<String> {
 
 /// Runs a script in what a page is showing, the frames inside it included.
 fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
-    let script = wide(script);
+    let (said, script) = (script.to_string(), wide(script));
     let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
     let frames = app(|app| {
         app.views.get_mut(id).map(|view| {
@@ -1205,7 +1208,7 @@ fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
         })
     });
     unsafe {
-        let _ = webview.ExecuteScript(PCWSTR(script.as_ptr()), &done());
+        crate::media::quietly(webview, &said, |_| {});
         for frame in frames.unwrap_or_default() {
             let _ = frame.ExecuteScript(PCWSTR(script.as_ptr()), &done());
         }
@@ -1304,10 +1307,11 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         // A document that has the script is told the level; one that hasn't is given the script,
         // unless the level is back to full, which is how it plays without it.
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let live = wide(&if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say });
+        let said = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
+        let live = wide(&said);
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
-            let _ = webview.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+            crate::media::quietly(&webview, &said, |_| {});
             for frame in &frames {
                 let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
             }

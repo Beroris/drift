@@ -15,6 +15,7 @@ import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
 import { forgetStills } from './stills.js';
+import { hushed } from './hush.js';
 import { brainOpen, closeBrain, inBrain, lendBrain, toggleBrain } from './brain.js';
 import { failed } from './failed.js';
 import * as history from './history.js';
@@ -105,8 +106,10 @@ on('ai', (message) => {
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
   if (!tab) return;
+  // One that's held silent is neither muted nor playing, as far as anyone's told: see hush.js.
+  const held = hushed(tab.id);
   for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading', 'rest']) {
-    if (key in message) tab[key] = message[key];
+    if (key in message && !(held && (key === 'audible' || key === 'muted'))) tab[key] = message[key];
   }
   // A sound or a download that starts or stops is use, whenever the timer below next looks.
   if ('audible' in message || 'downloading' in message) tab.seen = Date.now();

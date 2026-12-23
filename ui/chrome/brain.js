@@ -32,6 +32,7 @@ import { titled } from './keys.js';
 import { $, face, overlay, report, toast, stage as drawing } from './view.js';
 import { homeOf, stageBox, pageArea, device } from './panes.js';
 import { KINDS, kindOf } from './kinds.js';
+import { hush, hushAll, hushOver } from './hush.js';
 import { stillOf, noteStill, sweepStills, bringStills, wantStills, awaited } from './stills.js';
 import { shape, settle, outline } from './regions.js';
 import { HUES, tone } from '../shared/looks.js';
@@ -66,6 +67,8 @@ const STEP = 1.3;
 const TURN = 24;
 /** The dots on the canvas are this far apart, or up to twice it, however near it's seen from. */
 const DOTS = 22;
+/** How far in from the canvas's edges they've come up to their full strength. */
+const FADE = 220;
 /** The most pages that run at once for being looked at or heard. With no more in sight than this,
  *  they all do. */
 const LIVE = 6;
@@ -133,10 +136,24 @@ mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes,
 const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse' });
 const dot = svg('circle', { r: 0.9 });
 dots.append(dot);
+// The dots go out towards the edges: the window's colour lies over them, thicker the nearer the edge.
+const EDGES = { left: [1, 0, 0, 0], right: [0, 0, 1, 0], top: [0, 1, 0, 0], bottom: [0, 0, 0, 1] };
+const STEPS = 10;
+const edges = svg('g');
+const shades = Object.entries(EDGES).map(([name, [x1, y1, x2, y2]]) => {
+  const shade = svg('linearGradient', { id: `brain-${name}`, x1, y1, x2, y2 });
+  // Eased at both ends, so that neither shows as a line.
+  for (let i = 0; i <= STEPS; i++) {
+    const t = i / STEPS;
+    shade.append(svg('stop', { offset: t, 'stop-opacity': (t * t * t * (t * (6 * t - 15) + 10)).toFixed(4) }));
+  }
+  edges.append(svg('rect', { fill: `url(#brain-${name})` }));
+  return shade;
+});
 const land = svg('g');
 const solid = svg('g', { mask: 'url(#brain-holes)' });
-solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), land);
-ground.append(mask, dots, solid);
+solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), edges, land);
+ground.append(mask, dots, ...shades, solid);
 root.prepend(ground);
 
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
@@ -592,6 +609,7 @@ function cut() {
   for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
   dot.setAttribute('cx', step / 2);
   dot.setAttribute('cy', step / 2);
+  fade(area);
   much.textContent = `${Math.round(z * 100)}%`;
   field.classList.toggle('zooming', z !== open.aim.z);
   // The words stay the size they are, or near it. While it's zooming that's seen to every so often,
@@ -600,6 +618,19 @@ function cut() {
   cutAt = z;
   for (const [name, value] of [['--px', 1 / z], ['--named', Math.min(NAMED, 1 / z)], ['--labelled', Math.min(LABELLED, 1 / z)]]) field.style.setProperty(name, value);
   field.classList.toggle('far', z < FAR);
+}
+
+/** Puts the shades along the edges of the canvas. */
+let faded = '';
+function fade({ x, y, w, h }) {
+  const now = [x, y, w, h].join();
+  if (now === faded) return;
+  faded = now;
+  const wide = Math.min(FADE, w * 0.3);
+  const high = Math.min(FADE, h * 0.3);
+  // A little over the edge, so no dot is left on it where a pixel is shared.
+  const boxes = [[x - 1, y, wide + 1, h], [x + w - wide, y, wide + 1, h], [x, y - 1, w, high + 1], [x, y + h - high, w, high + 1]];
+  boxes.forEach((box, i) => ['x', 'y', 'width', 'height'].forEach((name, j) => edges.children[i].setAttribute(name, box[j])));
 }
 
 /** What the host is told is on the screen while this is: see `report` in view.js. */
@@ -782,6 +813,7 @@ export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
   open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, queue: [], loading: new Map() };
+  hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
   if (kept) open.free = true;
@@ -877,6 +909,7 @@ function over() {
   const mine = open;
   mine.phase = 'leaving';
   wantStills();
+  hushOver();
   clearTimeout(ticking);
   cancelAnimationFrame(frame);
   frame = 0;
@@ -969,6 +1002,7 @@ function loadNext() {
     const id = open.queue.shift();
     open.loading.set(id, Date.now());
     quietly(() => model.wake(id));
+    hush(id, true);
   }
 }
 

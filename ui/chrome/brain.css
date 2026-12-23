@@ -9,6 +9,8 @@
 #brain .ground { position: absolute; inset: 0; width: 100%; height: 100%; }
 #brain .ground .cover { fill: var(--bg); }
 #brain .ground circle { fill: color-mix(in srgb, var(--bg), var(--text) 13%); }
+/* They fade out towards the edges, under this. */
+#brain .ground stop { stop-color: var(--bg); }
 #brain .view { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--side)); cursor: grab; }
 #app:is(.compact, .fullscreen) #brain .view { clip-path: none; }
 #brain.panning, #brain.panning * { cursor: grabbing; }

@@ -402,14 +402,15 @@ function drawSidebar(fixed = false) {
 }
 
 /** The stage is drawn by panes.js, the glance over it by glance.js and the view of every tab by
- *  brain.js, and stills.js keeps a picture of the pages that leave it. They put their own functions
+ *  brain.js, stills.js keeps a picture of the pages that leave it, and hush.js keeps some silent. They put their own functions
  *  here. */
-export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null, area: () => null };
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null, area: () => null, hush() {} };
 
 function drawStage() {
   stage.draw();
   stage.glance();
   stage.brain?.draw();
+  stage.hush();
   stage.stills?.();
 }
 
