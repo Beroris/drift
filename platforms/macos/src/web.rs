@@ -142,6 +142,16 @@ define_class!(
             unsafe { msg_send![super(self), convertRect: rect, toView: view] }
         }
 
+        /// WebKit opens a page's list from a bare view that it puts in the page's for the while.
+        #[unsafe(method(addSubview:))]
+        fn add_subview(&self, view: &NSView) {
+            let _: () = unsafe { msg_send![super(self), addSubview: view] };
+            if self.ivars().drawn.get().is_some() && view.class() == NSView::class() {
+                // ListSpot adds nothing to what an NSView holds, so one can be made into the other.
+                unsafe { AnyObject::set_class(view, ListSpot::class()) };
+            }
+        }
+
         /// WebKit pays no heed to a mouse outside this while the page has the keyboard. On a card
         /// AppKit would work it out from the page's full size, most of which can be off the window.
         #[unsafe(method(visibleRect))]
@@ -196,6 +206,31 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), willOpenMenu: menu, withEvent: event];
             }
+        }
+    }
+);
+
+define_class!(
+    /// Where a page's list opens from while the page is on a card. AppKit works out where this view
+    /// is without asking the page's, so it's moved to where the list's field is drawn, once WebKit
+    /// has asked where in it to open the list.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftListSpot"]
+    struct ListSpot;
+
+    impl ListSpot {
+        #[unsafe(method(convertPoint:fromView:))]
+        fn point_from(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let at: NSPoint = unsafe { msg_send![super(self), convertPoint: point, fromView: view] };
+            let page = view.filter(|view| self.isDescendantOf(view)).and_then(|view| view.downcast_ref::<WebView>());
+            let Some((across, down)) = page.and_then(|page| page.ivars().drawn.get()) else { return at };
+            let NSRect { origin, size } = self.frame();
+            let small = NSSize::new(size.width * across, size.height * down);
+            self.setFrame(NSRect::new(NSPoint::new(origin.x * across, origin.y * down), small));
+            // What's measured from the field's far edge still is.
+            let along = |at: f64, full: f64, small: f64| if at >= full { at - full + small } else { at };
+            NSPoint::new(along(at.x, size.width, small.width), along(at.y, size.height, small.height))
         }
     }
 );
