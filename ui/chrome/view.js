@@ -14,6 +14,35 @@ import { lights } from '../shared/platform.js';
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
 
+// Everything is drawn again for every word from the host, with every tab in the lists. What hasn't
+// changed is left alone: the engine works out styles and places again for whatever is written to,
+// even with what was there already.
+
+/** Sets something on an element, if that isn't what it is. */
+function put(element, name, value) {
+  if (element[name] !== value) element[name] = value;
+}
+
+/** Puts markup in an element, if it isn't what was last put there. */
+const painted = new WeakMap();
+function paint(element, html) {
+  if (painted.get(element) === html) return;
+  painted.set(element, html);
+  element.innerHTML = html;
+}
+
+/** The parts of a row, a tile or a folder, looked up once. */
+const partsOf = new WeakMap();
+function parts(element) {
+  let found = partsOf.get(element);
+  if (!found) {
+    const part = (name) => element.querySelector(`.${name}`);
+    found = { face: part('face'), glanced: part('glanced'), back: part('back'), label: part('label'), sound: part('sound'), lent: part('lent'), close: part('close') };
+    partsOf.set(element, found);
+  }
+  return found;
+}
+
 /** Favicon addresses that failed to load, so they aren't tried again. */
 const broken = new Set();
 
@@ -42,9 +71,10 @@ function sync(container, items, make, update, pool = null, fresh = null) {
 /** A tab's picture: the one it was given, its favicon, or the first letter of its site, and a
  *  spinner while it loads. `failed` is told if the favicon won't load and gives way to the letter. */
 export function face(slot, tab, failed = null) {
-  const letter = (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
   const mark = tab.mark ? markup(tab.mark) : '';
+  // Only worked out where there's nothing better to show.
+  const letter = icon || mark ? '' : (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const key = tab.loading && tab.loaded ? 'spin' : mark ? `mark:${tab.mark}` : icon ? `img:${icon}` : `letter:${letter}`;
   if (slot.dataset.face === key) return;
   slot.dataset.face = key;
@@ -86,6 +116,7 @@ export function makeRow() {
 }
 
 export function updateRow(row, tab) {
+  const part = parts(row);
   const here = space();
   const on = showing();
   row.classList.toggle('active', tab.id === here.active);
@@ -94,12 +125,11 @@ export function updateRow(row, tab) {
   row.classList.toggle('picked', S.picked.size > 1 && S.picked.has(tab.id));
   row.classList.toggle('paired', !!splitOf(tab.id));
   row.classList.toggle('news', tells.news(tab));
-  face(row.querySelector('.face'), tab);
-  const label = row.querySelector('.label');
+  face(part.face, tab);
   const title = titleOf(tab);
-  if (label.textContent !== title) label.textContent = title;
-  row.title = hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`;
-  const sound = row.querySelector('.sound');
+  put(part.label, 'textContent', title);
+  put(row, 'title', hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`);
+  const { sound, lent } = part;
   const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
   if (sound.dataset.state !== noisy) {
     sound.dataset.state = noisy;
@@ -108,11 +138,10 @@ export function updateRow(row, tab) {
     sound.title = tab.muted ? 'Unmute tab' : 'Mute tab';
   }
   // Shared with an AI tool: a quiet mark, and pressing it takes the tab back.
-  const lent = row.querySelector('.lent');
-  lent.hidden = !tab.lent;
-  if (tab.lent) lent.title = `Shared with ${tab.lent}. Click to stop sharing`;
+  put(lent, 'hidden', !tab.lent);
+  if (tab.lent) put(lent, 'title', `Shared with ${tab.lent}. Click to stop sharing`);
   sayGlance(row, [tab.id]);
-  row.querySelector('.close').title = keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)');
+  put(part.close, 'title', keeps(tab.id) ? 'Unload tab' : titled('Close tab (Ctrl+W)'));
   wayBack(row, tab);
 }
 
@@ -120,10 +149,10 @@ export function updateRow(row, tab) {
  *  it: the picture of the page being glanced at, over the corner of the tab's own, as the glance
  *  is over the page. Pressed, it goes to that tab, and so to the glance. */
 export function sayGlance(element, ids) {
-  const mark = element.querySelector('.glanced');
+  const mark = parts(element).glanced;
   const id = ids.find((each) => S.glances.has(each));
   const came = mark.hidden && !!id;
-  mark.hidden = !id;
+  put(mark, 'hidden', !id);
   element.classList.toggle('glancing', !!id);
   if (!id) return mend(element);
   mark.dataset.on = id;
@@ -140,10 +169,10 @@ export function sayGlance(element, ids) {
  *  the tab's picture turns into it under the mouse; a tile has it in the corner, since pressing the
  *  middle of a tile is how it's opened. */
 function wayBack(element, tab) {
-  const button = element.querySelector('.back');
-  button.hidden = !isAway(tab);
+  const button = parts(element).back;
+  put(button, 'hidden', !isAway(tab));
   element.classList.toggle('strayed', !button.hidden);
-  if (!button.hidden) button.title = `Back to ${shown(tab.home).replace(/^https?:\/\/(www\.)?/, '')}\nWith Ctrl, keep this page in a tab of its own`;
+  if (!button.hidden) put(button, 'title', `Back to ${shown(tab.home).replace(/^https?:\/\/(www\.)?/, '')}\nWith Ctrl, keep this page in a tab of its own`);
 }
 
 function makeFolder() {
@@ -156,17 +185,16 @@ function makeFolder() {
 
 function updateFolder(row, folder) {
   row.classList.toggle('open', !!folder.open);
-  row.setAttribute('aria-expanded', String(!!folder.open));
-  const slot = row.querySelector('.face');
+  put(row, 'ariaExpanded', String(!!folder.open));
+  const { face: slot, label } = parts(row);
   const mark = folder.icon ? markup(folder.icon) : '';
   const key = mark ? folder.icon : 'folder';
   if (slot.dataset.face !== key) {
     slot.dataset.face = key;
     slot.innerHTML = mark ? `<span class="favicon mark">${mark}</span>` : `<span class="glyph">${icons.folder}</span>`;
   }
-  const label = row.querySelector('.label');
-  if (label.textContent !== folder.name) label.textContent = folder.name;
-  row.title = folder.name;
+  put(label, 'textContent', folder.name);
+  put(row, 'title', folder.name);
   const on = showing();
   sayGlance(row, folder.open ? [] : flat(folder.items).filter((id) => !on.includes(id)));
 }
@@ -174,8 +202,10 @@ function updateFolder(row, folder) {
 const makeListed = (item) => (item.folder ? makeFolder() : makeRow());
 function updateListed(row, item) {
   // How far in it stands: by how many folders it's in, up to where it would get too narrow.
-  row.style.setProperty('--depth', Math.min(item.depth, 5));
-  row.dataset.depth = item.depth;
+  if (row.dataset.depth !== String(item.depth)) {
+    row.style.setProperty('--depth', Math.min(item.depth, 5));
+    row.dataset.depth = item.depth;
+  }
   if (item.folder) updateFolder(row, item.folder);
   else updateRow(row, item.tab);
 }
@@ -195,8 +225,8 @@ function updateTile(tile, tab) {
   tile.classList.toggle('news', tells.news(tab));
   wayBack(tile, tab);
   sayGlance(tile, [tab.id]);
-  face(tile.querySelector('.face'), tab);
-  tile.title = hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`;
+  face(parts(tile).face, tab);
+  put(tile, 'title', hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`);
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
@@ -242,7 +272,13 @@ function edges() {
   scroller.classList.toggle('below', scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1);
 }
 scroller.addEventListener('scroll', edges, { passive: true });
-new ResizeObserver(edges).observe(scroller);
+// Looked at once the lists have been laid out, not in the middle of drawing them, which would have
+// them laid out an extra time for it.
+const sized = new ResizeObserver(edges);
+const size = () => [scroller, ...scroller.children].forEach((each) => sized.observe(each));
+size();
+// Live folders put theirs among them once there are any.
+new MutationObserver(size).observe(scroller, { childList: true });
 
 /** Which tabs the sidebar lists and in what order, as last drawn: a redraw that changes it has
  *  something to move. */
@@ -320,11 +356,10 @@ function drawSidebar(fixed = false) {
   const here = space();
   if (!here) return;
   drawLists(here, fixed);
-  edges();
   if (S.private) {
     if (!$('space-name').firstChild) $('space-name').innerHTML = `${icons.private}<span>Private</span>`;
-  } else $('space-name').textContent = S.spaces.length > 1 ? here.name : '';
-  $('clear').hidden = !clearable(here).length;
+  } else put($('space-name'), 'textContent', S.spaces.length > 1 ? here.name : '');
+  put($('clear'), 'hidden', !clearable(here).length);
   tone($('space-head'), here.hue);
   // The ground eases from one workspace's colour to the next, but doesn't as Drift opens.
   if (tone.last !== undefined && tone.last !== (here.hue ?? '')) {
@@ -346,7 +381,7 @@ function drawSidebar(fixed = false) {
     (chip, each) => {
       chip.classList.toggle('active', each.id === S.space);
       dress(chip, each);
-      chip.title = shut(each) ? `${each.name} (locked)` : each.name;
+      put(chip, 'title', shut(each) ? `${each.name} (locked)` : each.name);
     },
   );
 
@@ -360,8 +395,8 @@ function drawSidebar(fixed = false) {
   }
 
   const tab = current();
-  $('back').disabled = !tab?.back;
-  $('forward').disabled = !tab?.forward;
+  put($('back'), 'disabled', !tab?.back);
+  put($('forward'), 'disabled', !tab?.forward);
   const reload = $('reload');
   const busy = !!tab?.loading && !!tab?.loaded;
   if (reload.dataset.busy !== String(busy)) {
@@ -369,18 +404,27 @@ function drawSidebar(fixed = false) {
     reload.innerHTML = busy ? icons.close : icons.reload;
     reload.title = busy ? 'Stop (Esc)' : titled('Reload (Ctrl+R)');
   }
-  reload.disabled = !tab;
+  put(reload, 'disabled', !tab);
 
   // How large the page is, while that isn't its own size. Pressed, it puts the page back.
   const zoom = $('zoom');
   const zoomed = !!tab?.loaded && Math.abs((tab.zoom ?? 1) - 1) > 0.001;
-  zoom.hidden = !zoomed;
+  put(zoom, 'hidden', !zoomed);
   if (zoomed && zoom.textContent !== percent(tab.zoom)) {
     zoom.textContent = percent(tab.zoom);
     zoom.title = titled('Back to 100% (Ctrl+0)');
   }
 
-  const url = warned(tab?.url) || (tab?.url ?? '');
+  drawAddress(warned(tab?.url) || (tab?.url ?? ''));
+}
+
+/** The address as the box has it now. */
+let addressed = null;
+
+/** The address of the page in front, in the box at the top. */
+function drawAddress(url) {
+  if (url === addressed) return;
+  addressed = url;
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);
@@ -466,12 +510,22 @@ export function reportWhileMoving(time = 260) {
   requestAnimationFrame(step);
 }
 
+/** How wide the sidebar is, told only to the two it matters to: as a variable on the whole
+ *  interface, every element in it would be worked out again for each step of a drag. */
+function sizeSide() {
+  const width = `${S.side.width}px`;
+  const [side, brain] = [$('sidebar').style, $('brain').style];
+  if (side.width === width) return;
+  side.width = width;
+  brain.setProperty('--side', width);
+}
+
 /** While a tab is being dragged the sidebar is the drag's to arrange: see drag.js. */
 export const hold = { on: false };
 
 /** Redraws everything. `fixed` is for when what moved has already been seen to its place. */
 export function draw(fixed = false) {
-  app.style.setProperty('--side', `${S.side.width}px`);
+  sizeSide();
   const tucked = app.classList.contains('compact');
   const peeking = app.classList.contains('peek');
   app.classList.toggle('compact', S.side.compact);
@@ -479,10 +533,11 @@ export function draw(fixed = false) {
   app.classList.toggle('maximised', S.window.maximised);
   app.classList.toggle('inactive', !S.window.active);
   $('sidebar').toggleAttribute('data-cover', S.side.compact);
-  $('toggle').title = titled(S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)');
-  $('win-max').innerHTML = S.window.maximised ? icons.restore : icons.max;
-  $('win-max').setAttribute('aria-label', S.window.maximised ? 'Restore' : 'Maximise');
-  $('win-max').title = S.window.maximised ? 'Restore' : 'Maximise';
+  put($('toggle'), 'title', titled(S.side.compact ? 'Keep sidebar open (Ctrl+B)' : 'Hide sidebar (Ctrl+B)'));
+  const max = $('win-max');
+  paint(max, S.window.maximised ? icons.restore : icons.max);
+  put(max, 'ariaLabel', S.window.maximised ? 'Restore' : 'Maximise');
+  put(max, 'title', S.window.maximised ? 'Restore' : 'Maximise');
   if (tucked !== S.side.compact) stage.dock(S.side.compact, peeking);
   if (!hold.on) drawSidebar(fixed === true);
   drawStage();

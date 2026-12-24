@@ -677,7 +677,8 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   animation: rise 0.14s var(--ease);
 }
 #offer .glyph { color: var(--faint); flex: none; display: grid; }
-#offer .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A second line, before the name of what's on offer is cut short. */
+#offer .text { min-width: 0; line-height: 17px; text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #offer .icon { width: 26px; height: 26px; }
 .primary {
   height: 28px;

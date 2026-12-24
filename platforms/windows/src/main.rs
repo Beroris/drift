@@ -169,6 +169,7 @@ fn main() {
         util::log(&format!("PANIC {panic}"));
     }));
     log!("start {}", env!("CARGO_PKG_VERSION"));
+    util::running_for();
     sync::init();
     unsafe {
         let _ = OleInitialize(None);

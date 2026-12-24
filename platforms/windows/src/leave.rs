@@ -207,13 +207,13 @@ pub fn finish(hwnd: HWND, then: impl FnOnce() + 'static) {
     if !wanted(&settings) {
         return then();
     }
+    if state(|state| state.then.is_some()) {
+        return;
+    }
     // A restart picks up where it left off, so what's kept stays.
     if restart {
         bridge::discard(OWED);
         return then();
-    }
-    if state(|state| state.then.is_some()) {
-        return;
     }
     crate::mini::close_all();
     unsafe {

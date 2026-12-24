@@ -94,6 +94,12 @@ export const S = {
 const watchers = new Set();
 let queued = false;
 let saving = 0;
+/** When something first changed that hasn't been written down. */
+let unsaved = 0;
+/** How long after a change the session is written: once things are quiet, or at the latest after
+ *  LATEST, since a page that changes its title all the time is never quiet. */
+const QUIET = 400;
+const LATEST = 5000;
 let saved = '';
 
 export function watch(redraw) {
@@ -113,7 +119,8 @@ export function changed() {
     if (S.glance) load(S.tabs.get(S.glance.id));
     for (const redraw of watchers) redraw();
     clearTimeout(saving);
-    saving = setTimeout(save, 400);
+    unsaved ||= Date.now();
+    saving = setTimeout(save, Math.max(0, Math.min(QUIET, unsaved + LATEST - Date.now())));
   });
 }
 
@@ -121,6 +128,7 @@ export function changed() {
 export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
+  unsaved = 0;
   const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   const value = {
@@ -545,6 +553,33 @@ function free(id, closed = false) {
   Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false, rest: '' });
   if (closed && showing().includes(id)) load(tab);
   changed();
+}
+
+/** How many times a page that couldn't be made is tried again before it's left. */
+const TRIES = 2;
+
+/**
+ * The host couldn't make a tab's page. The tab stays where it is, as one that isn't loaded, and is
+ * tried again in a moment if it's showing. True if it has been given up on for now: it's tried
+ * again when it's next opened.
+ */
+export function unmade(id) {
+  const tab = S.tabs.get(id);
+  if (!tab) return false;
+  const tried = (tab.tried ?? 0) + 1;
+  Object.assign(tab, { loaded: false, loading: false, tried });
+  const { made } = tab;
+  changed();
+  if (tried > TRIES) {
+    delete tab.tried;
+    return true;
+  }
+  setTimeout(() => {
+    if (S.tabs.get(id) !== tab || tab.loaded || tab.made !== made || !showing().includes(id)) return;
+    load(tab);
+    changed();
+  }, 700 * tried);
+  return false;
 }
 
 /** The tab to show once `id` is gone: the one below it, or the one above. */
@@ -1096,7 +1131,35 @@ export function keepGlance(beside = false, side = 'right') {
 
 // ---------- Starting up ----------
 
-export function restore(session) {
+/** The pages that were here already when the interface started, by tab: it has started again in the
+ *  middle of a run. A tab whose page is here has it back as it is. A page that no tab is known
+ *  for, being newer than what was last saved, or in a private window, gets a tab. */
+function takeUp(live) {
+  for (const { id, jar, stray, ...now } of live) {
+    if (stray) {
+      send('ai.gone', { id });
+      send('view.close', { id });
+      continue;
+    }
+    const known = S.tabs.has(id);
+    if (!known) {
+      S.tabs.set(id, { id, url: now.url, title: '', icon: '', jar });
+      // With its sign-ins' workspace, if it has one of its own. While any are locked it may be one
+      // of theirs, so it waits in there and isn't shown.
+      const home = S.spaces.find((each) => each.id === jar) ?? (S.locked ? S.spaces.find((each) => each.lock) : null) ?? space();
+      home.tabTree[newAtEnd() ? 'push' : 'unshift'](id);
+      flatten(home);
+      keepJar(S.tabs.get(id), jar);
+    }
+    const tab = S.tabs.get(id);
+    if (now.url === '' || now.url === 'about:blank') delete now.url;
+    Object.assign(tab, { crashed: false, ...now, title: now.title || tab.title, icon: now.icon || tab.icon, loaded: true, seen: Date.now(), made: 1 });
+    // It may have been held silent for the brain view: see hush.js.
+    send('view.mute', { id, on: !!tab.muted });
+  }
+}
+
+export function restore(session, live = []) {
   if (session?.v === 1 && Array.isArray(session.spaces) && session.spaces.length) {
     for (const tab of session.tabs ?? []) {
       S.tabs.set(tab.id, { ...tab, loaded: false, loading: false, back: false, forward: false, audible: false, crashed: false });
@@ -1127,8 +1190,9 @@ export function restore(session) {
     S.spaces = [{ id: fresh(), name: S.private ? 'Private' : 'Home', pinned: [], tree: [], tabs: [], tabTree: [], active: null, splits: [] }];
     S.space = S.spaces[0].id;
   }
+  takeUp(live);
   S.ready = true;
-  const now = current();
+  const now = current() ?? (S.private ? S.tabs.get(space().tabs[0]) : null);
   if (now) activate(now.id);
   changed();
 }

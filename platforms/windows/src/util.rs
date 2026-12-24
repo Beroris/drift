@@ -6,6 +6,12 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY};
 
+/// How long this run has been going. The first call starts the count: see `main`.
+pub fn running_for() -> std::time::Duration {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
 /// A string as Windows takes it: UTF-16 with a zero on the end.
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
