@@ -314,7 +314,8 @@ pub fn command(from: &Target, message: Value) {
                 }
                 (app.panes, app.covers, app.scale) = (panes, covers, scale);
                 app.overlay = on(&message, "overlay", false);
-                app.only = message.get("only").and_then(Value::as_str).map(str::to_string);
+                let named = |name: &str| message.get(name).and_then(Value::as_str).map(str::to_string);
+                (app.only, app.using) = (named("only"), named("using"));
             });
             app::arrange();
         }
