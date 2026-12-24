@@ -14,7 +14,7 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
-use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventModifierFlags, NSEventPhase, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventType, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
@@ -48,6 +48,10 @@ pub struct WebIvars {
     pub clicked: RefCell<Option<Value>>,
     /// How much smaller it's drawn than it is, across and down, when it's on a card in the brain view.
     pub drawn: Cell<Option<(f64, f64)>>,
+    /// It isn't told when the mouse moves: see [`WebView::hear`].
+    pub deaf: Cell<bool>,
+    /// It's being told that the mouse has gone.
+    pub leaving: Cell<bool>,
 }
 
 define_class!(
@@ -138,6 +142,22 @@ define_class!(
             unsafe { msg_send![super(self), convertRect: rect, toView: view] }
         }
 
+        /// WebKit pays no heed to a mouse outside this while the page has the keyboard. On a card
+        /// AppKit would work it out from the page's full size, most of which can be off the window.
+        #[unsafe(method(visibleRect))]
+        fn visible_rect(&self) -> NSRect {
+            if self.ivars().leaving.get() {
+                return NSRect::new(NSPoint::new(-1e6, -1e6), NSSize::new(2e6, 2e6));
+            }
+            let around = unsafe { self.superview() }.filter(|_| self.ivars().drawn.get().is_some() && !self.isHidden());
+            let Some(around) = around else { return unsafe { msg_send![super(self), visibleRect] } };
+            let (page, seen) = (self.bounds(), self.convertRect_fromView(around.bounds(), Some(&around)));
+            let (left, top) = (page.origin.x.max(seen.origin.x), page.origin.y.max(seen.origin.y));
+            let right = (page.origin.x + page.size.width).min(seen.origin.x + seen.size.width);
+            let bottom = (page.origin.y + page.size.height).min(seen.origin.y + seen.size.height);
+            NSRect::new(NSPoint::new(left, top), NSSize::new((right - left).max(0.0), (bottom - top).max(0.0)))
+        }
+
         #[unsafe(method(becomeFirstResponder))]
         fn become_first_responder(&self) -> Bool {
             let took: Bool = unsafe { msg_send![super(self), becomeFirstResponder] };
@@ -185,9 +205,61 @@ impl WebView {
     pub fn draw_at(&self, by: Option<(f64, f64)>) {
         let by = by.filter(|(across, down)| *across > 0.0 && *down > 0.0);
         let was = self.ivars().drawn.replace(by);
-        // WebKit would slide the whole page about for a swipe, over the other cards.
         if was.is_some() != by.is_some() && !self.ivars().ui {
-            unsafe { self.setAllowsBackForwardNavigationGestures(by.is_none() && setting_bool("swipe", true)) };
+            self.apply_swipe();
+            self.hear(by.is_none());
+        }
+    }
+
+    /// Whether a swipe goes back and forward: as the setting says, but never on a card, where WebKit
+    /// would slide the whole page about over the other cards. A page that's asleep is told once it's
+    /// woken.
+    fn apply_swipe(&self) {
+        if !crate::rest::resting(self) {
+            unsafe { self.setAllowsBackForwardNavigationGestures(self.ivars().drawn.get().is_none() && setting_bool("swipe", true)) };
+        }
+    }
+
+    /// Says whether the page is to be told when the mouse moves. WebKit goes by the view's frame,
+    /// which for a page on a card lies over other cards too, so such a page is told only while the
+    /// mouse is on it: see `window::heed`. Answers whether that's a change.
+    pub fn hear(&self, on: bool) -> bool {
+        if self.ivars().deaf.replace(!on) != on {
+            return false;
+        }
+        if !on && !self.isHidden() && !crate::rest::resting(self) {
+            self.mouse_gone();
+        }
+        self.ignore_moves(!on);
+        true
+    }
+
+    fn ignore_moves(&self, on: bool) {
+        if responds(self, sel!(_setIgnoresMouseMoveEvents:)) {
+            let _: () = unsafe { msg_send![self, _setIgnoresMouseMoveEvents: on] };
+        }
+    }
+
+    /// Tells the page of the mouse having moved to where `event` says, also one that isn't to be
+    /// told of others.
+    pub fn moved(&self, event: &NSEvent) {
+        if responds(self, sel!(_simulateMouseMove:)) {
+            self.ignore_moves(false);
+            let _: () = unsafe { msg_send![self, _simulateMouseMove: event] };
+            self.ignore_moves(self.ivars().deaf.get());
+        }
+    }
+
+    /// Tells the page that the mouse isn't over it any more, so nothing in it stays lit up.
+    fn mouse_gone(&self) {
+        let Some(window) = self.window() else { return };
+        let far = NSPoint::new(-1e5, -1e5);
+        let now = objc2_foundation::NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(NSEventType::MouseMoved, far, NSEventModifierFlags::empty(), now, window.windowNumber(), None, 0, 0, 0.0);
+        if let Some(event) = event {
+            self.ivars().leaving.set(true);
+            self.moved(&event);
+            self.ivars().leaving.set(false);
         }
     }
 
@@ -199,7 +271,7 @@ impl WebView {
     }
 
     fn make(mtm: MainThreadMarker, config: &WKWebViewConfiguration, ui: bool) -> Retained<WebView> {
-        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None), drawn: Cell::new(None) });
+        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None), drawn: Cell::new(None), deaf: Cell::new(false), leaving: Cell::new(false) });
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
     }
@@ -889,16 +961,12 @@ pub fn apply_theme(id: &str, web: &WebView) {
 pub fn apply_everywhere() {
     let pages: Vec<(String, Retained<WebView>)> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.web.clone())).collect());
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let swipe = setting_bool("swipe", true);
     let warn = setting_bool("smartScreen", false);
     let rest = setting_bool("restCovered", true);
     for (id, web) in &pages {
         apply_theme(id, web);
         unsafe {
-            // One that's asleep is told once it's woken.
-            if !crate::rest::resting(web) {
-                web.setAllowsBackForwardNavigationGestures(swipe);
-            }
+            web.apply_swipe();
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
             set_keep_pages(&config.preferences());
@@ -915,9 +983,10 @@ pub fn apply_everywhere() {
 /// A page isn't asleep any more: it's told what it couldn't be meanwhile, as WebKit stops Drift if
 /// it's said to one that is.
 pub fn woken(web: &WKWebView) {
-    unsafe { web.setAllowsBackForwardNavigationGestures(setting_bool("swipe", true)) };
-    if let Some(on) = app(|app| app.id_of(web).and_then(|id| app.muted.get(&id).copied())) {
-        set_muted(web, on);
+    let Some((web, muted)) = app(|app| app.id_of(web).map(|id| (app.views[&id].web.clone(), app.muted.get(&id).copied()))) else { return };
+    web.apply_swipe();
+    if let Some(on) = muted {
+        set_muted(&web, on);
     }
 }
 
