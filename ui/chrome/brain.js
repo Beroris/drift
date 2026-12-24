@@ -20,9 +20,9 @@
 // Which group a tab is in is kinds.js's to say, or the owner's, who can carry a card to another. How
 // the groups lie is regions.js's, until the owner moves one by its name: then they're remembered.
 //
-// A click on a card puts its page in use where it is and as large as it is: it has the
-// mouse and the keyboard until the canvas is clicked. It's the host that hands it the mouse: see `using`
-// in view.js. A double click opens it, as does one on its name once it's in use.
+// A click on a card opens its tab. The button it has under the mouse puts its page in use instead, where
+// it is and as large as it is: the page has the mouse and the keyboard until the canvas is clicked. It's
+// the host that hands it the mouse: see `using` in view.js.
 //
 // The tabs an AI tool opened are here too, each tool's in a group of its own, unless the owner would
 // rather not. They can be looked at and gone to, but not sorted: they're the tool's, not the owner's.
@@ -102,10 +102,8 @@ const SHARP = 2;
  *  finishes is waited for: by the others, and before it's shown as it is. */
 const AT_ONCE = 3;
 const PATIENCE = 5000;
-/** A second click this soon after the first, in ms, and this near it, is a double click. Until then the
- *  page that was clicked isn't given the mouse. */
-const TWICE = 450;
-const NEAR = 8;
+/** A card this narrow in the window has only the icon on its button, not the words. */
+const SLIM = 150;
 
 const WAYS = [['topic', 'Topic'], ['site', 'Site'], ['space', 'Workspace']];
 
@@ -491,7 +489,7 @@ function newCard(id) {
   el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden>`;
   const tag = make('div', 'tag');
   tag.dataset.id = id;
-  tag.innerHTML = `<button class="icon shut" data-brain="shut">${icons.close}</button><div class="caption"><span class="face"></span><span class="label"></span><button class="sound" data-brain="sound" hidden></button><span class="does"><button data-brain="open" title="Open this tab (double click)">${icons.expand}</button><button data-brain="shut">${icons.close}</button></span></div>`;
+  tag.innerHTML = `<div class="acts"><button class="here" data-brain="use" title="Use this page here, without opening it">${icons.use}<span>Use here</span></button><button class="shut" data-brain="shut">${icons.close}</button></div><div class="caption"><span class="face"></span><span class="label"></span><button class="sound" data-brain="sound" hidden></button><span class="does"><button data-brain="open" title="Open this tab">${icons.expand}</button><button data-brain="shut">${icons.close}</button></span></div>`;
   cardsBox.append(el);
   tags.append(tag);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
@@ -655,6 +653,7 @@ function putTag(card) {
   const box = sight();
   tag.hidden = x > box.x + box.w + 9 || x + w < box.x - 9 || y > box.y + box.h + 9 || y + h + 30 * size < box.y;
   if (tag.hidden) return;
+  tag.classList.toggle('slim', w < SLIM);
   Object.assign(tag.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px`, borderRadius: `${roundness() * z}px` });
   Object.assign(tag.lastChild.style, { transform: `scale(${size})`, width: `${(w - 2) / size}px` });
 }
@@ -915,7 +914,7 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, tapped: null, queue: [], loading: new Map() };
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, queue: [], loading: new Map() };
   hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
@@ -983,36 +982,24 @@ function use(id) {
   const card = open.cards.get(id);
   if (!card || open.phase !== 'open') return;
   open.using = open.picked = id;
-  open.ripe = false;
-  clearTimeout(open.ripens);
-  open.ripens = setTimeout(() => {
-    if (!open) return;
-    open.ripe = true;
-    report();
-  }, TWICE);
   quietly(() => model.activate(id));
   unhush(id);
   dress();
   staff();
-}
-
-/** The page is no longer in use. */
-function stopUsing() {
-  clearTimeout(open.ripens);
-  Object.assign(open, { using: null, ripe: false });
+  report();
 }
 
 /** Leaves the page that's in use, for the canvas. */
 function leaveIt() {
-  stopUsing();
+  open.using = null;
   send('ui.focus');
   dress();
   staff();
   report();
 }
 
-/** The tab whose page is to have the mouse: the one in use, once a second click would have come. */
-const usingNow = () => (open?.phase === 'open' && open.ripe && open.using && open.cards.get(open.using)?.at && !drag?.going ? open.using : null);
+/** The tab whose page is to have the mouse: the one in use. */
+const usingNow = () => (open?.phase === 'open' && open.using && open.cards.get(open.using)?.at && !drag?.going ? open.using : null);
 
 // The page has been given the keyboard, which isn't another tab being gone to.
 on('focus', ({ id }) => {
@@ -1028,7 +1015,7 @@ export function closeBrain(to = null) {
   if (!brainOpen()) return;
   if (drag) letGo(false);
   kept = open.free ? { way: way(), cam: { ...open.aim } } : null;
-  stopUsing();
+  open.using = null;
   if (to) quietly(() => model.activate(to));
   else if (S.glance || showing().length) send('view.focus', { id: S.glance?.id ?? space().active });
   if (open.phase === 'arming') return over();
@@ -1180,10 +1167,6 @@ loadAll.addEventListener('click', () => {
 
 root.addEventListener('click', (event) => {
   if (!brainOpen()) return;
-  // The second click of two opens what the first was on, which may have moved from under the mouse.
-  const { tapped } = open;
-  open.tapped = null;
-  if (tapped && event.timeStamp - tapped.at < TWICE && Math.hypot(event.clientX - tapped.x, event.clientY - tapped.y) < NEAR && open.cards.has(tapped.id)) return closeBrain(tapped.id);
   const chosen = event.target.closest('[data-way]')?.dataset.way;
   if (chosen) return regroup(chosen);
   const id = event.target.closest('.card, .tag')?.dataset.id;
@@ -1199,15 +1182,13 @@ root.addEventListener('click', (event) => {
       model.saveSettings();
       return changed();
     case 'shut': return quietly(() => model.closeTab(id));
+    case 'use': return use(id);
     case 'open': return closeBrain(id);
     case 'sound': return soundMenu(id, event.target.closest('.sound'));
     case 'name': return nameGroup(event.target.closest('.name').dataset.key);
   }
-  if (id) {
-    open.tapped = { id, x: event.clientX, y: event.clientY, at: event.timeStamp };
-    if (id !== open.using) use(id);
-    return;
-  }
+  // One on the page in use was meant for the page, which hadn't been given the mouse yet.
+  if (id) return id === open.using && !event.target.closest('.caption') ? undefined : closeBrain(id);
   if (event.target.closest('.top, .zoom, .naming')) return;
   const group = open.groups.find((each) => each.key === event.target.closest('.name')?.dataset.key);
   // Open ground: no card is marked any more.

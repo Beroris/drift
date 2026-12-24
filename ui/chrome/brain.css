@@ -113,7 +113,7 @@
 /* What can be done with the page in use, whose corners are its own. */
 #brain .does { display: none; gap: 2px; margin-left: auto; }
 #brain .tag.used .does { display: flex; }
-#brain .tag.used > .shut { display: none; }
+#brain .tag.used .acts { display: none; }
 #brain .does svg { width: 12px; height: 12px; }
 #brain .tag:is(.over, .front, .chosen) .caption { color: var(--text); }
 
@@ -122,10 +122,16 @@
 #brain .tag:is(.lifted, .going) .caption { opacity: 0; }
 #brain.far .tag > * { display: none; }
 
-#brain .shut { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; background: var(--raised); color: var(--muted); box-shadow: 0 0 0 1px var(--line-strong), 0 2px 8px rgba(0, 0, 0, 0.2); opacity: 0; transition: opacity 0.12s, color 0.12s, background 0.12s; }
-#brain .tag.over .shut, #brain .shut:focus-visible { opacity: 1; }
-#brain .shut:hover { background: var(--raised-2); color: var(--text); }
-#brain .tag.held .shut { opacity: 0; }
+/* What's in a card's corner under the mouse: using its page where it is, and closing it. */
+#brain .acts { position: absolute; top: 6px; right: 6px; display: flex; gap: 5px; opacity: 0; transition: opacity 0.12s; }
+#brain .tag.over .acts, #brain .acts:focus-within { opacity: 1; }
+#brain .tag.held .acts { opacity: 0; }
+#brain .acts button { height: 26px; min-width: 26px; display: flex; align-items: center; justify-content: center; border-radius: 8px; background: var(--raised); color: var(--muted); box-shadow: 0 0 0 1px var(--line-strong), 0 2px 8px rgba(0, 0, 0, 0.2); transition: color 0.12s, background 0.12s; }
+#brain .acts button:hover { background: var(--raised-2); color: var(--text); }
+#brain .acts svg { width: 13px; height: 13px; }
+#brain .acts .here { gap: 6px; padding: 0 10px 0 8px; color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap; }
+#brain .tag.slim .here { padding: 0; }
+#brain .tag.slim .here span { display: none; }
 
 /* ---------- The row at the top ---------- */
 
