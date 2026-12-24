@@ -304,8 +304,8 @@ pub fn command(from: &Target, message: Value) {
         "layout" => {
             let layout = Layout::read(&message, window::backing_scale());
             app(|app| {
-                if let Some(pane) = layout.panes.iter().find(|pane| pane.round == 0.0) {
-                    app.stage = pane.rect;
+                if let Some(area) = layout.area {
+                    app.stage = area;
                 }
                 app.layout = layout;
             });
@@ -478,6 +478,18 @@ pub fn command(from: &Target, message: Value) {
         "shot.take" => {
             let clip = message.get("clip").filter(|clip| clip.is_object()).map(|clip| ["x", "y", "w", "h"].map(|name| clip.get(name).and_then(Value::as_f64).unwrap_or(0.0)));
             crate::page::shoot(&id, clip, answer);
+        }
+        // With `wait`, the page is drawn out of sight for that long first: many put off what's on
+        // them until they can be seen.
+        "still" if message.get("wait").and_then(Value::as_u64).unwrap_or(0) > 0 => {
+            let then = message.clone();
+            let wait = then.get("wait").and_then(Value::as_u64).unwrap_or(0).min(10_000);
+            crate::peek::hold(&id);
+            app::after(wait, move || {
+                let side = |name: &str| then.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0);
+                crate::page::still(&id, (side("w"), side("h")), answer);
+                crate::peek::release(&id);
+            });
         }
         "still" => {
             let side = |name: &str| message.get(name).and_then(Value::as_f64).unwrap_or(320.0).max(1.0);

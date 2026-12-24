@@ -570,6 +570,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .menu .about .note { margin-top: 1px; color: var(--faint); font-size: 11.5px; }
 /* A slider: a button, the track, and a word for where it stands. */
 .menu .range { display: flex; align-items: center; gap: 6px; padding: 0 10px 5px 4px; margin-bottom: 5px; border-bottom: 1px solid var(--line); }
+.menu .range:only-child { margin: 0; padding-bottom: 0; border: 0; }
 .menu .range .icon { border-radius: 6px; }
 .menu .range .said { flex: none; width: 38px; text-align: right; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .menu .range input {

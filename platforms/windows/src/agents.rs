@@ -165,9 +165,15 @@ pub fn settled(settings: &Value) {
     tell();
 }
 
-/// Whether a tab is one of a tool's own.
+/// Whether a page was only opened to have its picture taken, by ui/chrome/stills.js. Nobody is there
+/// to answer for it, so it's held to what a tool's own tab is, and it opens nothing.
+pub fn glimpse(id: &str) -> bool {
+    id.starts_with("glimpse-")
+}
+
+/// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -494,7 +500,7 @@ fn describe(id: &str) -> (String, String) {
 /// web pages. A shared tab that leaves the site it was shared on stops being shared.
 pub fn starting(id: &str, address: &str) -> bool {
     let (own, leaving) = state(|state| {
-        let mut own = false;
+        let mut own = glimpse(id);
         let mut leaving = false;
         let mut used = false;
         for client in state.clients.values() {
@@ -555,6 +561,11 @@ pub fn dress(id: &str, webview: &ICoreWebView2) {
     }
     limit(id, webview);
     unsafe {
+        if glimpse(id)
+            && let Ok(webview) = webview.cast::<ICoreWebView2_8>()
+        {
+            let _ = webview.SetIsMuted(true);
+        }
         let mut token = 0i64;
         let name = id.to_string();
         // One the owner has kept asks them like any other tab.

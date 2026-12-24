@@ -358,7 +358,12 @@ fn ask(id: &str, webview: &ICoreWebView2, then: impl FnOnce(Said) + 'static) {
     let frames: Vec<ICoreWebView2Frame2> = app(|app| app.views.get(id).map(|view| view.frames.clone()).unwrap_or_default());
     let frames: Vec<_> = frames.into_iter().filter(|frame| !flag(|value| unsafe { frame.IsDestroyed(value) })).collect();
     let round = Rc::new(RefCell::new(Round { left: frames.len() + 1, said: Said::default(), then: Some(Box::new(then)) }));
-    let script = wide(&format!("(() => {{ const box = {{}}; dispatchEvent(new CustomEvent({}, {{ detail: box }})); return box; }})()", json!(word())));
+    let said = format!("(() => {{ const box = {{}}; dispatchEvent(new CustomEvent({}, {{ detail: box }})); return box; }})()", json!(word()));
+    let script = wide(&said);
+    let page = round.clone();
+    // Asked quietly: a page that thinks it was clicked in may start to play. One that can't answer
+    // is taken to have something typed in it.
+    crate::media::quietly(webview, &said, move |answer| heard(&page, &answer.unwrap_or(json!({ "typed": true }))));
     let done = || {
         let round = round.clone();
         ExecuteScriptCompletedHandler::create(Box::new(move |_, answer| {
@@ -367,9 +372,6 @@ fn ask(id: &str, webview: &ICoreWebView2, then: impl FnOnce(Said) + 'static) {
         }))
     };
     unsafe {
-        if webview.ExecuteScript(PCWSTR(script.as_ptr()), &done()).is_err() {
-            heard(&round, &json!({ "typed": true }));
-        }
         for frame in frames {
             if frame.ExecuteScript(PCWSTR(script.as_ptr()), &done()).is_err() {
                 heard(&round, &Value::Null);

@@ -73,8 +73,9 @@ export const S = {
     routes: [], lockWith: '', lockAfter: 5,
     hideCookies: true, httpsOnly: false, clearOnExit: false, clearKinds: ['history', 'cookies', 'cache'], keepSites: [], aiTools: false,
     // How the brain view groups tabs, 'topic', 'site' or 'space', and the topics of sites that were
-    // moved from the one they'd have had, and where the groups were put: see brain.js.
-    brainBy: 'topic', brainKinds: {}, brainPlaces: {},
+    // moved from the one they'd have had, where the groups were put, and whether AI tools' tabs are
+    // there: see brain.js.
+    brainBy: 'topic', brainKinds: {}, brainPlaces: {}, brainNames: {}, brainAi: true,
     // The 1Password account sign-ins are filled from, on Linux: see pass.js.
     onePassword: '',
   },
@@ -272,7 +273,7 @@ function keepJar(tab, jar) {
 }
 
 /** The engine's name for what a page is made with. */
-const jarName = (jar) => (jar ? { jar: `space-${jar}` } : {});
+export const jarName = (jar) => (jar ? { jar: `space-${jar}` } : {});
 
 /** Makes a tab's page again, with the sign-ins it has now. One that isn't showing waits until it's opened. */
 function remake(tab) {

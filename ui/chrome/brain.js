@@ -19,6 +19,13 @@
 //
 // Which group a tab is in is kinds.js's to say, or the owner's, who can carry a card to another. How
 // the groups lie is regions.js's, until the owner moves one by its name: then they're remembered.
+//
+// A click on a card opens its tab. The button it has under the mouse puts its page in use instead, where
+// it is and as large as it is: the page has the mouse and the keyboard until the canvas is clicked. It's
+// the host that hands it the mouse: see `using` in view.js.
+//
+// The tabs an AI tool opened are here too, each tool's in a group of its own, unless the owner would
+// rather not. They can be looked at and gone to, but not sorted: they're the tool's, not the owner's.
 
 import * as model from './model.js';
 import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, changed } from './model.js';
@@ -26,18 +33,23 @@ import { ask, on, send } from './host.js';
 import { icons } from './icons.js';
 import { flat } from './tree.js';
 import { eased, still } from './motion.js';
-import { menuOpen } from './menu.js';
+import { menu, menuOpen } from './menu.js';
 import { barOpen } from './bar.js';
 import { titled } from './keys.js';
 import { $, face, overlay, report, toast, stage as drawing } from './view.js';
 import { homeOf, stageBox, pageArea, device } from './panes.js';
 import { KINDS, kindOf } from './kinds.js';
-import { stillOf, noteStill, sweepStills, bringStills } from './stills.js';
+import { rename } from './tabs.js';
+import { describeFolder, findFolder } from './folders.js';
+import { hush, unhush, hushAll, hushOver } from './hush.js';
+import { stillOf, noteStill, sweepStills, bringStills, wantStills, awaited } from './stills.js';
 import { shape, settle, outline } from './regions.js';
 import { HUES, tone } from '../shared/looks.js';
 
 const TIME = 260;
 const ROUND = 9;
+/** From near by a card's corners are no rounder than this in the window, or they'd cut into its page. */
+const ROUNDEST = 14;
 const BAR = 46;
 /** How wide a card is on the canvas, and the room its cell has round it: at the sides, over it, and
  *  under it for the tab's name. */
@@ -52,11 +64,15 @@ const NAME = 34;
 const EDGE = 36;
 /** The view doesn't open further off than this, where there'd be little to see on a card. */
 const READ = 0.34;
-/** How much larger than the canvas the words may be drawn, to be read from further off: the names of
- *  groups, and of tabs. The tabs' go where they'd still be too small. */
-const NAMED = 3;
-const LABELLED = 1.8;
-const FAR = 0.42;
+/** The words are one size from anywhere, and from nearer than 100% they grow a little, by this power of
+ *  the zoom, so they don't look lost beside what they name. Further off than FAINT the tabs' names
+ *  begin to go, and at FAR they're gone. They get a little smaller from CLOSE on, where the cards
+ *  stand near each other, and the groups' from SMALL on. */
+const GROW = 0.3;
+const FAINT = 0.48;
+const FAR = 0.38;
+const CLOSE = 0.6;
+const SMALL = 0.3;
 /** How far round itself the camera's movement eases, in ms: when it's sent somewhere, and when it's
  *  let go of while moving. */
 const EASE = 65;
@@ -66,6 +82,8 @@ const STEP = 1.3;
 const TURN = 24;
 /** The dots on the canvas are this far apart, or up to twice it, however near it's seen from. */
 const DOTS = 22;
+/** How far in from the canvas's edges they've come up to their full strength. */
+const FADE = 220;
 /** The most pages that run at once for being looked at or heard. With no more in sight than this,
  *  they all do. */
 const LIVE = 6;
@@ -84,6 +102,8 @@ const SHARP = 2;
  *  finishes is waited for: by the others, and before it's shown as it is. */
 const AT_ONCE = 3;
 const PATIENCE = 5000;
+/** A card this narrow in the window has only the icon on its button, not the words. */
+const SLIM = 150;
 
 const WAYS = [['topic', 'Topic'], ['site', 'Site'], ['space', 'Workspace']];
 
@@ -98,15 +118,16 @@ const root = $('brain');
 const app = $('app');
 
 root.innerHTML = `
-  <div class="view"><div class="field"><svg class="lines" aria-hidden="true"><g></g><path class="ghost" hidden /></svg><div class="names"></div><div class="cards" role="listbox" aria-label="Every tab"></div></div></div>
+  <div class="view"><svg class="lines" aria-hidden="true"><g><g></g><path class="ghost" hidden /></g></svg><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div></div>
   <div class="none" hidden>No tabs open</div>
-  <div class="top">
+  <div class="top" data-cover>
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
+    <button class="tools" data-brain="tools" hidden>${icons.agent}AI tabs</button>
     <span class="grow"></span>
     <button class="load" hidden></button>
     <button class="icon" data-brain="close" title="Close (Esc)">${icons.close}</button>
   </div>
-  <div class="zoom">
+  <div class="zoom" data-cover>
     <button class="icon" data-brain="out" title="Zoom out (−)">${icons.minus}</button>
     <button class="much" data-brain="actual" title="Zoom to 100%"></button>
     <button class="icon" data-brain="in" title="Zoom in (+)">${icons.plus}</button>
@@ -115,13 +136,21 @@ root.innerHTML = `
     <button class="icon" data-brain="tidy" title="Put the groups back where they were" hidden>${icons.undo}</button>
   </div>`;
 const field = root.querySelector('.field');
-const lines = root.querySelector('.lines g');
+// What's held, over the words of the rest.
+const hand = root.querySelector('.hand');
+const drawn = root.querySelector('.lines > g');
+const lines = drawn.firstChild;
+// What isn't made larger and smaller with the canvas, but put in its place in the window each time:
+// it's as sharp while the canvas moves as when it's still.
+const words = root.querySelector('.words');
+const tags = root.querySelector('.tags');
 const ghost = root.querySelector('.ghost');
 const cardsBox = root.querySelector('.cards');
 const names = root.querySelector('.names');
 const loadAll = root.querySelector('.load');
 const much = root.querySelector('.much');
 const tidy = root.querySelector('[data-brain=tidy]');
+const tools = root.querySelector('.tools');
 
 // The window's colour, with the canvas's dots and the groups' ground, and a hole for each page: as the
 // ground in panes.js. Nothing is cut out of the part under the sidebar.
@@ -133,14 +162,29 @@ mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes,
 const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse' });
 const dot = svg('circle', { r: 0.9 });
 dots.append(dot);
+// The dots go out towards the edges: the window's colour lies over them, thicker the nearer the edge.
+const EDGES = { left: [1, 0, 0, 0], right: [0, 0, 1, 0], top: [0, 1, 0, 0], bottom: [0, 0, 0, 1] };
+const STEPS = 10;
+const edges = svg('g');
+const shades = Object.entries(EDGES).map(([name, [x1, y1, x2, y2]]) => {
+  const shade = svg('linearGradient', { id: `brain-${name}`, x1, y1, x2, y2 });
+  // Eased at both ends, so that neither shows as a line.
+  for (let i = 0; i <= STEPS; i++) {
+    const t = i / STEPS;
+    shade.append(svg('stop', { offset: t, 'stop-opacity': (t * t * t * (t * (6 * t - 15) + 10)).toFixed(4) }));
+  }
+  edges.append(svg('rect', { fill: `url(#brain-${name})` }));
+  return shade;
+});
 const land = svg('g');
 const solid = svg('g', { mask: 'url(#brain-holes)' });
-solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), land);
-ground.append(mask, dots, solid);
+solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), edges, land);
+ground.append(mask, dots, ...shades, solid);
 root.prepend(ground);
 
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
- *  hover, queue, loading }`. `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
+ *  hover, using, queue, loading }`. `using` is the tab whose page is in use.
+ *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
  *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
  *  spot is `{ at, from, to, line, land, name }`. A card is `{ id, el, hole, at, from, to, size, lifted,
  *  held, woken, looked, wanted, taking }`, with `size` its page's own in the screen's pixels.
@@ -173,16 +217,24 @@ const quiet = () => still() || document.hidden;
 const frames = (done) => requestAnimationFrame(() => requestAnimationFrame(done));
 
 export const brainOpen = () => !!open && open.phase !== 'leaving';
+/** What Escape does: leaves the page that's in use, and with none, the view. */
+export const stepOut = () => (open.using ? leaveIt() : closeBrain());
 /** Whether a tab's page is being drawn here, and so is in use. */
 export const inBrain = (id) => !!open && open.cards.has(id);
 
-/** What app.js lends: a tab's own menu. */
-const lent = { menu() {} };
+/** What app.js lends: a tab's own menu, and its volume as an item for one. */
+const lent = { menu() {}, volume: () => null };
 export const lendBrain = (more) => Object.assign(lent, more);
 
 // ---------- Which tabs, in which groups ----------
 
 const way = () => (WAYS.some(([each]) => each === S.settings.brainBy) ? S.settings.brainBy : 'topic');
+
+/** The tabs that AI tools opened. They're in no workspace's lists. */
+const toolTabs = () => [...S.tabs.values()].filter((tab) => tab.ai);
+/** Whether a group is an AI tool's. One tool may be connected several times: it's one group. */
+const isTool = (key) => !!key?.startsWith('ai:');
+const toolOf = (tab) => S.ai?.clients.find((each) => each.client === tab.ai)?.name || 'AI tool';
 
 /** Every tab but those behind a lock and those an AI tool opened, in the order they're listed. */
 function everyTab() {
@@ -195,7 +247,12 @@ const hues = [...HUES.keys()];
 const hueOf = (site) => hues[[...site].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % hues.length];
 const siteGroup = (site) => ({ name: site, hue: hueOf(site) });
 
-/** The groups, as `{ key, name, hue, ids }`, by where the first of each is listed. */
+/** What a group's own name is kept under. Those with no kind are together by topic, and those alone by site. */
+const namedAs = (key) => (key === 'other' && way() === 'site' ? 'alone' : key);
+/** The name the owner gave a group, or the one it has by itself. */
+const nameOf = (key, first) => S.settings.brainNames?.[namedAs(key)] || first;
+
+/** The groups, as `{ key, name, first, hue, ids }`, with `first` the name it has by itself, by where the first of each is listed. */
 function grouped() {
   const tabs = everyTab();
   const groups = new Map();
@@ -235,7 +292,10 @@ function grouped() {
       put(key, KINDS.get(key) ?? siteGroup(key.slice(5)), tab);
     }
   }
-  return [...groups.values()].sort((a, b) => (a.key === 'other') - (b.key === 'other'));
+  const late = (group) => (isTool(group.key) ? 2 : group.key === 'other' ? 1 : 0);
+  if (S.settings.brainAi) for (const tab of toolTabs()) put(`ai:${toolOf(tab)}`, { name: toolOf(tab), hue: '' }, tab);
+  for (const group of groups.values()) Object.assign(group, { first: group.name, name: nameOf(group.key, group.name) });
+  return [...groups.values()].sort((a, b) => late(a) - late(b));
 }
 
 // ---------- Where they go ----------
@@ -426,10 +486,14 @@ function newCard(id) {
   const el = make('div', 'card');
   el.dataset.id = id;
   el.setAttribute('role', 'option');
-  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden><button class="icon shut" data-brain="shut">${icons.close}</button><div class="caption"><span class="face"></span><span class="label"></span><span class="sound"></span></div>`;
+  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden>`;
+  const tag = make('div', 'tag');
+  tag.dataset.id = id;
+  tag.innerHTML = `<div class="acts"><button class="here" data-brain="use" title="Use this page here, without opening it">${icons.use}<span>Use here</span></button><button class="shut" data-brain="shut">${icons.close}</button></div><div class="caption"><span class="face"></span><span class="label"></span><button class="sound" data-brain="sound" hidden></button><span class="does"><button data-brain="open" title="Open this tab">${icons.expand}</button><button data-brain="shut">${icons.close}</button></span></div>`;
   cardsBox.append(el);
+  tags.append(tag);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
-  const card = { id, el, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
+  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
   cutAs = '';
   if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
@@ -439,7 +503,12 @@ function newSpot(key) {
   const spot = { at: null, from: null, to: null, line: svg('path'), land: svg('path'), name: make('div', 'name') };
   spot.name.dataset.key = key;
   spot.name.title = 'Click to zoom in, drag to move';
-  spot.name.append(make('span'), make('span', 'count'));
+  spot.name.append(make('span', 'what'), make('span', 'count'), Object.assign(make('button', 'pen'), { innerHTML: icons.rename, title: 'Rename' }));
+  spot.name.lastChild.dataset.brain = 'name';
+  if (isTool(key)) {
+    spot.name.prepend(make('span', 'glyph'));
+    spot.name.firstChild.innerHTML = icons.agent;
+  }
   lines.append(spot.line);
   land.append(spot.land);
   names.append(spot.name);
@@ -448,6 +517,7 @@ function newSpot(key) {
 
 function drop(card) {
   card.el.remove();
+  card.tag.remove();
   card.hole.remove();
   open.cards.delete(card.id);
 }
@@ -520,7 +590,7 @@ function staff() {
   const now = performance.now();
   const seen = [...open.cards.values()].filter((card) => alive(card.id) && inSight(card));
   const here = showing();
-  const wants = (card) => (card.id === open.hover || drag?.card === card ? 4 : S.tabs.get(card.id).audible ? 3 : here.includes(card.id) ? 2 : card.id === open.picked ? 1 : 0);
+  const wants = (card) => (card.id === open.using ? 5 : card.id === open.hover || drag?.card === card ? 4 : S.tabs.get(card.id).audible ? 3 : here.includes(card.id) ? 2 : card.id === open.picked ? 1 : 0);
   const chosen = new Set(seen.length <= LIVE ? seen : seen.filter((card) => card.lifted || wants(card)).sort((a, b) => wants(b) - wants(a)).slice(0, LIVE));
   for (const card of open.cards.values()) {
     card.wanted = chosen.has(card);
@@ -559,12 +629,45 @@ function tick() {
 function put(card) {
   const { x, y, w, h } = card.at;
   Object.assign(card.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  putTag(card);
 }
 
-function putSpot({ at, line, land, name }) {
+function putSpot(spot) {
+  const { at, line, land } = spot;
   for (const each of [line, land]) each.setAttribute('transform', `translate(${at.x} ${at.y})`);
-  Object.assign(name.style, { left: `${at.x}px`, top: `${at.y}px` });
+  putName(spot);
 }
+
+/** How large the words are, against their size at 100%. */
+const wordy = () => Math.max(1, open.cam.z) ** GROW;
+
+/** How round a card's corners are, on the canvas. */
+const roundness = () => Math.min(ROUND, ROUNDEST / open.cam.z);
+
+/** Puts a tab's name, the line round its card and its button where the card is in the window. */
+function putTag(card) {
+  const { tag, at } = card;
+  const { z } = open.cam;
+  const { x, y } = screenOf(at);
+  const [w, h, size] = [at.w * z, at.h * z, wordy() * Math.min(1, z / CLOSE) ** 0.5];
+  const box = sight();
+  tag.hidden = x > box.x + box.w + 9 || x + w < box.x - 9 || y > box.y + box.h + 9 || y + h + 30 * size < box.y;
+  if (tag.hidden) return;
+  tag.classList.toggle('slim', w < SLIM);
+  Object.assign(tag.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px`, borderRadius: `${roundness() * z}px` });
+  Object.assign(tag.lastChild.style, { transform: `scale(${size})`, width: `${(w - 2) / size}px` });
+}
+
+/** Puts a group's name over it. */
+function putName({ at, name, wide }) {
+  const { z } = open.cam;
+  const { x, y } = screenOf(at);
+  const size = wordy() * Math.min(1, z / SMALL);
+  Object.assign(name.style, { transform: `translate(${x}px, ${y - 5 * size}px) scale(${size}) translateY(-100%)`, maxWidth: `${((wide + 100) * z) / size}px` });
+}
+
+/** Has a card over the words of the others, or back among them. */
+const inHand = (card, on) => (on ? hand : cardsBox).append(card.el);
 
 /** The part of a card its page fills: all of it, but for a page that's wider than the card is. */
 const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.max(1, card.size.w));
@@ -580,26 +683,41 @@ function cut() {
   for (const card of open.cards.values()) {
     const on = live.has(card);
     card.el.classList.toggle('live', on);
-    card.el.classList.toggle('lifted', card.lifted);
+    card.tag.classList.toggle('lifted', card.lifted);
     if (on !== card.hole.isConnected) on ? holes.append(card.hole) : card.hole.remove();
-    if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card) })) card.hole.setAttribute(name, value);
+    if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card), rx: roundness() })) card.hole.setAttribute(name, value);
   }
   const { x, y, z } = open.cam;
-  for (const each of [holes, land]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
+  for (const each of [holes, land, drawn]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
   beyond.setAttribute('width', area.x);
-  field.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  for (const each of [field, hand]) each.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  root.style.setProperty('--round', `${roundness().toFixed(2)}px`);
+  for (const card of open.cards.values()) if (card.at) putTag(card);
+  for (const spot of open.spots.values()) if (spot.at) putName(spot);
   const step = DOTS * 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
   for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
   dot.setAttribute('cx', step / 2);
   dot.setAttribute('cy', step / 2);
+  fade(area);
   much.textContent = `${Math.round(z * 100)}%`;
   field.classList.toggle('zooming', z !== open.aim.z);
-  // The words stay the size they are, or near it. While it's zooming that's seen to every so often,
-  // since every one of them has to be laid out again.
-  if (cutAt === z || (z !== open.aim.z && Math.abs(Math.log(z / cutAt)) < 0.07)) return;
+  if (cutAt === z) return;
   cutAt = z;
-  for (const [name, value] of [['--px', 1 / z], ['--named', Math.min(NAMED, 1 / z)], ['--labelled', Math.min(LABELLED, 1 / z)]]) field.style.setProperty(name, value);
-  field.classList.toggle('far', z < FAR);
+  words.style.setProperty('--seen', Math.max(0, Math.min(1, (z - FAR) / (FAINT - FAR))).toFixed(3));
+  root.classList.toggle('far', z <= FAR);
+}
+
+/** Puts the shades along the edges of the canvas. */
+let faded = '';
+function fade({ x, y, w, h }) {
+  const now = [x, y, w, h].join();
+  if (now === faded) return;
+  faded = now;
+  const wide = Math.min(FADE, w * 0.3);
+  const high = Math.min(FADE, h * 0.3);
+  // A little over the edge, so no dot is left on it where a pixel is shared.
+  const boxes = [[x - 1, y, wide + 1, h], [x + w - wide, y, wide + 1, h], [x, y - 1, w, high + 1], [x, y + h - high, w, high + 1]];
+  boxes.forEach((box, i) => ['x', 'y', 'width', 'height'].forEach((name, j) => edges.children[i].setAttribute(name, box[j])));
 }
 
 /** What the host is told is on the screen while this is: see `report` in view.js. */
@@ -615,63 +733,78 @@ function panes(scale) {
       id: card.id, x, y,
       w: up((at.x + card.at.w * z) * scale) - x,
       h: up((at.y + filled(card) * z) * scale) - y,
-      r: card.lifted ? Math.max(1, Math.round(ROUND * z * scale)) : 0, sw: card.size.w, sh: card.size.h, fit: true, ...(card.lifted ? {} : { under: true }),
+      r: card.lifted ? Math.max(1, Math.round(roundness() * z * scale)) : 0, sw: card.size.w, sh: card.size.h, fit: true, ...(card.lifted ? {} : { under: true }),
     };
   });
 }
+
+/** Whether a tab is one to be loaded with the others. When a tool's are is the tool's to say. */
+const unloaded = (id) => !S.tabs.get(id).loaded && !S.tabs.get(id).ai;
 
 /** The words, pictures and lines. */
 function dress() {
   const here = space();
   for (const card of open.cards.values()) {
     const tab = S.tabs.get(card.id);
-    const { el } = card;
+    const { el, tag } = card;
     const title = titleOf(tab);
-    el.classList.toggle('front', card.id === here?.active);
-    el.classList.toggle('picked', card.id === open.picked);
+    tag.classList.toggle('front', card.id === here?.active && open.picked !== null);
+    tag.classList.toggle('chosen', card.id === open.picked);
+    tag.classList.toggle('used', card.id === open.using);
     el.setAttribute('aria-selected', String(card.id === open.picked));
     el.setAttribute('aria-label', title);
     el.classList.toggle('asleep', !tab.loaded || !!tab.crashed);
-    for (const slot of el.querySelectorAll('.face')) face(slot, slot.parentElement.className === 'sheet' ? tab : { ...tab, loading: false });
-    const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : 'Not loaded';
+    face(el.querySelector('.face'), tab);
+    face(tag.querySelector('.face'), { ...tab, loading: false });
+    const why = tab.crashed ? 'This page stopped' : tab.loaded ? '' : awaited(card.id) ? 'Fetching a preview' : 'Not loaded';
     const bare = !!tab.crashed || !stillOf(card.id)?.src;
     if (bare) el.querySelector('.still').hidden = true;
     el.classList.toggle('pictured', !bare);
     if (el.querySelector('.why').textContent !== why) el.querySelector('.why').textContent = why;
-    const label = el.querySelector('.label');
+    const label = tag.querySelector('.label');
     if (label.textContent !== title) label.textContent = title;
     label.title = `${title}\n${shown(tab.url)}`;
-    const sound = el.querySelector('.sound');
-    const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
+    const sound = tag.querySelector('.sound');
+    // One that's turned down keeps it, and one with something to play has it under the mouse.
+    const level = tab.volume ?? 1;
+    const noisy = tab.muted || level === 0 ? 'muted' : tab.audible || level < 1 || tab.play ? 'sound' : '';
     if ((sound.dataset.state ?? '') !== noisy) {
       sound.dataset.state = noisy;
       sound.innerHTML = noisy ? icons[noisy] : '';
+      sound.hidden = !noisy;
     }
-    el.querySelector('.shut').title = keeps(card.id) ? 'Unload tab' : 'Close tab';
+    sound.classList.toggle('idle', noisy === 'sound' && !tab.audible && level === 1);
+    sound.title = tab.muted ? 'Muted' : `Volume: ${Math.round(level * 100)}%`;
+    for (const shut of tag.querySelectorAll('[data-brain=shut]')) shut.title = keeps(card.id) ? 'Unload tab' : 'Close tab';
   }
 
   for (const group of open.groups) {
-    const { line, land, name } = open.spots.get(group.key);
+    const spot = open.spots.get(group.key);
+    const { line, land, name } = spot;
     for (const each of [line, land]) each.setAttribute('d', group.path);
-    name.firstChild.textContent = group.name;
-    name.lastChild.textContent = group.ids.length > 1 ? group.ids.length : '';
-    name.style.setProperty('--wide', `${group.columns * open.cell.w}px`);
+    name.querySelector('.what').textContent = group.name;
+    name.querySelector('.count').textContent = group.ids.length > 1 ? group.ids.length : '';
+    spot.wide = group.columns * open.cell.w;
     for (const each of [line, land, name]) {
       tone(each, group.hue);
       each.classList.toggle('aimed', drag?.over === group.key || drag?.key === group.key);
     }
   }
   tidy.hidden = !pinned();
+  tools.hidden = !toolTabs().length;
+  tools.classList.toggle('on', !!S.settings.brainAi);
+  tools.setAttribute('aria-pressed', String(!!S.settings.brainAi));
+  tools.title = S.settings.brainAi ? 'Hide the tabs AI tools opened' : 'Show the tabs AI tools opened';
 
   root.querySelector('.none').hidden = open.cards.size > 0;
   for (const button of root.querySelectorAll('[data-way]')) {
     button.classList.toggle('on', button.dataset.way === way());
     button.setAttribute('aria-selected', String(button.dataset.way === way()));
   }
-  const out = [...open.cards.keys()].filter((id) => !S.tabs.get(id).loaded).length;
+  const out = [...open.cards.keys()].filter(unloaded).length;
   loadAll.hidden = !out;
   if (out) loadAll.textContent = open.queue.length ? `Loading, ${out} to go` : `Load ${out} more`;
-  loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded, so there’s nothing to preview`;
+  loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded. Loading shows the page as it is now`;
 }
 
 // ---------- Moving ----------
@@ -769,7 +902,7 @@ function arrived() {
 /** What says whether another tab has been gone to: the one in front, when, and how many there are. */
 const stamp = () => {
   const id = showing().length ? space().active : null;
-  return { id, space: S.space, used: S.tabs.get(id)?.used, loaded: [...S.tabs.values()].filter((tab) => tab.loaded).length };
+  return { id, space: S.space, glance: S.glance?.id ?? null, used: S.tabs.get(id)?.used, loaded: [...S.tabs.values()].filter((tab) => tab.loaded).length };
 };
 
 /** Does something that may bring another tab to the front without that meaning it was gone to. */
@@ -781,7 +914,8 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, queue: [], loading: new Map() };
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, queue: [], loading: new Map() };
+  hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
   if (kept) open.free = true;
@@ -802,6 +936,17 @@ export function openBrain() {
   mark();
   const mine = open;
   bringStills(open.cards.keys(), (id) => open === mine && open.cards.has(id) && picture(open.cards.get(id), stillOf(id).src));
+  // Those with none are fetched, the ones in the middle of the view first.
+  const from = { x: sight().x + sight().w / 2, y: sight().y + sight().h / 2 };
+  const far = ({ to }) => {
+    const { x, y } = screenOf({ x: to.x + to.w / 2, y: to.y + to.h / 2 });
+    return Math.hypot(x - from.x, y - from.y);
+  };
+  wantStills([...open.cards.values()].sort((a, b) => far(a) - far(b)).map((card) => card.id), (id) => {
+    if (open !== mine || !brainOpen()) return;
+    if (open.cards.has(id) && stillOf(id)?.src) picture(open.cards.get(id), stillOf(id).src);
+    dress();
+  });
   const coming = new Set(quiet() ? [] : showing());
   for (const card of open.cards.values()) {
     const from = coming.has(card.id) ? homeOf(card.id) : null;
@@ -822,18 +967,55 @@ export function openBrain() {
     root.hidden = false;
     app.classList.add('brained');
     cut();
-    if (!quiet()) for (const each of [field, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    if (!quiet()) for (const each of [field, root.querySelector('.lines'), words, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
     glide();
   };
   if (quiet()) show();
   else frames(show);
 }
 
+// ---------- Using a page where it is ----------
+
+/** Puts a tab's page in use on its card. It's the tab in front from here on, so the address bar and the
+ *  shortcuts are about it. */
+function use(id) {
+  const card = open.cards.get(id);
+  if (!card || open.phase !== 'open') return;
+  open.using = open.picked = id;
+  quietly(() => model.activate(id));
+  unhush(id);
+  dress();
+  staff();
+  report();
+}
+
+/** Leaves the page that's in use, for the canvas. */
+function leaveIt() {
+  open.using = null;
+  send('ui.focus');
+  dress();
+  staff();
+  report();
+}
+
+/** The tab whose page is to have the mouse: the one in use. */
+const usingNow = () => (open?.phase === 'open' && open.using && open.cards.get(open.using)?.at && !drag?.going ? open.using : null);
+
+// The page has been given the keyboard, which isn't another tab being gone to.
+on('focus', ({ id }) => {
+  if (id && id === open?.using) open.front = stamp();
+});
+// A video in it that's to fill the screen can't from a card.
+on('view', (message) => {
+  if (message.fullscreen && brainOpen() && message.id === open.using) closeBrain(message.id);
+});
+
 /** Closes it, back to the tab in front or on to the tab `to`: its page grows out of its card. */
 export function closeBrain(to = null) {
   if (!brainOpen()) return;
   if (drag) letGo(false);
   kept = open.free ? { way: way(), cam: { ...open.aim } } : null;
+  open.using = null;
   if (to) quietly(() => model.activate(to));
   else if (S.glance || showing().length) send('view.focus', { id: S.glance?.id ?? space().active });
   if (open.phase === 'arming') return over();
@@ -852,7 +1034,8 @@ export function closeBrain(to = null) {
     card.woken ??= performance.now();
     // Its page may be drawn before it arrives, but seen through the card it would be under the others.
     card.looked = card.lifted;
-    card.el.classList.toggle('going', !card.lifted);
+    card.tag.classList.toggle('going', !card.lifted);
+    if (!card.lifted) inHand(card, true);
     card.size = device(home);
     card.to = toWorld(home);
   }
@@ -865,6 +1048,8 @@ export const toggleBrain = () => (brainOpen() ? closeBrain() : openBrain());
 function over() {
   const mine = open;
   mine.phase = 'leaving';
+  wantStills();
+  hushOver();
   clearTimeout(ticking);
   cancelAnimationFrame(frame);
   frame = 0;
@@ -877,10 +1062,12 @@ function over() {
     open = null;
     lines.replaceChildren();
     names.replaceChildren();
-    cardsBox.replaceChildren();
+    for (const each of [cardsBox, tags, hand]) each.replaceChildren();
     holes.replaceChildren();
     land.replaceChildren();
     overlay('brain', false);
+    // What's played or shown goes by the tab in front, which may be another now.
+    changed();
   };
   if (quiet()) done();
   else frames(done);
@@ -913,15 +1100,20 @@ function redraw() {
   const was = open.front;
   const now = stamp();
   open.front = now;
+  // A glance opens over a whole page, and so does whatever is opened from one that isn't its own tab.
+  if (now.glance && now.glance !== was.glance && now.id === was.id) return closeBrain();
+  // A tab opened by the page in use is used in its place.
+  const next = open.using && now.id !== was.id && S.tabs.get(now.id)?.from === open.using ? now.id : null;
   // The one that was in front being closed isn't going anywhere, nor is another being closed.
   const left = was.id && S.tabs.get(was.id)?.loaded;
-  if (now.id && (now.id !== was.id ? left || !was.id : now.used !== was.used && now.loaded === was.loaded)) return closeBrain();
+  if (now.id && !next && (now.id !== was.id ? left || !was.id : now.used !== was.used && now.loaded === was.loaded)) return closeBrain();
   if (now.space !== was.space && left) return closeBrain();
-  if (!open.cards.has(open.picked)) open.picked = null;
   loadNext();
   const same = sized === Object.values(sight()).join();
   const by = way();
   const shifted = arrange();
+  if (!open.cards.has(open.picked)) open.picked = null;
+  if (open.using && !S.tabs.get(open.using)?.loaded) leaveIt();
   dress();
   if (open.phase === 'arming') return;
   if (!same) follow();
@@ -933,9 +1125,13 @@ function redraw() {
     cut();
     report();
   }
+  if (next && open.cards.has(next)) {
+    use(next);
+    show(open.cards.get(next));
+  }
 }
 
-drawing.brain = { on: () => !!open, panes, draw: redraw };
+drawing.brain = { on: () => !!open, panes, using: usingNow, draw: redraw };
 document.addEventListener('visibilitychange', () => document.hidden ? open && moving && jump() : staff());
 window.addEventListener('resize', () => {
   if (!open) return;
@@ -957,11 +1153,12 @@ function loadNext() {
     const id = open.queue.shift();
     open.loading.set(id, Date.now());
     quietly(() => model.wake(id));
+    hush(id, true);
   }
 }
 
 loadAll.addEventListener('click', () => {
-  open.queue = open.queue.length ? [] : open.groups.flatMap((group) => group.ids).filter((id) => !S.tabs.get(id).loaded);
+  open.queue = open.queue.length ? [] : open.groups.flatMap((group) => group.ids).filter(unloaded);
   loadNext();
   changed();
 });
@@ -972,7 +1169,7 @@ root.addEventListener('click', (event) => {
   if (!brainOpen()) return;
   const chosen = event.target.closest('[data-way]')?.dataset.way;
   if (chosen) return regroup(chosen);
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   switch (event.target.closest('[data-brain]')?.dataset.brain) {
     case 'close': return closeBrain();
     case 'out': return zoomBy(1 / STEP);
@@ -980,32 +1177,112 @@ root.addEventListener('click', (event) => {
     case 'actual': return zoomBy(1 / open.aim.z);
     case 'fit': return showAll();
     case 'tidy': return tidyUp();
+    case 'tools':
+      S.settings.brainAi = !S.settings.brainAi;
+      model.saveSettings();
+      return changed();
     case 'shut': return quietly(() => model.closeTab(id));
+    case 'use': return use(id);
+    case 'open': return closeBrain(id);
+    case 'sound': return soundMenu(id, event.target.closest('.sound'));
+    case 'name': return nameGroup(event.target.closest('.name').dataset.key);
   }
-  if (id) return closeBrain(id);
+  // One on the page in use was meant for the page, which hadn't been given the mouse yet.
+  if (id) return id === open.using && !event.target.closest('.caption') ? undefined : closeBrain(id);
+  if (event.target.closest('.top, .zoom, .naming')) return;
   const group = open.groups.find((each) => each.key === event.target.closest('.name')?.dataset.key);
+  // Open ground: no card is marked any more.
+  if (!group) open.picked = null;
+  if (open.using) leaveIt();
+  else dress();
   if (!group) return;
   open.free = true;
   look(fitted(bounds([group]), 1.6));
 });
-root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .name, .top, .zoom') && showAll());
-root.addEventListener('mousemove', (event) => {
-  const id = event.target.closest('.card')?.dataset.id ?? null;
-  if (!open || open.hover === id || drag?.going) return;
+root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .tag, .name, .top, .zoom') && showAll());
+/** Notes which card the mouse is over, by itself or by its name. */
+function hover(id) {
+  for (const each of [open.hover, id]) {
+    const card = open.cards.get(each);
+    if (card) for (const part of [card.el, card.tag]) part.classList.toggle('over', each === id);
+  }
   open.hover = id;
+}
+
+root.addEventListener('mousemove', (event) => {
+  const id = event.target.closest('.card, .tag')?.dataset.id ?? null;
+  if (!open || open.hover === id || drag?.going) return;
+  hover(id);
   staff();
 });
-root.addEventListener('mouseleave', () => open && (open.hover = null));
+root.addEventListener('mouseleave', () => open && hover(null));
 root.addEventListener('auxclick', (event) => {
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   if (event.button === 1 && id && brainOpen()) quietly(() => model.closeTab(id));
 });
 root.addEventListener('mousedown', (event) => event.button === 1 && event.preventDefault());
 root.addEventListener('contextmenu', (event) => {
   event.preventDefault();
-  const id = event.target.closest('.card')?.dataset.id;
-  if (id) lent.menu(id, event.clientX, event.clientY, [{ label: 'Group under', icon: 'move', items: kindItems(id) }, null]);
+  const key = event.target.closest('.name:not(.naming)')?.dataset.key;
+  if (key) return groupMenu(key, event.clientX, event.clientY);
+  const id = event.target.closest('.card, .tag')?.dataset.id;
+  if (id) lent.menu(id, event.clientX, event.clientY, S.tabs.get(id).ai ? [] : [{ label: 'Group under', icon: 'move', items: kindItems(id) }, null]);
 });
+
+/** A tab's volume, under the button that shows it. */
+function soundMenu(id, button) {
+  const box = button.getBoundingClientRect();
+  const { press, change, ...item } = lent.volume(id);
+  // One kept quiet for the view is let go of: it's being asked for.
+  const heard = (act) => (...about) => {
+    unhush(id);
+    return act(...about);
+  };
+  const wide = 230;
+  menu(Math.min(box.left - 10, window.innerWidth - wide - 10), box.bottom + 6, [{ ...item, press: heard(press), change: heard(change) }], { width: wide, from: { x: box.left + box.width / 2, y: box.bottom }, onClose: () => open?.using && send('view.focus', { id: open.using }) });
+}
+
+/** Has a group's name be typed over where it stands. A workspace's or a folder's is its own name, and
+ *  so changes everywhere. Another's is kept for this view, and left empty it has its first one back. */
+function nameGroup(key) {
+  const group = open.groups.find((each) => each.key === key);
+  if (!group) return;
+  // Too small to type in from far off.
+  if (open.aim.z < SMALL) look(fitted(bounds([group])));
+  const [what, id] = key.split(':');
+  const place = what === 'space' ? S.spaces.find((each) => each.id === id) : what === 'folder' ? findFolder(id)?.folder : null;
+  const done = (name) => {
+    if (place && !name) return;
+    if (what === 'folder') return describeFolder(id, { name });
+    if (place) place.name = name;
+    else callGroup(key, name === group.first ? '' : name);
+    changed();
+  };
+  const { name } = open.spots.get(key);
+  rename(name, place?.name ?? group.name, place ? 'Name' : group.first, done, () => send('ui.focus'));
+  name.querySelector('input').maxLength = 60;
+}
+
+/** Keeps a name for a group, or with none, forgets the one it had. */
+function callGroup(key, name) {
+  const { [namedAs(key)]: _, ...names } = S.settings.brainNames ?? {};
+  S.settings.brainNames = name ? { ...names, [namedAs(key)]: name } : names;
+  model.saveSettings();
+  changed();
+}
+
+function groupMenu(key, x, y) {
+  const group = open.groups.find((each) => each.key === key);
+  if (!group) return;
+  menu(x, y, [
+    { label: 'Rename', icon: 'rename', run: () => nameGroup(key) },
+    group.name !== group.first && { label: `Name it \u201c${group.first}\u201d again`, icon: 'undo', run: () => callGroup(key, '') },
+    { label: 'Zoom to it', icon: 'expand', run: () => {
+      open.free = true;
+      look(fitted(bounds([group]), 1.6));
+    } },
+  ]);
+}
 
 function regroup(by) {
   if (by === way()) return;
@@ -1081,7 +1358,7 @@ function regroupTab(id, key) {
     S.settings.brainKinds = kinds;
     model.saveSettings();
     changed();
-    return toast(`${site} goes in ${KINDS.get(key)?.name ?? group?.name ?? 'its own group'}`, 2400, 'move');
+    return toast(`${site} goes in ${group?.name ?? (KINDS.has(key) ? nameOf(key, KINDS.get(key).name) : 'its own group')}`, 2400, 'move');
   }
   const [what, to] = key.split(':');
   quietly(() => {
@@ -1095,7 +1372,7 @@ function regroupTab(id, key) {
 function kindItems(id) {
   const now = open?.cards.get(id)?.group;
   const site = siteOf(S.tabs.get(id)?.url);
-  return [...KINDS].map(([key, { name }]) => ({ label: name, checked: way() === 'topic' && key === now ? true : undefined, disabled: !site, run: () => {
+  return [...KINDS].map(([key, { name }]) => ({ label: nameOf(key, name), checked: way() === 'topic' && key === now ? true : undefined, disabled: !site, run: () => {
     S.settings.brainBy = 'topic';
     regroupTab(id, key);
   } }));
@@ -1123,15 +1400,15 @@ function ownGround(card) {
 }
 
 root.addEventListener('pointerdown', (event) => {
-  if (open?.phase !== 'open' || drag || event.target.closest('button, .top, .zoom')) return;
+  if (open?.phase !== 'open' || drag || event.target.closest('button, input, .top, .zoom')) return;
   const middle = event.button === 1;
   if (event.button !== 0 && !middle) return;
   const place = { x: event.clientX, y: event.clientY };
   drag = { what: 'canvas', from: place, last: place, pointer: event.pointerId, over: null, going: false, trail: [] };
   if (middle) return;
-  const id = event.target.closest('.card')?.dataset.id;
+  const id = event.target.closest('.card, .tag')?.dataset.id;
   const key = event.target.closest('.name')?.dataset.key;
-  if (id && way() !== 'site') Object.assign(drag, { what: 'card', card: open.cards.get(id) });
+  if (id && way() !== 'site' && !S.tabs.get(id).ai) Object.assign(drag, { what: 'card', card: open.cards.get(id) });
   else if (key) Object.assign(drag, { what: 'group', group: key });
 });
 
@@ -1148,12 +1425,16 @@ function takeHold() {
     const spot = open.spots.get((drag.key = drag.group));
     drag.grip = { x: at.x - spot.at.x, y: at.y - spot.at.y };
     drag.cards = open.groups.find((group) => group.key === drag.key).ids.map((id) => open.cards.get(id));
-    for (const each of drag.cards) each.held = true;
+    for (const each of drag.cards) {
+      each.held = true;
+      inHand(each, true);
+    }
     dress();
   } else {
     card.held = true;
     card.lifted = through(card);
-    card.el.classList.add('held');
+    card.tag.classList.add('held');
+    inHand(card, true);
     // A little smaller in the hand, so the groups under it can be seen, and held where it was taken.
     const by = Math.min(1, 220 / (card.at.w * open.cam.z));
     drag.grip = { x: (at.x - card.at.x) * by, y: (at.y - card.at.y) * by };
@@ -1179,9 +1460,11 @@ function carry() {
   card.at.x = at.x - grip.x;
   card.at.y = at.y - grip.y;
   put(card);
-  const over = groupAt(last.x, last.y);
+  const under = groupAt(last.x, last.y);
+  // Nothing of the owner's can be put among a tool's tabs: let go of there, it goes back.
+  const over = isTool(under) ? null : under;
   // Where it would lie by itself is drawn on open ground.
-  const own = over || last.x < sight().x || last.y < BAR ? null : ownGround(card);
+  const own = under || last.x < sight().x || last.y < BAR ? null : ownGround(card);
   drag.own = own && { ...own, x: at.x - open.cell.w / 2, y: at.y - open.cell.h / 2 };
   ghost.toggleAttribute('hidden', !own);
   if (own) {
@@ -1243,13 +1526,17 @@ function letGo(keep, time = 0) {
     return look(within({ ...open.cam, x: open.cam.x + (last.x - first.x) * by, y: open.cam.y + (last.y - first.y) * by }), COAST);
   }
   if (what === 'group') {
-    for (const each of cards) each.held = false;
+    for (const each of cards) {
+      each.held = false;
+      inHand(each, false);
+    }
     if (!keep) return dress(), glide();
     const { x, y } = open.spots.get(key).at;
     return moveGroup(key, x, y);
   }
   card.held = false;
-  card.el.classList.remove('held');
+  card.tag.classList.remove('held');
+  inHand(card, false);
   if (keep && to) regroupTab(card.id, to);
   else if (keep && own?.moves) return moveGroup(own.key, own.x, own.y);
   else if (keep && own) {
@@ -1276,7 +1563,7 @@ window.addEventListener('pointercancel', (event) => drag?.pointer === event.poin
 function beside(dx, dy) {
   const cards = [...open.cards.values()];
   const from = open.cards.get(open.picked)?.to;
-  if (!from) return cards[0];
+  if (!from) return open.cards.get(space()?.active) ?? cards[0];
   let best = null;
   for (const card of cards) {
     const [x, y] = [card.to.x - from.x, card.to.y - from.y];

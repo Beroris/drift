@@ -35,7 +35,9 @@ function deliver(message) {
     resolve?.(message.value);
     return;
   }
-  for (const handler of handlers.get(message.e) ?? []) handler(message);
+  // A page opened only to be pictured is nobody's but stills.js's.
+  const about = /^glimpse-/.test(message.id ?? '') || /^glimpse-/.test(message.opener ?? '') ? 'glimpse' : message.e;
+  for (const handler of handlers.get(about) ?? []) handler(message);
 }
 
 if (port) port.addEventListener('message', (event) => deliver(event.data));

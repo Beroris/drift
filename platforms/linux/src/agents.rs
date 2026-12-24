@@ -162,9 +162,15 @@ pub fn settled(settings: &Value) {
     tell();
 }
 
-/// Whether a tab is one of a tool's own.
+/// Whether a page was only opened to have its picture taken, by ui/chrome/stills.js. Nobody is there
+/// to answer for it, so it's held to what a tool's own tab is, and it opens nothing.
+pub fn glimpse(id: &str) -> bool {
+    id.starts_with("glimpse-")
+}
+
+/// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -540,7 +546,7 @@ pub fn starting(id: &str, address: &str) -> bool {
         }
         used
     });
-    used && !stays(id, address)
+    (used || glimpse(id)) && !stays(id, address)
 }
 
 /// A page has arrived at `address`, however it got there. Says whether it may stay: it's where

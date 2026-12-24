@@ -5,8 +5,13 @@
 // since. They're kept on this device beside the session, a small file each, and go when the tab does,
 // or when the history's cleared. None is kept of a tab in a workspace that locks, or in a private
 // window.
+//
+// A tab that has none gets one by itself: its address is opened in a page of its own, out of sight
+// and without sound, which goes as soon as it's been pictured. The tab knows nothing of it, so it
+// stays unloaded, and its address and the history are left as they were. The host lets such a page
+// ask for nothing, fetch no files and open no windows.
 
-import { S, showing, veiled, beforeUnload } from './model.js';
+import { S, current, showing, veiled, beforeUnload, jarOf, jarName } from './model.js';
 import { ask, on, send } from './host.js';
 import { pageArea } from './panes.js';
 import { stage } from './view.js';
@@ -83,6 +88,9 @@ export function bringStills(ids, each) {
 }
 
 export function forgetStills() {
+  // None is fetched again behind the person's back once they've been cleared.
+  cleared = true;
+  for (const page of glimpses.keys()) drop(page);
   for (const id of kept) send('store.drop', { key: file(id) });
   kept = new Set();
   stills.clear();
@@ -121,6 +129,8 @@ beforeUnload((id) => {
 stage.stills = () => {
   if (!S.ready) return;
   sweepStills();
+  // One that's been opened, closed or locked meanwhile.
+  for (const [page, { id }] of glimpses) if (!mayKeep(id) || veiled(id) || S.tabs.get(id).loaded) drop(page);
   const now = showing();
   for (const id of now) {
     fresh.delete(id);
@@ -137,8 +147,112 @@ stage.stills = () => {
   }, SETTLE);
 };
 
+// ---------- The tabs that have none ----------
+
+/** How long after Drift opens the first is fetched, how many at a time then and while the brain view
+ *  waits for them, and how many a run gets by itself. */
+const START = 8000;
+const ALONE = 1;
+const WAITED_FOR = 4;
+const MOST = 60;
+/** How long until it looks again, once every tab has one. */
+const LOOK = 30_000;
+/** How long a page may take to arrive, and how long it has to draw itself then. */
+const ARRIVE = 12_000;
+const DRAW = 2000;
+
+/** The pages being pictured: `{ id, titled, came }` by page, with `id` the tab each is for. */
+const glimpses = new Map();
+/** The tabs that have had their try this run. */
+const tried = new Set();
+/** The tabs the brain view waits for, the first of them first. */
+let wanted = [];
+let begun = false;
+let cleared = false;
+let again = 0;
+let told = () => {};
+
+const lacking = (id) => {
+  const tab = S.tabs.get(id);
+  return !!tab && !tab.loaded && /^https?:/.test(tab.url) && mayKeep(id) && !veiled(id) && !kept.has(id) && !stills.get(id)?.src && !tried.has(id);
+};
+
+/** Whether a tab's picture is on its way. */
+export const awaited = (id) => (wanted.includes(id) && lacking(id)) || [...glimpses.values()].some((each) => each.id === id);
+
+/** Whether pictures may be fetched with nobody waiting for them. Where the history goes each time
+ *  Drift closes so do they, and every start would load every tab. */
+function alone() {
+  if (!begun || cleared || tried.size >= MOST || S.window.fullscreen || current()?.loading) return false;
+  return !(S.settings.clearOnExit && S.settings.clearKinds?.includes('history'));
+}
+
+/** Has the tabs that have no picture get one, `ids` in that order. `each` is told of a tab when its
+ *  own has come, or won't. With no `ids`, nobody waits for them any more. */
+export function wantStills(ids = [], each = () => {}) {
+  wanted = [...ids];
+  told = each;
+  fill();
+}
+
+function fill() {
+  clearTimeout(again);
+  if (!ready) return void (again = setTimeout(fill, 500));
+  wanted = wanted.filter(lacking);
+  const waits = wanted.length > 0;
+  if (!waits && !alone()) return void (again = begun && !cleared && tried.size < MOST ? setTimeout(fill, 5000) : 0);
+  const next = waits ? wanted : [...S.tabs.keys()].filter(lacking).sort((a, b) => (S.tabs.get(b).used ?? 0) - (S.tabs.get(a).used ?? 0));
+  for (const id of next.slice(0, Math.max(0, (waits ? WAITED_FOR : ALONE) - glimpses.size))) glimpse(id);
+  // More may lack one later: those that another device sent, or whose workspace no longer locks.
+  if (!glimpses.size) again = setTimeout(fill, LOOK);
+}
+
+function drop(page) {
+  if (!glimpses.has(page)) return;
+  glimpses.get(page).came(false);
+  glimpses.delete(page);
+  send('view.close', { id: page });
+}
+
+async function glimpse(id) {
+  tried.add(id);
+  const page = `glimpse-${id}`;
+  const tab = S.tabs.get(id);
+  const { url } = tab;
+  const about = { id, titled: false };
+  const arrives = new Promise((done) => (about.came = done));
+  glimpses.set(page, about);
+  send('view.create', { id: page, url, ...jarName(jarOf(tab)) });
+  send('view.mute', { id: page, on: true });
+  // One that never quite finishes is pictured as it is, if it has begun.
+  const late = setTimeout(() => about.came(about.titled), ARRIVE);
+  const mine = () => glimpses.get(page) === about && S.tabs.get(id)?.url === url && !S.tabs.get(id).loaded && mayKeep(id);
+  if (await arrives) {
+    const { w, h } = pageArea();
+    const src = mine() ? await ask('still', { id: page, w: WIDE, h: Math.round((WIDE * h) / Math.max(1, w)), wait: DRAW }) : '';
+    if (src && mine()) noteStill(id, { src, url, w: WIDE / 2 });
+  }
+  clearTimeout(late);
+  if (glimpses.get(page) === about) drop(page);
+  told(id);
+  fill();
+}
+
+on('glimpse', (message) => {
+  const about = glimpses.get(message.id);
+  if (!about) return;
+  if (message.title) about.titled = true;
+  if (message.e === 'closed' || message.crashed) about.came(false);
+  // A site's own page about an error is what the tab would show, too.
+  else if (message.done) about.came(!!message.ok || message.status >= 400);
+});
+
 on('init', () => {
   if (S.private) return;
+  setTimeout(() => {
+    begun = true;
+    fill();
+  }, START);
   ask('store.get', { key: 'stills' }).then((found) => {
     kept = new Set(found?.tabs ?? []);
     ready = true;

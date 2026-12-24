@@ -61,6 +61,9 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
     if !autoplay {
         off.push("MediaEngagementBypassAutoplayPolicies".into());
         rest.push("--autoplay-policy=document-user-activation-required".into());
+    } else {
+        // Said outright: left to itself, the engine lets only sites that are "often played" start.
+        rest.push("--autoplay-policy=no-user-gesture-required".into());
     }
     if !gpu {
         rest.push("--disable-gpu".into());
@@ -1067,8 +1070,8 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         // A page lying over the interface would hide a menu drawn by it: it keeps the engine's.
-        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
-        let Some(origin) = place else { return Ok(()) };
+        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| (POINT { x: view.bounds.left, y: view.bounds.top }, app.drawn_at(&name))));
+        let Some((origin, by)) = place else { return Ok(()) };
         // The menu opens where the mouse was let go, which the window knows to the pixel. Asked
         // for from the keyboard, it opens where the engine says.
         let clicked = app(|app| app.right_click.take()).filter(|(on, _, when)| *on == Target::Page(name.clone()) && when.elapsed().as_millis() < 700).map(|(_, at, _)| at);
@@ -1101,7 +1104,7 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
                 let _ = old.deferral.Complete();
             }
             emit(json!({
-                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + at.x, |at| at.x), "y": clicked.map_or(origin.y + at.y, |at| at.y), "kind": kind, "editable": editable,
+                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + (at.x as f32 * by) as i32, |at| at.x), "y": clicked.map_or(origin.y + (at.y as f32 * by) as i32, |at| at.y), "kind": kind, "editable": editable,
                 "page": page, "link": link, "source": source, "selection": selection, "items": items,
             }));
         }
@@ -1196,7 +1199,7 @@ fn vim_wanted() -> Option<String> {
 
 /// Runs a script in what a page is showing, the frames inside it included.
 fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
-    let script = wide(script);
+    let (said, script) = (script.to_string(), wide(script));
     let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
     let frames = app(|app| {
         app.views.get_mut(id).map(|view| {
@@ -1205,7 +1208,7 @@ fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
         })
     });
     unsafe {
-        let _ = webview.ExecuteScript(PCWSTR(script.as_ptr()), &done());
+        crate::media::quietly(webview, &said, |_| {});
         for frame in frames.unwrap_or_default() {
             let _ = frame.ExecuteScript(PCWSTR(script.as_ptr()), &done());
         }
@@ -1304,10 +1307,11 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         // A document that has the script is told the level; one that hasn't is given the script,
         // unless the level is back to full, which is how it plays without it.
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let live = wide(&if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say });
+        let said = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
+        let live = wide(&said);
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
-            let _ = webview.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+            crate::media::quietly(&webview, &said, |_| {});
             for frame in &frames {
                 let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
             }
@@ -1441,6 +1445,9 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     arguments.SetHandled(true)?;
                     emit(json!({ "e": "open", "urls": [address], "popup": true }));
                     return Ok(());
+                }
+                if crate::agents::glimpse(&opener) {
+                    return arguments.SetHandled(true);
                 }
                 if links::window(&opener, &arguments, &address, by_user, !key_held(VK_CONTROL) && !key_held(VK_SHIFT)) {
                     return arguments.SetHandled(true);

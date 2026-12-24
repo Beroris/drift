@@ -402,14 +402,15 @@ function drawSidebar(fixed = false) {
 }
 
 /** The stage is drawn by panes.js, the glance over it by glance.js and the view of every tab by
- *  brain.js, and stills.js keeps a picture of the pages that leave it. They put their own functions
+ *  brain.js, stills.js keeps a picture of the pages that leave it, and hush.js keeps some silent. They put their own functions
  *  here. */
-export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null };
+export const stage = { draw() {}, size: () => ({}), dock() {}, glance() {}, fit: () => ({}), over: () => null, area: () => null, hush() {} };
 
 function drawStage() {
   stage.draw();
   stage.glance();
   stage.brain?.draw();
+  stage.hush();
   stage.stills?.();
 }
 
@@ -437,9 +438,14 @@ export function report() {
   const brain = stage.brain?.on();
   const message = {
     panes: brain ? stage.brain.panes(scale) : [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
-    covers: [...document.querySelectorAll('[data-cover]:not([hidden])')].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
+    // In the brain view a page may lie partly under the sidebar.
+    covers: [...document.querySelectorAll(`[data-cover]:not([hidden])${brain ? ', #sidebar' : ''}`)].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,
+    // The page being used on its card gets its own clicks, unless something else is open over it.
+    using: brain && overlays.size === 1 ? stage.brain.using() : null,
     only: (S.popup?.w ? S.popup.view : null) ?? (brain ? null : stage.over()),
+    // Where a page goes when it has the stage to itself, for one that isn't shown yet.
+    area: stage.area(scale),
     // What the numbers were multiplied by, and on a Mac where the window's buttons go.
     scale,
     lights: lights(scale),

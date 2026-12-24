@@ -103,6 +103,11 @@ export function homeOf(id) {
 /** Whether a tab is being carried over the pages now. */
 export const carrying = () => !!plan;
 
+drawing.area = (scale) => {
+  const { x, y } = pageArea();
+  return { x: Math.round(x * scale), y: Math.round(y * scale), ...device(pageArea()) };
+};
+
 /** A pane's size in the screen's own pixels, rounded the way the host is told it. */
 export function device({ x, y, w, h }) {
   const scale = window.devicePixelRatio;

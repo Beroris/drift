@@ -184,6 +184,10 @@ fn pressed(hwnd: HWND, message: Message) -> bool {
     // Full screen has nowhere to go, and a window that's held by something else is busy.
     let page = app(|app| if app.capture.is_some() || app.restore.is_some() || app.hwnd != hwnd { None } else { Some(app.at(at.x, at.y)) });
     let Some(Target::Page(id)) = page else { return false };
+    // One drawn on a card isn't at the window's top, wherever the card is.
+    if app(|app| app.drawn_at(&id) != 1.0) {
+        return false;
+    }
     let top = !alt && setting("moveTop") && at.y < top_part(client(hwnd).bottom, unsafe { GetDpiForWindow(hwnd) });
     if !(top || alt && setting("moveAlt")) {
         return false;

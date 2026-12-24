@@ -9,13 +9,14 @@ import { openBar, closeBar, barOpen, goTo } from './bar.js';
 import { pressed, chosen, given, lend, sitesFirst } from './keys.js';
 import { lendMore } from './commands.js';
 import { menu, closeMenu, menuOpen } from './menu.js';
-import { closePopup, extensionShortcut, extensionKey } from './ext.js';
+import { closePopup, extensionShortcut, extensionKey, volumeItem } from './ext.js';
 import { cycle, commit, cancel, switching } from './switcher.js';
 import { splitItems } from './panes.js';
 import { hideCard } from './toolcard.js';
 import { openShot } from './shot.js';
 import { forgetStills } from './stills.js';
-import { brainOpen, closeBrain, inBrain, lendBrain, toggleBrain } from './brain.js';
+import { hushed } from './hush.js';
+import { brainOpen, closeBrain, stepOut, inBrain, lendBrain, toggleBrain } from './brain.js';
 import { failed } from './failed.js';
 import * as history from './history.js';
 import { picked, pick, clearPicked, closeAll, unloadAll } from './select.js';
@@ -105,8 +106,10 @@ on('ai', (message) => {
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
   if (!tab) return;
+  // One that's held silent is neither muted nor playing, as far as anyone's told: see hush.js.
+  const held = hushed(tab.id);
   for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading', 'rest']) {
-    if (key in message) tab[key] = message[key];
+    if (key in message && !(held && (key === 'audible' || key === 'muted'))) tab[key] = message[key];
   }
   // A sound or a download that starts or stops is use, whenever the timer below next looks.
   if ('audible' in message || 'downloading' in message) tab.seen = Date.now();
@@ -458,7 +461,7 @@ function shortcut(combo, asItBegan = false) {
       else if (libraryListens()) closeLibrary();
       else if (S.popup) closePopup();
       else if (hideCard()) return true;
-      else if (brainOpen()) closeBrain();
+      else if (brainOpen()) stepOut();
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -638,7 +641,7 @@ function tabMenu(id, x, y, more = []) {
   ]);
 }
 
-lendBrain({ menu: tabMenu });
+lendBrain({ menu: tabMenu, volume: volumeItem });
 
 function spaceMenu(id, x, y) {
   const items = spaceItems(id);
