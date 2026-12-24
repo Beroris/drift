@@ -534,6 +534,7 @@ function drop(card) {
   card.tag.remove();
   card.hole.remove();
   card.gap.remove();
+  parted = '';
   open.cards.delete(card.id);
 }
 
@@ -741,9 +742,10 @@ function fade() {
 
 const place = (rect, ...box) => ['x', 'y', 'width', 'height'].forEach((name, i) => rect.setAttribute(name, box[i].toFixed(2)));
 
+/** What was last let through it. */
+let parted = '';
 /** Lets what's to be read through the haze: the card or the name that's pointed at, the card the arrow
  *  keys have come to, the page in use, and what's travelling. Says whether any of it is on its way. */
-let parted = '';
 function part(gone) {
   const box = sight();
   const { wide, high } = depth(box);
@@ -972,6 +974,8 @@ function arrived() {
   frames(() => {
     if (open !== mine || moving || open.phase !== 'open') return;
     for (const card of open.cards.values()) if (!card.held) card.lifted = false;
+    // What has landed by an edge is let through the haze before it's under it.
+    part(0);
     tick();
     run();
   });
@@ -1062,6 +1066,7 @@ function use(id) {
   const card = open.cards.get(id);
   if (!card || open.phase !== 'open') return;
   open.using = open.picked = id;
+  open.keyed = null;
   quietly(() => model.activate(id));
   unhush(id);
   dress();
@@ -1272,7 +1277,7 @@ root.addEventListener('click', (event) => {
   if (event.target.closest('.top, .zoom, .naming')) return;
   const group = open.groups.find((each) => each.key === event.target.closest('.name')?.dataset.key);
   // Open ground: no card is marked any more.
-  if (!group) open.picked = null;
+  if (!group) open.picked = open.keyed = null;
   if (open.using) leaveIt();
   else dress();
   if (!group) return;
@@ -1340,7 +1345,10 @@ function nameGroup(key) {
     changed();
   };
   const { name } = open.spots.get(key);
-  rename(name, place?.name ?? group.name, place ? 'Name' : group.first, done, () => send('ui.focus'));
+  rename(name, place?.name ?? group.name, place ? 'Name' : group.first, done, () => {
+    send('ui.focus');
+    if (open) run();
+  });
   name.querySelector('input').maxLength = 60;
   run();
 }
@@ -1601,6 +1609,8 @@ function letGo(keep, time = 0) {
   }
   drag = null;
   if (what === 'canvas') {
+    // What it was dragged by is under the mouse again.
+    run();
     // It goes on a little way, if it was moving when it was let go of.
     const [first, last] = [trail[0], trail.at(-1)];
     if (!keep || trail.length < 2 || time - last.time > 40 || last.time - first.time < 8) return;
