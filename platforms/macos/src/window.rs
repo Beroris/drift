@@ -6,10 +6,11 @@ use crate::layout::{Rect, Target};
 use crate::util;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::{NSAppearanceCustomization, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSAppearanceCustomization, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBackingStoreType, NSColor, NSEvent, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility};
 use objc2_foundation::{NSComparisonResult, NSNumber, NSPoint, NSRect, NSSize};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -27,6 +28,18 @@ define_class!(
     pub struct ContentView;
 
     impl ContentView {
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            MOUSE.set(Some(self.convertPoint_fromView(event.locationInWindow(), None)));
+            heed(Some(event));
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            MOUSE.set(None);
+            heed(None);
+        }
+
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true
@@ -79,7 +92,33 @@ fn is_ours(app: &App, view: &NSView) -> bool {
 
 impl ContentView {
     pub fn new(mtm: MainThreadMarker) -> Retained<ContentView> {
-        unsafe { msg_send![ContentView::alloc(mtm), init] }
+        let this: Retained<ContentView> = unsafe { msg_send![ContentView::alloc(mtm), init] };
+        let wanted = NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect;
+        let area = unsafe { NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), NSRect::ZERO, wanted, Some(&this), None) };
+        this.addTrackingArea(&area);
+        this
+    }
+}
+
+thread_local! {
+    /// Where the mouse last was in the window, from the top left, or None if it left.
+    static MOUSE: Cell<Option<NSPoint>> = const { Cell::new(None) };
+}
+
+/// Has only the page under the mouse hear of it, of those that are drawn on cards. The rest lie
+/// over one another at their full size as far as WebKit knows, and each would light up its links
+/// and change the cursor. `event` is the move that may have brought it there.
+fn heed(event: Option<&NSEvent>) {
+    let mouse = MOUSE.get();
+    let cards: Vec<(Retained<crate::web::WebView>, bool)> = app(|app| {
+        let over = mouse.map(|at| app.at(at.x, at.y));
+        let drawn = app.views.iter().filter(|(_, view)| view.web.ivars().drawn.get().is_some());
+        drawn.map(|(id, view)| (view.web.clone(), matches!(&over, Some(Target::Page(page)) if page == id))).collect()
+    });
+    for (web, on) in cards {
+        if web.hear(on) && on && let Some(event) = event {
+            web.moved(event);
+        }
     }
 }
 
@@ -341,6 +380,7 @@ pub fn arrange() {
         // WebKit lays a page out to its view's frame, whatever its bounds, so the frame keeps the
         // page's full size and only the layer is made smaller. Moving the view undoes that.
         if let Some(fit) = change.fit {
+            change.web.draw_at(fit);
             view.setWantsLayer(true);
             if let Some(layer) = view.layer() {
                 shrink(&layer, fit.unwrap_or((1.0, 1.0)));
@@ -365,6 +405,7 @@ pub fn arrange() {
             }
         }
     }
+    heed(None);
     // The views in the order they're drawn in, if that has changed.
     let current: Vec<usize> = content.subviews().iter().map(|view| Retained::as_ptr(&view) as usize).collect();
     let mut sorted = current.clone();

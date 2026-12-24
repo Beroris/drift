@@ -12,7 +12,7 @@ use crate::{bridge, log, web, window};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
 use objc2_app_kit::{NSAlert, NSApplication, NSApplicationDelegate, NSApplicationTerminateReply, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView, NSWindowDelegate};
 use objc2_foundation::{NSArray, NSDictionary, NSNotification, NSObject, NSString, NSURL};
@@ -22,6 +22,8 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 
 thread_local! {
+    /// The last key that Drift heard and a page was given too, and which page.
+    static SHARED: RefCell<Option<(Retained<NSEvent>, Target)>> = const { RefCell::new(None) };
     static DELEGATE: RefCell<Option<Retained<Host>>> = const { RefCell::new(None) };
     static MONITOR: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
     /// Command+Q is waiting for the interface to write down its tabs.
@@ -439,10 +441,18 @@ pub fn handle_key(event: &NSEvent) -> bool {
         return true;
     }
     let (focus, switching, extensions, taken, freed, recording) = app(|app| (app.focus.clone(), app.switching, app.keys.clone(), app.taken.clone(), app.freed.clone(), app.recording));
+    // WebKit gives the app a key its page had no use for once more, the very same event. Drift has
+    // heard it already, and if the keyboard has moved since, whatever has it now mustn't.
+    if let Some(to) = SHARED.with_borrow(|shared| shared.as_ref().filter(|(was, _)| std::ptr::eq(&**was, event)).map(|(_, to)| to.clone())) {
+        return to != focus;
+    }
     let page = matches!(focus, Target::Page(_));
     let state = State { page, switching, extensions: &extensions, taken: &taken, freed: &freed, recording };
     let pressed = press.pressed();
     let Some((name, swallow)) = keys::shortcut(press, state) else { return false };
+    if !swallow {
+        SHARED.set(Some((event.retain(), focus.clone())));
+    }
     let id = match focus {
         Target::Page(id) => Some(id),
         Target::Ui => None,

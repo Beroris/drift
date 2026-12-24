@@ -1425,9 +1425,7 @@ fn press(view: &Retained<WebView>, x: f64, y: f64) {
     let make = |kind| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, place, NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 1, 1.0);
     let (Some(moved), Some(down), Some(up)) = (make(NSEventType::MouseMoved), make(NSEventType::LeftMouseDown), make(NSEventType::LeftMouseUp)) else { return };
     unsafe {
-        if web::responds(view, sel!(_simulateMouseMove:)) {
-            let _: () = msg_send![&**view, _simulateMouseMove: &*moved];
-        }
+        view.moved(&moved);
         let _: () = msg_send![&**view, mouseDown: &*down];
         let _: () = msg_send![&**view, mouseUp: &*up];
     }

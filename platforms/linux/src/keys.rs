@@ -99,6 +99,13 @@ pub fn listen(window: &gtk::Window) {
     first.connect_key_pressed(move |controller, key, code, state| {
         USED.set(Some(std::time::Instant::now()));
         let Some(window) = whose.upgrade() else { return glib::Propagation::Proceed };
+        // The engine sends a key its page has no use for round again. If the interface has taken the
+        // keyboard over that very key, it isn't to have it a second time.
+        let when = controller.current_event_time();
+        if when != 0 && GIVEN.get() == Some((key, when)) {
+            let back = crate::stage::target_of(gtk::prelude::GtkWindowExt::focus(&window)) == Some(Target::Ui);
+            return if back { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+        }
         let Some(Target::Page(id)) = crate::stage::target_of(gtk::prelude::GtkWindowExt::focus(&window)) else { return glib::Propagation::Proceed };
         let Some(combo) = name(plain(key, code, controller.group()), state & HELD) else { return glib::Propagation::Proceed };
         if mini::has(&id) {
@@ -111,7 +118,11 @@ pub fn listen(window: &gtk::Window) {
         match shortcut(&combo) {
             Some(take) => {
                 emit(json!({ "e": "key", "key": combo, "id": id }));
-                if take { glib::Propagation::Stop } else { glib::Propagation::Proceed }
+                if take {
+                    return glib::Propagation::Stop;
+                }
+                GIVEN.set(Some((key, when)));
+                glib::Propagation::Proceed
             }
             None => glib::Propagation::Proceed,
         }
@@ -149,6 +160,8 @@ pub fn listen(window: &gtk::Window) {
 
 thread_local! {
     static WATCHING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last key both the interface and a page were given, and when it was pressed.
+    static GIVEN: std::cell::Cell<Option<(Key, u32)>> = const { std::cell::Cell::new(None) };
     /// When a key or the mouse was last used in Drift.
     pub static USED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }

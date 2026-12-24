@@ -109,6 +109,8 @@ pub struct App {
     pub usual: Rect,
     /// The interface has something open over the pages and gets every click.
     pub overlay: bool,
+    /// The page being used in the brain view, which gets its own clicks although the view is open.
+    pub using: Option<String>,
     /// Parts of the window where the interface lies over a page, such as the sidebar slid out.
     pub covers: Vec<Rect>,
     /// A page shown over the others: a click anywhere outside it is the interface's.
@@ -176,6 +178,7 @@ thread_local! {
         panes: Vec::new(),
         usual: Rect::default(),
         overlay: false,
+        using: None,
         covers: Vec::new(),
         only: None,
         focus: Target::Ui,
@@ -273,7 +276,9 @@ impl App {
     pub fn at(&self, x: f64, y: f64) -> Target {
         let there = |id: &String| self.views.get(id).is_some_and(|view| !view.mini);
         if self.overlay {
-            return Target::Ui;
+            let using = self.using.as_ref().filter(|id| self.only.is_none() && there(id) && !self.covers.iter().any(|cover| cover.contains(x, y)));
+            let here = using.filter(|id| self.panes.iter().any(|pane| pane.id == **id && pane.rect.contains(x, y)));
+            return here.map_or(Target::Ui, |id| Target::Page(id.clone()));
         }
         // A page shown over everything is over the interface too.
         if let Some(only) = self.only.as_ref() {
