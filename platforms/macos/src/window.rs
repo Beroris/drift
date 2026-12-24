@@ -341,6 +341,7 @@ pub fn arrange() {
         // WebKit lays a page out to its view's frame, whatever its bounds, so the frame keeps the
         // page's full size and only the layer is made smaller. Moving the view undoes that.
         if let Some(fit) = change.fit {
+            change.web.draw_at(fit);
             view.setWantsLayer(true);
             if let Some(layer) = view.layer() {
                 shrink(&layer, fit.unwrap_or((1.0, 1.0)));

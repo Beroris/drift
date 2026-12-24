@@ -62,6 +62,8 @@ pub struct Layout {
     pub covers: Vec<Rect>,
     /// The interface has something open over the pages and gets every click.
     pub overlay: bool,
+    /// The page being used in the brain view, which gets its own clicks although the view is open.
+    pub using: Option<String>,
     /// A page shown over the others: a click anywhere outside it is the interface's.
     pub only: Option<String>,
     /// Where the window's three buttons go: the left end and the middle of the interface's top
@@ -106,6 +108,7 @@ impl Layout {
             panes,
             covers,
             overlay: message.get("overlay").and_then(Value::as_bool).unwrap_or(false),
+            using: message.get("using").and_then(Value::as_str).map(str::to_string),
             only: message.get("only").and_then(Value::as_str).map(str::to_string),
             lights,
             area: message.get("area").filter(|area| area.is_object()).map(|area| rect(area, scale)).filter(|area| !area.is_empty()),
@@ -116,7 +119,9 @@ impl Layout {
     /// whether a page has a view yet; one still being made can't take a click.
     pub fn at(&self, x: f64, y: f64, exists: impl Fn(&str) -> bool) -> Target {
         if self.overlay {
-            return Target::Ui;
+            let using = self.using.as_ref().filter(|id| self.only.is_none() && exists(id) && !self.covers.iter().any(|cover| cover.contains(x, y)));
+            let here = using.filter(|id| self.panes.iter().any(|pane| pane.id == **id && pane.rect.contains(x, y)));
+            return here.map_or(Target::Ui, |id| Target::Page(id.clone()));
         }
         // A page shown over everything, such as a pop-up, is over the interface too.
         if let Some(only) = self.only.as_ref() {
@@ -194,6 +199,23 @@ mod tests {
         assert_eq!(layout.at(310.0, 60.0, |_: &str| true), Target::Page("g".into()));
         // Outside the page shown over everything: the interface, even over another page.
         assert_eq!(layout.at(800.0, 600.0, |_: &str| true), Target::Ui);
+    }
+
+    #[test]
+    fn a_page_in_use_on_its_card_has_its_own_clicks() {
+        let mut message = sample(2.0);
+        message["overlay"] = json!(true);
+        message["using"] = json!("a");
+        message["panes"][0]["fit"] = json!(true);
+        let mut layout = Layout::read(&message, 2.0);
+        let all = |_: &str| true;
+        assert_eq!(layout.at(800.0, 600.0, all), Target::Page("a".into()));
+        // Off its card, under the sidebar, and before it has a view, the interface.
+        assert_eq!(layout.at(860.0, 600.0, all), Target::Ui);
+        assert_eq!(layout.at(249.0, 100.0, all), Target::Ui);
+        assert_eq!(layout.at(800.0, 600.0, |_: &str| false), Target::Ui);
+        layout.only = Some("g".into());
+        assert_eq!(layout.at(800.0, 600.0, all), Target::Ui);
     }
 
     #[test]

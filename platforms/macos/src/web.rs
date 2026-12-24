@@ -14,7 +14,7 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
-use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventPhase, NSMenu, NSMenuItem, NSView};
+use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventModifierFlags, NSEventPhase, NSMenu, NSMenuItem, NSView};
 use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
 use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
@@ -46,6 +46,8 @@ pub struct WebIvars {
     pub watched: Cell<bool>,
     /// Drift's items for the menu a right click is about to open: what was under the mouse.
     pub clicked: RefCell<Option<Value>>,
+    /// How much smaller it's drawn than it is, across and down, when it's on a card in the brain view.
+    pub drawn: Cell<Option<(f64, f64)>>,
 }
 
 define_class!(
@@ -71,6 +73,13 @@ define_class!(
         /// interface is told as each turn starts, ahead of the turn itself.
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            // Over a page on a card, it zooms the canvas the card is on.
+            if self.ivars().drawn.get().is_some() && event.modifierFlags().intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Command) {
+                if let Some(ui) = app(|app| app.ui.as_ref().map(|ui| ui.web.clone())) {
+                    let _: () = unsafe { msg_send![&*ui, scrollWheel: event] };
+                }
+                return;
+            }
             let starts = event.momentumPhase().is_empty() && (event.phase().is_empty() || event.phase().contains(NSEventPhase::Began));
             if self.ivars().ui && starts {
                 emit(json!({ "e": "wheel", "mouse": !event.hasPreciseScrollingDeltas() }));
@@ -79,6 +88,54 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), scrollWheel: event];
             }
+        }
+
+        /// And so does a pinch.
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, event: &NSEvent) {
+            if self.ivars().drawn.get().is_none() {
+                return unsafe { msg_send![super(self), magnifyWithEvent: event] };
+            }
+            if let Some(ui) = app(|app| app.ui.as_ref().map(|ui| ui.web.clone())) {
+                let _: () = unsafe { msg_send![&*ui, magnifyWithEvent: event] };
+            }
+        }
+
+        #[unsafe(method(smartMagnifyWithEvent:))]
+        fn smart_magnify(&self, event: &NSEvent) {
+            if self.ivars().drawn.get().is_none() {
+                unsafe { msg_send![super(self), smartMagnifyWithEvent: event] }
+            }
+        }
+
+        // Only a page's layer is made smaller when it's drawn on a card, which AppKit's sums know
+        // nothing of. WebKit asks these four where the mouse is in the page, and where in the window
+        // a list or a word being typed is.
+        #[unsafe(method(convertPoint:fromView:))]
+        fn point_from(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let point: NSPoint = unsafe { msg_send![super(self), convertPoint: point, fromView: view] };
+            let (across, down) = self.drawn_from(view);
+            NSPoint::new(point.x / across, point.y / down)
+        }
+
+        #[unsafe(method(convertPoint:toView:))]
+        fn point_to(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let (across, down) = self.drawn_from(view);
+            unsafe { msg_send![super(self), convertPoint: NSPoint::new(point.x * across, point.y * down), toView: view] }
+        }
+
+        #[unsafe(method(convertRect:fromView:))]
+        fn rect_from(&self, rect: NSRect, view: Option<&NSView>) -> NSRect {
+            let rect: NSRect = unsafe { msg_send![super(self), convertRect: rect, fromView: view] };
+            let (across, down) = self.drawn_from(view);
+            NSRect::new(NSPoint::new(rect.origin.x / across, rect.origin.y / down), NSSize::new(rect.size.width / across, rect.size.height / down))
+        }
+
+        #[unsafe(method(convertRect:toView:))]
+        fn rect_to(&self, rect: NSRect, view: Option<&NSView>) -> NSRect {
+            let (across, down) = self.drawn_from(view);
+            let rect = NSRect::new(NSPoint::new(rect.origin.x * across, rect.origin.y * down), NSSize::new(rect.size.width * across, rect.size.height * down));
+            unsafe { msg_send![super(self), convertRect: rect, toView: view] }
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -124,8 +181,25 @@ define_class!(
 );
 
 impl WebView {
+    /// Says how much smaller it's drawn than it is, or that it isn't.
+    pub fn draw_at(&self, by: Option<(f64, f64)>) {
+        let by = by.filter(|(across, down)| *across > 0.0 && *down > 0.0);
+        let was = self.ivars().drawn.replace(by);
+        // WebKit would slide the whole page about for a swipe, over the other cards.
+        if was.is_some() != by.is_some() && !self.ivars().ui {
+            unsafe { self.setAllowsBackForwardNavigationGestures(by.is_none() && setting_bool("swipe", true)) };
+        }
+    }
+
+    /// How much smaller it's drawn, as `view` has it. What's inside the page's view is made smaller
+    /// along with it, so to that it isn't.
+    fn drawn_from(&self, view: Option<&NSView>) -> (f64, f64) {
+        let inside = |view: &NSView| view.isDescendantOf(self);
+        self.ivars().drawn.get().filter(|_| !view.is_some_and(inside)).unwrap_or((1.0, 1.0))
+    }
+
     fn make(mtm: MainThreadMarker, config: &WKWebViewConfiguration, ui: bool) -> Retained<WebView> {
-        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None) });
+        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None), drawn: Cell::new(None) });
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
     }
