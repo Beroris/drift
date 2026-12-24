@@ -15,7 +15,8 @@
   --line-strong: rgba(255, 255, 255, 0.14);
   --text: #ececec;
   --muted: #a3a3a3;
-  --faint: #767676;
+  /* The quietest text there is, and still 4.5 to 1 on the ground: the names of tabs at rest. */
+  --faint: #888888;
   --hover: rgba(255, 255, 255, 0.055);
   --press: rgba(255, 255, 255, 0.085);
   --selected: rgba(255, 255, 255, 0.105);
@@ -53,7 +54,7 @@
   --line-strong: rgba(0, 0, 0, 0.16);
   --text: #1c1c1c;
   --muted: #5e5e5e;
-  --faint: #8a8a8a;
+  --faint: #6c6c6c;
   --hover: rgba(0, 0, 0, 0.05);
   --press: rgba(0, 0, 0, 0.08);
   --selected: rgba(0, 0, 0, 0.085);
@@ -75,7 +76,7 @@
   --bg: #090909;
   --raised: #1a1a1a;
   --raised-2: #222222;
-  --faint: #7c7c7c;
+  --faint: #848484;
 }
 
 @media (prefers-reduced-motion: reduce) {

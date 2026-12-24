@@ -8,7 +8,8 @@ use crate::util::{self, wide};
 use crate::{ext, import, jars, leave, lock, log, mini, private, secure, update, view};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -160,7 +161,75 @@ pub fn stored(key: &str) -> Value {
 }
 
 fn load(key: &str) -> Value {
-    store_path(key).and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null)
+    if key == SESSION { store_path(key).map_or(Value::Null, |path| load_session(&path)) } else { store_path(key).and_then(|path| read(&path)).unwrap_or(Value::Null) }
+}
+
+/// What a file holds, or nothing if it isn't there or isn't whole. One that another program has
+/// hold of, as a virus scanner may, is waited for a moment.
+fn read(path: &Path) -> Option<Value> {
+    for wait in [20, 60, 150, 0] {
+        match std::fs::read(path) {
+            Ok(content) => return serde_json::from_slice(&content).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound || wait == 0 => return None,
+            Err(_) => std::thread::sleep(Duration::from_millis(wait)),
+        }
+    }
+    None
+}
+
+/// The tabs. They're kept twice: as they are, and as they were a few minutes earlier, in case the
+/// PC loses power before Windows has put the newer file on the disk.
+const SESSION: &str = "session";
+/// How old the earlier copy gets before the next one is made.
+const EARLIER: Duration = Duration::from_secs(5 * 60);
+
+/// Whether what was read is a list of tabs that can be opened again.
+fn is_session(value: &Value) -> bool {
+    value.get("spaces").and_then(Value::as_array).is_some_and(|spaces| !spaces.is_empty())
+}
+
+fn load_session(path: &Path) -> Value {
+    let value = read(path).filter(is_session).or_else(|| {
+        let earlier = read(&earlier(path)).filter(is_session)?;
+        log!("the tabs can't be read: using the earlier copy");
+        Some(earlier)
+    });
+    CLOSED.set(value.as_ref().map_or(0, closed_in));
+    value.unwrap_or(Value::Null)
+}
+
+fn earlier(path: &Path) -> PathBuf {
+    path.with_file_name("session-earlier.json")
+}
+
+/// How many closed tabs a session remembers.
+fn closed_in(value: &Value) -> usize {
+    value.get("closed").and_then(Value::as_array).map_or(0, Vec::len)
+}
+
+/// Keeps `value`, the tabs as they're about to be written, as the earlier copy too, if the one
+/// there is getting old. Or if closed tabs have been cleared from the list: what the owner has had
+/// forgotten isn't to stay in a copy.
+fn keep_earlier(path: &Path, value: &Value) {
+    let earlier = earlier(path);
+    let forgotten = closed_in(value) < CLOSED.replace(closed_in(value));
+    let fresh = std::fs::metadata(&earlier).and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age < EARLIER);
+    if (fresh && !forgotten) || !is_session(value) {
+        return;
+    }
+    let beside = path.with_file_name("session-earlier.json.new");
+    let copied = std::fs::File::create(&beside).and_then(|mut file| {
+        std::io::Write::write_all(&mut file, value.to_string().as_bytes())?;
+        // This one has to be on the disk itself.
+        file.sync_all()
+    });
+    if let Err(error) = copied.and_then(|()| std::fs::rename(&beside, &earlier)) {
+        log!("no earlier copy of the tabs: {error}");
+        // Better none than one that remembers too much.
+        if forgotten {
+            let _ = std::fs::remove_file(&earlier);
+        }
+    }
 }
 
 /// Writes beside the file, then swaps it in, so a crash mid-write leaves the old one.
@@ -173,9 +242,20 @@ pub fn save(key: &str, value: &Value) {
     if key == "settings" {
         crate::sync::saved(value);
     }
+    if key == SESSION {
+        keep_earlier(&path, value);
+    }
     let beside = path.with_extension("json.new");
-    if std::fs::write(&beside, value.to_string()).is_ok() {
-        let _ = std::fs::rename(&beside, &path);
+    if let Err(error) = std::fs::write(&beside, value.to_string()) {
+        return log!("{key} can't be written: {error}");
+    }
+    // Another program may have the old file open for a moment.
+    for wait in [10, 40, 0] {
+        match std::fs::rename(&beside, &path) {
+            Ok(()) => return,
+            Err(error) if wait == 0 => log!("{key} can't be replaced: {error}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(wait)),
+        }
     }
 }
 
@@ -233,6 +313,20 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
             post(&from, &json!({ "e": "reply", "r": number, "value": value }));
         }
     }
+}
+
+thread_local! {
+    /// The interface has been told how things stand once already.
+    static GREETED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many closed tabs the session on the disk remembers.
+    static CLOSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Drift has been asked to close.
+    static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether Drift is on its way out.
+pub fn closing() -> bool {
+    CLOSING.get()
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
@@ -415,6 +509,10 @@ pub fn clear_data(message: &Value, answer: impl FnOnce(Value) + 'static) {
     if kinds == 0 {
         return answer(json!(false));
     }
+    // The earlier copy of the tabs names ones closed since.
+    if kinds & COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0 != 0 {
+        discard("session-earlier");
+    }
     let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(kinds);
     let since = message.get("since").and_then(Value::as_f64).unwrap_or(0.0);
     clear_one(&profile, kinds, since, move |cleared| {
@@ -485,8 +583,10 @@ pub fn command(from: &Target, message: Value) {
                 app.ui_ready = true;
                 std::mem::take(&mut app.outbox)
             });
-            // What an earlier run was cut short of wiping goes before any tab loads.
-            leave::settle(|| {
+            // The interface may be starting again in the middle of a run. It's told which pages are
+            // here already, and the addresses Drift was started with aren't opened twice.
+            let first = !GREETED.replace(true);
+            let begin = move || {
                 let own = |key: &str| if private::is() { Value::Null } else { load(key) };
                 emit(json!({
                     "e": "init",
@@ -496,14 +596,17 @@ pub fn command(from: &Target, message: Value) {
                     "session": own("session"),
                     "settings": load("settings"),
                     "systemDark": crate::system_dark(),
-                    "open": crate::startup_addresses(),
+                    "open": if first { crate::startup_addresses() } else { Vec::new() },
+                    "live": view::standings(),
                     // A test run only shows the welcome when it's the welcome being tested, and a
                     // private window never does.
                     "welcome": !private::is() && (!util::quiet() || std::env::var_os("DRIFT_WELCOME").is_some()),
                 }));
                 app::report_window();
                 mini::tell();
-            });
+            };
+            // What an earlier run was cut short of wiping goes before any tab loads.
+            if first { leave::settle(begin) } else { begin() }
             let webview = app(|app| app.ui.as_ref().map(|ui| ui.webview.clone()));
             if let Some(webview) = webview {
                 for text in waiting {
@@ -562,6 +665,9 @@ pub fn command(from: &Target, message: Value) {
             if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
                 jars::put(&id, word(&message, "jar"));
                 view::create(Target::Page(id), address, None);
+            } else {
+                // It's here already, and won't load again to say how it stands.
+                view::tell(&id);
             }
         }
         "view.close" => view::close(&id),
@@ -605,9 +711,12 @@ pub fn command(from: &Target, message: Value) {
             }
         }
         "view.mute" => {
+            let on = message.get("on").and_then(Value::as_bool).unwrap_or(false);
+            // One that's still being made is muted as soon as it's there, before it goes anywhere.
+            app(|app| if on && app.pending.contains_key(&id) { app.silent.insert(id.clone()) } else { app.silent.remove(&id) });
             if let Some(webview) = view::webview(&id).and_then(|webview| webview.cast::<ICoreWebView2_8>().ok()) {
                 unsafe {
-                    let _ = webview.SetIsMuted(message.get("on").and_then(Value::as_bool).unwrap_or(false));
+                    let _ = webview.SetIsMuted(on);
                 }
             }
         }
@@ -902,6 +1011,7 @@ pub fn command(from: &Target, message: Value) {
 /// Closes Drift. The interface is asked first, so it can write down its tabs; a timer closes the
 /// window if it doesn't answer.
 pub fn quit() {
+    CLOSING.set(true);
     let (hwnd, ready) = app(|app| (app.hwnd, app.ui_ready));
     unsafe {
         if ready {
@@ -919,6 +1029,7 @@ extern "system" fn give_up(hwnd: HWND, _: u32, _: usize, _: u32) {
 
 /// Closes the window, and Drift with it, once what's to be wiped on the way out has been.
 fn finish(hwnd: HWND) {
+    CLOSING.set(true);
     unsafe {
         let _ = KillTimer(Some(hwnd), 1);
     }
@@ -992,6 +1103,42 @@ pub fn fatal(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tabs come back from the earlier copy when the newer file is cut short, full of zeros or
+    /// gone, and such a file never takes that copy's place.
+    #[test]
+    fn tabs_survive_a_broken_file() {
+        let folder = std::env::temp_dir().join(format!("drift-session-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("session.json");
+        let tabs = |name: &str, closed: usize| json!({ "v": 1, "spaces": [{ "id": name }], "closed": vec![json!({}); closed] });
+        let write = |value: &Value| {
+            keep_earlier(&path, value);
+            std::fs::write(&path, value.to_string()).unwrap();
+        };
+        assert!(load_session(&path).is_null());
+        write(&tabs("old", 1));
+        // The copy is new, so it's left alone.
+        write(&tabs("new", 2));
+        assert_eq!(load_session(&path), tabs("new", 2));
+        for broken in [&b"{\"v\":1,\"spa"[..], &[0u8; 400][..], b"", b"{}", b"null"] {
+            std::fs::write(&path, broken).unwrap();
+            assert_eq!(load_session(&path), tabs("old", 1));
+        }
+        // What isn't a list of tabs never takes the copy's place, however old it is.
+        let age = || std::fs::File::options().write(true).open(earlier(&path)).unwrap().set_modified(std::time::SystemTime::now() - EARLIER * 2).unwrap();
+        age();
+        write(&json!({ "v": 1, "spaces": [] }));
+        assert_eq!(load_session(&path), tabs("old", 1));
+        write(&tabs("later", 3));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load_session(&path), tabs("later", 3));
+        // Closed tabs that are cleared go from the copy at once.
+        write(&tabs("cleared", 0));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(load_session(&path), tabs("cleared", 0));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     /// The names have to match the interface's (`comboOf` in ui/shared/actions.js), or a key
     /// given to something would never be taken from a page.

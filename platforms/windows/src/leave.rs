@@ -192,6 +192,12 @@ pub fn settle(then: impl FnOnce() + 'static) {
         owes();
         return then();
     }
+    // The wipe takes the earlier copy of the tabs with it. If that's the one they'd come back from,
+    // because the PC lost power with the newer file half written, it's put in that file's place first.
+    let tabs = bridge::stored("session");
+    if !tabs.is_null() {
+        bridge::keep("session", &tabs);
+    }
     wipe(&settings, STARTING, Box::new(move || {
         owes();
         then();
@@ -214,13 +220,16 @@ pub fn finish(hwnd: HWND, then: impl FnOnce() + 'static) {
     if !wanted(&settings) {
         return then();
     }
+    // A wipe is under way already: one owed from an earlier run, or another close came first. Drift
+    // closes when it's done, whatever was to come after it.
+    if state(|state| state.then.is_some()) {
+        let before = state(|state| state.then.replace(Box::new(then)));
+        return drop(before);
+    }
     // A restart picks up where it left off, so what's kept stays.
     if restart {
         bridge::discard(OWED);
         return then();
-    }
-    if state(|state| state.then.is_some()) {
-        return;
     }
     crate::mini::close_all();
     unsafe {

@@ -142,6 +142,8 @@ svg { display: block; }
   /* With more tabs than fit, the edge they run off fades out instead of cutting them short. */
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
   transition: --fade-above 0.16s, --fade-below 0.16s;
+  /* A row brought into sight stops clear of the fade. */
+  scroll-padding: 22px 0;
 }
 #lists.above { --fade-above: 22px; }
 #lists.below { --fade-below: 22px; }
@@ -677,7 +679,8 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   animation: rise 0.14s var(--ease);
 }
 #offer .glyph { color: var(--faint); flex: none; display: grid; }
-#offer .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A second line, before the name of what's on offer is cut short. */
+#offer .text { min-width: 0; line-height: 17px; text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #offer .icon { width: 26px; height: 26px; }
 .primary {
   height: 28px;

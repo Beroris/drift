@@ -92,7 +92,7 @@ on('init', (message) => {
   if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow, toggleBrain, closeBrain };
   applyTheme();
   if (S.settings.aiTools && !S.private) import('./agents.js');
-  model.restore(message.session);
+  model.restore(message.session, message.live);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
   if (!firstRun(message, setSetting) && !current() && !S.tabs.size) openBar('new');
   if (model.shut(space()) && !current()) focusLock();
@@ -108,6 +108,8 @@ on('view', (message) => {
   if (!tab) return;
   // One that's held silent is neither muted nor playing, as far as anyone's told: see hush.js.
   const held = hushed(tab.id);
+  // Its page is there, so an earlier try that failed no longer counts: see `unmade`.
+  delete tab.tried;
   for (const key of ['title', 'loading', 'back', 'forward', 'audible', 'muted', 'crashed', 'downloading', 'rest']) {
     if (key in message && !(held && (key === 'audible' || key === 'muted'))) tab[key] = message[key];
   }
@@ -153,6 +155,8 @@ function release(tab) {
 on('opened', (message) => {
   // A page in an AI tool's tab opened another: that one is the tool's too.
   if (message.ai) return void model.aiTab(message.id, message.url, S.tabs.get(message.opener)?.ai ?? 0, { made: true });
+  // Known already, if it came while the interface was starting again: see `takeUp` in model.js.
+  if (S.tabs.has(message.id)) return;
   const opener = model.under(message.opener);
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.
@@ -184,6 +188,17 @@ on('closed', (message) => {
     // One that closes itself before it was ever shown isn't worth reopening.
     model.closeTab(message.id, { forget: !!tab.held });
   }
+});
+
+// A page couldn't be made. The tab isn't lost for it; what a page or a tool opened goes.
+on('unmade', (message) => {
+  const tab = S.tabs.get(message.id);
+  if (!tab) return;
+  const glance = model.glanceOf(message.id);
+  if (!glance && !tab.ai) return void (model.unmade(message.id) && toast('This page couldn\u2019t be opened. Select its tab to try again', 5000, 'close'));
+  tab.loaded = false;
+  if (glance) model.closeGlance({ glance });
+  else model.closeTab(message.id, { forget: true });
 });
 
 on('window', (message) => {

@@ -626,16 +626,17 @@ function tick() {
   ticking = setTimeout(tick, TICK);
 }
 
-function put(card) {
+/** Puts a card where it is on the canvas. Its words go with it, unless `cut` is about to see to them. */
+function put(card, words = true) {
   const { x, y, w, h } = card.at;
   Object.assign(card.el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
-  putTag(card);
+  if (words) putTag(card);
 }
 
-function putSpot(spot) {
+function putSpot(spot, words = true) {
   const { at, line, land } = spot;
   for (const each of [line, land]) each.setAttribute('transform', `translate(${at.x} ${at.y})`);
-  putName(spot);
+  if (words) putName(spot);
 }
 
 /** How large the words are, against their size at 100%. */
@@ -645,12 +646,11 @@ const wordy = () => Math.max(1, open.cam.z) ** GROW;
 const roundness = () => Math.min(ROUND, ROUNDEST / open.cam.z);
 
 /** Puts a tab's name, the line round its card and its button where the card is in the window. */
-function putTag(card) {
+function putTag(card, box = sight()) {
   const { tag, at } = card;
   const { z } = open.cam;
   const { x, y } = screenOf(at);
   const [w, h, size] = [at.w * z, at.h * z, wordy() * Math.min(1, z / CLOSE) ** 0.5];
-  const box = sight();
   tag.hidden = x > box.x + box.w + 9 || x + w < box.x - 9 || y > box.y + box.h + 9 || y + h + 30 * size < box.y;
   if (tag.hidden) return;
   tag.classList.toggle('slim', w < SLIM);
@@ -692,7 +692,8 @@ function cut() {
   beyond.setAttribute('width', area.x);
   for (const each of [field, hand]) each.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
   root.style.setProperty('--round', `${roundness().toFixed(2)}px`);
-  for (const card of open.cards.values()) if (card.at) putTag(card);
+  const box = sight();
+  for (const card of open.cards.values()) if (card.at) putTag(card, box);
   for (const spot of open.spots.values()) if (spot.at) putName(spot);
   const step = DOTS * 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
   for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
@@ -826,13 +827,15 @@ function step() {
     for (const card of open.cards.values()) {
       if (card.held) continue;
       for (const key of ['x', 'y', 'w', 'h']) card.at[key] = card.from[key] + (card.to[key] - card.from[key]) * by;
-      put(card);
+      put(card, false);
     }
     for (const [key, spot] of open.spots) {
       if (drag?.key === key) continue;
       for (const each of ['x', 'y']) spot.at[each] = spot.from[each] + (spot.to[each] - spot.from[each]) * by;
-      putSpot(spot);
+      putSpot(spot, false);
     }
+    // The words of all of them are put in their places by `cut`, once.
+    cutAs = null;
     if (time >= 1) arrived();
     else more = true;
   }

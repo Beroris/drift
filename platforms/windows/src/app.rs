@@ -100,6 +100,8 @@ pub struct View {
     pub frames: Vec<ICoreWebView2Frame2>,
     /// In a mini window, which places it: see `mini.rs`.
     pub mini: bool,
+    /// It's on its way somewhere, as the interface was last told.
+    pub loading: bool,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -135,6 +137,8 @@ pub struct App {
     pub views: HashMap<String, View>,
     /// Pages being made, and where each is to go once it exists.
     pub pending: HashMap<String, Option<String>>,
+    /// The ones among them that are to be silent from the start.
+    pub silent: std::collections::HashSet<String>,
     /// The pages from the back of the stack to the front.
     pub order: Vec<String>,
     /// The pages the interface has put on the screen, the last on top.
@@ -237,6 +241,7 @@ thread_local! {
         ui: None,
         views: HashMap::new(),
         pending: HashMap::new(),
+        silent: Default::default(),
         stage: RECT::default(),
         order: Vec::new(),
         panes: Vec::new(),
