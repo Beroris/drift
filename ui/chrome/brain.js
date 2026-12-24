@@ -60,8 +60,9 @@ const UNDER = 46;
 /** The room between groups, and over each for its name. */
 const GAP = 150;
 const NAME = 34;
-/** What's left round everything when all of it is shown, in the window's pixels. */
-const EDGE = 36;
+/** What's left round everything when all of it is shown, in the window's pixels: enough for the outermost
+ *  to be only lightly in the haze. */
+const EDGE = 56;
 /** The view doesn't open further off than this, where there'd be little to see on a card. */
 const READ = 0.34;
 /** The words are one size from anywhere, and from nearer than 100% they grow a little, by this power of
@@ -82,8 +83,12 @@ const STEP = 1.3;
 const TURN = 24;
 /** The dots on the canvas are this far apart, or up to twice it, however near it's seen from. */
 const DOTS = 22;
-/** How far in from the canvas's edges they've come up to their full strength. */
-const FADE = 220;
+/** How far in from the canvas's edges everything on it has come up to its full strength, and how long a
+ *  card that's pointed at there takes to, in ms. */
+const FADE = 180;
+const CLEAR = 140;
+/** How much of the way it holds back: the higher, the nearer the edge most of the fading is. */
+const CURVE = 2.5;
 /** The most pages that run at once for being looked at or heard. With no more in sight than this,
  *  they all do. */
 const LIVE = 6;
@@ -118,7 +123,7 @@ const root = $('brain');
 const app = $('app');
 
 root.innerHTML = `
-  <div class="view"><svg class="lines" aria-hidden="true"><g><g></g><path class="ghost" hidden /></g></svg><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div></div>
+  <div class="view"><svg class="lines" aria-hidden="true"><g><g></g><path class="ghost" hidden /></g></svg><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div><svg class="haze" aria-hidden="true"></svg></div>
   <div class="none" hidden>No tabs open</div>
   <div class="top" data-cover>
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
@@ -162,32 +167,40 @@ mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes,
 const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse' });
 const dot = svg('circle', { r: 0.9 });
 dots.append(dot);
-// The dots go out towards the edges: the window's colour lies over them, thicker the nearer the edge.
-const EDGES = { left: [1, 0, 0, 0], right: [0, 0, 1, 0], top: [0, 1, 0, 0], bottom: [0, 0, 0, 1] };
-const STEPS = 10;
-const edges = svg('g');
-const shades = Object.entries(EDGES).map(([name, [x1, y1, x2, y2]]) => {
-  const shade = svg('linearGradient', { id: `brain-${name}`, x1, y1, x2, y2 });
-  // Eased at both ends, so that neither shows as a line.
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / STEPS;
-    shade.append(svg('stop', { offset: t, 'stop-opacity': (t * t * t * (t * (6 * t - 15) + 10)).toFixed(4) }));
-  }
-  edges.append(svg('rect', { fill: `url(#brain-${name})` }));
-  return shade;
-});
 const land = svg('g');
 const solid = svg('g', { mask: 'url(#brain-holes)' });
-solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), edges, land);
-ground.append(mask, dots, ...shades, solid);
+solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), land);
+ground.append(mask, dots, solid);
 root.prepend(ground);
 
+// Everything on the canvas goes out towards its edges: the window's colour lies over it all, thicker the
+// nearer the edge, and so over the pages too, which are under the interface. It stays where it is while
+// the canvas moves, and isn't drawn again. A card that's being pointed at is let through it.
+const haze = root.querySelector('.haze');
+const EDGES = { left: [1, 0, 0, 0], right: [0, 0, 1, 0], top: [0, 1, 0, 0], bottom: [0, 0, 0, 1] };
+const STEPS = 16;
+const edges = svg('g');
+const gaps = svg('g');
+const clearing = svg('mask', { id: 'brain-clear', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
+clearing.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), gaps);
+haze.append(clearing);
+for (const [name, [x1, y1, x2, y2]] of Object.entries(EDGES)) {
+  const shade = svg('linearGradient', { id: `brain-${name}`, x1, y1, x2, y2 });
+  // It begins so slowly that where it does can't be seen.
+  for (let i = 0; i <= STEPS; i++) shade.append(svg('stop', { offset: i / STEPS, 'stop-opacity': ((i / STEPS) ** CURVE).toFixed(4) }));
+  edges.append(svg('rect', { fill: `url(#brain-${name})` }));
+  haze.append(shade);
+}
+haze.append(edges);
+
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
- *  hover, using, queue, loading }`. `using` is the tab whose page is in use.
+ *  hover, keyed, using, queue, loading }`. `using` is the tab whose page is in use, `hover` the tab or
+ *  the group that's pointed at, and `keyed` the tab the arrow keys have come to.
  *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
  *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
- *  spot is `{ at, from, to, line, land, name }`. A card is `{ id, el, hole, at, from, to, size, lifted,
- *  held, woken, looked, wanted, taking }`, with `size` its page's own in the screen's pixels.
+ *  spot is `{ at, from, to, line, land, name, gap, clear }`. A card is `{ id, el, hole, gap, clear, at,
+ *  from, to, size, lifted, held, woken, looked, wanted, taking }`, with `size` its page's own in the
+ *  screen's pixels. `clear` is how much either is let through the haze, from 0 to 1, by its `gap`.
  *  `woken` is when its page began to run, or null while it rests. One that's `looked` at is seen
  *  through its card; one that isn't runs behind its picture, to be pictured again. */
 let open = null;
@@ -456,6 +469,7 @@ function look(cam, slow = EASE) {
 /** Moves it as a hand does: at once. */
 function pan(dx, dy) {
   open.free = true;
+  open.keyed = null;
   open.aim = within({ ...open.cam, x: open.cam.x + dx, y: open.cam.y + dy });
   open.cam = { ...open.aim };
   run();
@@ -493,14 +507,14 @@ function newCard(id) {
   cardsBox.append(el);
   tags.append(tag);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
-  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
+  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, gap: svg('rect'), clear: 0, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
   cutAs = '';
   if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
 }
 
 function newSpot(key) {
-  const spot = { at: null, from: null, to: null, line: svg('path'), land: svg('path'), name: make('div', 'name') };
+  const spot = { at: null, from: null, to: null, line: svg('path'), land: svg('path'), name: make('div', 'name'), gap: svg('rect'), clear: 0 };
   spot.name.dataset.key = key;
   spot.name.title = 'Click to zoom in, drag to move';
   spot.name.append(make('span', 'what'), make('span', 'count'), Object.assign(make('button', 'pen'), { innerHTML: icons.rename, title: 'Rename' }));
@@ -519,6 +533,7 @@ function drop(card) {
   card.el.remove();
   card.tag.remove();
   card.hole.remove();
+  card.gap.remove();
   open.cards.delete(card.id);
 }
 
@@ -699,7 +714,7 @@ function cut() {
   for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
   dot.setAttribute('cx', step / 2);
   dot.setAttribute('cy', step / 2);
-  fade(area);
+  fade();
   much.textContent = `${Math.round(z * 100)}%`;
   field.classList.toggle('zooming', z !== open.aim.z);
   if (cutAt === z) return;
@@ -708,17 +723,73 @@ function cut() {
   root.classList.toggle('far', z <= FAR);
 }
 
-/** Puts the shades along the edges of the canvas. */
+/** How far in the edges fade: less in a small window. */
+const depth = ({ w, h }) => ({ wide: Math.min(FADE, w * 0.25), high: Math.min(FADE, h * 0.25) });
+
+/** Puts the haze along the edges of the canvas. */
 let faded = '';
-function fade({ x, y, w, h }) {
+function fade() {
+  const { x, y, w, h } = sight();
   const now = [x, y, w, h].join();
   if (now === faded) return;
   faded = now;
-  const wide = Math.min(FADE, w * 0.3);
-  const high = Math.min(FADE, h * 0.3);
-  // A little over the edge, so no dot is left on it where a pixel is shared.
+  const { wide, high } = depth({ w, h });
+  // A little over the edge, so nothing is left on it where a pixel is shared.
   const boxes = [[x - 1, y, wide + 1, h], [x + w - wide, y, wide + 1, h], [x, y - 1, w, high + 1], [x, y + h - high, w, high + 1]];
-  boxes.forEach((box, i) => ['x', 'y', 'width', 'height'].forEach((name, j) => edges.children[i].setAttribute(name, box[j])));
+  boxes.forEach((box, i) => place(edges.children[i], ...box));
+}
+
+const place = (rect, ...box) => ['x', 'y', 'width', 'height'].forEach((name, i) => rect.setAttribute(name, box[i].toFixed(2)));
+
+/** Lets what's to be read through the haze: the card or the name that's pointed at, the card the arrow
+ *  keys have come to, the page in use, and what's travelling. Says whether any of it is on its way. */
+let parted = '';
+function part(gone) {
+  const box = sight();
+  const { wide, high } = depth(box);
+  const { z } = open.cam;
+  // While the canvas itself is being dragged, nothing on it is being pointed at.
+  const at = drag?.going && drag.what === 'canvas' ? null : open.hover;
+  let more = false;
+  const now = [];
+  const see = (thing, wanted, where) => {
+    if (!wanted && !thing.clear) return;
+    const [x, y, w, h, round] = where();
+    const near = x < box.x + wide || y < box.y + high || x + w > box.x + box.w - wide || y + h > box.y + box.h - high;
+    // Nobody sees it happen anywhere else.
+    if (!near || quiet()) thing.clear = Number(wanted);
+    else thing.clear = Math.max(0, Math.min(1, thing.clear + (wanted ? gone : -gone) / CLEAR));
+    if (thing.clear !== Number(wanted)) more = true;
+    // A lifted page is over the haze as it is.
+    if (near && thing.clear && !thing.lifted) now.push([thing.gap, x, y, w, h, round, thing.clear]);
+  };
+  for (const card of open.cards.values()) {
+    if (!card.at) continue;
+    see(card, card.id === at || card.id === open.keyed || card.id === open.using || card.lifted || card.el.parentNode === hand, () => {
+      const { x, y } = screenOf(card.at);
+      // With the line round it, and its name.
+      const under = z > FAR ? 26 * wordy() : 0;
+      return [x - 6, y - 6, card.at.w * z + 12, card.at.h * z + 12 + under, roundness() * z + 6];
+    });
+  }
+  for (const [key, spot] of open.spots) see(spot, spot.at && (key === at || spot.name.matches('.naming')), () => {
+    const { x, y, width, height } = spot.name.getBoundingClientRect();
+    // With the button beside it.
+    return [x, y, width + height * 1.2, height, 7];
+  });
+  const text = JSON.stringify(now.map(([, ...about]) => about));
+  if (text === parted) return more;
+  parted = text;
+  gaps.replaceChildren(...now.map(([gap, x, y, w, h, round, clear]) => {
+    place(gap, x, y, w, h);
+    gap.setAttribute('rx', round.toFixed(2));
+    gap.setAttribute('fill-opacity', clear.toFixed(3));
+    return gap;
+  }));
+  // Without one there's nothing to work out: the haze is as it was drawn.
+  if (now.length) edges.setAttribute('mask', 'url(#brain-clear)');
+  else edges.removeAttribute('mask');
+  return more;
 }
 
 /** What the host is told is on the screen while this is: see `report` in view.js. */
@@ -806,6 +877,8 @@ function dress() {
   loadAll.hidden = !out;
   if (out) loadAll.textContent = open.queue.length ? `Loading, ${out} to go` : `Load ${out} more`;
   loadAll.title = open.queue.length ? 'Stop loading' : `${out === 1 ? 'One tab isn’t' : `${out} tabs aren’t`} loaded. Loading shows the page as it is now`;
+  // Another may be the one to be read now.
+  if (open.phase !== 'arming') run();
 }
 
 // ---------- Moving ----------
@@ -847,10 +920,12 @@ function step() {
     if (Math.abs(aim.x - cam.x) < 0.3 && Math.abs(aim.y - cam.y) < 0.3 && Math.abs(aim.z / cam.z - 1) < 0.0005) open.cam = { ...aim };
     more = true;
   }
-  stepped = more ? now : 0;
+  stepped = now;
   cut();
+  if (part(gone)) more = true;
   report();
   if (more) run();
+  else stepped = 0;
 }
 
 /** Sends every card to its place from where it is. */
@@ -886,6 +961,7 @@ function jump() {
   if (!open) return;
   cut();
   report();
+  run();
 }
 
 function arrived() {
@@ -897,6 +973,7 @@ function arrived() {
     if (open !== mine || moving || open.phase !== 'open') return;
     for (const card of open.cards.values()) if (!card.held) card.lifted = false;
     tick();
+    run();
   });
 }
 
@@ -917,7 +994,7 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, using: null, queue: [], loading: new Map() };
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, keyed: null, using: null, queue: [], loading: new Map() };
   hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
@@ -1203,17 +1280,18 @@ root.addEventListener('click', (event) => {
   look(fitted(bounds([group]), 1.6));
 });
 root.addEventListener('dblclick', (event) => brainOpen() && !event.target.closest('.card, .tag, .name, .top, .zoom') && showAll());
-/** Notes which card the mouse is over, by itself or by its name. */
+/** Notes which card the mouse is over, by itself or by its name, or which group's name. */
 function hover(id) {
   for (const each of [open.hover, id]) {
     const card = open.cards.get(each);
     if (card) for (const part of [card.el, card.tag]) part.classList.toggle('over', each === id);
   }
   open.hover = id;
+  run();
 }
 
 root.addEventListener('mousemove', (event) => {
-  const id = event.target.closest('.card, .tag')?.dataset.id ?? null;
+  const id = event.target.closest('.card, .tag')?.dataset.id ?? event.target.closest('.name')?.dataset.key ?? null;
   if (!open || open.hover === id || drag?.going) return;
   hover(id);
   staff();
@@ -1264,6 +1342,7 @@ function nameGroup(key) {
   const { name } = open.spots.get(key);
   rename(name, place?.name ?? group.name, place ? 'Name' : group.first, done, () => send('ui.focus'));
   name.querySelector('input').maxLength = 60;
+  run();
 }
 
 /** Keeps a name for a group, or with none, forgets the one it had. */
@@ -1596,7 +1675,7 @@ window.addEventListener('keydown', (event) => {
   if (way) {
     const card = beside(...way);
     if (card) {
-      open.picked = card.id;
+      open.picked = open.keyed = card.id;
       show(card);
       dress();
     }
@@ -1606,6 +1685,7 @@ window.addEventListener('keydown', (event) => {
     const id = open.picked;
     if (id) {
       open.picked = (beside(1, 0) ?? beside(-1, 0) ?? beside(0, 1) ?? beside(0, -1))?.id ?? null;
+      open.keyed &&= open.picked;
       quietly(() => model.closeTab(id));
     }
   } else if (event.key === '+' || event.key === '=') zoomBy(STEP);
