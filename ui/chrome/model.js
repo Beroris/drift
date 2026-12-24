@@ -877,6 +877,16 @@ export function stepSpace(by) {
   if (next) switchSpace(next.id);
 }
 
+/** The host keeps a copy of the tabs from a few minutes back, in case the newest can't be read. What's
+ *  forgotten isn't to stay in it, so it goes, and the next save makes another. */
+export const forgetEarlier = () => send('store.drop', { key: 'session-earlier' });
+
+/** Takes some of the closed tabs off the list for good. */
+export function forgetClosed(which) {
+  S.closed = S.closed.filter((each) => !which(each));
+  forgetEarlier();
+}
+
 export function removeSpace(id) {
   if (S.spaces.length < 2) return;
   const gone = S.spaces.find((each) => each.id === id);
@@ -888,7 +898,7 @@ export function removeSpace(id) {
   }
   const at = S.spaces.indexOf(gone);
   S.spaces = S.spaces.filter((each) => each !== gone);
-  S.closed = S.closed.filter((each) => each.space !== id);
+  forgetClosed((each) => each.space === id);
   // What else had its sign-ins goes back to the shared ones, since these are about to go.
   for (const tab of S.tabs.values()) {
     if (tab.jar !== id) continue;
@@ -1144,9 +1154,11 @@ function takeUp(live) {
     const known = S.tabs.has(id);
     if (!known) {
       S.tabs.set(id, { id, url: now.url, title: '', icon: '', jar });
-      // With its sign-ins' workspace, if it has one of its own. While any are locked it may be one
-      // of theirs, so it waits in there and isn't shown.
-      const home = S.spaces.find((each) => each.id === jar) ?? (S.locked ? S.spaces.find((each) => each.lock) : null) ?? space();
+      // While any workspaces are locked it may be from one of them, whoever's sign-ins it has, so it
+      // waits in there and isn't shown. Otherwise it goes with its sign-ins' workspace.
+      const locks = S.locked ? S.spaces.filter((each) => each.lock) : [];
+      const own = (list) => list.find((each) => each.id === jar);
+      const home = (locks.length ? own(locks) ?? locks[0] : own(S.spaces)) ?? space();
       home.tabTree[newAtEnd() ? 'push' : 'unshift'](id);
       flatten(home);
       keepJar(S.tabs.get(id), jar);

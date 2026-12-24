@@ -155,6 +155,8 @@ function release(tab) {
 on('opened', (message) => {
   // A page in an AI tool's tab opened another: that one is the tool's too.
   if (message.ai) return void model.aiTab(message.id, message.url, S.tabs.get(message.opener)?.ai ?? 0, { made: true });
+  // Known already, if it came while the interface was starting again: see `takeUp` in model.js.
+  if (S.tabs.has(message.id)) return;
   const opener = model.under(message.opener);
   const fromWeb = /^https?:/.test(S.tabs.get(opener)?.url ?? '') && /^https?:/.test(message.url);
   // A link to a site with a workspace of its own. A pop-up stays with the page that asked for it.

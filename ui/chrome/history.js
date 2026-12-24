@@ -2,7 +2,7 @@
 // address bar.
 
 import { send, ask, on } from './host.js';
-import { S, INTERNAL } from './model.js';
+import { S, INTERNAL, forgetEarlier } from './model.js';
 import { engineOf, fill } from '../shared/engines.js';
 import { forgetBangs } from './used.js';
 
@@ -169,6 +169,7 @@ export function forgetSpace(id) {
 }
 
 export function forget(url) {
+  forgetEarlier();
   visits = visits.filter((visit) => visit.u !== url);
   write();
   tellPages();
@@ -177,6 +178,7 @@ export function forget(url) {
 /** Forgets everything, or with `since`, only the visits of that many seconds back. */
 export function clear(since = 0) {
   forgetBangs(since);
+  forgetEarlier();
   visits = since ? visits.filter((visit) => visit.at < Date.now() - since * 1000) : [];
   write();
   tellPages();
