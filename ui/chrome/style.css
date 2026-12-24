@@ -142,6 +142,8 @@ svg { display: block; }
   /* With more tabs than fit, the edge they run off fades out instead of cutting them short. */
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
   transition: --fade-above 0.16s, --fade-below 0.16s;
+  /* A row brought into sight stops clear of the fade. */
+  scroll-padding: 22px 0;
 }
 #lists.above { --fade-above: 22px; }
 #lists.below { --fade-below: 22px; }
