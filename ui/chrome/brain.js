@@ -87,6 +87,8 @@ const DOTS = 22;
  *  card that's pointed at there takes to, in ms. */
 const FADE = 180;
 const CLEAR = 140;
+/** How long after it was last moved by hand the canvas counts as still, in ms. */
+const STILL = 120;
 /** How much of the way it holds back: the higher, the nearer the edge most of the fading is. */
 const CURVE = 2.5;
 /** The most pages that run at once for being looked at or heard. With no more in sight than this,
@@ -207,8 +209,9 @@ let open = null;
 let frame = 0;
 let since = 0;
 let moving = false;
-/** When the camera was last moved on. */
+/** When the camera was last moved on, and when by hand. */
 let stepped = 0;
+let panned = 0;
 /** Where the groups lie, as `{ way, shape, places }`, with `places` by group: kept while the window's
  *  open once the camera has been moved, and in the settings once a group has. */
 let laid = null;
@@ -470,6 +473,7 @@ function look(cam, slow = EASE) {
 function pan(dx, dy) {
   open.free = true;
   open.keyed = null;
+  panned = performance.now();
   open.aim = within({ ...open.cam, x: open.cam.x + dx, y: open.cam.y + dy });
   open.cam = { ...open.aim };
   run();
@@ -750,9 +754,11 @@ function part(gone) {
   const box = sight();
   const { wide, high } = depth(box);
   const { z } = open.cam;
-  // While the canvas itself is being dragged, nothing on it is being pointed at.
-  const at = drag?.going && drag.what === 'canvas' ? null : open.hover;
-  let more = false;
+  // While the canvas itself is being moved, nothing on it is being pointed at. Cutting the gap afresh
+  // for every step of it would be slow in WebKit, too.
+  const moved = performance.now() - panned < STILL;
+  const at = moved || (drag?.going && drag.what === 'canvas') ? null : open.hover;
+  let more = moved && open.hover !== null;
   const now = [];
   const see = (thing, wanted, where) => {
     if (!wanted && !thing.clear) return;
@@ -762,8 +768,8 @@ function part(gone) {
     if (!near || quiet()) thing.clear = Number(wanted);
     else thing.clear = Math.max(0, Math.min(1, thing.clear + (wanted ? gone : -gone) / CLEAR));
     if (thing.clear !== Number(wanted)) more = true;
-    // A lifted page is over the haze as it is.
-    if (near && thing.clear && !thing.lifted) now.push([thing.gap, x, y, w, h, round, thing.clear]);
+    // A lifted page is over the haze as it is. Its gap is there once it has landed, before it goes under.
+    if (near && thing.clear && !(thing.lifted && (moving || thing.held))) now.push([thing.gap, x, y, w, h, round, thing.clear]);
   };
   for (const card of open.cards.values()) {
     if (!card.at) continue;
@@ -974,8 +980,6 @@ function arrived() {
   frames(() => {
     if (open !== mine || moving || open.phase !== 'open') return;
     for (const card of open.cards.values()) if (!card.held) card.lifted = false;
-    // What has landed by an edge is let through the haze before it's under it.
-    part(0);
     tick();
     run();
   });
