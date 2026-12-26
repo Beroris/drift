@@ -93,8 +93,10 @@
 #brain .card.over .sheet { background: var(--press); }
 #brain .card.live .sheet { visibility: hidden; }
 /* The last picture of its page, while the page rests. */
-#brain .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top left; border-radius: inherit; background: var(--field); pointer-events: none; }
-#brain .card.live .still { visibility: hidden; }
+#brain .still { position: absolute; inset: 0; width: 100%; height: var(--high, 100%); object-fit: cover; object-position: top left; border-radius: inherit; background: var(--field); pointer-events: none; }
+#brain .card.stood.pictured .sheet { visibility: hidden; }
+/* It fades from the page, which is in its place under it by then. The other way it's there at once. */
+#brain .card.live .still { opacity: 0; visibility: hidden; transition: opacity 0.12s linear, visibility 0s 0.12s; }
 #brain .card.asleep .still { filter: grayscale(1); opacity: 0.45; }
 #brain .card.asleep.over .still { opacity: 0.65; }
 #brain .sheet .why:empty, #brain.far .why { display: none; }
