@@ -488,6 +488,8 @@ struct Sqlite {
 }
 
 impl Sqlite {
+    // Each call's type is the one its field above gives it.
+    #[allow(clippy::missing_transmute_annotations)]
     fn load() -> Option<Sqlite> {
         unsafe {
             let library = LoadLibraryW(w!("winsqlite3.dll")).ok()?;
