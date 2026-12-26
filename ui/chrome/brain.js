@@ -14,6 +14,11 @@
 // A tab whose page isn't loaded has nothing to draw: it's its last picture without its colours, or a plain card,
 // until it's loaded from here or gone to.
 //
+// The interface and the pages are drawn by programs of their own, and what one draws reaches the screen a
+// frame or more before what the other does. So a page can't keep up with a hole that moves. While the
+// canvas moves each page stands behind a picture of itself, which is part of its card and so is always
+// exactly on it. Once all's still, and the host says the page is in its place, the picture fades from it.
+//
 // Coming and going, the pages that were in front, or are about to be, are lifted over the interface
 // while they travel, so nothing drawn for the cards shows through them.
 //
@@ -45,6 +50,7 @@ import { hush, unhush, hushAll, hushOver } from './hush.js';
 import { stillOf, noteStill, sweepStills, bringStills, wantStills, awaited } from './stills.js';
 import { shape, settle, outline } from './regions.js';
 import { HUES, tone } from '../shared/looks.js';
+import { mac, linux } from '../shared/platform.js';
 
 const TIME = 260;
 const ROUND = 9;
@@ -105,6 +111,22 @@ const TICK = 150;
 /** A picture is taken this much larger than its card: made smaller by the interface, its words are
  *  smoother than the page draws them that small. */
 const SHARP = 2;
+/** How long the canvas has to have been still before the pages are shown again, and how long the host is
+ *  waited for to say they're in their places, in ms. */
+const SETTLED = 120;
+const PLACED = 250;
+/** How old the picture that stands in for a page may get while somebody's at the canvas: of one that plays
+ *  or is in use, and of the rest. And how often the first are taken again while the canvas moves. */
+const FRESH = 1000;
+const LASTS = 4000;
+const PLAYS = 100;
+/** How long after anybody last did anything at the canvas its pages' pictures are kept new, what counts as
+ *  one that's changing (three pictures in this time), how new one of those has to be for the canvas to set
+ *  off with it, and the longest that's waited for. */
+const THERE = 3000;
+const BUSY = 4000;
+const NEW = 100;
+const WAIT = 80;
 /** How many pages are loaded at a time, when all of them are asked for, and how long one that never
  *  finishes is waited for: by the others, and before it's shown as it is. */
 const AT_ONCE = 3;
@@ -196,7 +218,9 @@ for (const [name, [x1, y1, x2, y2]] of Object.entries(EDGES)) {
 haze.append(edges);
 
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
- *  hover, keyed, using, queue, loading }`. `using` is the tab whose page is in use, `hover` the tab or
+ *  hover, keyed, using, queue, loading, veiled, placing, landing, places }`. It's `veiled` while pictures
+ *  stand in for the pages, and `placing` while the host puts those in their `places`; `landing` is
+ *  since when lifted ones have waited for that to go back under, or 0. `using` is the tab whose page is in use, `hover` the tab or
  *  the group that's pointed at, and `keyed` the tab the arrow keys have come to.
  *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
  *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
@@ -228,6 +252,14 @@ let ticking = 0;
 let cutAs = '';
 /** And how near they were drawn for. */
 let cutAt = 1e-9;
+/** When what's on the canvas last moved in the window, but for what's lifted, and when anybody last did
+ *  anything to it. */
+let shook = 0;
+/** The last frame on which the canvas was kept waiting: see `waits`. */
+let held = 0;
+/** Whether the host can record a page. */
+const casts = !mac && !linux;
+let stirred = 0;
 
 const quiet = () => still() || document.hidden;
 const frames = (done) => requestAnimationFrame(() => requestAnimationFrame(done));
@@ -235,6 +267,8 @@ const frames = (done) => requestAnimationFrame(() => requestAnimationFrame(done)
 export const brainOpen = () => !!open && open.phase !== 'leaving';
 /** What Escape does: leaves the page that's in use, and with none, the view. */
 export const stepOut = () => (open.using ? leaveIt() : closeBrain());
+/** The tab whose page is in use here, if one is. */
+export const inUse = () => open?.using ?? null;
 /** Whether a tab's page is being drawn here, and so is in use. */
 export const inBrain = (id) => !!open && open.cards.has(id);
 
@@ -465,6 +499,7 @@ function overlook() {
 function look(cam, slow = EASE) {
   open.aim = cam;
   open.slow = slow;
+  shook = performance.now();
   if (quiet()) open.cam = { ...cam };
   run();
 }
@@ -473,7 +508,7 @@ function look(cam, slow = EASE) {
 function pan(dx, dy) {
   open.free = true;
   open.keyed = null;
-  panned = performance.now();
+  panned = shook = performance.now();
   open.aim = within({ ...open.cam, x: open.cam.x + dx, y: open.cam.y + dy });
   open.cam = { ...open.aim };
   run();
@@ -504,14 +539,14 @@ function newCard(id) {
   const el = make('div', 'card');
   el.dataset.id = id;
   el.setAttribute('role', 'option');
-  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" hidden>`;
+  el.innerHTML = `<div class="sheet"><span class="face"></span><span class="why"></span></div><img class="still" alt="" draggable="false" decoding="sync" hidden>`;
   const tag = make('div', 'tag');
   tag.dataset.id = id;
   tag.innerHTML = `<div class="acts"><button class="here" data-brain="use" title="Use this page here, without opening it">${icons.use}<span>Use here</span></button><button class="shut" data-brain="shut">${icons.close}</button></div><div class="caption"><span class="face"></span><span class="label"></span><button class="sound" data-brain="sound" hidden></button><span class="does"><button data-brain="open" title="Open this tab">${icons.expand}</button><button data-brain="shut">${icons.close}</button></span></div>`;
   cardsBox.append(el);
   tags.append(tag);
   const hole = svg('rect', { fill: '#000', rx: ROUND });
-  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, gap: svg('rect'), clear: 0, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false };
+  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, gap: svg('rect'), clear: 0, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false, high: '', cast: null };
   cutAs = '';
   if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
@@ -534,6 +569,7 @@ function newSpot(key) {
 }
 
 function drop(card) {
+  unrecord(card);
   card.el.remove();
   card.tag.remove();
   card.hole.remove();
@@ -571,8 +607,124 @@ function drawnNow() {
   return [...running.filter((card) => !card.lifted), ...running.filter((card) => card.lifted)];
 }
 
-/** Whether a page is seen through its card, and not a picture of it: once it has had time to draw. */
-const through = (card) => card.lifted || (card.woken !== null && card.looked && performance.now() - card.woken >= WARM);
+/** Whether a page is there to be seen: once it has had time to draw. */
+const drawable = (card) => card.woken !== null && card.looked && performance.now() - card.woken >= WARM;
+/** Whether it's seen through its card, and not a picture of it. */
+const through = (card) => card.lifted || (drawable(card) && !open.veiled);
+
+/** Whether the cards are on their way somewhere, or were a moment ago. */
+const astir = () => open.phase === 'open' && (moving || !settledCam() || performance.now() - shook < SETTLED);
+
+/** Has pictures stand in for the pages, if there's any that would trail its card. */
+function veil() {
+  if (open.veiled || !astir() || !drawnNow().some((card) => !card.lifted && drawable(card))) return;
+  open.veiled = true;
+  open.places.clear();
+  open.hold = 0;
+  freshen();
+}
+
+/** All's still: once the pages are in their places too, they're seen again. */
+async function unveil() {
+  const mine = open;
+  mine.placing = true;
+  report();
+  await Promise.race([ask('layout.placed'), new Promise((done) => setTimeout(done, PLACED))]);
+  mine.placing = false;
+  if (open !== mine || open.phase !== 'open') return;
+  // Off again meanwhile.
+  if (astir()) return run();
+  open.veiled = false;
+  cut();
+  report();
+  if (open.landing) {
+    frames(() => open === mine && open.landing && alight());
+  }
+  run();
+}
+
+/** Whether a page is one whose picture is soon old: it's in use, making a sound, or was changing a moment
+ *  ago. */
+const lively = (card) => card.id === open.using || !!S.tabs.get(card.id)?.audible || (card.cast?.came.length > 2 && performance.now() - card.cast.came[0] < BUSY);
+const shotAt = (card) => stillOf(card.id)?.at ?? -Infinity;
+/** Whether its picture may be too old to stand in for it: the tab that was in front has been changing
+ *  since it was last left, until it's pictured here. */
+const behind = (card) => lively(card) || (card.id === open.picked && shotAt(card) < open.began);
+
+/** Keeps the pictures that would stand in for the pages new, while somebody's at the canvas. */
+function freshen() {
+  const now = performance.now();
+  const there = !document.hidden && (open.veiled || open.hold || now - stirred < THERE);
+  const seen = there && open.phase === 'open' ? drawnNow().filter((card) => drawable(card) && inSight(card)) : [];
+  if (casts) return record(new Set(seen), now);
+  // One at a time.
+  if (seen.some((card) => card.taking)) return;
+  const old = (card) => {
+    const still = stillOf(card.id);
+    const tab = S.tabs.get(card.id);
+    if (open.veiled || open.hold) return (open.veiled ? lively(card) : behind(card)) && now - shotAt(card) > PLAYS;
+    if (!still?.src) return now - shotAt(card) > FRESH;
+    if (still.url !== tab.url || still.w < wideOf(card) * 0.7 || (still.loading && !tab.loading)) return true;
+    return still.at < stirred && now - still.at > (lively(card) ? FRESH : LASTS);
+  };
+  const [next] = seen.filter(old).sort((a, b) => shotAt(a) - shotAt(b));
+  if (next) take(next);
+}
+
+/** On Windows the pages that are seen are recorded: the host hands over a picture whenever one of them
+ *  changes, and the next only when it's asked for. So one that's still costs nothing, and one that plays
+ *  goes on playing in its picture while the canvas moves, where the pictures are asked for at once. */
+function record(seen, now) {
+  let begun = false;
+  for (const card of open.cards.values()) {
+    const { cast } = card;
+    const { url } = S.tabs.get(card.id) ?? {};
+    if (cast && (!seen.has(card) || cast.url !== url || (!open.veiled && cast.w < wideOf(card) * 0.7))) unrecord(card);
+    if (!seen.has(card)) continue;
+    // One begins at a time, so that several don't all draw at once, unless it's needed now.
+    if (!card.cast && (!begun || (open.hold && behind(card)))) {
+      begun = true;
+      const w = wideOf(card);
+      card.cast = { url, w, came: [], owed: 0 };
+      send('view.cast', { id: card.id, w: Math.round(Math.min(card.size.w, w * SHARP * (window.devicePixelRatio || 1))) });
+    } else if (card.cast?.owed && (open.veiled || (open.hold && behind(card)) || now - card.cast.came.at(-1) > FRESH)) more(card);
+  }
+}
+
+function more(card) {
+  for (; card.cast.owed; card.cast.owed--) send('view.cast.more', { id: card.id });
+}
+
+function unrecord(card) {
+  if (card.cast) send('view.cast.stop', { id: card.id });
+  card.cast = null;
+}
+
+on('cast', ({ id, src }) => {
+  const card = open?.cards.get(id);
+  const { cast } = card ?? {};
+  if (!cast || S.tabs.get(id)?.url !== cast.url) return;
+  cast.came = [...cast.came, performance.now()].slice(-4);
+  cast.owed++;
+  picture(card, src);
+  noteStill(id, { url: cast.url, w: cast.w, src });
+  if (open.veiled) more(card);
+});
+
+/** Whether the canvas has to wait a moment before it sets off, for a new picture of a page that's always
+ *  changing: with an old one, a film would jump back. */
+function waits(now) {
+  if (open.veiled || !astir()) return (open.hold = 0);
+  const those = drawnNow().filter((card) => !card.lifted && drawable(card) && behind(card) && inSight(card));
+  if (!open.hold) {
+    if (those.every((card) => now - shotAt(card) < NEW)) return false;
+    open.hold = now;
+    freshen();
+  }
+  if (now - open.hold < WAIT && those.some((card) => shotAt(card) < open.hold)) return true;
+  open.hold = 0;
+  return false;
+}
 
 function picture(card, src) {
   const img = card.el.querySelector('.still');
@@ -582,7 +734,10 @@ function picture(card, src) {
   return img.decode().catch(() => {});
 }
 
-const rest = (card) => Object.assign(card, { woken: null, looked: false });
+const rest = (card) => {
+  unrecord(card);
+  Object.assign(card, { woken: null, looked: false });
+};
 
 /** Takes a page's picture, puts it on its card, and lets the page rest unless it has come to be
  *  looked at meanwhile. */
@@ -590,7 +745,7 @@ async function take(card) {
   const mine = open;
   const tab = S.tabs.get(card.id);
   const w = wideOf(card);
-  const about = { url: tab.url, w };
+  const about = { url: tab.url, w, loading: tab.loading };
   card.taking = true;
   // No larger than the page is itself.
   const wide = Math.min(card.size.w, w * SHARP * (window.devicePixelRatio || 1));
@@ -606,7 +761,8 @@ async function take(card) {
 
 /** Decides which pages run. */
 function staff() {
-  if (open?.phase !== 'open' || moving || document.hidden) return;
+  if (open?.phase !== 'open') return;
+  if (moving || open.hold || document.hidden) return freshen();
   const now = performance.now();
   const seen = [...open.cards.values()].filter((card) => alive(card.id) && inSight(card));
   const here = showing();
@@ -637,6 +793,7 @@ function staff() {
   }
   cut();
   report();
+  freshen();
 }
 
 function tick() {
@@ -694,6 +851,7 @@ const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.ma
 
 /** Cuts a hole for each page that's drawn, and fills in the rest. */
 function cut() {
+  veil();
   const live = new Set(drawnNow().filter(through));
   const area = stageBox();
   // Writing the same again would have the whole window drawn again, several times a second.
@@ -703,10 +861,16 @@ function cut() {
   for (const card of open.cards.values()) {
     const on = live.has(card);
     card.el.classList.toggle('live', on);
+    // Its picture is as high as its page is, which may leave some of the card bare.
+    card.el.classList.toggle('stood', !on && open.veiled && drawable(card));
+    const high = drawable(card) ? `${(100 * filled(card)) / card.at.h}%` : '';
+    if (high !== card.high) card.el.style.setProperty('--high', (card.high = high));
     card.tag.classList.toggle('lifted', card.lifted);
     if (on !== card.hole.isConnected) on ? holes.append(card.hole) : card.hole.remove();
     if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card), rx: roundness() })) card.hole.setAttribute(name, value);
   }
+  // With nothing to cut out there's no mask to work out, which is most of what a frame costs.
+  if (!!holes.firstChild !== solid.hasAttribute('mask')) holes.firstChild ? solid.setAttribute('mask', 'url(#brain-holes)') : solid.removeAttribute('mask');
   const { x, y, z } = open.cam;
   for (const each of [holes, land, drawn]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
   beyond.setAttribute('width', area.x);
@@ -804,17 +968,23 @@ function part(gone) {
 function panes(scale) {
   const { z } = open.cam;
   return drawnNow().map((card) => {
+    // One behind its picture stays where it is until the canvas is still. The one in use has to be where
+    // the mouse finds it.
+    const waits = open.veiled && !open.placing && !card.lifted && card.id !== open.using;
+    if (waits && open.places.has(card.id)) return open.places.get(card.id);
     // One under the interface is a little larger than its hole, never smaller. Its corners are cut by it.
     const [down, up] = card.lifted ? [Math.round, Math.round] : [Math.floor, Math.ceil];
     const at = screenOf(card.at);
     const x = down(at.x * scale);
     const y = down(at.y * scale);
-    return {
+    const place = {
       id: card.id, x, y,
       w: up((at.x + card.at.w * z) * scale) - x,
       h: up((at.y + filled(card) * z) * scale) - y,
       r: card.lifted ? Math.max(1, Math.round(roundness() * z * scale)) : 0, sw: card.size.w, sh: card.size.h, fit: true, ...(card.lifted ? {} : { under: true }),
     };
+    open.places.set(card.id, place);
+    return place;
   });
 }
 
@@ -900,8 +1070,19 @@ function step() {
   if (!open) return;
   let more = false;
   const now = performance.now();
+  const waiting = waits(now);
+  const released = held && !waiting;
+  // The time it's kept waiting is no part of the way: it would set off with a jump.
+  if (held || waiting) since += now - Math.max(since, held || now);
+  held = waiting ? now : 0;
+  if (waiting) {
+    stepped = now;
+    return run();
+  }
+  if (released && drag?.going && drag.what === 'group') carry(true);
   const gone = Math.min(50, stepped ? now - stepped : 8);
   if (drag?.going && drag.what !== 'canvas') more = nudge(gone);
+  if (moving || !settledCam()) shook = now;
   if (moving) {
     const time = Math.min(1, (now - since) / TIME);
     const by = eased(time);
@@ -929,9 +1110,15 @@ function step() {
     more = true;
   }
   stepped = now;
+  // Moved again before they were back under: from here on pictures stand in for them too.
+  if (open.landing && !moving && shook > open.landing) alight();
   cut();
   if (part(gone)) more = true;
   report();
+  if (open.veiled && !open.placing && open.phase === 'open') {
+    if (astir()) more = true;
+    else unveil();
+  }
   if (more) run();
   else stepped = 0;
 }
@@ -956,6 +1143,7 @@ function glide() {
 
 /** Puts every card in its place, now. */
 function jump() {
+  shook = performance.now();
   for (const card of open.cards.values()) {
     if (card.held) continue;
     card.at = { ...card.to };
@@ -977,12 +1165,23 @@ function arrived() {
   if (open.phase === 'leaving') return over();
   // The holes are cut, so the pages can go back under the interface.
   const mine = open;
+  const ended = performance.now();
   frames(() => {
     if (open !== mine || moving || open.phase !== 'open') return;
-    for (const card of open.cards.values()) if (!card.held) card.lifted = false;
-    tick();
-    run();
+    if (open.veiled) return (open.landing = performance.now());
+    // They're where they'll be, and the host has them there: no picture has to stand in.
+    if (settledCam() && shook <= ended) shook = -Infinity;
+    alight();
   });
+}
+
+/** Puts the pages that travelled back under the interface. */
+function alight() {
+  if (moving || open.phase !== 'open') return;
+  open.landing = 0;
+  for (const card of open.cards.values()) if (!card.held) card.lifted = false;
+  tick();
+  run();
 }
 
 // ---------- Coming and going ----------
@@ -1002,7 +1201,8 @@ function quietly(act) {
 export function openBrain() {
   if (open?.phase === 'leaving') over();
   if (open) return;
-  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, keyed: null, using: null, queue: [], loading: new Map() };
+  open = { phase: 'arming', cards: new Map(), groups: [], spots: new Map(), cam: null, aim: null, slow: EASE, free: false, fixed: null, cell: null, front: stamp(), picked: space()?.active ?? null, hover: null, keyed: null, using: null, queue: [], loading: new Map(), veiled: false, placing: false, landing: 0, hold: 0, began: performance.now(), places: new Map() };
+  stirred = performance.now();
   hushAll();
   // It's as it was left, if it was moved about in. If not, all of it's laid out afresh.
   if (kept?.way !== way()) kept = null;
@@ -1109,6 +1309,7 @@ export function closeBrain(to = null) {
   else if (S.glance || showing().length) send('view.focus', { id: S.glance?.id ?? space().active });
   if (open.phase === 'arming') return over();
   open.phase = 'leaving';
+  freshen();
   open.queue = [];
   open.aim = { ...open.cam };
   $('brain-toggle').classList.remove('on');
@@ -1137,6 +1338,7 @@ export const toggleBrain = () => (brainOpen() ? closeBrain() : openBrain());
 function over() {
   const mine = open;
   mine.phase = 'leaving';
+  for (const card of mine.cards.values()) unrecord(card);
   wantStills();
   hushOver();
   clearTimeout(ticking);
@@ -1221,7 +1423,10 @@ function redraw() {
 }
 
 drawing.brain = { on: () => !!open, panes, using: usingNow, draw: redraw };
-document.addEventListener('visibilitychange', () => document.hidden ? open && moving && jump() : staff());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && open && moving) jump();
+  staff();
+});
 window.addEventListener('resize', () => {
   if (!open) return;
   if (open.phase !== 'open') return over();
@@ -1298,6 +1503,10 @@ function hover(id) {
   open.hover = id;
   run();
 }
+
+// Somebody's there, or at the page in use, which has the mouse and the keyboard to itself.
+for (const each of ['pointermove', 'wheel', 'keydown']) window.addEventListener(each, () => (stirred = performance.now()), { capture: true, passive: true });
+on('stir', () => (stirred = performance.now()));
 
 root.addEventListener('mousemove', (event) => {
   const id = event.target.closest('.card, .tag')?.dataset.id ?? event.target.closest('.name')?.dataset.key ?? null;
@@ -1537,10 +1746,13 @@ function takeHold() {
 }
 
 /** Has what's held be where the hand is. */
-function carry() {
+function carry(now = false) {
   const { what, card, last, grip } = drag;
   const at = worldOf(last.x, last.y);
   if (what === 'group') {
+    shook = performance.now();
+    // Its pages can't come along yet, so none of it goes: `step` sends it on.
+    if (!now && (open.hold || waits(shook))) return run();
     const spot = open.spots.get(drag.key);
     const [dx, dy] = [at.x - grip.x - spot.at.x, at.y - grip.y - spot.at.y];
     for (const each of [spot, ...drag.cards]) {
@@ -1548,7 +1760,7 @@ function carry() {
       each.at.y += dy;
     }
     putSpot(spot);
-    drag.cards.forEach(put);
+    for (const each of drag.cards) put(each);
     return;
   }
   card.at.x = at.x - grip.x;
@@ -1603,6 +1815,7 @@ window.addEventListener('pointermove', (event) => {
 function letGo(keep, time = 0) {
   const { what, card, cards, over: to, own, going, trail, key } = drag;
   if (!going) return (drag = null);
+  if (what === 'group' && open.hold) carry(true);
   document.body.classList.remove('dragging');
   root.classList.remove('panning');
   ghost.toggleAttribute('hidden', true);

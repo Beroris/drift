@@ -924,6 +924,18 @@ pub fn point(lparam: LPARAM) -> POINT {
     POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
 }
 
+/// Tells the interface that the page in use on its card is being used: it has the mouse, and the
+/// interface sees nothing of it.
+fn stirred() {
+    thread_local! {
+        static SAID: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    }
+    if SAID.get().is_none_or(|said| said.elapsed().as_millis() > 400) {
+        SAID.set(Some(std::time::Instant::now()));
+        emit(json!({ "e": "stir" }));
+    }
+}
+
 /// Hands a mouse message to the WebView2 it's meant for.
 ///
 /// That's the one under the mouse, or while a button is held, the one it went down on. A
@@ -987,6 +999,9 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         }) } else { None };
         (target, comp, inside, small.then_some(place), left, track, refocus)
     });
+    if small.is_some() {
+        stirred();
+    }
     unsafe {
         if let Some(left) = left {
             let _ = left.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT::default());

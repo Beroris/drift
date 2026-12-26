@@ -660,6 +660,15 @@ pub fn command(from: &Target, message: Value) {
             });
             app::arrange();
         }
+        // The pages are where the last layout put them, on the screen itself.
+        "layout.placed" => {
+            if let Some(device) = app(|app| app.device.clone()) {
+                unsafe {
+                    let _ = device.WaitForCommitCompletion();
+                }
+            }
+            answer(Value::Null);
+        }
         "view.create" => {
             let address = message.get("url").and_then(Value::as_str).map(str::to_string);
             if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
@@ -948,6 +957,9 @@ pub fn command(from: &Target, message: Value) {
             });
         }
         "still" => crate::page::still(&id, message.get("w").and_then(Value::as_f64).unwrap_or(320.0), answer),
+        "view.cast" => crate::page::cast(&id, message.get("w").and_then(Value::as_i64).unwrap_or(320)),
+        "view.cast.more" => crate::page::cast_more(&id),
+        "view.cast.stop" => crate::page::cast_stop(&id),
         "shot.copy" => crate::page::copy_shot(hwnd, answer),
         "shot.save" => crate::page::save_shot(word(&message, "name"), answer),
         "shot.drop" => crate::page::forget_shot(),

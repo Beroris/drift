@@ -11,11 +11,11 @@ use crate::view::{self, text};
 use crate::{bridge, ext, log, net, png};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler};
+use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceiver};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Security::Cryptography::*;
@@ -83,7 +83,7 @@ fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
 /// Drift is ending: see [`crate::app::ending`].
 pub fn ending() {
     // Let go of outside `state`, as what's waiting may look at it on its way out.
-    let held = state(std::mem::take);
+    let held = (state(std::mem::take), CASTS.with(|casts| casts.take()));
     drop(held);
 }
 
@@ -243,6 +243,7 @@ pub fn arrived(id: &str, webview: &ICoreWebView2, address: &str) {
 
 /// A tab's page has closed.
 pub fn closed(id: &str) {
+    cast_stop(id);
     state(|state| state.marked.remove(id));
 }
 
@@ -416,6 +417,58 @@ pub fn still(id: &str, wide: f64, answer: impl FnOnce(Value) + 'static) {
             });
         });
     });
+}
+
+/// A page being recorded: what hears of its frames, and how to stop hearing.
+type Cast = (ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceiver, i64);
+
+thread_local! {
+    /// By page, with the numbers of the frames the engine is still to be told were seen.
+    static CASTS: RefCell<HashMap<String, (Cast, VecDeque<i64>)>> = RefCell::new(HashMap::new());
+}
+
+/// Hands the interface a small picture of a page in sight, `wide` pixels across, and another each time
+/// the page has changed and [`cast_more`] has asked for one. Unlike [`still`] it changes nothing of how
+/// the page is drawn, which would be seen.
+pub fn cast(id: &str, wide: i64) {
+    cast_stop(id);
+    let Some(webview) = view::webview(id) else { return };
+    crate::rest::wake(id);
+    let Ok(frames) = (unsafe { webview.GetDevToolsProtocolEventReceiver(windows::core::w!("Page.screencastFrame")) }) else { return };
+    let name = id.to_string();
+    let heard = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else { return Ok(()) };
+        let about: Value = serde_json::from_str(&text(|value| unsafe { arguments.ParameterObjectAsJson(value) })).unwrap_or_default();
+        let known = CASTS.with(|casts| casts.borrow_mut().get_mut(&name).zip(about["sessionId"].as_i64()).map(|((_, owed), frame)| owed.push_back(frame)));
+        if let Some(data) = about["data"].as_str().filter(|_| known.is_some()) {
+            emit(json!({ "e": "cast", "id": name, "src": format!("data:image/jpeg;base64,{data}") }));
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    if unsafe { frames.add_DevToolsProtocolEventReceived(&heard, &mut token) }.is_err() {
+        return;
+    }
+    CASTS.with(|casts| casts.borrow_mut().insert(id.to_string(), ((webview.clone(), frames, token), VecDeque::new())));
+    call(&webview, "Page.startScreencast", &json!({ "format": "jpeg", "quality": 80, "maxWidth": wide.max(1), "maxHeight": 10_000 }), |_| {});
+}
+
+/// The last picture handed over has been seen to.
+pub fn cast_more(id: &str) {
+    let next = CASTS.with(|casts| casts.borrow_mut().get_mut(id).and_then(|((webview, ..), owed)| Some((webview.clone(), owed.pop_front()?))));
+    if let Some((webview, frame)) = next {
+        call(&webview, "Page.screencastFrameAck", &json!({ "sessionId": frame }), |_| {});
+    }
+}
+
+pub fn cast_stop(id: &str) {
+    let cast = CASTS.with(|casts| casts.borrow_mut().remove(id));
+    if let Some(((webview, frames, token), _)) = cast {
+        unsafe {
+            let _ = frames.remove_DevToolsProtocolEventReceived(token);
+        }
+        call(&webview, "Page.stopScreencast", &json!({}), |_| {});
+    }
 }
 
 /// A picture, or a piece of one that's still to be joined to the rest.
