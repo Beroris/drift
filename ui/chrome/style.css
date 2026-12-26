@@ -857,3 +857,38 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
 #ai-card .buttons { display: flex; justify-content: flex-end; gap: 6px; }
 #ai-card .quiet { color: var(--muted); padding: 0 8px; height: 28px; border-radius: 7px; transition: color 0.12s, background 0.12s; }
 #ai-card .quiet:hover { color: var(--text); background: var(--hover); }
+
+/* ---------- Finding words on the page: see find.js ---------- */
+
+#finder {
+  position: fixed;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 5px 0 12px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  animation: rise 0.14s var(--ease);
+}
+#finder[hidden] { display: none; }
+#finder .glyph { flex: none; display: grid; color: var(--faint); }
+#finder input { flex: 1 1 190px; width: 190px; min-width: 60px; height: 100%; padding: 0 8px; border: 0; outline: 0; background: none; color: var(--text); font: inherit; user-select: text; }
+#finder input::placeholder { color: var(--faint); }
+#finder input::selection { background: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* Wide enough for most counts, so the buttons don't move as one's gone through. */
+#finder .count { flex: none; min-width: 68px; margin-right: 6px; text-align: right; color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#finder.none .count { color: color-mix(in oklab, var(--danger), var(--text) 30%); }
+#finder .icon { width: 28px; height: 28px; }
+#finder .icon:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+#finder .choice { font-size: 12.5px; font-weight: 500; }
+#finder .choice.on { color: var(--accent-text); }
+/* A word, with its two ends marked. */
+#finder .word { position: relative; line-height: 14px; }
+#finder .word::after { content: ""; position: absolute; left: -3px; right: -3px; bottom: -3px; height: 3px; border: solid currentColor; border-width: 0 1.2px 1.2px; border-radius: 0 0 1.5px 1.5px; }
+#finder i { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--line-strong); }
+#finder.narrow :is(.choice, i, .glyph) { display: none; }
+#finder.narrow { padding-left: 6px; }

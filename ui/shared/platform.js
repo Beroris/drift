@@ -58,6 +58,8 @@ const MOVED = {
   'ctrl+tab': '⌃Tab',
   'ctrl+shift+tab': '⌃⇧Tab',
   'ctrl+j': '⌘J',
+  'f3': '⌘G',
+  'shift+f3': '⇧⌘G',
   'f5': '⌘R',
   'f6': '⌘L',
   'f11': '⌃⌘F',

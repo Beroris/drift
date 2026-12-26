@@ -78,6 +78,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
     let name = match key {
         VK_ESCAPE if !ctrl && !alt => return Some(("escape".to_string(), false)),
         VK_F11 if !ctrl && !alt => "f11",
+        VK_F3 if !ctrl && !alt => "f3",
         VK_F6 if !ctrl && !alt => "f6",
         VK_TAB if ctrl && !alt => "tab",
         VK_OEM_COMMA if ctrl && !alt && !shift => ",",
@@ -99,7 +100,7 @@ pub fn shortcut(key: u16, ctrl: bool, shift: bool, alt: bool) -> Option<(String,
                 "ctrl+alt+u", "ctrl+alt+e", "ctrl+alt+q", "ctrl+shift+a", "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9", "ctrl+n", "ctrl+shift+n",
                 "ctrl+shift+b", "ctrl+shift+m", "ctrl+m", "ctrl+e", "ctrl+alt+shift+c", "ctrl+alt+g", "ctrl+alt+l", "ctrl+alt+o", "ctrl+alt+k",
                 "alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9",
-                "alt+p", "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
+                "ctrl+f", "ctrl+g", "ctrl+shift+g", "alt+p", "alt+shift+l", "ctrl+shift+s", "ctrl+shift+p",
             ];
             return (OURS.contains(&combo.as_str()) || app(|app| app.keys.contains(&combo))).then_some((combo, true));
         }
@@ -757,7 +758,23 @@ pub fn command(from: &Target, message: Value) {
                 }
             }
         }
-        "view.find" => view::find(&id, word(&message, "words")),
+        // The bar is the interface's: see ui/chrome/find.js.
+        "view.find" => emit(json!({ "e": "find", "open": true, "words": word(&message, "words") })),
+        "view.find.look" => {
+            let on = |name: &str| message.get(name).and_then(Value::as_bool).unwrap_or(false);
+            view::find(&id, message.get("n").and_then(Value::as_i64).unwrap_or(0), word(&message, "words"), on("exact"), on("whole"));
+        }
+        "view.find.step" => view::find_step(&id, message.get("on").and_then(Value::as_bool).unwrap_or(true)),
+        "view.find.own" => view::find_own(&id),
+        "view.find.stop" => view::find_stop(&id),
+        // What's selected on a page, as long as it's a few words in a line.
+        "view.selected" => {
+            let code = "String(getSelection()).trim().slice(0, 201)".to_string();
+            crate::page::run(&id, code, app::in_time(1000, Value::Null, move |found| {
+                let few = found["value"].as_str().filter(|words| words.chars().count() <= 200 && !words.contains('\n'));
+                answer(json!(few.unwrap_or("")));
+            }));
+        }
         "view.focus" => {
             // A page still being made gets the keyboard when it's ready.
             if app(|app| app.views.contains_key(&id)) {

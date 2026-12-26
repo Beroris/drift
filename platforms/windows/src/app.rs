@@ -338,6 +338,7 @@ pub fn ending() {
     crate::notify::ending();
     crate::outlook::ending();
     crate::page::ending();
+    crate::view::find_forget(None);
     crate::work::ending();
     drop(TIMED.with(|timed| timed.take()));
     // Last, as the others may have left something for later. The rest of the state is plain, and
