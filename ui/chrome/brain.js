@@ -115,8 +115,10 @@ const SHARP = 2;
  *  waited for to say they're in their places, in ms. */
 const SETTLED = 120;
 const PLACED = 250;
-/** How long the pictures may take to reach the screen, in ms. */
-const COVERED = 60;
+/** How long the pictures may take to reach the screen, at the very most: in ms, and in frames, which come
+ *  later when there's much to do. A page that goes before then is seen off its card. */
+const COVERED = 200;
+const DRAWN = 8;
 /** How old the picture that stands in for a page may get while somebody's at the canvas: of one that plays
  *  or is in use, and of the rest. And how often the first are taken again while the canvas moves. */
 const FRESH = 1000;
@@ -220,9 +222,9 @@ for (const [name, [x1, y1, x2, y2]] of Object.entries(EDGES)) {
 haze.append(edges);
 
 /** The view while it's there: `{ phase, cards, groups, spots, cam, aim, slow, free, cell, front, picked,
- *  hover, keyed, using, queue, loading, veiled, placing, landing, places }`. `veiled` is since when
- *  pictures have stood in for the pages, or 0, and it's `placing` while the host puts those in their
- *  `places`; `landing` is since when lifted ones have waited for that to go back under, or 0. `using` is
+ *  hover, keyed, using, queue, loading, veiled, since, placing, landing, places }`. `veiled` is since when
+ *  pictures have stood in for the pages, or 0, `since` for how many frames, and it's `placing` while the
+ *  host puts those in their `places`; `landing` is since when lifted ones have waited for that to go back under, or 0. `using` is
  *  the tab whose page is in use, `hover` the tab or
  *  the group that's pointed at, and `keyed` the tab the arrow keys have come to.
  *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
@@ -622,6 +624,7 @@ const astir = () => open.phase === 'open' && (moving || !settledCam() || perform
 function veil() {
   if (open.veiled || !astir() || !drawnNow().some((card) => !card.lifted && drawable(card))) return;
   open.veiled = performance.now();
+  open.since = 0;
   open.hold = 0;
   freshen();
 }
@@ -972,7 +975,7 @@ function panes(scale) {
   return drawnNow().map((card) => {
     // One behind its picture stays where it is until the canvas is still: moved as the picture goes up, it
     // could be seen to go first. The one in use has to be where the mouse finds it, once it's covered.
-    const waits = open.veiled && !open.placing && !card.lifted && (card.id !== open.using || performance.now() - open.veiled < COVERED);
+    const waits = open.veiled && !open.placing && !card.lifted && (card.id !== open.using || open.since < DRAWN || performance.now() - open.veiled < COVERED);
     const was = open.places.get(card.id);
     if (waits && was?.under) return was;
     // One under the interface is a little larger than its hole, never smaller. Its corners are cut by it.
@@ -1113,6 +1116,7 @@ function step() {
     more = true;
   }
   stepped = now;
+  if (open.veiled) open.since++;
   // Moved again before they were back under: from here on pictures stand in for them too.
   if (open.landing && !moving && shook > open.landing) alight();
   cut();
