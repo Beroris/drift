@@ -45,9 +45,8 @@ const LOAD_WAIT: u64 = 30_000;
 const SHOT_WAIT: u64 = 20_000;
 /// How long a script in a page may take, `wait_for` aside.
 const SCRIPT_WAIT: u64 = 15_000;
-/// How long a page is given to hear of the mouse before a click goes on: one that isn't being drawn may
-/// only hear of it with the press.
-const HEARD_WAIT: u64 = 1_000;
+/// How long a page is given to hear of the mouse before a click. After that nothing is pressed.
+const HEARD_WAIT: u64 = 5_000;
 /// How long a tool leaves a tab of its own alone before the tab is put to sleep, so that one kept
 /// open while the tool thinks costs next to nothing.
 const NAP_AFTER: u64 = 30_000;
@@ -1038,14 +1037,14 @@ fn placed(id: &str, selector: &str, at: &Value, picture: bool, then: impl FnOnce
 /// Goes on only if a click where `at` says would stay in the page: there can be another page in the
 /// element, kept out of the script's sight, or come under the mouse as the page scrolls. Something in no
 /// frame is where the script says.
-fn open_at(id: &str, selector: &str, at: &Value, then: impl FnOnce(Result<(), String>) + 'static) {
+fn open_at(id: &str, selector: &str, at: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
     let why = format!("Nothing was pressed: a click on {selector} could go to another page, in a frame there, or the page was still moving.");
-    let then = in_time(SCRIPT_WAIT, false, move |clear| then(if clear { Ok(()) } else { Err(why) }));
+    let then = in_time(SCRIPT_WAIT, None, move |clear: Option<Value>| then(clear.ok_or(why)));
     let page = id.to_string();
     script(id, "now", json!({ "x": at["x"], "y": at["y"] }), SCRIPT_WAIT, move |now| {
         let now = now.unwrap_or_default();
-        let (Some(across), Some(down)) = (now["across"].as_i64(), now["down"].as_i64()) else { return then(false) };
-        page::ask_at(&page, WORLD, drift_mcp::page_script("open", &now), (across, down), then);
+        let (Some(across), Some(down)) = (now["across"].as_i64(), now["down"].as_i64()) else { return then(None) };
+        page::ask_at(&page, WORLD, drift_mcp::page_script("open", &now), (across, down), move |clear| then(clear.then_some(now)));
     });
 }
 
@@ -1328,13 +1327,19 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
         done(result)
     });
     let what = selector.to_string();
-    script(id, "aim", json!({ "selector": selector }), SCRIPT_WAIT, move |aimed| match aimed {
-        Ok(at) if at["framed"] == json!(true) => {
-            // The page hears of the mouse before it's pressed, and may move things then: what's there is
-            // looked at once it has.
-            let moved = json!({ "type": "mouseMoved", "x": at["x"], "y": at["y"], "button": "none", "buttons": 0 });
-            let id = page.clone();
-            engine(&id, "Input.dispatchMouseEvent", moved, HEARD_WAIT, move |_| {
+    script(id, "aim", json!({ "selector": selector }), SCRIPT_WAIT, move |aimed| {
+        let at = match aimed {
+            Ok(at) => at,
+            Err(why) => return done(Err(why)),
+        };
+        // The page hears of the mouse before it's pressed, and may move things then: what's there is looked
+        // at once it has. Until it says so the news may still be waiting, and would come with the press.
+        let moved = json!({ "type": "mouseMoved", "x": at["x"], "y": at["y"], "button": "none", "buttons": 0 });
+        engine(&page.clone(), "Input.dispatchMouseEvent", moved, HEARD_WAIT, move |heard| {
+            if heard.is_err() {
+                return done(Err(format!("Nothing was pressed: the page was too busy to hear of the mouse over {what}.")));
+            }
+            if at["framed"] == json!(true) {
                 let (inner, target) = (page.clone(), what.clone());
                 script(&page, "aim", json!({ "selector": what }), SCRIPT_WAIT, move |aimed| match aimed {
                     Ok(at) => {
@@ -1346,17 +1351,18 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
                     }
                     Err(why) => done(Err(why)),
                 });
-            });
-        }
-        Ok(at) => {
-            page::tool(&page, "Input.dispatchMouseEvent", &json!({ "type": "mouseMoved", "x": at["x"], "y": at["y"], "button": "none", "buttons": 0, "clickCount": 1 }), |_| {});
+                return;
+            }
             let inner = page.clone();
             open_at(&inner, &what.clone(), &at.clone(), move |clear| match clear {
-                Ok(()) => press(&tab, &page, &what, &at, done),
+                Ok(now) => {
+                    let mut at = at;
+                    (at["x"], at["y"]) = (now["x"].clone(), now["y"].clone());
+                    press(&tab, &page, &what, &at, done);
+                }
                 Err(why) => done(Err(why)),
             });
-        }
-        Err(why) => done(Err(why)),
+        });
     });
 }
 

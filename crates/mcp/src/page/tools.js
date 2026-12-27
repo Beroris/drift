@@ -420,16 +420,18 @@
           return false;
         };
       },
-      /** Where in the page a point of the window is by now. */
+      /** Where in the page a point of the window is by now: the nearest one the engine can be asked about, on
+       *  a whole pixel of the page, with where that is in the window. */
       async now({ x, y }) {
         await drawn();
-        return { x, y, across: Math.round(x + scrollX), down: Math.round(y + scrollY) };
+        const [across, down] = [Math.round(x + scrollX), Math.round(y + scrollY)];
+        return { x: across - scrollX, y: down - scrollY, across, down };
       },
       /** The same as `under` for something in no frame, which the page itself can be asked about: only that a
        *  click there wouldn't go to a page that this one keeps out of sight, from another site or not. */
       open({ x, y, across, down }) {
         return (there) => {
-          if (Math.round(x + scrollX) !== across || Math.round(y + scrollY) !== down) return false;
+          if (across - scrollX !== x || down - scrollY !== y) return false;
           try {
             kindOfNode(there);
           } catch {

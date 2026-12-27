@@ -88,6 +88,8 @@ const PAGES = {
     later: 'onmousemove=()=>{onmousemove=null;requestAnimationFrame(()=>scrollBy(0,200))}',
     first: 'onscroll=()=>{onscroll=null;scrollBy(0,200)}',
     far: 'onmousemove=()=>{onmousemove=null;scrollBy(0,4000)}',
+    // Its frames are slow to come, so that waiting for them says nothing of whether the mouse was heard of.
+    busy: 'const work=()=>{const end=performance.now()+150;while(performance.now()<end);requestAnimationFrame(work)};work();onmousemove=()=>{onmousemove=null;scrollBy(0,200)}',
     still: '',
     again: 'onscroll=()=>{if(scrollY<800)scrollBy(0,200)}',
   }).flatMap(([how, script]) => [
@@ -261,6 +263,7 @@ async function open(path, source, host = 'localhost') {
   const openAt = async ({ x, y }) => {
     const now = await act('now', { x, y });
     if (!(await askAt('open', now, now))) throw new Error('it would go to another page');
+    return now;
   };
   const tab = {
     act, run, until, placed,
@@ -277,13 +280,12 @@ async function open(path, source, host = 'localhost') {
     click: async (selector) => {
       let at = await act('aim', { selector });
       const mouse = (type, buttons) => tell('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
-      const moved = mouse('mouseMoved', 0);
-      if (at.framed) await moved;
+      await Promise.race([mouse('mouseMoved', 0), new Promise((_, fail) => setTimeout(fail, 5000, new Error('too busy to hear of the mouse')).unref())]);
       if (at.framed) {
         at = await act('aim', { selector });
         if (tab.between) await run(tab.between);
         await placed(selector, at);
-      } else await openAt(at);
+      } else at = { ...at, ...(await openAt(at)) };
       await mouse('mousePressed', 1);
       await mouse('mouseReleased', 0);
       return at;
@@ -491,7 +493,7 @@ for (const path of Object.keys(PAGES).filter((each) => each.startsWith('/slide')
   }, { without: path === '/slide-near' ? [['(isFrame(up) || foreign(up))', 'false']] : [] });
 }
 
-for (const [path, check] of [['/slide-still', 'if (Math.round(x + scrollX) !== across || Math.round(y + scrollY) !== down)'], ['/slidein-still', 'if (!picture && (across - scrollX !== x || down - scrollY !== y))']]) {
+for (const [path, check] of [['/slide-still', 'if (across - scrollX !== x || down - scrollY !== y)'], ['/slidein-still', 'if (!picture && (across - scrollX !== x || down - scrollY !== y))']]) {
   test(`nor as it's being looked at: ${path}`, path, async (tab) => {
     await new Promise((done) => setTimeout(done, 200));
     const selector = path === '/slidein-still' ? await tab.ref('"Continue"') : '[aria-label=Continue]';
