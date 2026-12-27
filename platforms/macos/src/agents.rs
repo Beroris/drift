@@ -166,9 +166,15 @@ pub fn settled(settings: &Value) {
     tell();
 }
 
-/// Whether a tab is one of a tool's own.
+/// Whether a page was only opened to have its picture taken, by ui/chrome/stills.js. Nobody is there
+/// to answer for it, so it's held to what a tool's own tab is, and it opens nothing.
+pub fn glimpse(id: &str) -> bool {
+    id.starts_with("glimpse-")
+}
+
+/// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -506,7 +512,7 @@ fn describe(id: &str) -> (String, String) {
 /// web pages. A shared tab that leaves the site it was shared on stops being shared.
 pub fn starting(id: &str, address: &str) -> bool {
     let (own, leaving) = state(|state| {
-        let mut own = false;
+        let mut own = glimpse(id);
         let mut leaving = false;
         let mut used = false;
         for client in state.clients.values() {
@@ -1419,9 +1425,7 @@ fn press(view: &Retained<WebView>, x: f64, y: f64) {
     let make = |kind| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, place, NSEventModifierFlags::empty(), 0.0, window.windowNumber(), None, 0, 1, 1.0);
     let (Some(moved), Some(down), Some(up)) = (make(NSEventType::MouseMoved), make(NSEventType::LeftMouseDown), make(NSEventType::LeftMouseUp)) else { return };
     unsafe {
-        if web::responds(view, sel!(_simulateMouseMove:)) {
-            let _: () = msg_send![&**view, _simulateMouseMove: &*moved];
-        }
+        view.moved(&moved);
         let _: () = msg_send![&**view, mouseDown: &*down];
         let _: () = msg_send![&**view, mouseUp: &*up];
     }

@@ -82,8 +82,10 @@ fn open(act: &str, id: &str, url: &str, spot: Option<[f64; 4]>) {
 fn spot_in(id: &str, said: &Value) -> Option<[f64; 4]> {
     let side = |at: usize| said["spot"][at].as_f64().filter(|side| side.is_finite());
     let (left, top, width, height) = (side(0)?, side(1)?, side(2)?, side(3)?);
-    let ((page, zoom), window) = app(|app| app.views.get(id).map(|view| (view.bounds, view.zoom)).zip(app.window.clone()))?;
-    let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+    let ((mut page, zoom, (across, down)), window) = app(|app| app.views.get(id).map(|view| (view.bounds, view.zoom, view.fitted.unwrap_or((1.0, 1.0)))).zip(app.window.clone()))?;
+    // One on a card in the brain view is drawn smaller than it is.
+    (page.w, page.h) = (page.w * across, page.h * down);
+    let zoom = if zoom > 0.0 { zoom * across } else { across };
     let pixels = window.backingScaleFactor();
     let (x, y) = ((page.x + left * zoom).max(page.x), (page.y + top * zoom).max(page.y));
     let (right, bottom) = ((page.x + (left + width) * zoom).min(page.x + page.w), (page.y + (top + height) * zoom).min(page.y + page.h));

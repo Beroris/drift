@@ -139,6 +139,11 @@ pub fn sleeping(web: &objc2_web_kit::WKWebView) -> bool {
     RESTING.with(|resting| resting.borrow().contains(&key)) || WAKING.with(|waking| waking.borrow().contains_key(&key))
 }
 
+/// Whether a web view is asleep and hasn't been told to wake.
+pub fn resting(web: &objc2_web_kit::WKWebView) -> bool {
+    RESTING.with(|resting| resting.borrow().contains(&key(web)))
+}
+
 fn key(web: &objc2_web_kit::WKWebView) -> usize {
     web as *const _ as usize
 }
@@ -174,6 +179,7 @@ pub fn awake(web: &objc2_web_kit::WKWebView, task: impl FnOnce() + 'static) {
     unsafe {
         let _: () = msg_send![web, _resumePage: &*done];
     }
+    web::woken(web);
     if let Some(id) = id {
         say(&id, "");
     }
@@ -197,6 +203,7 @@ pub fn nap(id: &str, called: impl Fn() -> bool + 'static) -> bool {
         log!("page {name}: nap {}", slept.as_bool());
         if !slept.as_bool() {
             RESTING.with(|resting| resting.borrow_mut().remove(&held));
+            web::web(&name).inspect(|web| web::woken(web));
         } else if called() || shown_now(&name) {
             // Shown or called on while it was going to sleep: nothing else would wake it.
             wake(&name);
@@ -271,6 +278,7 @@ pub fn sleep(id: &str) {
             log!("page {page}: sleep {}", slept.as_bool());
             if !slept.as_bool() {
                 RESTING.with(|resting| resting.borrow_mut().remove(&held));
+                web::web(&page).inspect(|web| web::woken(web));
                 return spare(&page, "engine");
             }
             // Shown while it was going to sleep: nothing else would wake it.

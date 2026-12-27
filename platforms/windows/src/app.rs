@@ -100,6 +100,8 @@ pub struct View {
     pub frames: Vec<ICoreWebView2Frame2>,
     /// In a mini window, which places it: see `mini.rs`.
     pub mini: bool,
+    /// It's on its way somewhere, as the interface was last told.
+    pub loading: bool,
 }
 
 /// A page on the screen: which one, and where in the window, in pixels.
@@ -135,15 +137,19 @@ pub struct App {
     pub views: HashMap<String, View>,
     /// Pages being made, and where each is to go once it exists.
     pub pending: HashMap<String, Option<String>>,
+    /// The ones among them that are to be silent from the start.
+    pub silent: std::collections::HashSet<String>,
     /// The pages from the back of the stack to the front.
     pub order: Vec<String>,
     /// The pages the interface has put on the screen, the last on top.
     pub panes: Vec<Pane>,
-    /// Where the interface last put an ordinary page, or nowhere yet. A page that has no place
+    /// Where the interface puts a page that has the window to itself, or nowhere yet. A page that has no place
     /// of its own yet is made this size, so it's laid out once, not again when it's first shown.
     pub stage: RECT,
     /// The interface has something open over the pages and gets every click.
     pub overlay: bool,
+    /// The page being used in the brain view, which gets its own clicks although the view is open.
+    pub using: Option<String>,
     /// Parts of the window where the interface lies over a page, such as the sidebar slid out.
     pub covers: Vec<RECT>,
     /// A page shown over the others: a click anywhere outside it is the interface's.
@@ -235,12 +241,14 @@ thread_local! {
         ui: None,
         views: HashMap::new(),
         pending: HashMap::new(),
+        silent: Default::default(),
         stage: RECT::default(),
         order: Vec::new(),
         panes: Vec::new(),
         overlay: false,
         covers: Vec::new(),
         only: None,
+        using: None,
         hover: None,
         capture: None,
         focus: Target::Ui,
@@ -316,6 +324,32 @@ pub fn call_off(timer: usize) {
     }
 }
 
+/// Lets go of everything that belongs to the browser engine or to Windows's own objects, and of
+/// what was still waiting to be done with them. Called once the window has closed and before COM
+/// is shut down: what a thread's own variables hold is otherwise dropped as the process ends, when
+/// the code those objects live in can no longer be called, and Drift would end in a fault.
+///
+/// Anything new that keeps such an object in a `thread_local!` has to be let go of here too.
+pub fn ending() {
+    crate::agents::ending();
+    crate::downloads::ending();
+    crate::jars::ending();
+    crate::leave::ending();
+    crate::notify::ending();
+    crate::outlook::ending();
+    crate::page::ending();
+    crate::work::ending();
+    drop(TIMED.with(|timed| timed.take()));
+    // Last, as the others may have left something for later. The rest of the state is plain, and
+    // is still asked about: whether to start again, and whether an update goes in.
+    let held = app(|app| {
+        let views = (app.ui.take(), std::mem::take(&mut app.views), app.context.take());
+        let drawing = (app.pages.take(), app.root.take(), app.composition.take(), app.device.take());
+        (views, drawing, app.environment.take(), std::mem::take(&mut app.tasks))
+    });
+    drop(held);
+}
+
 extern "system" fn timed(_: HWND, _: u32, timer: usize, _: u32) {
     unsafe {
         let _ = KillTimer(None, timer);
@@ -374,7 +408,9 @@ impl App {
     /// What's at a place in the window: the page showing there, or the interface.
     pub fn at(&self, x: i32, y: i32) -> Target {
         if self.overlay {
-            return Target::Ui;
+            let using = self.using.as_ref().filter(|id| self.only.is_none() && self.views.contains_key(*id) && !self.covers.iter().any(|cover| contains(cover, x, y)));
+            let there = using.filter(|id| self.panes.iter().any(|pane| pane.id == **id && contains(&pane.rect, x, y)));
+            return there.map_or(Target::Ui, |id| Target::Page(id.clone()));
         }
         // A page shown over everything, such as a pop-up, is over the interface too.
         if let Some(only) = self.only.as_ref() {
@@ -394,6 +430,29 @@ impl App {
             .find(|pane| !pane.fit && contains(&pane.rect, x, y) && self.views.contains_key(&pane.id) && self.only.as_ref().is_none_or(|only| *only == pane.id))
             .map_or(Target::Ui, |pane| Target::Page(pane.id.clone()))
     }
+
+    /// How large a page is drawn, against its own size: less than 1 for one on a card in the brain view.
+    pub fn drawn_at(&self, id: &str) -> f32 {
+        let pane = self.panes.iter().find(|pane| pane.id == id && pane.fit);
+        pane.and_then(|pane| pane.size.map(|size| scale(&pane.rect, size))).unwrap_or(1.0)
+    }
+
+    /// A place in the window, as the page that's there counts it.
+    pub fn inside(&self, target: &Target, at: POINT) -> POINT {
+        let Some(view) = self.view(target) else { return at };
+        let by = if let Target::Page(id) = target { self.drawn_at(id) } else { 1.0 };
+        within(&view.bounds, by, at)
+    }
+}
+
+/// How much smaller a page of a size is drawn, to be as wide as its pane.
+fn scale(rect: &RECT, size: (i32, i32)) -> f32 {
+    if size.0 > 0 && rect.right > rect.left { ((rect.right - rect.left) as f32 / size.0 as f32).max(0.001) } else { 1.0 }
+}
+
+fn within(bounds: &RECT, by: f32, at: POINT) -> POINT {
+    let part = |place: i32, from: i32| if by == 1.0 { place - from } else { ((place - from) as f32 / by).floor() as i32 };
+    POINT { x: part(at.x, bounds.left), y: part(at.y, bounds.top) }
 }
 
 /// The window, for threads that aren't the window's own.
@@ -895,8 +954,13 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
     }
     let down = matches!(message, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
     let up = matches!(message, WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP);
-    let (target, comp, origin, left, track, refocus) = app(|app| {
-        let target = app.capture.clone().unwrap_or_else(|| app.at(at.x, at.y));
+    const MK_CONTROL: usize = 0x0008;
+    let (target, comp, inside, small, left, track, refocus) = app(|app| {
+        let mut target = app.capture.clone().unwrap_or_else(|| app.at(at.x, at.y));
+        // Over a page on a card, a pinch or the wheel with Ctrl zooms the canvas the card is on.
+        if wheel && wparam.0 & MK_CONTROL != 0 && app.overlay && app.capture.is_none() {
+            target = Target::Ui;
+        }
         let left = match &app.hover {
             Some(old) if *old != target => app.view(old).map(|view| view.comp.clone()),
             _ => None,
@@ -905,7 +969,8 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         let track = !std::mem::replace(&mut app.tracking, true);
         let view = app.view(&target);
         let comp = view.map(|view| view.comp.clone());
-        let origin = view.map_or(POINT::default(), |view| POINT { x: view.bounds.left, y: view.bounds.top });
+        let inside = app.inside(&target, at);
+        let small = matches!(&target, Target::Page(id) if app.drawn_at(id) != 1.0);
         let refocus = down && app.focus != target;
         if message == WM_RBUTTONUP {
             app.right_click = Some((target.clone(), at, std::time::Instant::now()));
@@ -913,7 +978,14 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         if down && app.capture.is_none() {
             app.capture = Some(target.clone());
         }
-        (target, comp, origin, left, track, refocus)
+        // What a page opens in a window of its own, such as a list to pick from, goes by where the engine
+        // thinks the page is. For one drawn small that's told so as to be right where the mouse is.
+        let place = if down && small { app.view_mut(&target).map(|view| {
+            let (x, y) = (at.x - inside.x, at.y - inside.y);
+            view.placed = RECT { left: x, top: y, right: x + view.placed.right - view.placed.left, bottom: y + view.placed.bottom - view.placed.top };
+            (view.controller.clone(), view.placed)
+        }) } else { None };
+        (target, comp, inside, small.then_some(place), left, track, refocus)
     });
     unsafe {
         if let Some(left) = left {
@@ -933,10 +1005,11 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
             }
         }
         let Some(comp) = comp else { return };
-        let inside = POINT { x: at.x - origin.x, y: at.y - origin.y };
+        if let Some(Some((controller, place))) = &small {
+            let _ = controller.SetBounds(*place);
+        }
         // A touchpad's fingers over a page may be a swipe or a pinch, which the page isn't told of.
-        if wheel && let Target::Page(id) = &target {
-            const MK_CONTROL: usize = 0x0008;
+        if wheel && small.is_none() && let Target::Page(id) = &target {
             let turned = ((wparam.0 >> 16) & 0xffff) as i16 as i32;
             if !crate::touchpad::wheel(id, message == WM_MOUSEHWHEEL, turned, wparam.0 & MK_CONTROL != 0, inside, None) {
                 return;
@@ -1161,5 +1234,23 @@ extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam:
             }
             _ => DefWindowProcW(hwnd, message, wparam, lparam),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_on_a_small_page_is_where_the_page_has_it() {
+        let card = RECT { left: 100, top: 50, right: 900, bottom: 500 };
+        let by = scale(&card, (1600, 900));
+        assert_eq!(by, 0.5);
+        assert_eq!(within(&card, by, POINT { x: 100, y: 50 }), POINT { x: 0, y: 0 });
+        assert_eq!(within(&card, by, POINT { x: 500, y: 275 }), POINT { x: 800, y: 450 });
+        // Dragged off its edge, it's still counted from the same corner.
+        assert_eq!(within(&card, by, POINT { x: 99, y: 49 }), POINT { x: -2, y: -2 });
+        assert_eq!(within(&card, 1.0, POINT { x: 101, y: 52 }), POINT { x: 1, y: 2 });
+        assert_eq!(scale(&card, (0, 0)), 1.0);
     }
 }

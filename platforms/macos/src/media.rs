@@ -60,12 +60,14 @@ pub fn plays(address: &str) -> bool {
     host(address).is_some_and(|host| KNOWN.with(|known| known.borrow().contains(&host)))
 }
 
-/// Runs the script in a page, or in a frame of it. WebKit takes what Drift runs for a click,
-/// which is what lets a video leave the page or start with its sound on.
+/// Runs the script in a page, or in a frame of it. Being asked what it plays, or to stop, isn't a
+/// click to a page. The rest is, which is what lets a video leave the page or start with its sound
+/// on.
 fn run(id: &str, frame: Option<&WKFrameInfo>, what: &str, value: &Value, then: impl FnOnce(Value) + 'static) {
     let Some(page) = web::web(id) else { return then(Value::Null) };
     let name = what.to_string();
-    web::ask_frame(&page, frame, World::Page, &format!("{}({}, {value})", script(), json!(what)), move |answer| {
+    let touch = !matches!(what, "read" | "pause");
+    web::ask_as(&page, frame, World::Page, touch, &format!("{}({}, {value})", script(), json!(what)), move |answer| {
         if let Err(error) = &answer {
             log!("media: {name}: {error}");
         }

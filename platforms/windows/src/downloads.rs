@@ -27,6 +27,12 @@ thread_local! {
     static GOING: RefCell<HashMap<String, (u64, Vec<ICoreWebView2DownloadOperation>)>> = RefCell::new(HashMap::new());
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    let held = GOING.with(|going| going.take());
+    drop(held);
+}
+
 fn going(name: &str) -> Option<ICoreWebView2DownloadOperation> {
     GOING.with(|going| going.borrow().get(name).and_then(|(_, goes)| goes.last().cloned()))
 }

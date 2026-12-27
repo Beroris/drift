@@ -55,6 +55,10 @@ fn top_part(height: f64) -> f64 {
 /// nothing else, `plain` for nothing held at all.
 pub fn pressed(window: &gtk::Window, id: &str, (x, y): (f64, f64), alt: bool, plain: bool) {
     let_go();
+    // One drawn on a card isn't at the window's top, wherever the card is.
+    if app::sheet(id).and_then(|sheet| sheet.spot()).is_some_and(|spot| spot.scale() != 1.0) {
+        return;
+    }
     // Full screen has nowhere to go.
     if app(|app| app.fullscreen) {
         return;

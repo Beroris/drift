@@ -21,10 +21,11 @@ const back = () => current() && send('view.focus', { id: current().id });
 // ---------- Names ----------
 
 /** Turns the words on a row into a line to type in. Enter or a click elsewhere keeps what's typed,
- *  Escape leaves it as it was. `empty` shows while there's nothing in it. */
-function rename(row, value, empty, done) {
+ *  Escape leaves it as it was. `empty` shows while there's nothing in it. `after` is what gets the
+ *  keyboard next. */
+export function rename(row, value, empty, done, after = back) {
   if (!row || row.classList.contains('naming')) return;
-  const label = row.querySelector('.label');
+  const label = row.querySelector('.label, .what');
   const field = Object.assign(document.createElement('input'), { className: 'naming', value, placeholder: empty, spellcheck: false });
   field.setAttribute('aria-label', 'Name');
   row.classList.add('naming');
@@ -36,7 +37,7 @@ function rename(row, value, empty, done) {
     row.classList.remove('naming');
     field.remove();
     if (keep) done(field.value.trim());
-    back();
+    after();
   };
   field.addEventListener('keydown', (event) => {
     event.stopPropagation();

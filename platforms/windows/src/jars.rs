@@ -50,6 +50,13 @@ fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| act(&mut state.borrow_mut()))
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    // Let go of outside `state`, as what's waiting may look at it on its way out.
+    let held = state(std::mem::take);
+    drop(held);
+}
+
 /// A name the engine takes, and that can't lead out of the profiles' folder.
 fn valid(jar: &str) -> bool {
     jar.strip_prefix(PREFIX).is_some_and(|rest| !rest.is_empty() && rest.len() <= 40 && rest.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))

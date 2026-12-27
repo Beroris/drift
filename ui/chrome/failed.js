@@ -97,8 +97,8 @@ export function crashWords(crash) {
 }
 
 const LOOKS = {
-  dark: { scheme: 'dark', bg: '#1b1b1b', text: '#ececec', muted: '#a3a3a3', faint: '#767676', field: 'rgba(255, 255, 255, 0.06)', press: 'rgba(255, 255, 255, 0.085)' },
-  light: { scheme: 'light', bg: '#f3f3f3', text: '#1c1c1c', muted: '#5e5e5e', faint: '#8a8a8a', field: 'rgba(0, 0, 0, 0.055)', press: 'rgba(0, 0, 0, 0.08)' },
+  dark: { scheme: 'dark', bg: '#1b1b1b', text: '#ececec', muted: '#a3a3a3', faint: '#888888', field: 'rgba(255, 255, 255, 0.06)', press: 'rgba(255, 255, 255, 0.085)' },
+  light: { scheme: 'light', bg: '#f3f3f3', text: '#1c1c1c', muted: '#5e5e5e', faint: '#6c6c6c', field: 'rgba(0, 0, 0, 0.055)', press: 'rgba(0, 0, 0, 0.08)' },
 };
 
 /** Drift's typeface, written out as text. The failed page can't fetch it, so it's handed over. */

@@ -142,6 +142,8 @@ svg { display: block; }
   /* With more tabs than fit, the edge they run off fades out instead of cutting them short. */
   mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-above), #000 calc(100% - var(--fade-below)), transparent);
   transition: --fade-above 0.16s, --fade-below 0.16s;
+  /* A row brought into sight stops clear of the fade. */
+  scroll-padding: 22px 0;
 }
 #lists.above { --fade-above: 22px; }
 #lists.below { --fade-below: 22px; }
@@ -570,6 +572,7 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .menu .about .note { margin-top: 1px; color: var(--faint); font-size: 11.5px; }
 /* A slider: a button, the track, and a word for where it stands. */
 .menu .range { display: flex; align-items: center; gap: 6px; padding: 0 10px 5px 4px; margin-bottom: 5px; border-bottom: 1px solid var(--line); }
+.menu .range:only-child { margin: 0; padding-bottom: 0; border: 0; }
 .menu .range .icon { border-radius: 6px; }
 .menu .range .said { flex: none; width: 38px; text-align: right; color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .menu .range input {
@@ -676,7 +679,8 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
   animation: rise 0.14s var(--ease);
 }
 #offer .glyph { color: var(--faint); flex: none; display: grid; }
-#offer .text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A second line, before the name of what's on offer is cut short. */
+#offer .text { min-width: 0; line-height: 17px; text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #offer .icon { width: 26px; height: 26px; }
 .primary {
   height: 28px;

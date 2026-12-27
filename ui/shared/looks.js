@@ -46,8 +46,9 @@ export const letters = (space) => [...(space.name ?? '').trim()].slice(0, 2).joi
 export function tone(element, hue) {
   const at = HUES.get(hue)?.at;
   element.classList.toggle('toned', at !== undefined);
-  if (at === undefined) element.style.removeProperty('--hue');
-  else element.style.setProperty('--hue', at);
+  // Only when it's another: all that's in the element is worked out again for it.
+  const now = at === undefined ? '' : String(at);
+  if (element.style.getPropertyValue('--hue') !== now) element.style.setProperty('--hue', now);
 }
 
 /** Puts a workspace's glyph or letters in a slot, and its colour on it. */

@@ -46,6 +46,8 @@ export const icons = {
   check: line('<path d="m3.5 8.5 3 3 6-7"/>'),
   chevron: line('<path d="m6.5 4.5 3.5 3.5-3.5 3.5"/>'),
   copy: line('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),
+  // A pointer that clicks: a page to be used where it is.
+  use: line('<path d="M6.75 6.75 13.5 9.2l-2.95 1.35L9.2 13.5z"/><path d="M6.25 2.25v1.5M2.25 6.25h1.5M3.4 3.4l1.1 1.1M9.1 3.4 8.4 4.1M3.4 9.1l.7-.7"/>'),
   // A pointer: an AI tool has a tab.
   agent: line('<path d="M4.5 3.25 12 7.1l-3.3 1.05-1.55 3.6z"/>'),
   link: line('<path d="M6.9 9.1a2.6 2.6 0 0 0 3.7 0l2-2a2.6 2.6 0 0 0-3.7-3.7l-.8.8"/><path d="M9.1 6.9a2.6 2.6 0 0 0-3.7 0l-2 2a2.6 2.6 0 0 0 3.7 3.7l.8-.8"/>'),

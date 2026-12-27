@@ -132,7 +132,8 @@ fn around(x: f64, y: f64) -> Rect {
 /// keyboard is on.
 fn spot_of(id: &str, at: Option<(f64, f64)>, then: impl FnOnce(Option<Rect>) + 'static) {
     let Some((sheet, spot)) = app::sheet(id).and_then(|sheet| sheet.spot().map(|spot| (sheet, spot))) else { return then(None) };
-    let zoom = sheet.zoom_level();
+    // One on a card in the brain view is drawn smaller too.
+    let zoom = sheet.zoom_level() * spot.scale();
     let place = at.map_or("null".to_string(), |(x, y)| json!([(x - spot.rect.x) / zoom, (y - spot.rect.y) / zoom]).to_string());
     view::run(&sheet, &format!("(({SPOT_OF})({place}))"), Some(view::WORLD), move |found| {
         let side = |at: usize| found.get(at).and_then(Value::as_f64).map(|side| side * zoom);
@@ -247,6 +248,12 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             if !event.modifier_state().contains(ModifierType::CONTROL_MASK) {
                 return glib::Propagation::Proceed;
             }
+            // Over a page on a card, it zooms the canvas the card is on.
+            if on_card(&id) {
+                tell_wheel(event);
+                turn_canvas(scroll);
+                return glib::Propagation::Stop;
+            }
             let by = match scroll.direction() {
                 gdk::ScrollDirection::Up => -1.0,
                 gdk::ScrollDirection::Down => 1.0,
@@ -264,7 +271,8 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             }
             glib::Propagation::Stop
         }
-        gdk::EventType::TouchpadPinch if beneath(window) == Target::Ui => {
+        gdk::EventType::TouchpadPinch if matches!(beneath(window), Target::Page(id) if !on_card(&id)) => glib::Propagation::Proceed,
+        gdk::EventType::TouchpadPinch => {
             if let Some(pinch) = event.downcast_ref::<gdk::TouchpadEvent>() {
                 pinched(pinch);
             }
@@ -279,6 +287,28 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
 /// last seen.
 fn beneath(window: &gtk::Window) -> Target {
     if app(|app| app.window.as_ref() == Some(window)) { app(|app| app.mouse.map_or(Target::Ui, |(x, y)| app.at(x, y))) } else { crate::mini::page_in(window).map_or(Target::Ui, Target::Page) }
+}
+
+/// Whether a page is the one being used on its card in the brain view.
+fn on_card(id: &str) -> bool {
+    app(|app| app.overlay && app.using.as_deref() == Some(id))
+}
+
+/// Gives the interface a turn of the wheel with Ctrl held that was made over a page, as WebKit would
+/// have if it had been made over the interface.
+fn turn_canvas(scroll: &gdk::ScrollEvent) {
+    let Some((ui, (x, y))) = app(|app| app.ui.as_ref().map(|ui| ui.sheet.clone()).zip(app.mouse)) else { return };
+    let clicks = match scroll.direction() {
+        gdk::ScrollDirection::Up => -1.0,
+        gdk::ScrollDirection::Down => 1.0,
+        gdk::ScrollDirection::Smooth => scroll.deltas().1 * if scroll.unit() == gdk::ScrollUnit::Surface { 0.025 } else { 1.0 },
+        _ => 0.0,
+    };
+    if clicks == 0.0 {
+        return;
+    }
+    let about = json!({ "bubbles": true, "cancelable": true, "ctrlKey": true, "clientX": x, "clientY": y, "deltaY": clicks * 40.0 });
+    view::run(&ui, &format!("document.elementFromPoint({x}, {y})?.dispatchEvent(Object.defineProperty(new WheelEvent('wheel', {about}), 'wheelDeltaY', {{ value: {} }})), 0", clicks * -120.0), None, |_| {});
 }
 
 /// WebKit doesn't tell a page whether a mouse's wheel or a touchpad is turning, so the interface is

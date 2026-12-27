@@ -526,6 +526,9 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
     if web::keys_asked(&opener, &address) {
         return None;
     }
+    if crate::agents::glimpse(&opener) {
+        return None;
+    }
     if crate::agents::owns(&opener) {
         // One without an address is blank, for the page to fill in itself.
         let goes = address.is_empty() || drift_mcp::address::web(&address);

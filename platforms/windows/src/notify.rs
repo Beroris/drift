@@ -29,6 +29,12 @@ thread_local! {
     static SHOWN: RefCell<Vec<(String, ToastNotification)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    let held = SHOWN.with(|shown| shown.take());
+    drop(held);
+}
+
 /// A test's news is nobody's, and a test leaves Windows as it was.
 fn hushed() -> bool {
     crate::util::quiet() && std::env::var_os("DRIFT_NOTIFY").is_none()

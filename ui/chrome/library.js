@@ -370,7 +370,7 @@ function tool(entry, what) {
     }
     case 'forget':
       if (entry.kind === 'file') files.forget(it);
-      else if (entry.kind === 'closed') S.closed = S.closed.filter((each) => each !== it);
+      else if (entry.kind === 'closed') model.forgetClosed((each) => each === it);
       else if (entry.played) history.unplay(it);
       else history.forget(it.u);
       changed();
@@ -403,7 +403,7 @@ function about(entry, x, y) {
 
 const NAMES = { all: 'everything', page: 'pages', file: 'the download list', played: 'what you\u2019ve played', closed: 'closed tabs' };
 
-const clearClosed = (from) => (S.closed = S.closed.filter((tab) => (tab.when ?? 0) < from));
+const clearClosed = (from) => model.forgetClosed((tab) => (tab.when ?? 0) >= from);
 
 // History cleared in the settings takes the tabs you've closed with it.
 on('page', (message) => {

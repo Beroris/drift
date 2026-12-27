@@ -80,6 +80,13 @@ fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
     STATE.with(|state| act(&mut state.borrow_mut()))
 }
 
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    // Let go of outside `state`, as what's waiting may look at it on its way out.
+    let held = state(std::mem::take);
+    drop(held);
+}
+
 /// Calls the engine's developer tools protocol.
 fn call(webview: &ICoreWebView2, method: &str, parameters: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
     let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {

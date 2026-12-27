@@ -83,7 +83,7 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let arriving = ContentLoadingEventHandler::create(Box::new(move |webview, _| {
         if let Some(webview) = webview.filter(|_| state(|state| state.late.remove(&name))) {
             // The page is there and has run next to nothing yet.
-            unsafe { webview.ExecuteScript(PCWSTR(wide(&offers()).as_ptr()), None)? };
+            quietly(&webview, &offers(), |_| {});
         }
         Ok(())
     }));
@@ -155,6 +155,13 @@ pub fn call(webview: &ICoreWebView2, session: Option<&str>, method: &str, about:
             Some(session) => webview.cast::<ICoreWebView2_11>().and_then(|webview| webview.CallDevToolsProtocolMethodForSession(PCWSTR(wide(session).as_ptr()), PCWSTR(method.as_ptr()), PCWSTR(about.as_ptr()), &done)),
         };
     }
+}
+
+/// Runs a script in a page's main frame without the page taking it for a click. `ExecuteScript`
+/// does count as one, and a page that's been clicked in may play sound, open windows and ask
+/// before it's left, so anything nobody pressed for goes through here.
+pub fn quietly(webview: &ICoreWebView2, script: &str, then: impl FnOnce(Option<Value>) + 'static) {
+    call(webview, None, "Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "userGesture": false }), |answer| then(answer.get("result").map(|result| result["value"].clone())));
 }
 
 /// Runs the script in a document. `touch` has the page take it for a click, which is what lets
@@ -275,7 +282,8 @@ pub fn act(id: &str, message: &Value, answer: impl FnOnce(Value) + 'static) {
     crate::rest::wake(id);
     let value = json!(message.get("value").and_then(Value::as_f64).unwrap_or(0.0));
     survey(id, false, move |place, found| match place {
-        Place::Page => run(&webview, None, &what, &value, true, answer),
+        // Pausing needs no click, and the page mustn't take it for leave to play.
+        Place::Page => run(&webview, None, &what, &value, what != "pause", answer),
         // Leaving the page takes a click, and only the engine's tools can give a frame one.
         Place::Frame(_) if what == "pop" => pop_from_frame(&webview, found["href"].as_str().unwrap_or(""), Box::new(answer)),
         Place::Frame(frame) => {

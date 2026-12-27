@@ -12,7 +12,7 @@ use webview2_com::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::HCURSOR;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, HCURSOR, SM_SHUTTINGDOWN};
 use windows::core::{BOOL, HRESULT, Interface, PCWSTR, PWSTR};
 
 // The loader is built into the exe, so there's no WebView2Loader.dll to ship beside it.
@@ -61,6 +61,9 @@ fn switches(kept: &Value, extra: bool) -> (String, Value) {
     if !autoplay {
         off.push("MediaEngagementBypassAutoplayPolicies".into());
         rest.push("--autoplay-policy=document-user-activation-required".into());
+    } else {
+        // Said outright: left to itself, the engine lets only sites that are "often played" start.
+        rest.push("--autoplay-policy=no-user-gesture-required".into());
     }
     if !gpu {
         rest.push("--disable-gpu".into());
@@ -215,14 +218,17 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         Target::Page(id) => mini::window(id).unwrap_or(hwnd),
         Target::Ui => hwnd,
     };
+    // Whoever waits for a page that another one opened is told by its `then`, and the tab goes. A
+    // tab the interface asked for stays, and it's for the interface to say so or to try again.
+    let asked_for = then.is_none();
     let then = Handoff(then);
-    let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment3>().ok()) else { return };
+    let Some(environment) = environment.and_then(|environment| environment.cast::<ICoreWebView2Environment3>().ok()) else { return lost(&target, asked_for) };
+    let wanted = target.clone();
     let made = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, comp| {
         let Some(comp) = comp.filter(|_| result.is_ok()) else {
             log!("no view for {target:?}: {result:?}");
-            if let Target::Page(id) = &target {
-                app(|app| app.pending.remove(id));
-                emit(json!({ "e": "closed", "id": id }));
+            if matches!(target, Target::Page(_)) {
+                lost(&target, asked_for);
             } else if result.err().is_some_and(|error| error.code() == RUNNING_OTHERWISE) && !again() {
                 // The engine may only find out here that it's running with other switches.
                 bridge::fatal("Drift couldn't start its browser engine, because an earlier copy of it is still closing. Try again in a moment.");
@@ -231,6 +237,7 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
         };
         if let Err(error) = made(&target, comp, then) {
             log!("view {target:?} failed: {error:?}");
+            lost(&target, asked_for);
         }
         Ok(())
     }));
@@ -242,7 +249,102 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
     };
     if let Err(error) = asked {
         log!("create failed: {error:?}");
+        lost(&wanted, asked_for);
     }
+}
+
+/// A page couldn't be made. Nothing is left of it here, and the interface is told: `unmade` for a
+/// tab it asked for, which stays in its list, and `closed` for one that a page opened.
+fn lost(target: &Target, asked_for: bool) {
+    let Target::Page(id) = target else { return };
+    let (id, event) = (id.clone(), if asked_for && !crate::agents::glimpse(id) { "unmade" } else { "closed" });
+    // Not from inside the call that asked for it.
+    later(move || {
+        close(&id);
+        emit(json!({ "e": event, "id": id }));
+    });
+}
+
+/// How a page stands, as the interface keeps it: for one it has asked for that's here already, or
+/// all of them when the interface itself has started again and knows of none.
+pub fn standing(id: &str) -> Option<Value> {
+    let (webview, controller, loading) = app(|app| app.views.get(id).map(|view| (view.webview.clone(), view.controller.clone(), view.loading)))?;
+    let mut zoom = 1.0;
+    let (sound, icon) = (webview.cast::<ICoreWebView2_8>().ok(), webview.cast::<ICoreWebView2_15>().ok());
+    unsafe {
+        let _ = controller.ZoomFactor(&mut zoom);
+        Some(json!({
+            "id": id, "loading": loading, "zoom": zoom,
+            "url": text(|value| webview.Source(value)), "title": text(|value| webview.DocumentTitle(value)),
+            "icon": icon.map(|icon| text(|value| icon.FaviconUri(value))).unwrap_or_default(),
+            "back": flag(|value| webview.CanGoBack(value)), "forward": flag(|value| webview.CanGoForward(value)),
+            "audible": sound.is_some_and(|sound| flag(|value| sound.IsDocumentPlayingAudio(value))),
+        }))
+    }
+}
+
+/// Says again how a page stands.
+pub fn tell(id: &str) {
+    if let Some(Value::Object(mut standing)) = standing(id) {
+        standing.insert("e".into(), json!("view"));
+        emit(Value::Object(standing));
+    }
+}
+
+/// How every page stands, for an interface that has started again: with whose sign-ins it has as
+/// `jar`, and `stray` on one that's no tab of the owner's, being an AI tool's, a pop-up or a page
+/// opened only to be pictured.
+pub fn standings() -> Vec<Value> {
+    let (pages, popup) = app(|app| (app.views.iter().filter(|(id, view)| !id.starts_with('~') && !view.mini).map(|(id, _)| id.clone()).collect::<Vec<String>>(), app.popup.clone()));
+    let mut found: Vec<Value> = pages.iter().filter_map(|id| standing(id)).collect();
+    for each in &mut found {
+        let id = each["id"].as_str().unwrap_or("").to_string();
+        each["jar"] = json!(jars::plain(&jars::of(&id)));
+        each["stray"] = json!(crate::agents::owns(&id) || popup.as_deref() == Some(&id));
+    }
+    found
+}
+
+/// The page has begun to load, or has finished.
+fn set_loading(id: &str, loading: bool) {
+    app(|app| {
+        if let Some(view) = app.views.get_mut(id) {
+            view.loading = loading;
+        }
+    });
+}
+
+thread_local! {
+    /// The engine has gone, and it has been seen to.
+    static GONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// When the interface last stopped answering.
+    static STUCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// How soon after starting the engine may go without Drift starting again for it: one that goes
+/// this soon would only go again.
+const TOO_SOON: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The engine's main process has ended, and every page and the interface with it. None of them can
+/// be brought back in this run, so Drift starts again, with its tabs as they were last saved.
+fn engine_gone() {
+    if GONE.replace(true) || bridge::closing() || unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } != 0 {
+        return;
+    }
+    log!("the browser engine has gone");
+    later(|| {
+        if bridge::closing() {
+            return;
+        }
+        if private::is() {
+            bridge::fatal("The browser engine stopped, so this private window has to close.");
+        } else if util::running_for() < TOO_SOON {
+            bridge::fatal("The browser engine stopped just after it started. Your tabs are saved. Open Drift again to carry on.");
+        } else {
+            app(|app| (app.restart, app.ui_ready) = (true, false));
+            bridge::quit();
+        }
+    });
 }
 
 /// Has the engine make a view for a window. In a private window it's made InPrivate, or not at
@@ -288,7 +390,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             Target::Page(_) => pages.AddVisual(&visual, false, None::<&IDCompositionVisual>)?,
         }
         device.Commit()?;
-        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), placed: RECT::default(), cut: false, fitted: false, fade: 1.0, shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new(), mini: small };
+        let view = View { controller: controller.clone(), comp: comp.clone(), webview: webview.clone(), visual, bounds: RECT::default(), placed: RECT::default(), cut: false, fitted: false, fade: 1.0, shown: false, cursor: HCURSOR::default(), engine_id: String::new(), floating: false, keys: String::new(), sound: String::new(), frames: Vec::new(), mini: small, loading: address.is_some() };
 
         let mut token = 0i64;
         let cursor_of = target.clone();
@@ -536,9 +638,27 @@ fn setup_ui(controller: &ICoreWebView2Controller, webview: &ICoreWebView2) -> wi
             &mut token,
         )?;
         webview.add_ProcessFailed(
-            &ProcessFailedEventHandler::create(Box::new(|webview, _| {
-                log!("the interface's process failed");
-                if let Some(webview) = webview {
+            &ProcessFailedEventHandler::create(Box::new(|webview, arguments| {
+                let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+                if let Some(arguments) = arguments {
+                    let _ = arguments.ProcessFailedKind(&mut kind);
+                }
+                log!("the interface: process failed, kind {}", kind.0);
+                // Every view is told when any of the engine's processes ends. The engine brings
+                // back the ones that draw, play sound and fetch by itself, and the interface goes
+                // on through that. It only starts again when it's its own page that has gone, or
+                // that's still stuck when the engine says so for a second time.
+                let again = match kind {
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
+                        engine_gone();
+                        false
+                    }
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => true,
+                    COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => STUCK.replace(Some(std::time::Instant::now())).is_some_and(|last| last.elapsed() < std::time::Duration::from_secs(30)),
+                    _ => false,
+                };
+                if let Some(webview) = webview.filter(|_| again) {
+                    STUCK.set(None);
                     app(|app| app.ui_ready = false);
                     let _ = webview.Reload();
                 }
@@ -663,6 +783,11 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         if let Some(level) = app(|app| app.volumes.get(id).copied()) {
             sound_keep(id, webview, level);
         }
+        if app(|app| app.silent.remove(id))
+            && let Ok(webview) = webview.cast::<ICoreWebView2_8>()
+        {
+            let _ = webview.SetIsMuted(true);
+        }
         let mut token = 0i64;
         // Heard when somebody zooms with the engine's own keys or the wheel, and not when Drift
         // sets it, which says so itself.
@@ -725,6 +850,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
                 }
+                set_loading(&name, true);
                 emit(json!({ "e": "view", "id": name, "loading": true, "pending": address, "crashed": false }));
                 Ok(())
             })),
@@ -791,6 +917,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if secure::ended(&name, number, ok, status) {
                     return Ok(());
                 }
+                set_loading(&name, false);
                 crate::rest::arrived(&name, number);
                 crate::agents::loaded(&name, ok);
                 if ours.coming.get() == Some(number) {
@@ -884,6 +1011,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     }
                 }
                 log!("page {name}: process failed, kind {}, reason {}, exit {exit:#x}", kind.0, reason.0);
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                    engine_gone();
+                }
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     crate::rest::stopped(&name);
                     recover(&name, json!({ "why": reason.0, "exit": exit as u32 }));
@@ -1067,8 +1197,8 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
     let asked = ContextMenuRequestedEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         // A page lying over the interface would hide a menu drawn by it: it keeps the engine's.
-        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| POINT { x: view.bounds.left, y: view.bounds.top }));
-        let Some(origin) = place else { return Ok(()) };
+        let place = app(|app| app.views.get(&name).filter(|view| !view.floating && !view.mini && app.ui_ready).map(|view| (POINT { x: view.bounds.left, y: view.bounds.top }, app.drawn_at(&name))));
+        let Some((origin, by)) = place else { return Ok(()) };
         // The menu opens where the mouse was let go, which the window knows to the pixel. Asked
         // for from the keyboard, it opens where the engine says.
         let clicked = app(|app| app.right_click.take()).filter(|(on, _, when)| *on == Target::Page(name.clone()) && when.elapsed().as_millis() < 700).map(|(_, at, _)| at);
@@ -1101,7 +1231,7 @@ fn page_menus(id: &str, webview: &ICoreWebView2) {
                 let _ = old.deferral.Complete();
             }
             emit(json!({
-                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + at.x, |at| at.x), "y": clicked.map_or(origin.y + at.y, |at| at.y), "kind": kind, "editable": editable,
+                "e": "context", "id": name, "serial": serial, "x": clicked.map_or(origin.x + (at.x as f32 * by) as i32, |at| at.x), "y": clicked.map_or(origin.y + (at.y as f32 * by) as i32, |at| at.y), "kind": kind, "editable": editable,
                 "page": page, "link": link, "source": source, "selection": selection, "items": items,
             }));
         }
@@ -1196,7 +1326,7 @@ fn vim_wanted() -> Option<String> {
 
 /// Runs a script in what a page is showing, the frames inside it included.
 fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
-    let script = wide(script);
+    let (said, script) = (script.to_string(), wide(script));
     let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
     let frames = app(|app| {
         app.views.get_mut(id).map(|view| {
@@ -1205,7 +1335,7 @@ fn run_everywhere(id: &str, webview: &ICoreWebView2, script: &str) {
         })
     });
     unsafe {
-        let _ = webview.ExecuteScript(PCWSTR(script.as_ptr()), &done());
+        crate::media::quietly(webview, &said, |_| {});
         for frame in frames.unwrap_or_default() {
             let _ = frame.ExecuteScript(PCWSTR(script.as_ptr()), &done());
         }
@@ -1304,10 +1434,11 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         // A document that has the script is told the level; one that hasn't is given the script,
         // unless the level is back to full, which is how it plays without it.
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let live = wide(&if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say });
+        let said = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
+        let live = wide(&said);
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
-            let _ = webview.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+            crate::media::quietly(&webview, &said, |_| {});
             for frame in &frames {
                 let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
             }
@@ -1441,6 +1572,9 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     arguments.SetHandled(true)?;
                     emit(json!({ "e": "open", "urls": [address], "popup": true }));
                     return Ok(());
+                }
+                if crate::agents::glimpse(&opener) {
+                    return arguments.SetHandled(true);
                 }
                 if links::window(&opener, &arguments, &address, by_user, !key_held(VK_CONTROL) && !key_held(VK_SHIFT)) {
                     return arguments.SetHandled(true);
@@ -1608,6 +1742,7 @@ pub fn close(id: &str) {
     let (view, pages, device) = app(|app| {
         app.pending.remove(id);
         app.volumes.remove(id);
+        app.silent.remove(id);
         app.order.retain(|other| other != id);
         app.panes.retain(|pane| pane.id != id);
         let target = Target::Page(id.to_string());

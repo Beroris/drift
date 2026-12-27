@@ -140,10 +140,12 @@
 .live-head .count.fresh { color: var(--text); }
 
 /* Word that a pinned tab's source has something new: see news.js. On a row it's where the close
-   button comes under the mouse, and gives way to it. */
-.tab.news .side::before, .tile.news::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.tab.news .side::before { margin: 0 8px; }
-.tab.news:hover .side::before { display: none; }
+   button comes under the mouse, and gives way to it. The mark of a split, where the tab is in one,
+   comes before it. */
+.tab.news .side::after, .tile.news::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.tab.news .side::after { margin: 0 8px; }
+.tab.news.paired .side::after { margin-left: 4px; }
+.tab.news:hover .side::after { display: none; }
 .tile.news::after { position: absolute; top: 7px; right: 7px; }
 
 .tab.live { height: 32px; padding-left: 18px; }

@@ -14,8 +14,8 @@ use objc2::runtime::{AnyObject, Bool, ProtocolObject};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_foundation::NSObjectNSKeyValueObserverRegistration;
-use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventPhase, NSMenu, NSMenuItem, NSView};
-use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURLRequest};
+use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSEvent, NSEventModifierFlags, NSEventPhase, NSEventType, NSMenu, NSMenuItem, NSView};
+use objc2_foundation::{NSNumber, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL, NSURLRequest};
 use objc2_web_kit::{WKAudiovisualMediaTypes, WKContentWorld, WKFrameInfo, WKPreferences, WKUserContentController, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -46,6 +46,12 @@ pub struct WebIvars {
     pub watched: Cell<bool>,
     /// Drift's items for the menu a right click is about to open: what was under the mouse.
     pub clicked: RefCell<Option<Value>>,
+    /// How much smaller it's drawn than it is, across and down, when it's on a card in the brain view.
+    pub drawn: Cell<Option<(f64, f64)>>,
+    /// It isn't told when the mouse moves: see [`WebView::hear`].
+    pub deaf: Cell<bool>,
+    /// It's being told that the mouse has gone.
+    pub leaving: Cell<bool>,
 }
 
 define_class!(
@@ -71,6 +77,13 @@ define_class!(
         /// interface is told as each turn starts, ahead of the turn itself.
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, event: &NSEvent) {
+            // Over a page on a card, it zooms the canvas the card is on.
+            if self.ivars().drawn.get().is_some() && event.modifierFlags().intersects(NSEventModifierFlags::Control | NSEventModifierFlags::Command) {
+                if let Some(ui) = app(|app| app.ui.as_ref().map(|ui| ui.web.clone())) {
+                    let _: () = unsafe { msg_send![&*ui, scrollWheel: event] };
+                }
+                return;
+            }
             let starts = event.momentumPhase().is_empty() && (event.phase().is_empty() || event.phase().contains(NSEventPhase::Began));
             if self.ivars().ui && starts {
                 emit(json!({ "e": "wheel", "mouse": !event.hasPreciseScrollingDeltas() }));
@@ -79,6 +92,80 @@ define_class!(
             unsafe {
                 let _: () = msg_send![super(self), scrollWheel: event];
             }
+        }
+
+        /// And so does a pinch.
+        #[unsafe(method(magnifyWithEvent:))]
+        fn magnify(&self, event: &NSEvent) {
+            if self.ivars().drawn.get().is_none() {
+                return unsafe { msg_send![super(self), magnifyWithEvent: event] };
+            }
+            if let Some(ui) = app(|app| app.ui.as_ref().map(|ui| ui.web.clone())) {
+                let _: () = unsafe { msg_send![&*ui, magnifyWithEvent: event] };
+            }
+        }
+
+        #[unsafe(method(smartMagnifyWithEvent:))]
+        fn smart_magnify(&self, event: &NSEvent) {
+            if self.ivars().drawn.get().is_none() {
+                unsafe { msg_send![super(self), smartMagnifyWithEvent: event] }
+            }
+        }
+
+        // Only a page's layer is made smaller when it's drawn on a card, which AppKit's sums know
+        // nothing of. WebKit asks these four where the mouse is in the page, and where in the window
+        // a list or a word being typed is.
+        #[unsafe(method(convertPoint:fromView:))]
+        fn point_from(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let point: NSPoint = unsafe { msg_send![super(self), convertPoint: point, fromView: view] };
+            let (across, down) = self.drawn_from(view);
+            NSPoint::new(point.x / across, point.y / down)
+        }
+
+        #[unsafe(method(convertPoint:toView:))]
+        fn point_to(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let (across, down) = self.drawn_from(view);
+            unsafe { msg_send![super(self), convertPoint: NSPoint::new(point.x * across, point.y * down), toView: view] }
+        }
+
+        #[unsafe(method(convertRect:fromView:))]
+        fn rect_from(&self, rect: NSRect, view: Option<&NSView>) -> NSRect {
+            let rect: NSRect = unsafe { msg_send![super(self), convertRect: rect, fromView: view] };
+            let (across, down) = self.drawn_from(view);
+            NSRect::new(NSPoint::new(rect.origin.x / across, rect.origin.y / down), NSSize::new(rect.size.width / across, rect.size.height / down))
+        }
+
+        #[unsafe(method(convertRect:toView:))]
+        fn rect_to(&self, rect: NSRect, view: Option<&NSView>) -> NSRect {
+            let (across, down) = self.drawn_from(view);
+            let rect = NSRect::new(NSPoint::new(rect.origin.x * across, rect.origin.y * down), NSSize::new(rect.size.width * across, rect.size.height * down));
+            unsafe { msg_send![super(self), convertRect: rect, toView: view] }
+        }
+
+        /// WebKit opens a page's list from a bare view that it puts in the page's for the while.
+        #[unsafe(method(addSubview:))]
+        fn add_subview(&self, view: &NSView) {
+            let _: () = unsafe { msg_send![super(self), addSubview: view] };
+            if self.ivars().drawn.get().is_some() && view.class() == NSView::class() {
+                // ListSpot adds nothing to what an NSView holds, so one can be made into the other.
+                unsafe { AnyObject::set_class(view, ListSpot::class()) };
+            }
+        }
+
+        /// WebKit pays no heed to a mouse outside this while the page has the keyboard. On a card
+        /// AppKit would work it out from the page's full size, most of which can be off the window.
+        #[unsafe(method(visibleRect))]
+        fn visible_rect(&self) -> NSRect {
+            if self.ivars().leaving.get() {
+                return NSRect::new(NSPoint::new(-1e6, -1e6), NSSize::new(2e6, 2e6));
+            }
+            let around = unsafe { self.superview() }.filter(|_| self.ivars().drawn.get().is_some() && !self.isHidden());
+            let Some(around) = around else { return unsafe { msg_send![super(self), visibleRect] } };
+            let (page, seen) = (self.bounds(), self.convertRect_fromView(around.bounds(), Some(&around)));
+            let (left, top) = (page.origin.x.max(seen.origin.x), page.origin.y.max(seen.origin.y));
+            let right = (page.origin.x + page.size.width).min(seen.origin.x + seen.size.width);
+            let bottom = (page.origin.y + page.size.height).min(seen.origin.y + seen.size.height);
+            NSRect::new(NSPoint::new(left, top), NSSize::new((right - left).max(0.0), (bottom - top).max(0.0)))
         }
 
         #[unsafe(method(becomeFirstResponder))]
@@ -123,9 +210,103 @@ define_class!(
     }
 );
 
+define_class!(
+    /// Where a page's list opens from while the page is on a card. AppKit works out where this view
+    /// is without asking the page's, so it's moved to where the list's field is drawn, once WebKit
+    /// has asked where in it to open the list.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "DriftListSpot"]
+    struct ListSpot;
+
+    impl ListSpot {
+        #[unsafe(method(convertPoint:fromView:))]
+        fn point_from(&self, point: NSPoint, view: Option<&NSView>) -> NSPoint {
+            let at: NSPoint = unsafe { msg_send![super(self), convertPoint: point, fromView: view] };
+            let page = view.filter(|view| self.isDescendantOf(view)).and_then(|view| view.downcast_ref::<WebView>());
+            let Some((across, down)) = page.and_then(|page| page.ivars().drawn.get()) else { return at };
+            let NSRect { origin, size } = self.frame();
+            let small = NSSize::new(size.width * across, size.height * down);
+            self.setFrame(NSRect::new(NSPoint::new(origin.x * across, origin.y * down), small));
+            // What's measured from the field's far edge still is.
+            let along = |at: f64, full: f64, small: f64| if at >= full { at - full + small } else { at };
+            NSPoint::new(along(at.x, size.width, small.width), along(at.y, size.height, small.height))
+        }
+    }
+);
+
 impl WebView {
+    /// Says how much smaller it's drawn than it is, or that it isn't.
+    pub fn draw_at(&self, by: Option<(f64, f64)>) {
+        let by = by.filter(|(across, down)| *across > 0.0 && *down > 0.0);
+        let was = self.ivars().drawn.replace(by);
+        if was.is_some() != by.is_some() && !self.ivars().ui {
+            self.apply_swipe();
+            self.hear(by.is_none());
+        }
+    }
+
+    /// Whether a swipe goes back and forward: as the setting says, but never on a card, where WebKit
+    /// would slide the whole page about over the other cards. A page that's asleep is told once it's
+    /// woken.
+    fn apply_swipe(&self) {
+        if !crate::rest::resting(self) {
+            unsafe { self.setAllowsBackForwardNavigationGestures(self.ivars().drawn.get().is_none() && setting_bool("swipe", true)) };
+        }
+    }
+
+    /// Says whether the page is to be told when the mouse moves. WebKit goes by the view's frame,
+    /// which for a page on a card lies over other cards too, so such a page is told only while the
+    /// mouse is on it: see `window::heed`. Answers whether that's a change.
+    pub fn hear(&self, on: bool) -> bool {
+        if self.ivars().deaf.replace(!on) != on {
+            return false;
+        }
+        if !on && !self.isHidden() && !crate::rest::resting(self) {
+            self.mouse_gone();
+        }
+        self.ignore_moves(!on);
+        true
+    }
+
+    fn ignore_moves(&self, on: bool) {
+        if responds(self, sel!(_setIgnoresMouseMoveEvents:)) {
+            let _: () = unsafe { msg_send![self, _setIgnoresMouseMoveEvents: on] };
+        }
+    }
+
+    /// Tells the page of the mouse having moved to where `event` says, also one that isn't to be
+    /// told of others.
+    pub fn moved(&self, event: &NSEvent) {
+        if responds(self, sel!(_simulateMouseMove:)) {
+            self.ignore_moves(false);
+            let _: () = unsafe { msg_send![self, _simulateMouseMove: event] };
+            self.ignore_moves(self.ivars().deaf.get());
+        }
+    }
+
+    /// Tells the page that the mouse isn't over it any more, so nothing in it stays lit up.
+    fn mouse_gone(&self) {
+        let Some(window) = self.window() else { return };
+        let far = NSPoint::new(-1e5, -1e5);
+        let now = objc2_foundation::NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(NSEventType::MouseMoved, far, NSEventModifierFlags::empty(), now, window.windowNumber(), None, 0, 0, 0.0);
+        if let Some(event) = event {
+            self.ivars().leaving.set(true);
+            self.moved(&event);
+            self.ivars().leaving.set(false);
+        }
+    }
+
+    /// How much smaller it's drawn, as `view` has it. What's inside the page's view is made smaller
+    /// along with it, so to that it isn't.
+    fn drawn_from(&self, view: Option<&NSView>) -> (f64, f64) {
+        let inside = |view: &NSView| view.isDescendantOf(self);
+        self.ivars().drawn.get().filter(|_| !view.is_some_and(inside)).unwrap_or((1.0, 1.0))
+    }
+
     fn make(mtm: MainThreadMarker, config: &WKWebViewConfiguration, ui: bool) -> Retained<WebView> {
-        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None) });
+        let this = WebView::alloc(mtm).set_ivars(WebIvars { ui, watched: Cell::new(false), clicked: RefCell::new(None), drawn: Cell::new(None), deaf: Cell::new(false), leaving: Cell::new(false) });
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
         unsafe { msg_send![super(this), initWithFrame: frame, configuration: config] }
     }
@@ -350,13 +531,12 @@ pub fn listen(id: &str, on: bool) {
     give_scripts(id, &scripts, mtm);
     each_frame(&web.clone(), move |frames| {
         let Some(mtm) = MainThreadMarker::new() else { return };
+        let world = unsafe { WKContentWorld::pageWorld(mtm) };
         let (page, drift) = if on { console_scripts() } else { (String::new(), "globalThis.__driftHeard?.stop()".to_string()) };
         for frame in frames {
-            unsafe {
-                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&drift), frame.as_deref(), &drift_world(mtm), None);
-                if on {
-                    web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&page), frame.as_deref(), &WKContentWorld::pageWorld(mtm), None);
-                }
+            run_quietly(&web, &drift, frame.as_deref(), &drift_world(mtm));
+            if on {
+                run_quietly(&web, &page, frame.as_deref(), &world);
             }
         }
     });
@@ -607,11 +787,18 @@ pub enum World {
 }
 
 /// Runs `code`, an expression, in a page or a frame of it, waits for what it comes to and hands
-/// that over. WebKit takes it for something the person did, so it may start sound.
+/// that over. The page doesn't take it for something the person did.
 pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
+    ask_as(web, frame, world, false, code, then);
+}
+
+/// The same. With `touch` the page takes it for a click, which is what lets a video leave the page
+/// or start with its sound on, and counts from then on. WebKit's public calls always do that; the
+/// ones that don't came with macOS 15.4 and, for [`run_quietly`], 15.0.
+pub fn ask_as(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, touch: bool, code: &str, then: impl FnOnce(Result<Value, String>) + 'static) {
     if crate::rest::sleeping(web) {
         let (page, inside, code) = (web.retain(), frame.map(|frame| frame.retain()), code.to_string());
-        return crate::rest::awake(web, move || ask_frame(&page, inside.as_deref(), world, &code, then));
+        return crate::rest::awake(web, move || ask_as(&page, inside.as_deref(), world, touch, &code, then));
     }
     let Some(mtm) = MainThreadMarker::new() else { return then(Err("not now".into())) };
     let body = format!("const it = await (\n{}\n);\nreturn it === undefined ? null : JSON.stringify(it);", code.trim_end().trim_end_matches(';'));
@@ -630,7 +817,13 @@ pub fn ask_frame(web: &WKWebView, frame: Option<&WKFrameInfo>, world: World, cod
         World::Drift => drift_world(mtm),
         World::Tools => tools_world(mtm).0,
     };
-    unsafe { web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done)) };
+    unsafe {
+        if !touch && responds(web, sel!(_callAsyncJavaScript:arguments:inFrame:inContentWorld:withUserGesture:completionHandler:)) {
+            let _: () = msg_send![web, _callAsyncJavaScript: &*ns(&body), arguments: None::<&AnyObject>, inFrame: frame, inContentWorld: &*world, withUserGesture: false, completionHandler: &*done];
+        } else {
+            web.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&ns(&body), None, frame, &world, Some(&done));
+        }
+    }
 }
 
 /// The same in Drift's own world in the main frame, with null for whatever goes wrong.
@@ -638,7 +831,21 @@ pub fn ask(web: &WKWebView, code: &str, then: impl FnOnce(Value) + 'static) {
     ask_frame(web, None, World::Drift, code, move |answer| then(answer.unwrap_or(Value::Null)));
 }
 
-/// Runs a script in a web view's main frame, in the page's world, and forgets it.
+/// Runs a script in a page that's awake, or in a frame of it, and forgets it. The page doesn't take
+/// it for a click.
+fn run_quietly(web: &WKWebView, script: &str, frame: Option<&WKFrameInfo>, world: &WKContentWorld) {
+    unsafe {
+        if responds(web, sel!(_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:)) {
+            let done = None::<&block2::Block<dyn Fn(*mut AnyObject, *mut objc2_foundation::NSError)>>;
+            let _: () = msg_send![web, _evaluateJavaScript: &*ns(script), withSourceURL: None::<&NSURL>, inFrame: frame, inContentWorld: world, withUserGesture: false, completionHandler: done];
+        } else {
+            web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), frame, world, None);
+        }
+    }
+}
+
+/// Runs a script in the interface, or another web view that's no website, in the page's world, and
+/// forgets it.
 pub fn run_script(web: &WKWebView, script: &str) {
     if crate::rest::sleeping(web) {
         let (page, script) = (web.retain(), script.to_string());
@@ -654,7 +861,7 @@ pub fn run_in_drift(web: &WKWebView, script: &str) {
         return crate::rest::awake(web, move || run_in_drift(&page, &script));
     }
     let Some(mtm) = MainThreadMarker::new() else { return };
-    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(script), None, &drift_world(mtm), None) };
+    run_quietly(web, script, None, &drift_world(mtm));
 }
 
 /// Loads a page whose web content process ended while it was out of sight, now it's shown.
@@ -789,13 +996,12 @@ pub fn apply_theme(id: &str, web: &WebView) {
 pub fn apply_everywhere() {
     let pages: Vec<(String, Retained<WebView>)> = app(|app| app.views.iter().map(|(id, view)| (id.clone(), view.web.clone())).collect());
     let Some(mtm) = MainThreadMarker::new() else { return };
-    let swipe = setting_bool("swipe", true);
     let warn = setting_bool("smartScreen", false);
     let rest = setting_bool("restCovered", true);
     for (id, web) in &pages {
         apply_theme(id, web);
         unsafe {
-            web.setAllowsBackForwardNavigationGestures(swipe);
+            web.apply_swipe();
             let config = web.configuration();
             config.preferences().setFraudulentWebsiteWarningEnabled(warn);
             set_keep_pages(&config.preferences());
@@ -807,6 +1013,16 @@ pub fn apply_everywhere() {
         }
     }
     crate::links::tell(&pages.iter().filter(|(id, _)| !id.starts_with('~')).map(|(_, web)| web.clone()).collect::<Vec<_>>());
+}
+
+/// A page isn't asleep any more: it's told what it couldn't be meanwhile, as WebKit stops Drift if
+/// it's said to one that is.
+pub fn woken(web: &WKWebView) {
+    let Some((web, muted)) = app(|app| app.id_of(web).map(|id| (app.views[&id].web.clone(), app.muted.get(&id).copied()))) else { return };
+    web.apply_swipe();
+    if let Some(on) = muted {
+        set_muted(&web, on);
+    }
 }
 
 /// Instant back and forward: WebKit keeps the pages a tab has just left, ready to show again.
@@ -840,9 +1056,9 @@ pub fn responds(object: &AnyObject, selector: objc2::runtime::Sel) -> bool {
 
 // ---------- Sound ----------
 
-/// Mutes a page, or lets it play.
+/// Mutes a page, or lets it play. One that's asleep is told once it's woken: see [`woken`].
 pub fn set_muted(web: &WKWebView, on: bool) {
-    if responds(web, sel!(_setPageMuted:)) {
+    if !crate::rest::resting(web) && responds(web, sel!(_setPageMuted:)) {
         unsafe {
             let _: () = msg_send![web, _setPageMuted: if on { 1usize } else { 0usize }];
         }
@@ -898,11 +1114,9 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
         let live = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
         let world = unsafe { WKContentWorld::pageWorld(mtm) };
-        unsafe {
-            web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), None, &world, None);
-            for frame in frames.iter().filter(|frame| !frame.isMainFrame()) {
-                web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&live), Some(frame), &world, None);
-            }
+        run_quietly(&web, &live, None, &world);
+        for frame in frames.iter().filter(|frame| !unsafe { frame.isMainFrame() }) {
+            run_quietly(&web, &live, Some(frame), &world);
         }
     }
     if settled {
@@ -971,13 +1185,14 @@ fn keys_saying(detail: &str) -> String {
 
 /// Has the Vim keys script in a page's main frame do something, for a key pressed in a frame
 /// inside it that had no use for it, or in the interface. Only what's done in a page: scrolling
-/// and link hints.
+/// and link hints. It's a key the person pressed, so the page may take it for one: a hint has to be
+/// able to open a link.
 pub fn keys_press(id: &str, what: &str) {
     if !setting_bool("vimKeys", false) || !vim_list().iter().any(|each| each["id"] == what && each["page"] == true) {
         return;
     }
     if let Some(web) = web(id) {
-        run_in_drift(&web, &keys_saying(&format!("k{what}")));
+        ask_as(&web, None, World::Drift, true, &keys_saying(&format!("k{what}")), |_| {});
     }
 }
 
@@ -996,7 +1211,7 @@ pub fn apply_keys(was: Option<String>) {
         each_frame(&web.clone(), move |frames| {
             let Some(mtm) = MainThreadMarker::new() else { return };
             for frame in frames {
-                unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), frame.as_deref(), &drift_world(mtm), None) };
+                run_quietly(&web, &script, frame.as_deref(), &drift_world(mtm));
             }
         });
     }
@@ -1106,21 +1321,13 @@ pub fn find(id: &str, text: &str, back: bool, answer: impl FnOnce(Value) + 'stat
 
 /// How many times the text is in the page, counted in Drift's own script world.
 fn count_matches(web: &WKWebView, text: &str, found: bool, answer: impl FnOnce(Value) + 'static) {
-    let Some(mtm) = MainThreadMarker::new() else { return answer(json!({ "found": found })) };
     let script = format!(
         "(() => {{ const q = {}.toLowerCase(); if (!q || !document.body) return 0; let n = 0; const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); \
          while (walk.nextNode() && n < 1000) {{ const node = walk.currentNode; const parent = node.parentElement; if (parent && (parent.closest('script,style,noscript') || !parent.getClientRects().length)) continue; \
          const t = node.data.toLowerCase(); let i = t.indexOf(q); while (i >= 0 && n < 1000) {{ n++; i = t.indexOf(q, i + q.length); }} }} return n; }})()",
         json!(text)
     );
-    let answer = RefCell::new(Some(answer));
-    let done = block2::RcBlock::new(move |value: *mut AnyObject, _error: *mut objc2_foundation::NSError| {
-        let count = unsafe { value.as_ref() }.and_then(|value| value.downcast_ref::<NSNumber>()).map_or(0, |number| number.integerValue());
-        if let Some(answer) = answer.borrow_mut().take() {
-            answer(json!({ "found": found, "count": count.max(i64::from(found) as isize) }));
-        }
-    });
-    unsafe { web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(&ns(&script), None, &drift_world(mtm), Some(&done)) };
+    ask(web, &script, move |count| answer(json!({ "found": found, "count": count.as_i64().unwrap_or(0).max(i64::from(found)) })));
 }
 
 /// Takes away what finding left selected.
