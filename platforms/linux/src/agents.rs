@@ -53,7 +53,7 @@ const ACTING: Duration = Duration::from_secs(2);
 const KEPT_MESSAGES: usize = 300;
 
 type Reply = Box<dyn FnOnce(Value)>;
-type Done = Box<dyn FnOnce(Result<Value, String>)>;
+pub type Done = Box<dyn FnOnce(Result<Value, String>)>;
 
 #[derive(Default)]
 struct State {
@@ -64,6 +64,8 @@ struct State {
     /// Requests for one of the owner's tabs that the owner hasn't answered, by number.
     asks: HashMap<u64, Ask>,
     asked: u64,
+    /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
+    leaving: HashSet<String>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -170,7 +172,7 @@ pub fn glimpse(id: &str) -> bool {
 
 /// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.leaving.contains(id) || state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -211,15 +213,34 @@ pub fn gone(connection: u64) {
             waiter(json!({ "error": "The tool went before the owner answered." }));
         }
     }
+    crate::fetch::gone(connection);
     for tab in client.tabs {
         let id = tab.id.clone();
         let own = tab.shared.is_none();
         let_go(tab);
         if own {
-            emit(json!({ "e": "ai.close", "id": id }));
+            leave(&id);
         }
     }
     tell();
+}
+
+/// Whether a tab was a tool's own and is only waiting to be closed.
+pub fn leaving(id: &str) -> bool {
+    state(|state| state.leaving.contains(id))
+}
+
+/// A page has closed: nothing more can come from it.
+pub fn shut(id: &str) {
+    state(|state| state.leaving.remove(id));
+}
+
+/// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
+/// held to what a tool may do.
+fn leave(id: &str) {
+    state(|state| state.leaving.insert(id.to_string()));
+    crate::fetch::closed(id);
+    emit(json!({ "e": "ai.close", "id": id }));
 }
 
 /// Stops listening to a tab, and takes off what the tool changed about one that was the owner's.
@@ -265,7 +286,7 @@ pub fn told() {
 }
 
 /// Tells the interface who's connected and which tabs each has, for the sidebar and Settings.
-fn tell() {
+pub fn tell() {
     let (on, clients, asks) = state(|state| {
         let mut clients: Vec<(u64, Value)> = state
             .clients
@@ -293,7 +314,7 @@ fn tell() {
     if clients.iter().all(|client| client["allowed"] != "asking") && asks.is_empty() {
         crate::notify::seen(NUDGE);
     }
-    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe, "shut": pipe::shut() }));
+    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe, "shut": pipe::shut(), "downloads": crate::fetch::shown() }));
 }
 
 /// The tools the owner has said yes to, on this computer.
@@ -310,7 +331,7 @@ const NUDGE: &str = "ai";
 
 /// Lets the owner know something is waiting for them, without taking them away from what they're
 /// doing: with a notification if another program is in front. It says nothing a tool wrote.
-fn nudge() {
+pub fn nudge() {
     if app::window().is_some_and(|window| !window.is_active()) {
         crate::notify::show(NUDGE, "An AI tool is waiting for you", "Drift has a question about it. Nothing happens until you answer.");
     }
@@ -386,8 +407,15 @@ pub fn unshare(id: &str) {
 }
 
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
-pub fn closed(id: &str) {
+pub fn closed(id: &str, kept: bool) {
+    crate::fetch::closed(id);
     let had = state(|state| {
+        if kept {
+            state.leaving.remove(id);
+        } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
+            // Its page is still there for a moment.
+            state.leaving.insert(id.to_string());
+        }
         state.loads.remove(id);
         state.going.remove(id);
         state.arrived.remove(id);
@@ -402,7 +430,7 @@ pub fn closed(id: &str) {
         had
     });
     // One that's still there is the owner's now, and goes by the owner's settings.
-    if let Some(sheet) = app::sheet(id).filter(|_| had) {
+    if let Some(sheet) = app::sheet(id).filter(|_| (had || kept) && !leaving(id)) {
         undress(id);
         sheet.set_settings(&view::settings(false));
         hush(id);
@@ -584,6 +612,26 @@ pub fn keeps(id: &str, what: &'static str) -> bool {
         heard(id, json!({ "kind": "drift", "text": format!("Drift stopped the page opening {what}: that's left to the owner.") }));
     }
     keeps
+}
+
+/// A file started in a tool's own tab without [`crate::fetch`] having caught it, and was stopped.
+/// If no tool is at work there it may have been the owner who pressed it: the interface says why
+/// nothing came.
+pub fn stopped(id: &str) {
+    heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
+    let quiet = state(|state| {
+        state.kept.insert(id.to_string(), "a download");
+        state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.calls == 0))
+    });
+    if quiet {
+        emit(json!({ "e": "ai.blocked", "id": id }));
+    }
+}
+
+/// Asks tools_guard.js which part of a page, just clicked for a file, is going to `url`, or opening a
+/// `window` for it: "page" for the page itself or a frame of its own, "other", "unsure" or "early".
+pub fn set_off(id: &str, url: &str, window: bool, then: impl FnOnce(Result<String, String>) + 'static) {
+    in_page(id, &format!("return guard.whose({}, {window});", json!(url)), SCRIPT_WAIT, move |whose| then(whose.map(|whose| whose.as_str().unwrap_or("").to_string())));
 }
 
 /// Whether a tool may use a page, as its own or because it was shared.
@@ -962,7 +1010,7 @@ fn ask(connection: u64, args: &Value, done: Done) {
 }
 
 /// Notes that a call on a tab has begun, so the tab isn't let go of while it runs.
-fn began(connection: u64, id: &str) {
+pub fn began(connection: u64, id: &str) {
     count(connection, id, |calls| calls + 1);
     hush(id);
 }
@@ -976,7 +1024,7 @@ fn count(connection: u64, id: &str, change: impl FnOnce(u32) -> u32) {
 }
 
 /// Notes that a call on a tab has ended.
-fn ended(connection: u64, id: &str) {
+pub fn ended(connection: u64, id: &str) {
     count(connection, id, |calls| calls.saturating_sub(1));
     // What the page makes of it may come a little later.
     let id = id.to_string();
@@ -1115,7 +1163,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             let own = tab.shared.is_none();
             let_go(tab);
             if own {
-                emit(json!({ "e": "ai.close", "id": id }));
+                leave(&id);
             }
             tell();
             done(Ok(json!({ "text": if own { format!("Closed {short}.") } else { format!("Gave {short} back to the owner.") } })));
@@ -1193,7 +1241,14 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             // What the page has just said may be waiting to be passed on.
             view::run(&sheet, "globalThis.__driftHeard?.take() ?? null", Some(AI_WORLD), answer);
         }
-        "click" => click(&short, &id, &word("selector"), done),
+        "download" => {
+            let Some((by, own)) = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short).map(|tab| (client.name.clone(), tab.shared.is_none())))) else { return done(Err(format!("You have no tab called {short}."))) };
+            if !own {
+                return done(Err(format!("{short} is the owner's, and files are only downloaded in tabs of your own. Open the page with open_tab first.")));
+            }
+            crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
+        }
+        "click" => click(&short, &id, &word("selector"), None, done),
         "type" => typing(&short, &id, &args, done),
         "fill" => {
             let fields = args["fields"].clone();
@@ -1375,10 +1430,17 @@ fn settle_size(id: String, size: (f64, f64), tries: u32, then: impl FnOnce(Optio
 /// didn't happen.
 const SCRIPTED: &str = "It was done by a script, which a page can tell from a real one, and nothing shows as hovered.";
 
-fn click(short: &str, id: &str, selector: &str, done: Done) {
+/// Clicks what `selector` finds. `file` is the number of the file the click is for, if it's for one.
+pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
     let (tab, page, what) = (short.to_string(), id.to_string(), selector.to_string());
     let aim = drift_mcp::page_script("aim", &json!({ "selector": selector }));
-    let body = format!("const at = (\n{}\n); return {{ hit: guard.click(at), covered: at.covered }};", aim.trim_end());
+    let place = match file.map(crate::fetch::pressing) {
+        Some(None) => return done(Err(format!("{what} wasn't clicked."))),
+        // It has to be the page that was looked at.
+        Some(Some(place)) => format!("guard.here({});", json!(place)),
+        None => String::new(),
+    };
+    let body = format!("{place} const at = (\n{}\n); return {{ hit: guard.click(at, {}), covered: at.covered }};", aim.trim_end(), file.is_some());
     act_on(id, &body, done, move |came, went, done| {
         let came = match came {
             Ok(came) => came,

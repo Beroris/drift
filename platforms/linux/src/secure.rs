@@ -33,6 +33,8 @@ struct Sent {
 struct State {
     /// Hosts that may load over plain `http` until Drift closes: at home, or allowed by hand.
     fine: HashSet<String>,
+    /// Hosts whose doubtful certificate the person let past until Drift closes.
+    trusted: HashSet<String>,
     sent: HashMap<String, Sent>,
     /// Pages stopped here, the end of whose load is nobody else's business.
     stopped: HashSet<String>,
@@ -228,6 +230,16 @@ pub fn allow(address: &str) -> bool {
         state(|state| state.fine.insert(host));
         true
     })
+}
+
+/// The person chose to open `host` with a certificate nobody vouches for.
+pub fn trusted(host: &str) {
+    state(|state| state.trusted.insert(host.trim_end_matches('.').to_string()));
+}
+
+/// Whether the person has let a certificate past for the host in `address`, whichever it was.
+pub fn let_past(address: &str) -> bool {
+    host_of(address).is_some_and(|host| state(|state| state.trusted.contains(host.trim_end_matches('.'))))
 }
 
 /// Whether an address is the page that says a site has no secure version.

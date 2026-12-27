@@ -82,11 +82,10 @@ fn report(name: &str, download: &webkit::Download, state: &str) {
 
 /// The engine has started to fetch a file.
 pub fn begun(download: &webkit::Download) {
-    // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
     let from = tab(download);
     if crate::agents::owns(&from) {
-        crate::agents::keeps(&from, "a download");
-        return download.cancel();
+        return crate::fetch::started(&from, download);
     }
     download.connect_decide_destination(|download, suggested| {
         let kind = KINDS.with(|kinds| {
@@ -186,6 +185,9 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
     match what {
         "dl.cancel" => {
             let name = word("name");
+            if name.starts_with(crate::fetch::MARK) {
+                return answer(json!(crate::fetch::stop(&name)));
+            }
             let found = GOING.with(|going| going.borrow().iter().find(|(each, _)| *each == name).map(|(_, download)| download.clone()));
             if let Some(download) = &found {
                 download.cancel();
@@ -197,6 +199,8 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
         "dl.open" | "dl.show" => {
             let path = PathBuf::from(word("path"));
             let there = path.is_absolute() && path.exists();
+            // A program that an AI tool fetched is shown, and never started from here.
+            let shown = message.get("ai").and_then(Value::as_bool).unwrap_or(false) && drift_mcp::downloads::program(&path.to_string_lossy());
             if there {
                 let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)));
                 let window = app(|app| app.window.clone());
@@ -205,7 +209,7 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
                         log!("opening a file: {error}");
                     }
                 };
-                if what == "dl.open" { launcher.launch(window.as_ref(), gio::Cancellable::NONE, done) } else { launcher.open_containing_folder(window.as_ref(), gio::Cancellable::NONE, done) }
+                if what == "dl.open" && !shown { launcher.launch(window.as_ref(), gio::Cancellable::NONE, done) } else { launcher.open_containing_folder(window.as_ref(), gio::Cancellable::NONE, done) }
             }
             answer(json!(there));
         }

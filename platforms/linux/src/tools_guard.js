@@ -192,7 +192,53 @@
     if (now !== root.body) for (const kind of ['focus', 'focusin']) say(now, kind, was);
     return true;
   };
-  const click = ({ x: left, y: top }) => {
+
+  // ---------- A click for a file ----------
+
+  /** Since the last click made for a file: the link it was on, and where the page and the frames it can
+   *  see into have gone, as the engine says inside each. */
+  let clicked = null;
+  const eared = new WeakSet();
+  const bare = (url) => String(url).split('#')[0];
+  /** Every window in the page that can be seen into, and whether there are others. A window counts its
+   *  frames wherever they are, in a closed shadow root too. */
+  const windows = () => {
+    const seen = [];
+    let others = false;
+    const gather = (win) => {
+      seen.push(win);
+      for (let each = 0; each < win.length; each++) {
+        try {
+          if (!win[each].document) throw 0;
+          gather(win[each]);
+        } catch {
+          others = true;
+        }
+      }
+    };
+    gather(window);
+    return { seen, others };
+  };
+  const hearGoing = () => {
+    for (const win of windows().seen) {
+      if (!win.navigation?.addEventListener || eared.has(win.navigation)) continue;
+      eared.add(win.navigation);
+      win.navigation.addEventListener('navigate', (event) => clicked?.went.push(bare(event.destination.url)));
+    }
+  };
+  /** Which part of the page is behind what's going to `url`, or opening a `opens` window for it: the
+   *  page itself or a frame of its own ('page'), an advertisement or the like ('other'), or 'unsure'.
+   *  'early' if it wasn't clicked yet. */
+  const whose = (url, opens) => {
+    if (!clicked) return 'early';
+    url = bare(url);
+    const { seen, others } = windows();
+    if (!others || clicked.link === url || clicked.went.includes(url)) return 'page';
+    if (seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'page';
+    return !opens && window.navigation?.addEventListener ? 'other' : 'unsure';
+  };
+
+  const click = ({ x: left, y: top }, file = false) => {
     const { at, x, y } = hit(left, top);
     if (at.closest(':disabled')) throw new Error(`${name(at)} is disabled, so it can\u2019t be clicked.`);
     const pressed = at.closest('a, button, input, select, textarea, summary');
@@ -200,6 +246,10 @@
     const kind = opens(at) ?? opens(control);
     if (kind === 'file') throw new Error(`${name(at)} opens a panel to choose a file, which is left to the owner.`);
     if (kind) throw new Error(`${name(at)} opens a menu or a picker on the owner\u2019s screen, so it wasn\u2019t clicked. Set it with fill.`);
+    if (file) {
+      hearGoing();
+      clicked = { link: bare(at.closest('a[href], area[href]')?.href ?? ''), went: [] };
+    }
     const win = at.ownerDocument.defaultView;
     const point = { bubbles: true, cancelable: true, composed: true, view: win, clientX: x, clientY: y, screenX: x, screenY: y };
     const pointer = (what, more) => at.dispatchEvent(new win.PointerEvent(what, { ...point, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: -1, ...more }));
@@ -367,6 +417,7 @@
       }
     },
     click,
+    whose,
     type(words, key) {
       const at = keyboard();
       if (words) insert(at, words);

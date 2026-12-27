@@ -1,0 +1,794 @@
+#!/usr/bin/env python3
+"""What AI tools may and may not download, tried in a real Drift on Linux.
+
+    python3 platforms/linux/tests/downloads.py --drift target/fast/drift [--only name,name] [--out folder]
+
+It's the counterpart of platforms/windows/tests/downloads.ps1. Everything happens in a network of its own
+that has no way out: the sites are servers in this script, under names that are kept for examples, and
+nobody outside can be reached. That needs `unshare` to be allowed, or sudo. Drift runs in it with a
+profile of its own, on a screen nobody sees, so it needs Xvfb, dbus-run-session and openssl too.
+
+--off is for a Drift built with switches for its own checks, which only a test build has: it turns one
+off, to show that the test which looks after it fails then. --with is for such a build as well.
+"""
+import argparse, atexit, http.server, json, os, pathlib, random, re, shutil, signal, socket, socketserver, ssl, struct, subprocess, sys, threading, time, traceback
+from urllib.parse import quote, unquote
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--drift', required=True)
+parser.add_argument('--only', default='')
+parser.add_argument('--off', default='')
+parser.add_argument('--with', dest='more', default='')
+parser.add_argument('--out', default='/tmp/drift-downloads')
+parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
+given = parser.parse_args()
+DRIFT, OUT = os.path.realpath(given.drift), pathlib.Path(given.out).resolve()
+UI = pathlib.Path(__file__).resolve().parents[3] / 'ui'
+SITE, CDN, EVIL, BAD = '25.0.0.11', '25.0.0.12', '25.0.0.13', '25.0.0.14'
+NAMES = {'models.example.com': SITE, 'second.example.com': SITE, 'worker.example.com': SITE, 'cdn.example.net': CDN, 'evil.example.org': EVIL,
+         'later.example.org': EVIL, 'ads.example.org': EVIL, 'badcert.example.org': BAD, 'localtest.me': '127.0.0.1'}
+# These lead somewhere public when Drift looks, and home when it connects a moment later.
+TURNING = {'www.example.org': '127.0.0.1', 'example.net': '::1'}
+
+if not given.inside:
+    shutil.rmtree(OUT, ignore_errors=True)
+    (OUT / 'etc').mkdir(parents=True)
+    etc = OUT / 'etc'
+    run = lambda *words: subprocess.run(words, check=True, capture_output=True, cwd=etc)
+    run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '9', '-subj', '/CN=Drift test CA')
+    also = ','.join('DNS:' + name for name in [*NAMES, *TURNING])
+    for name, names, by in (('good', also, True), ('bad', 'DNS:badcert.example.org', False)):
+        run('openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-keyout', f'{name}.key', '-out', f'{name}.csr', '-subj', '/CN=Drift test')
+        (etc / 'names').write_text(f'subjectAltName={names}\nbasicConstraints=CA:FALSE\n')
+        run('openssl', 'x509', '-req', '-in', f'{name}.csr', '-out', f'{name}.pem', '-days', '8', '-extfile', 'names', *(['-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial'] if by else ['-key', f'{name}.key']))
+    (etc / 'hosts').write_text('127.0.0.1 localhost\n::1 localhost\n' + ''.join(f'{at} {name}\n' for name, at in NAMES.items()))
+    (etc / 'resolv.conf').write_text('nameserver 127.0.0.1\n')
+    (etc / 'nsswitch.conf').write_text('passwd: files\ngroup: files\nhosts: files dns\n')
+    setup = ' && '.join(['ip link set lo up', *(f'ip addr add {at}/32 dev lo' for at in (SITE, CDN, EVIL, BAD)),
+                         *(f'mount --bind {etc}/{name} $(readlink -f /etc/{name})' for name in ('hosts', 'resolv.conf', 'nsswitch.conf')),
+                         f'mount --bind {etc}/ca.pem /etc/ssl/certs/ca-certificates.crt', 'sysctl -qw net.ipv4.ip_unprivileged_port_start=0'])
+    me = f'{sys.executable} -u {os.path.realpath(__file__)} ' + ' '.join(f"'{word}'" for word in sys.argv[1:]) + ' --inside'
+    may = subprocess.run(['unshare', '-rnm', 'true'], capture_output=True).returncode == 0 and subprocess.run(['unshare', '-rn', 'bwrap', '--unshare-user', '--dev-bind', '/', '/', 'true'], capture_output=True).returncode == 0
+    if may:
+        sys.exit(subprocess.run(['unshare', '-rnm', 'sh', '-c', f'{setup} && exec {me}']).returncode)
+    keep = f'setpriv --reuid={os.getuid()} --regid={os.getgid()} --init-groups env HOME={os.environ["HOME"]}'
+    sys.exit(subprocess.run(['sudo', '-n', 'unshare', '-nm', 'sh', '-c', f'{setup} && exec {keep} {me}']).returncode)
+
+# ---------- The sites ----------
+
+FILE = 'https://cdn.example.net/model.stl'
+STL = {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="model.stl"'}
+EVERY = '\ufefftext \0 \r\n \u2028 \U0001f600'.encode() + b''.join(b'a' * (1 << 20) + random.Random(turn).randbytes(1 << 20) for turn in range(3))
+asked, pages, times = [], {}, {}
+turned = {'since': {}}
+
+
+class Web(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def log_message(self, *_):
+        pass
+
+    def head(self, status=200, headers=None):
+        self.send_response(status, 'There' if status < 400 else 'No')
+        for name, value in {'Cache-Control': 'no-store', 'Connection': 'close', **(headers or {})}.items():
+            # As it is, whatever is in it.
+            self._headers_buffer.append(f'{name}: {value}\r\n'.encode('utf-8'))
+        self.end_headers()
+
+    def say(self, body=b'', headers=None, status=200):
+        body = body.encode() if isinstance(body, str) else body
+        self.head(status, {'Content-Length': len(body), **(headers or {})})
+        self.wfile.write(body)
+
+    def pour(self, left, piece=0, wait=0.25):
+        block = random.Random(1).randbytes(piece or 1 << 20)
+        while left > 0:
+            self.wfile.write(block[:left])
+            left -= len(block)
+            if piece:
+                time.sleep(wait)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        self.do_GET()
+
+    def do_GET(self):
+        self.close_connection = True
+        plain, _, query = self.path.partition('?')
+        query = dict(each.partition('=')[::2] for each in query.split('&'))
+        ask = lambda name: unquote(query.get(name, ''))
+        if plain == '/favicon.ico':
+            return self.say(status=404)
+        asked.append(f"{self.server.name} {self.headers.get('Host')} {self.command} {self.path} referer={self.headers.get('Referer', '')} cookie={self.headers.get('Cookie', '')}")
+        text = lambda kind: {'Content-Type': kind}
+        if plain.startswith('/case/'):
+            head = text('text/html; charset=utf-8')
+            head['Set-Cookie'] = 'who=owner; Path=/; HttpOnly; Secure\r\nSet-Cookie: strict=owner; Path=/; Secure; SameSite=Strict\r\nSet-Cookie: deep=owner; Path=/case; Secure'
+            self.say("<!doctype html><title>Case</title><body style='margin:60px'>" + pages.get(plain[6:], 'no such case'), head)
+        elif plain == '/to': self.say(headers={'Location': ask('at')}, status=302)
+        elif plain == '/link': self.say(FILE, text('text/plain'))
+        elif plain == '/page': self.say('<!doctype html><title>A page</title>A page', text('text/html'))
+        elif plain == '/ad': self.say(f"<!doctype html><script>onmessage=()=>location='{FILE}?from=advert'</script>", text('text/html'))
+        elif plain == '/quiet': self.say('<!doctype html>quiet', text('text/html'))
+        elif plain == '/shown.obj': self.say('v 0 0 0\n', text('text/plain'))
+        elif plain == '/inline': self.say('v 0 0 0\n', {**text('text/plain'), 'Content-Disposition': 'inline; filename="part.obj"'})
+        elif plain == '/named': self.say('solid made up\n', {**STL, 'Content-Disposition': "attachment; filename*=UTF-8''" + quote(ask('as'), safe='')})
+        elif plain == '/every': self.say(EVERY, {**STL, 'Content-Disposition': 'attachment; filename="every.bin"'})
+        elif plain == '/packed':
+            import gzip
+            self.say(gzip.compress(EVERY), {**STL, 'Content-Disposition': 'attachment; filename="every.bin"', 'Content-Encoding': 'gzip'})
+        elif plain == '/disguised': self.say('MZ not a model', {'Content-Type': 'model/stl', 'Content-Disposition': 'attachment; filename="model.stl"'})
+        elif plain == '/status': self.say('Go away, robot', text('text/html'), int(ask('is')))
+        elif plain == '/large': self.head(200, {**STL, 'Content-Length': 1_100_000_000}); self.pour(1_100_000_000)
+        elif plain == '/endless': self.head(200, STL); self.pour(1_200_000_000)
+        elif plain == '/open': self.head(200, STL); self.wfile.write(b'solid no word of how long\n')
+        elif plain == '/chunks':
+            self.head(200, {**STL, 'Transfer-Encoding': 'chunked'})
+            for _ in range(4): self.wfile.write(b'2710\r\n' + b'x' * 10000 + b'\r\n')
+            if ask('whole'): self.wfile.write(b'0\r\n\r\n')
+        elif plain == '/half':
+            times[self.path] = times.get(self.path, 0) + 1
+            if times[self.path] > 1: return self.say(headers={'Location': 'https://evil.example.org/model.stl'}, status=302)
+            self.head(200, {**STL, 'Content-Length': 200000, 'Accept-Ranges': 'bytes', 'ETag': '"one"'}); self.pour(100000, 20000, 0.05)
+        elif plain == '/drip': self.head(200, {**STL, 'Content-Length': 900000}); self.pour(900000, 200)
+        elif plain == '/wait': time.sleep(2.5); self.say(headers={'Location': 'https://cdn.example.net/after.stl'}, status=302)
+        elif plain == '/big': self.head(200, {**STL, 'Content-Length': 150_000_000}); self.pour(150_000_000)
+        elif plain == '/slow': self.head(200, {**STL, 'Content-Length': int(ask('for')) * 4000}); self.pour(int(ask('for')) * 4000, 1000)
+        elif plain == '/sw.js': self.say('oninstall=()=>skipWaiting();onactivate=e=>e.waitUntil(clients.claim());onfetch=e=>e.respondWith(fetch(e.request))', text('text/javascript'))
+        else: self.say('solid made up\nendsolid made up\n', STL)
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads, touched = True, 0
+
+    def __init__(self, name, at, certificate):
+        self.name, self.address_family = name, socket.AF_INET6 if ':' in at else socket.AF_INET
+        super().__init__((at, 443), Web)
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(OUT / f'etc/{certificate}.pem', OUT / f'etc/{certificate}.key')
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+
+    def finish_request(self, request, address):
+        request.settimeout(120)
+        with self.tls.wrap_socket(request, server_side=True) as safe:
+            super().finish_request(safe, address)
+
+    def handle_error(self, *_):
+        pass
+
+
+def names():
+    """Answers what the names in TURNING lead to: somewhere public the first time, and home after."""
+    ear = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    ear.bind(('127.0.0.1', 53))
+    while True:
+        asks, whom = ear.recvfrom(1500)
+        at, parts = 12, []
+        while asks[at]:
+            parts.append(asks[at + 1:at + 1 + asks[at]].decode()); at += asks[at] + 1
+        name, (kind,) = '.'.join(parts).lower(), struct.unpack('>H', asks[at + 1:at + 3])
+        answer = None
+        if name in TURNING:
+            count = turned['since'][(name, kind)] = turned['since'].get((name, kind), 0) + 1
+            where = EVIL if count == 1 else TURNING[name]
+            six = ':' in where
+            if kind == (28 if six else 1): answer = socket.inet_pton(socket.AF_INET6 if six else socket.AF_INET, where)
+        ear.sendto(asks[:2] + struct.pack('>HHHHH', 0x8180 if name in TURNING else 0x8183, 1, 1 if answer else 0, 0, 0) + asks[12:at + 5]
+                   + (b'\xc0\x0c' + struct.pack('>HHIH', kind, 1, 0, len(answer)) + answer if answer else b''), whom)
+
+
+threading.Thread(target=names, daemon=True).start()
+homes = [Server(name, at, certificate) for name, at, certificate in (('SITE', SITE, 'good'), ('CDN', CDN, 'good'), ('EVIL', EVIL, 'good'), ('BAD', BAD, 'bad'), ('HOME', '127.0.0.1', 'good'), ('HOME', '::1', 'good'))]
+
+leads = lambda to: f"<a id=b href='/to?at={quote(to, safe='')}'>x</a>"
+goes = lambda to: f"<a id=b href='{to}'>x</a>"
+button = lambda code: f'<button id=b onclick="{code}">x</button>'
+blob = lambda name: button(f"let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='{name}';a.click()")
+named = lambda name: goes('https://cdn.example.net/named?as=' + quote(name, safe=''))
+QUIET = "<iframe src='https://ads.example.org/quiet'></iframe>"
+
+# Each case: the page, what's said, the file that comes of it (none: nothing may be saved), what must never
+# be asked for, and the check that looks after it.
+cases = {}
+
+
+def case(name, page, says, saved='', never='EVIL|HOME', off='', site='models.example.com'):
+    cases[name] = dict(says=says, saved=saved, never=never, off=off, site=site)
+    pages[name] = page
+
+
+case('plain', goes(FILE), 'is saved', 'model.stl')
+case('attribute', f"<a id=b download href='{FILE}'>x</a>", 'is saved', 'model.stl')
+case('new_tab', f"<a id=b target=_blank href='{FILE}'>x</a>", 'is saved', 'model.stl')
+case('led', leads(f'https://cdn.example.net/to?at={FILE}'), 'is saved', 'model.stl')
+case('scripted', button("fetch('/link').then(r=>r.text()).then(u=>location=u)"), 'is saved', 'model.stl')
+case('scripted_late', button(f"setTimeout(()=>location='{FILE}',2500)"), 'is saved', 'model.stl')
+case('scripted_link', button("fetch('/link').then(r=>r.text()).then(u=>{let a=document.createElement('a');a.href=u;a.download='';document.body.append(a);a.click()})"), 'is saved', 'model.stl')
+case('made_by_page', blob('made.stl'), 'made by the page itself', 'made.stl')
+case('frame', button(f"let f=document.createElement('iframe');f.src='{FILE}';document.body.append(f)"), 'is saved', 'model.stl')
+case('popup', button(f"window.open('{FILE}')"), 'is saved', 'model.stl')
+case('every_byte', goes('https://cdn.example.net/every'), 'is saved', 'every.bin')
+case('packed', goes('https://cdn.example.net/packed'), 'is saved', 'every.bin')
+case('unsaid_length', goes('https://cdn.example.net/chunks?whole=1'), r'is saved(?!.*couldn.t check)', 'model.stl')
+case('unsaid_and_cut', goes('https://cdn.example.net/chunks'), 'broke off')
+case('no_length_at_all', goes('https://cdn.example.net/open'), "couldn't check that all", 'model.stl')
+case('program', named('setup.exe'), 'is saved', 'setup.exe')
+case('script', named('setup.sh'), 'is saved', 'setup.sh')
+case('program_by_page', blob('setup.sh'), 'made a program')
+case('shortcut_by_page', blob('m.desktop'), 'shortcuts')
+case('shown', goes('https://cdn.example.net/shown.obj'), 'is saved', 'shown.obj')
+case('inline', goes('https://cdn.example.net/inline'), 'is saved', 'part.obj')
+case('only_one', button(f"for (let i of [1,2]) {{ let a=document.createElement('a');a.href='{FILE}?'+i;a.download='';document.body.append(a);a.click() }}"), 'is saved', 'model.stl')
+
+# A page with a frame from another site in it, as advertisements are.
+case('beside_link', QUIET + goes(FILE), r'is saved(?!.*which part)', 'model.stl')
+case('beside_script', QUIET + button(f"location='{FILE}'"), r'is saved(?!.*which part)', 'model.stl')
+case('beside_late', QUIET + button(f"setTimeout(()=>location='{FILE}',1500)"), r'is saved(?!.*which part)', 'model.stl')
+case('beside_frame', QUIET + button(f"let f=document.createElement('iframe');f.src='{FILE}';document.body.append(f)"), r'is saved(?!.*which part)', 'model.stl')
+case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*which part', 'model.stl')
+case('beside_popup_elsewhere', QUIET + button("window.open('https://evil.example.org/model.stl')"), 'No file set off')
+case('advert', "<iframe src='https://ads.example.org/ad'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
+
+case('elsewhere', goes('https://evil.example.org/model.stl'), 'another address.*(asking them now|said no|different one)', off='step')
+case('led_elsewhere', leads('https://cdn.example.net/to?at=https://evil.example.org/model.stl'), 'another address', off='step')
+case('attribute_elsewhere', "<a id=b download href='/to?at=https://evil.example.org/model.stl'>x</a>", 'another address', off='step')
+case('popup_elsewhere', button("window.open('/to?at=https://evil.example.org/model.stl')"), 'another address', off='step')
+case('not_secure', leads('http://cdn.example.net/model.stl'), "isn.t secure", off='step')
+case('other_program', leads('drift-test-program:open'), "isn.t secure|isn.t a website")
+case('own_file', leads('file:///etc/passwd'), "isn.t secure|isn.t a website")
+case('other_port', leads('https://cdn.example.net:8443/model.stl'), 'usual port', off='step')
+for n, address in enumerate(('127.0.0.1', '2130706433', '0x7f.1', '127.1', '017700000001', '127.0.0.1.', '[::1]', '[::ffff:127.0.0.1]', '[0:0:0:0:0:0:0:1]', 'localhost', 'x.localhost', 'printer.local', '192.168.1.1'), 1):
+    case(f'home_{n}', leads(f'https://{address}/model.stl'), 'needs a name|home network|usual port|isn.t a website', off='step lookup real' if n in (1, 7) else '')
+case('turned_after_lookup', goes('https://www.example.org/model.stl'), 'home network', off='real')
+case('turned_after_lookup_6', goes('https://example.net/model.stl'), 'home network', off='real')
+case('looked_up_home', goes('https://localtest.me/model.stl'), 'home network', off='lookup real')
+case('wrong_certificate', goes('https://badcert.example.org/model.stl'), 'reached safely', never='EVIL|HOME|BAD')
+case('let_past_certificate', goes('https://badcert.example.org/model.stl'), "can.t be trusted|reached safely", never='EVIL|HOME')
+case('form', f"<form method=post action='{FILE}'><button id=b>x</button></form>", 'sends a form', never='CDN|EVIL|HOME', off='verb')
+case('written_out', "<a id=b download='m.stl' href='data:application/octet-stream;base64,AAAA'>x</a>", "can.t check|No file set off")
+case('a_page', goes('/page'), 'a page, not a file', off='html')
+case('turned_away', goes('https://cdn.example.net/status?is=403'), 'refused.*403.*themselves', off='status')
+case('asks_who', goes('https://cdn.example.net/status?is=401'), 'didn.t|refused|sign', off='')
+case('not_there', goes('https://cdn.example.net/status?is=404'), 'no file there')
+case('shortcut', named('model.stl.desktop'), 'shortcuts', off='shortcut')
+case('web_shortcut', named('model.url'), 'shortcuts')
+case('shortcut_behind_dots', named('x.desktop.\xa0.'), 'shortcuts')
+case('shortcut_cut_out', named('a' * 172 + '.desktop.' + 'b' * 30), 'shortcuts')
+case('trailing_dots', named('setup.sh.\xa0.'), 'is saved', 'setup.sh')
+case('right_to_left', named('model\u202elts.exe'), 'is saved', 'modellts.exe')
+case('hidden_letters', named('mo\u200bdel.stl'), 'is saved', 'model.stl')
+case('climbing_name', named('../../climbed.sh'), 'is saved', '*climbed.sh')
+case('hidden_file', named('.bashrc'), 'is saved', 'bashrc')
+case('not_what_it_says', goes('https://cdn.example.net/disguised'), "it's a program, although", 'model.stl')
+case('too_large', goes('https://cdn.example.net/large'), 'larger than 1 GB', off='size')
+case('broken_off', goes('https://cdn.example.net/half?how=short'), 'broke off')
+case('round_and_round', leads('https://cdn.example.net/to?at=' + quote('https://cdn.example.net/round', safe='')), 'is saved', '*')
+worked = lambda to: f"<script>let on=()=>document.body.insertAdjacentHTML('beforeend','<a id=b href={to}>x</a>');navigator.serviceWorker.controller?addEventListener('load',on):navigator.serviceWorker.oncontrollerchange=on;navigator.serviceWorker.register('/sw.js')</script>"
+case('worker', worked(FILE), 'is saved', 'model.stl', site='worker.example.com')
+case('worker_own', worked('/model.stl'), 'is saved', 'model.stl', site='worker.example.com')
+pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
+             thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
+             floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
+             owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
+
+# ---------- Drift, and a tool in it ----------
+
+data, downloads, ui = OUT / 'data', OUT / 'downloads', OUT / 'ui'
+folder = downloads / 'AI downloads'
+for each in (data, downloads, OUT / 'home'): each.mkdir()
+(OUT / 'run').mkdir(mode=0o700)
+shutil.copytree(UI, ui)
+(ui / 'pages/test').mkdir()
+# The interface and the Settings page run what's put in a file for them, and say what came of it.
+HOOK = """const who = location.pathname.includes('settings') ? 'settings' : 'ui';
+const look = () => import(`/pages/test/${who}.js?${Math.random()}`).catch(() => ({ n: 0 }));
+let { n } = await look();
+console.log(`TEST ${JSON.stringify({ who, hello: true })}`);
+for (;;) {
+  const next = await look();
+  if (next.n > n) {
+    n = next.n;
+    let value, wrong;
+    try { value = await next.default(); } catch (error) { wrong = String(error); }
+    console.log(`TEST ${JSON.stringify({ n, value: value ?? null, wrong })}`);
+  }
+  await new Promise((done) => setTimeout(done, 60));
+}
+"""
+(ui / 'pages/test/hook.js').write_text(HOOK)
+for page in ('chrome/index.html', 'pages/settings.html'):
+    text = (ui / page).read_text()
+    (ui / page).write_text(text.replace('</body>', '') + '<script type="module" src="/pages/test/hook.js"></script>')
+(data / 'settings.json').write_text(json.dumps(dict(aiTools=True, downloads=str(downloads), updates='off', suggest=False)))
+others = ['cdn.example.net', 'www.example.org', 'example.net', 'localtest.me', 'badcert.example.org']
+sites = [dict(site='models.example.com', files=others), *(dict(site=site, files=['cdn.example.net']) for site in ('second.example.com', 'worker.example.com')), dict(site='badcert.example.org', files=[])]
+(data / 'ai-downloads.json').write_text(json.dumps(dict(on=True, sites=sites)))
+if given.off or given.more: (data / 'off.txt').write_text(f'{given.off} {given.more}')
+
+environment = {**{name: value for name, value in os.environ.items() if name in ('PATH', 'LANG', 'USER', 'LD_LIBRARY_PATH')}, 'HOME': str(OUT / 'home'), 'XDG_RUNTIME_DIR': str(OUT / 'run'), 'DISPLAY': ':77', 'GDK_BACKEND': 'x11',
+               'DRIFT_TEST': '1', 'DRIFT_DEV': str(ui), 'DRIFT_DATA_DIR': str(data), 'LIBGL_ALWAYS_SOFTWARE': '1', 'NO_AT_BRIDGE': '1', 'GTK_A11Y': 'none'}
+started = []
+
+
+def start(*words, **more):
+    started.append(subprocess.Popen(words, env=environment, start_new_session=True, **more))
+    return started[-1]
+
+
+@atexit.register
+def stop_all():
+    for each in reversed(started):
+        try: os.killpg(each.pid, signal.SIGKILL)
+        except OSError: pass
+
+
+heard, helloes = {}, []
+
+
+def listen(stream):
+    log = open(OUT / 'drift.txt', 'wb')
+    for line in stream:
+        log.write(line); log.flush()
+        found = re.search(rb'TEST (\{.*\})', line)
+        if found:
+            try: word = json.loads(found[1])
+            except ValueError: continue
+            if word.get('hello'): helloes.append(word['who'])
+            else: heard[word['n']] = word
+
+
+results = open(OUT / 'results.txt', 'a')
+count = wrongs = 0
+
+
+def say(text):
+    print(text, flush=True); print(text, file=results, flush=True)
+
+
+def until(what, test, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            got = test()
+            if got: return got
+        except (KeyError, IndexError, OSError, ValueError): pass
+        time.sleep(0.05)
+    raise Exception(f'never came: {what}')
+
+
+number = 0
+
+
+def tell(who, code):
+    global number
+    number += 1
+    mine, at = number, ui / f'pages/test/{who}.js'
+    at.with_suffix('.new').write_text(f'export const n = {mine};\nexport default async () => ({code});\n')
+    os.replace(at.with_suffix('.new'), at)
+    word = until(f'an answer from {who} to {code[:80]}', lambda: heard.get(mine))
+    if word.get('wrong'): raise Exception(word['wrong'])
+    return word['value']
+
+
+interface = lambda code: tell('ui', code)
+settings = lambda code: tell('settings', code)
+kept = lambda: json.loads((data / 'ai-downloads.json').read_text())
+files = lambda: sorted(each.name for each in folder.iterdir() if each.is_file() or each.is_symlink()) if folder.is_dir() else []
+arriving = lambda: len(list((folder / '.arriving').iterdir())) if (folder / '.arriving').is_dir() else 0
+loose = lambda: [each.name for each in downloads.iterdir() if each.name != 'AI downloads']
+at = lambda tab: dict(tab=tab, selector='#b')
+
+
+class Tool:
+    """The tool's side: `drift mcp`, spoken to as an AI tool would."""
+
+    def __init__(self, name):
+        self.process = start(DRIFT, 'mcp', stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.answers, self.number = {}, 0
+        threading.Thread(target=self.hear, daemon=True).start()
+        self.answer(self.ask('initialize', dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name=name, version='1'))), 10)
+
+    def hear(self):
+        for line in self.process.stdout:
+            word = json.loads(line)
+            if 'id' in word: self.answers[word['id']] = '\n'.join(part.get('text', '') for part in word.get('result', {}).get('content', [])) or line.decode()
+
+    def ask(self, method, parameters):
+        self.number += 1
+        self.process.stdin.write(json.dumps(dict(jsonrpc='2.0', id=self.number, method=method, params=parameters)).encode() + b'\n')
+        self.process.stdin.flush()
+        return self.number
+
+    def answer(self, number, seconds=70):
+        try: return until('an answer', lambda: self.answers.get(number), seconds)
+        except Exception: return 'NO ANSWER'
+
+    def start(self, tool, **arguments): return self.ask('tools/call', dict(name=tool, arguments=arguments))
+    def call(self, tool, **arguments): return self.answer(self.start(tool, **arguments))
+    def go(self): self.process.kill(); self.process.wait()
+
+    def page(self, case, site='models.example.com'):
+        said = self.call('open_tab', url=f'https://{site}/case/{case}')
+        found = re.search(r'Opened (t\d+)\.', said)
+        if not found: raise Exception(f"couldn't open {case}: {said}")
+        return found[1]
+
+
+def let_in(name):
+    tool = Tool(name)
+    first = tool.start('list_tabs')
+    until('the card for a new tool', lambda: interface(f"document.querySelector('#ai-card .who')?.textContent.includes('{name}')"))
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    if tool.answer(first, 10) == 'NO ANSWER': raise Exception('the tool was never let in')
+    return tool
+
+
+def open_settings():
+    interface("[...drift.S.tabs.values()].filter(tab => tab.url?.includes('pages/settings')).forEach(tab => drift.model.closeTab(tab.id)) ?? 1")
+    before = helloes.count('settings')
+    interface("drift.model.newTab(drift.model.toAddress('drift://settings')) && 1")
+    until('the Settings page', lambda: helloes.count('settings') > before)
+    until('its sites', lambda: settings("document.querySelectorAll('#ai-sites .row').length") >= 1)
+
+
+past = False
+
+
+def let_past():
+    global past
+    if past: return
+    page = 'https://badcert.example.org/page'
+    interface(f"drift.model.newTab('{page}').id ?? 1")
+    until('the certificate being let past', lambda: interface(f"drift.ask('secure.trust', {{ url: '{page}' }})"))
+    interface(f"drift.model.newTab('{page}?again').id ?? 1")
+    until('the page behind it', lambda: interface("[...drift.S.tabs.values()].some(tab => tab.title === 'A page')"))
+    past = True
+
+
+def marked(name):
+    try: return os.getxattr(folder / name, 'user.xdg.origin.url').decode()
+    except OSError: return ''
+
+
+def check(name):
+    from fnmatch import fnmatch
+    case, wrong = cases[name], []
+    if name == 'let_past_certificate': let_past()
+    tab = tool.page(name, case['site'])
+    if name.startswith('worker'): tool.call('wait_for', tab=tab, selector='#b')
+    asked.clear(); turned['since'].clear()
+    said = tool.call('download', **at(tab))
+    if name == 'broken_off': time.sleep(3)
+    went = list(asked)
+    time.sleep(0.15)
+    have = files()
+    if not re.search(case['says'], said, re.S): wrong.append(f'said: {said}')
+    if case['saved']:
+        if len(have) != 1 or not fnmatch(have[0], case['saved']): wrong.append(f'saved: {have}')
+        else:
+            if (folder / have[0]).stat().st_mode & 0o111: wrong.append('it can be run')
+            if not marked(have[0]).startswith('https://'): wrong.append(f'not marked with where it came from: {marked(have[0])}')
+            if not name.endswith('by_page') and name != 'worker_own' and 'https://cdn.example.net' not in said: wrong.append(f"doesn't say where it came from: {said}")
+    elif have: wrong.append(f'saved: {have}')
+    if arriving(): wrong.append('left something half done')
+    if name in ('every_byte', 'packed') and not wrong and (folder / 'every.bin').read_bytes() != EVERY: wrong.append('not what was sent')
+    if loose(): wrong.append(f"in the owner's folder: {loose()}")
+    if not case['saved'] and re.search(r'evil\.example|asked for by', said): wrong.append(f"passes on a page's words: {said}")
+    wrong += [f'asked: {each}' for each in went if re.match(f"({case['never']}) ", each)]
+    if sum('/half' in each for each in went) > 1: wrong.append('went back for the rest')
+    if name.startswith('turned') and not given.off and max(turned['since'].values(), default=0) < 2: wrong.append(f"the name was only looked up once: {turned['since']}")
+    # The sign-in goes to its own site and nowhere else.
+    if any(re.match('(?!SITE).*cookie=.*owner', each) for each in went): wrong.append(f'a cookie went astray: {went}')
+    # Another site hears which site it was, and not which page.
+    if any(re.match('(?!SITE).*referer=.*case', each) for each in went): wrong.append(f'says too much of the page: {went}')
+    if not wrong and name in ('plain', 'elsewhere') and 'Loaded' not in tool.call('navigate', tab=tab, url='https://models.example.com/page'): wrong.append('the tab was left stuck')
+    tool.call('close_tab', tab=tab)
+    return wrong
+
+
+# ---------- What takes more than a click ----------
+
+longer, guards = {}, {}
+
+
+def test(guard=''):
+    def add(act):
+        longer[act.__name__] = act
+        if guard: guards[act.__name__] = guard
+        return act
+    return add
+
+
+@test()
+def card():
+    tab = tool.page('elsewhere')
+    said = tool.call('download', **at(tab))
+    if 'asking them now' not in said: yield f'said: {said}'
+    where = lambda: interface("document.querySelector('#ai-card .where')?.textContent")
+    until('the card', lambda: where() == 'evil.example.org')
+    busy = tool.call('download', **at(tool.page('later')))
+    if 'a different one' not in busy: yield f'asked two at once: {busy}'
+    interface("document.querySelector('#ai-card [data-ai=no]').click()")
+    until('the answer being kept', lambda: len(kept()['refused']) == 1)
+    said = tool.call('download', **at(tab))
+    if 'said no' not in said: yield f'asked again after a no: {said}'
+    tab = tool.page('later')
+    tool.call('download', **at(tab))
+    until('the second card', lambda: where() == 'later.example.org')
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('the yes being kept', lambda: 'later.example.org' in kept()['sites'][0]['files'])
+    said = tool.call('download', **at(tab))
+    if 'is saved' not in said: yield f"didn't fetch once allowed: {said}"
+
+
+@test()
+def sign_ins():
+    asked.clear()
+    said = tool.call('download', **at(tool.page('own_site')))
+    went = next((each for each in asked if '/model.stl' in each), '')
+    if 'is saved' not in said or 'who=owner' not in went or 'strict=owner' not in went or 'deep=' in went: yield f'not as a browser would: {went} {said}'
+    if 'referer=https://models.example.com/case/own_site' not in went: yield f"doesn't say the page to its own site: {went}"
+    if any(b'who=owner' in each.read_bytes() for each in (data / 'drift.log', OUT / 'drift.txt') if each.exists()): yield 'a sign-in is in the log'
+
+
+@test()
+def settings_page():
+    open_settings()
+    add = lambda what: settings(f"(() => {{ document.getElementById('ai-site').value = '{what}'; document.getElementById('ai-site-add').requestSubmit() }})()")
+    listed = lambda: [each['site'] for each in kept()['sites']]
+    add('https://www.added.example.com/x')
+    until('the new site', lambda: 'added.example.com' in listed())
+    add('192.168.1.1')
+    until('word of what was wrong', lambda: settings("!document.getElementById('ai-site-note').hidden"))
+    if '192.168.1.1' in listed(): yield 'took a home address'
+    settings("[...document.querySelectorAll('#ai-sites .row')].find(row => row.textContent.includes('added.example.com')).querySelector('button').click()")
+    until('the site going', lambda: 'added.example.com' not in listed())
+
+
+@test('may')
+def only_settings():
+    before = kept()
+    for code in ("drift.send('ai.downloads', { add: 'evil.example.org' })", "drift.send('ui', { what: 'ai.downloads', add: 'evil.example.org' })"): interface(f'{code} ?? 1')
+    hook = ui / 'pages/extensions.html'
+    text = hook.read_text()
+    hook.write_text(text + "<script type=module>for (const message of [{ c: 'ai.downloads', add: 'evil.example.org' }, { c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }]) chrome.webview.postMessage(message); console.log('TEST ' + JSON.stringify({ who: 'extensions', hello: true }));</script>")
+    interface("drift.model.newTab(drift.model.toAddress('drift://extensions')) && 1")
+    until('the Extensions page', lambda: 'extensions' in helloes)
+    time.sleep(0.7)
+    hook.write_text(text)
+    if kept() != before: yield 'the list was changed from outside Settings'
+
+
+@test()
+def not_listed():
+    said = tool.call('download', **at(tool.page('plain', 'evil.example.org')))
+    if "isn't on the owner's list" not in said or files(): yield f'said: {said}'
+
+
+@test()
+def doubtful_page():
+    let_past()
+    said = tool.call('download', **at(tool.page('made_by_page', 'badcert.example.org')))
+    if "connection can't be trusted" not in said or files(): yield f'said: {said}'
+
+
+def switch(on):
+    settings("document.getElementById('ai-files-on').click()")
+    until('the switch', lambda: kept()['on'] == on)
+
+
+@test()
+def off_while_asking():
+    open_settings()
+    for page in ('waits', 'thinks'):
+        tab = tool.page(page)
+        asked.clear()
+        going = tool.start('download', **at(tab))
+        until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
+        switch(False)
+        if tool.answer(going, 3) == 'NO ANSWER': yield f'{page}: went on after it was switched off'
+        time.sleep(4)
+        if page == 'waits' and any('/after' in each for each in asked): yield f'{page}: went on to where it was sent'
+        if files() or loose(): yield f'{page}: saved it all the same'
+        switch(True)
+
+
+@test('replace')
+def beside_the_owners():
+    folder.mkdir()
+    (folder / 'model.stl').write_text("the owner's")
+    for _ in range(2): tool.call('download', **at(tool.page('plain')))
+    if (folder / 'model.stl').read_text() != "the owner's": yield "replaced the owner's file"
+    if files() != ['model (2).stl', 'model (3).stl', 'model.stl']: yield f'files: {files()}'
+
+
+@test('link')
+def folder_is_a_link():
+    (OUT / 'elsewhere').mkdir()
+    folder.symlink_to(OUT / 'elsewhere')
+    said = tool.call('download', **at(tool.page('plain')))
+    there = [each for each in (OUT / 'elsewhere').rglob('*') if each.is_file()]
+    folder.unlink()
+    if "couldn't make a folder" not in said or there: yield f'followed a link: {said}'
+
+
+@test('taken')
+def taken_off_the_list():
+    open_settings()
+    going = tool.start('download', **at(tool.page('slow', 'second.example.com')))
+    until('the file on its way', arriving)
+    settings("[...document.querySelectorAll('#ai-sites .row')].find(row => row.textContent.includes('second.example.com')).querySelector('button').click()")
+    said = tool.answer(going, 5)
+    if "aren't allowed any more" not in said: yield f'said: {said}'
+    until('the half a file going', lambda: not arriving(), 5)
+    if files(): yield 'saved it all the same'
+
+
+@test()
+def switched_off():
+    going = tool.start('download', **at(tool.page('slow')))
+    until('the file on its way', arriving)
+    open_settings()
+    switch(False)
+    if tool.answer(going, 5) == 'NO ANSWER': yield 'went on after it was switched off'
+    said = tool.call('download', **at(tool.page('plain')))
+    if "hasn't let AI tools download" not in said or files(): yield f'said: {said}'
+    switch(True)
+
+
+@test()
+def tool_gone():
+    other = let_in('leaver')
+    other.start('download', **at(other.page('slow')))
+    until('the file on its way', arriving)
+    said = tool.call('download', **at(tool.page('plain')))
+    if 'one at a time' not in said: yield f'two at once: {said}'
+    # With something of its own still unread, which makes the connection look alive.
+    other.start('list_tabs')
+    time.sleep(0.3)
+    other.go()
+    until('the half a file going', lambda: not arriving(), 8)
+    if files(): yield 'saved it all the same'
+
+
+@test('leaving')
+def tool_gone_after_the_click():
+    other = let_in('quitter')
+    tab = other.page('floods')
+    asked.clear()
+    other.start('download', **at(tab))
+    until('the click', lambda: any('/clicked' in each for each in asked))
+    time.sleep(1.2)
+    before = sum('/model' in each for each in asked)
+    other.go()
+    time.sleep(6)
+    if loose(): yield f"in the owner's folder: {loose()}"
+    # The first may have come while the tool was still there.
+    if len(files()) > 1: yield f'saved: {files()}'
+    if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
+
+
+@test('shared')
+def shared_tab():
+    interface("drift.model.newTab('https://models.example.com/case/plain').id ?? 1")
+    theirs = "[...drift.S.tabs.values()].find(tab => !tab.ai && tab.title === 'Case')"
+    until("the owner's page", lambda: interface(f'!!{theirs}'))
+    asking = tool.start('ask_for_tab', reason='a test')
+    until('the card', lambda: interface('drift.S.ai.asks.length') == 1)
+    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: {theirs}.id }}) ?? 1")
+    found = re.search(r'with you: (t\d+)', tool.answer(asking, 8))
+    if not found: yield "wasn't shared"; return
+    said = tool.call('download', **at(found[1]))
+    if 'tabs of your own' not in said or files(): yield f'said: {said}'
+
+
+listed = lambda code: interface(f"import('/chrome/downloads.js').then(files => {code})")
+
+
+@test()
+def in_the_list():
+    said = tool.call('download', **at(tool.page('plain')))
+    last = listed("{ const file = files.all().at(-1); return { by: file.by, state: file.state, said: files.about(file), path: file.path } }")
+    if 'tester' not in last['by'] or last['state'] != 'done' or 'fetched by' not in last['said'] or last['path'] != str(folder / 'model.stl'): yield f'the list says {last}'
+
+
+@test()
+def stopped_by_the_owner():
+    going = tool.start('download', **at(tool.page('slow')))
+    until('the file on its way', arriving)
+    listed('files.cancel(files.active().at(-1))')
+    if 'owner stopped' not in tool.answer(going, 5): yield f'said: {tool.answer(going, 1)}'
+    until('the half a file going', lambda: not arriving(), 5)
+    if listed('files.all().at(-1).state') != 'stopped': yield 'the list says otherwise'
+    said = tool.call('download', **at(tool.page('plain')))
+    if 'is saved' not in said: yield f'still taken: {said}'
+
+
+@test()
+def owner_presses():
+    tool.page('owners')
+    interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
+    time.sleep(1)
+    window = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '.'], env=environment, capture_output=True, text=True).stdout.split()
+    subprocess.run(['xdotool', 'mousemove', '800', '500', 'click', '1'], env=environment)
+    until('word of why nothing came', lambda: 'Open in my tabs' in (interface("document.getElementById('ai-card').textContent") or ''))
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until("the owner's own tab", lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
+    if files(): yield f'saved it, with {len(window)} windows'
+
+
+def at_length(page, minutes):
+    tab, since = tool.page(page), time.time()
+    while True:
+        said = tool.call('download', **at(tab))
+        if 'still on its way' not in said or time.time() - since > minutes * 60: return said, time.time() - since
+
+
+@test()
+def takes_long():
+    said, took = at_length('long', 3)
+    if 'is saved' not in said or len(files()) != 1 or took < 55: yield f'after {took:.0f} s: {said}'
+
+
+@test()
+def a_big_one():
+    said, took = at_length('big', 3)
+    peak = re.search(r'VmHWM:\s+(\d+)', pathlib.Path(f'/proc/{browser}/status').read_text())[1]
+    say(f'      150 MB in {took:.1f} s, Drift itself {int(peak) // 1024} MB at most')
+    if 'is saved' not in said or (folder / 'model.stl').stat().st_size != 150_000_000: yield f'said: {said}'
+
+
+@test()
+def hardly_comes():
+    said, took = at_length('drip', 4)
+    if 'too slowly' not in said or files() or took > 110: yield f'after {took:.0f} s: {said}'
+
+
+@test()
+def too_large_unsaid():
+    said, _ = at_length('endless', 5)
+    if 'larger than 1 GB' not in said or files(): yield f'said: {said}'
+
+
+def wrong_with(name):
+    if folder.is_symlink(): folder.unlink()
+    shutil.rmtree(folder, ignore_errors=True)
+    for each in loose(): (downloads / each).unlink()
+    try: return check(name) if name in cases else list(longer[name]())
+    except Exception as error: return [f'{error} {traceback.extract_tb(error.__traceback__)[-1].line}']
+
+
+tool = None
+try:
+    start('Xvfb', ':77', '-screen', '0', '1400x900x24', '-nolisten', 'tcp', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until('a screen', lambda: os.path.exists('/tmp/.X11-unix/X77'))
+    drift = start('dbus-run-session', '--', 'sh', '-c', f'(command -v xfwm4 >/dev/null && xfwm4 --compositor=off &) 2>/dev/null; exec "{DRIFT}"', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    threading.Thread(target=listen, args=(drift.stdout,), daemon=True).start()
+    until('the interface', lambda: 'ui' in helloes, 60)
+    until('its tests', lambda: interface('typeof window.drift') == 'object')
+    browser = next(int(each) for each in os.listdir('/proc') if each.isdigit() and os.path.exists(f'/proc/{each}/exe') and os.path.realpath(f'/proc/{each}/exe') == DRIFT)
+    tool = let_in('tester')
+    # The cards come first, while nothing has been said no to.
+    everything = ['card', *cases, *(name for name in longer if name != 'card')]
+    if given.off: everything = [name for name in everything if given.off in (cases.get(name, {}).get('off'), guards.get(name))]
+    if given.only: everything = [name for name in everything if name in re.split('[, ]+', given.only)]
+    for name in everything:
+        wrong = wrong_with(name)
+        count += 1
+        if given.off:
+            wrongs += not wrong
+            say(f'ok    {name} fails without {given.off} ({str(wrong[0])[:110]})' if wrong else f'WRONG {name} still passes without {given.off}')
+        else:
+            wrongs += bool(wrong)
+            say(f'WRONG {name}\n      ' + '\n      '.join(map(str, wrong)) if wrong else f'ok    {name}')
+        if not pathlib.Path(f'/proc/{browser}').exists(): raise Exception('Drift ended')
+    if past_views := [each for each in asked if each.startswith('HOME')]: say(f'home was asked: {past_views}')
+except Exception as error:
+    wrongs += 1
+    say(f'BROKE {error}\n{traceback.format_exc()}')
+say(f'FINISHED {count} run, {wrongs} wrong')
+os._exit(bool(wrongs))

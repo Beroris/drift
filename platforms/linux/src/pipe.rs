@@ -376,6 +376,14 @@ impl Lines {
         }
     }
 
+    /// Whether the other side has gone, even if it left something unread.
+    fn left(&self) -> bool {
+        let mut look = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLRDHUP, revents: 0 };
+        // SAFETY: there's one of them, and it outlives the call.
+        let found = unsafe { libc::poll(&mut look, 1, 0) };
+        found > 0 && look.revents & (libc::POLLRDHUP | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+
     fn send(&mut self, message: &Value) -> Result<(), Stopped> {
         let mut line = message.to_string().into_bytes();
         line.push(b'\n');
@@ -417,6 +425,9 @@ fn serve(number: u64, stream: UnixStream, cut: &AtomicBool, waiting: &Mutex<Opti
     from_worker(move || agents::gone(number));
 }
 
+/// How often a tool that waits for a long call is looked at, to see that it's still there.
+const GONE_CHECK: Duration = Duration::from_secs(2);
+
 /// Answers calls one at a time until the tool goes or the connection is cut.
 fn talk(number: u64, lines: &mut Lines, cut: &AtomicBool, waiting: &Mutex<Option<Sender<Heard>>>) {
     let mut garbage = 0;
@@ -454,7 +465,18 @@ fn talk(number: u64, lines: &mut Lines, cut: &AtomicBool, waiting: &Mutex<Option
                 }),
             );
         });
-        let came = heard.recv_timeout(CALL_LIMIT);
+        let until = Instant::now() + CALL_LIMIT;
+        let came = loop {
+            let came = heard.recv_timeout(GONE_CHECK);
+            if !matches!(came, Err(RecvTimeoutError::Timeout)) || Instant::now() >= until {
+                break came;
+            }
+            // Nobody is left to hear the answer to one that takes long, such as a file.
+            if lines.left() {
+                *locked(waiting) = None;
+                return;
+            }
+        };
         *locked(waiting) = None;
         let mut answer = match came {
             Ok(Heard::Answer(_)) if cut.load(Ordering::SeqCst) => STOPPED(),

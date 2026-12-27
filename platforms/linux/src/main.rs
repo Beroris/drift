@@ -12,6 +12,7 @@ mod block;
 mod bridge;
 mod door;
 mod downloads;
+mod fetch;
 mod fonts;
 mod grab;
 mod import;

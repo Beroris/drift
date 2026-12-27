@@ -5,7 +5,7 @@ use gtk::gio;
 use gtk::gio::prelude::*;
 use soup::prelude::*;
 
-const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Drift";
+pub const AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Drift";
 
 /// GETs `url`, following redirects, with no more than `limit` bytes back.
 pub fn get(url: &str, limit: usize) -> Result<Vec<u8>, String> {

@@ -131,7 +131,8 @@ fn manager_for(target: &Target) -> webkit::UserContentManager {
         if !is_own(&from) {
             return log!("a message from somewhere else dropped");
         }
-        if let Ok(message) = serde_json::from_str(&message.to_str()) {
+        let there = if let Target::Page(id) = &from { app::sheet(id).map(|sheet| address(&sheet)).unwrap_or_default() } else { String::new() };
+        if let Some(message) = serde_json::from_str(&message.to_str()).ok().filter(|message| from == Target::Ui || bridge::may(&there, message)) {
             let from = from.clone();
             later(move || bridge::command(&from, message));
         }
@@ -706,6 +707,13 @@ fn gone(id: &str) {
 
 /// Whether a page may go somewhere, or its answer be shown.
 fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
+    // An AI tool may have clicked for a file: that's what this may be.
+    let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
+    action.is_some_and(|action| crate::fetch::caught(id, decision, kind, &action)) || decided(id, decision, kind)
+}
+
+/// The same, for what isn't a file that an AI tool clicked for. True if it has been answered here.
+pub fn decided(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
     use webkit::PolicyDecisionType::{NavigationAction, NewWindowAction, Response};
     if kind == Response {
         let Some(response) = decision.downcast_ref::<webkit::ResponsePolicyDecision>() else { return false };
@@ -713,8 +721,8 @@ fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecis
         if response.is_main_frame_main_resource() && (attached || !response.is_mime_type_supported()) {
             // It would land in the owner's folder unasked.
             if crate::agents::owns(id) {
-                crate::agents::keeps(id, "a download");
                 decision.ignore();
+                crate::fetch::missed(id);
                 return true;
             }
             decision.download();
@@ -851,7 +859,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     if action.frame_name().as_deref() == Some(KEYS) || address.starts_with(&format!("{}:", bridge::SCHEME)) {
         return None;
     }
-    if crate::agents::glimpse(opener) {
+    if crate::agents::glimpse(opener) || crate::agents::leaving(opener) || crate::fetch::window(opener, &address) {
         return None;
     }
     let tools = crate::agents::owns(opener);
@@ -1061,6 +1069,7 @@ pub fn trust(address: &str) -> bool {
     for (id, certificate) in &doubted {
         log!("secure: {host} is opened with a certificate nobody vouches for");
         jars::session(&jars::of(id)).allow_tls_certificate_for_host(certificate, &host);
+        secure::trusted(&host);
     }
     !doubted.is_empty()
 }
@@ -1339,6 +1348,7 @@ pub fn close(id: &str) {
     crate::onepassword::closed(id);
     crate::rest::forget(id);
     crate::outlook::closed(id);
+    crate::agents::shut(id);
     secure::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
@@ -1359,6 +1369,7 @@ pub fn close(id: &str) {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    crate::fetch::ending();
     crate::agents::interface_gone();
     let ids: Vec<String> = app(|app| {
         app.ui_ready = false;
