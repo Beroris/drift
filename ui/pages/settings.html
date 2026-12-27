@@ -1148,7 +1148,8 @@ document.querySelector('[data-key="vimKeys"]').addEventListener('click', drawSho
 // ---------- About ----------
 
 if (about.version) {
-  $('about').textContent = `Drift ${about.version}`;
+  // Only in this trial, which has the same number as the version before it.
+  $('about').textContent = `Drift ${about.version}, trial 2 (smoother zoom)`;
   $('engine-about').textContent = linux ? `Drift shows pages with WebKitGTK ${about.engine}, which is updated with your system.` : `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
 
