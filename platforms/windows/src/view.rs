@@ -1039,7 +1039,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 let message = text(|value| arguments.WebMessageAsJson(value));
-                if let Ok(message) = serde_json::from_str(&message) {
+                if let Some(message) = serde_json::from_str(&message).ok().filter(|message| bridge::may(&from, message)) {
                     let target = Target::Page(name.clone());
                     later(move || bridge::command(&target, message));
                 }

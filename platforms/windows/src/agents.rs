@@ -263,7 +263,7 @@ pub fn told() {
 }
 
 /// Tells the interface who's connected and which tabs each has, for the sidebar and Settings.
-fn tell() {
+pub fn tell() {
     let (on, clients, asks) = state(|state| {
         let mut clients: Vec<(u64, Value)> = state
             .clients
@@ -288,7 +288,7 @@ fn tell() {
     // Settings lists them too.
     // For Settings to say how a tool is pointed at this copy of Drift.
     let exe = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
-    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe }));
+    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe, "downloads": crate::fetch::shown() }));
 }
 
 /// The tools the owner has said yes to, on this PC.

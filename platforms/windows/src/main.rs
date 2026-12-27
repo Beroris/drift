@@ -12,6 +12,7 @@ mod away;
 mod bridge;
 mod downloads;
 mod ext;
+mod fetch;
 mod grab;
 mod import;
 mod jars;

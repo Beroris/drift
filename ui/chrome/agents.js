@@ -20,11 +20,11 @@ S.ai = { on: false, clients: [], asks: [] };
 
 /** What's waiting for the owner, oldest first: { kind: 'hello', client, name, program } for a tool
  *  that wants to connect, { kind: 'ask', request, client, name, reason, site, words } for one that
- *  wants a tab. One card shows at a time. */
+ *  wants a tab, { kind: 'from', site, from } for a site whose files come from another address. One card shows at a time. */
 let waiting = [];
 /** What the owner has just answered, by its card's key, until the host says it's settled. */
 const answered = new Set();
-const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : `ask:${each.request}`);
+const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
 /** Tabs being woken to be shared: id to request number. */
@@ -35,6 +35,7 @@ on('ai', (message) => {
   const open = [
     ...S.ai.clients.filter((client) => client.allowed === 'asking').map((client) => ({ kind: 'hello', client: client.client, name: client.name, program: client.program })),
     ...S.ai.asks.map((ask) => ({ kind: 'ask', ...ask })),
+    ...(message.downloads?.asking ? [{ kind: 'from', ...message.downloads.asking }] : []),
   ];
   const keys = new Set(open.map(keyOf));
   for (const key of answered) if (!keys.has(key)) answered.delete(key);
@@ -161,8 +162,9 @@ function drawCard() {
   const key = keyOf(now);
   if (card.dataset.key !== key) {
     card.dataset.key = key;
-    card.innerHTML = now.kind === 'hello' ? helloCard() : askCard();
-    card.querySelector('.who').textContent = now.name;
+    card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard }[now.kind]();
+    card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
+    if (now.kind === 'from') card.querySelector('.where').textContent = now.from;
     if (now.kind === 'ask') {
       const why = card.querySelector('.why');
       why.textContent = now.reason ? `\u201c${now.reason}\u201d` : '';
@@ -182,6 +184,9 @@ function drawCard() {
 const helloCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> wants to use Drift</span></div>`
   + '<p class="note">It gets tabs of its own, signed in as you are, and can ask you for one of yours. It can\u2019t see your other tabs, passwords or history.</p>'
   + '<div class="buttons"><button class="quiet" data-ai="no">Not now</button><button class="primary" data-ai="yes">Allow</button></div>';
+
+const fromCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> sends its files from <b class="who where"></b></span></div>`
+  + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Allow</button></div>';
 
 const askCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> asks for one of your tabs</span></div>`
   + '<p class="why"></p><div class="pick" role="listbox" aria-label="Your tabs"></div>'
@@ -229,6 +234,7 @@ card.addEventListener('click', (event) => {
   waiting.shift();
   answered.add(keyOf(now));
   if (now.kind === 'hello') send('ai.allow', { client: now.client, yes: what === 'yes', remember: what === 'yes' });
+  else if (now.kind === 'from') send('ai.from', { site: now.site, from: now.from, yes: what === 'yes' });
   else {
     const id = what === 'yes' ? chosen.get(now.request) : null;
     const tab = id && S.tabs.get(id);

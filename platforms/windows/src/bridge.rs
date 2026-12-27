@@ -330,9 +330,19 @@ pub fn closing() -> bool {
 }
 
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
-const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
+const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset", "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings", "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop", "ai.downloads", "ai.from"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
+
+/// What only the Settings page may ask for: which sites AI tools may download from.
+const FOR_SETTINGS: &[&str] = &["ai.downloads", "ai.from"];
+
+/// Whether the page of Drift's own at `from` may ask for this. Each other page is only a wrong turn
+/// away from one that isn't Drift's, so what lets a tool do more is left to Settings.
+pub fn may(from: &str, message: &Value) -> bool {
+    let page = from.split(['?', '#']).next().unwrap_or("");
+    !FOR_SETTINGS.contains(&word(message, "c")) || page.strip_prefix(SITE) == Some("pages/settings.html")
+}
 
 /// Text made safe to put in an address's query.
 pub fn encoded(text: &str) -> String {
@@ -909,6 +919,9 @@ pub fn command(from: &Target, message: Value) {
         "ai.unshare" => crate::agents::unshare(&id),
         "ai.forget" => crate::agents::forget(word(&message, "key")),
         "ai.gone" => crate::agents::closed(&id),
+        // Only from the Settings page: see [`may`]. The interface passes on what other pages say.
+        "ai.downloads" if *from != Target::Ui => answer(crate::fetch::change(&message).err().map_or(Value::Null, Value::from)),
+        "ai.from" => crate::fetch::answer(word(&message, "site"), word(&message, "from"), message.get("yes").and_then(Value::as_bool).unwrap_or(false)),
         // For tests: two fingers going sideways over a page, which nothing but a touchpad can do.
         "swipe.try" if util::dev() => {
             let number = |name: &str| message.get(name).and_then(Value::as_i64).unwrap_or(0) as i32;

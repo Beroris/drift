@@ -843,7 +843,7 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
 #ai-card[hidden] { display: none; }
 #ai-card .top { display: flex; align-items: center; gap: 8px; }
 #ai-card .glyph { display: grid; flex: none; color: var(--faint); }
-#ai-card .text { min-width: 0; color: var(--muted); }
+#ai-card .text { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 #ai-card .who { color: var(--text); font-weight: 500; }
 #ai-card .why { margin: 0; color: var(--text); overflow-wrap: anywhere; max-height: 5.4em; overflow: auto; }
 #ai-card .note { margin: 0; color: var(--faint); font-size: 12px; line-height: 1.45; }

@@ -519,6 +519,22 @@
           <button class="switch" data-key="brainAi" role="switch" aria-label="Show AI tabs in the brain view"></button>
         </div>
       </div>
+      <h3 class="ai-files" hidden>Downloads</h3>
+      <div class="group ai-files" hidden>
+        <div class="row" data-also="mcp file save download">
+          <div class="text"><div class="name">Let AI tools download files</div><div class="hint">Only from the sites you add below.</div></div>
+          <button class="switch" id="ai-files-on" role="switch" aria-checked="false" aria-label="Let AI tools download files"></button>
+        </div>
+      </div>
+      <h3 class="ai-files" hidden>Sites they can download from</h3>
+      <div class="group ai-files" data-whole hidden>
+        <div id="ai-sites"></div>
+        <form class="row" id="ai-site-add">
+          <div class="text"><div class="name">Add a site</div><div class="hint" id="ai-site-note" role="status" hidden></div></div>
+          <input class="field" id="ai-site" type="text" spellcheck="false" autocomplete="off" placeholder="example.com" aria-label="A site AI tools can download from">
+          <button class="button">Add</button>
+        </form>
+      </div>
       <h3>Connected now</h3>
       <div class="group" id="ai-now"></div>
       <h3>Allowed</h3>
@@ -1114,7 +1130,45 @@ async function listPermissions() {
 
 // ---------- AI tools ----------
 
-function drawAi({ on: running, clients = [], known = [], exe = '' }) {
+/** The switch and the sites for downloads. They're kept by the host, apart from the other settings,
+ *  and only this page can change them: see fetch.rs. */
+function drawFiles(rules) {
+  for (const part of document.querySelectorAll('.ai-files')) part.hidden = !rules;
+  if (!rules) return;
+  $('ai-files-on').setAttribute('aria-checked', String(!!rules.on));
+  const { sites = [], asking } = rules;
+  $('ai-sites').replaceChildren(
+    ...sites.map(({ site, files = [] }) => {
+      const remove = el('button.button.quiet', { 'aria-label': `Remove ${site}` }, 'Remove');
+      remove.addEventListener('click', () => ask('ai.downloads', { remove: site }));
+      return el('div.row.kept', {}, el('div.text', {}, el('div.name', {}, site), files.length ? el('div.hint', {}, `Files come from ${files.join(', ')}`) : null), remove);
+    }),
+    ...(asking ? [asking].map(({ site, from }) => {
+      const say = (label, kind, yes) => {
+        const button = el(`button.button${kind}`, {}, label);
+        button.addEventListener('click', () => send('ai.from', { site, from, yes }));
+        return button;
+      };
+      return el('div.row.kept', {}, el('div.text', {}, el('div.name', {}, `${site} sends its files from ${from}`)), el('div.buttons', {}, say('Dismiss', '.quiet', false), say('Allow', '', true)));
+    }) : []),
+  );
+}
+$('ai-files-on').addEventListener('click', () => ask('ai.downloads', { on: $('ai-files-on').getAttribute('aria-checked') !== 'true' }));
+$('ai-site-add').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const field = $('ai-site');
+  const typed = field.value.trim();
+  if (!typed) return field.focus();
+  const wrong = await ask('ai.downloads', { add: typed });
+  $('ai-site-note').textContent = wrong || '';
+  $('ai-site-note').hidden = !wrong;
+  if (wrong) return field.select();
+  field.value = '';
+});
+$('ai-site').addEventListener('input', () => ($('ai-site-note').hidden = true));
+
+function drawAi({ on: running, clients = [], known = [], exe = '', downloads = null }) {
+  drawFiles(downloads);
   const program = exe || 'Drift.exe';
   const quoted = /\s/.test(program) ? `"${program}"` : program;
   $('ai-claude').textContent = `claude mcp add --scope user drift -- ${quoted} mcp`;

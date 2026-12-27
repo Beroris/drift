@@ -19,6 +19,106 @@ pub struct Site {
     pub files: Vec<String>,
 }
 
+/// What the owner has said about downloads: whether tools may, from which sites, and what's still
+/// being asked. Every change to it goes through here, and only the owner makes one.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rules {
+    pub on: bool,
+    pub sites: Vec<Site>,
+    /// A site, and another address its files come from, that the owner is being asked about. One at
+    /// a time, so a page can't bury the owner in questions.
+    pub asking: Option<(String, String)>,
+    /// The same, for what the owner has said no to. It isn't asked about again.
+    refused: Vec<(String, String)>,
+}
+
+/// More sites than anyone lists, and more addresses than any site needs.
+const SITES: usize = 500;
+const FILES: usize = 50;
+
+/// What came of an address the owner hasn't allowed.
+#[derive(Debug, PartialEq)]
+pub enum Asked {
+    /// The owner is being asked, now or already.
+    Asking,
+    /// The owner has said no to it.
+    Refused,
+    /// Something else is being asked about first, or there's no room for more.
+    Busy,
+}
+
+impl Rules {
+    /// From how they're kept. A damaged file allows less, and never more.
+    pub fn from(kept: &Value) -> Rules {
+        let sites = list(&kept["sites"]);
+        let pair = |each: &Value| {
+            let part = |name: &str| each.get(name).and_then(Value::as_str).and_then(|text| host(text).ok());
+            let pair = (part("site")?, part("from")?);
+            sites.iter().any(|site| site.host == pair.0 && !site.files.contains(&pair.1)).then_some(pair)
+        };
+        let refused = kept["refused"].as_array().into_iter().flatten().filter_map(pair).collect();
+        Rules { on: kept["on"].as_bool().unwrap_or(false), asking: pair(&kept["asking"]), refused, sites }
+    }
+
+    /// The rules, to be kept and to be shown in Settings.
+    pub fn kept(&self) -> Value {
+        let pair = |(site, from): &(String, String)| json!({ "site": site, "from": from });
+        json!({ "on": self.on, "sites": kept(&self.sites), "asking": self.asking.as_ref().map(pair), "refused": self.refused.iter().map(pair).collect::<Vec<_>>() })
+    }
+
+    /// Does what the owner asked for on the Settings page: `{ "on": true }`, `{ "add": "example.com" }`
+    /// or `{ "remove": "example.com" }`. `Err` says why not, for the page to show.
+    pub fn change(&mut self, what: &Value) -> Result<(), &'static str> {
+        if let Some(on) = what.get("on").and_then(Value::as_bool) {
+            self.on = on;
+        }
+        if let Some(typed) = what.get("add").and_then(Value::as_str) {
+            let host = host(typed)?;
+            if !self.sites.iter().any(|site| site.host == host) {
+                if self.sites.len() >= SITES {
+                    return Err("The list is full.");
+                }
+                self.sites.push(Site { host, files: Vec::new() });
+                self.sites.sort_by(|a, b| a.host.cmp(&b.host));
+            }
+        }
+        if let Some(gone) = what.get("remove").and_then(Value::as_str) {
+            // All that was said about it goes too, so a site that's added again starts afresh.
+            self.sites.retain(|site| site.host != gone);
+            self.refused.retain(|(site, _)| site != gone);
+            self.asking.take_if(|(site, _)| site == gone);
+        }
+        Ok(())
+    }
+
+    /// A file of `site`'s comes from `from`, which isn't allowed: the owner is asked, unless
+    /// they've said no already.
+    pub fn ask(&mut self, site: &str, from: &str) -> Asked {
+        let pair = (site.to_string(), from.to_string());
+        let Some(listed) = self.sites.iter().find(|listed| listed.host == site) else { return Asked::Refused };
+        if self.refused.contains(&pair) {
+            return Asked::Refused;
+        }
+        if self.asking.as_ref().is_some_and(|asking| *asking != pair) || listed.files.len() >= FILES {
+            return Asked::Busy;
+        }
+        self.asking = Some(pair);
+        Asked::Asking
+    }
+
+    /// The owner's answer to what's being asked. It has to name what they were shown, so an answer
+    /// that comes late can't be taken for another's. Whether it was taken.
+    pub fn answer(&mut self, site: &str, from: &str, yes: bool) -> bool {
+        let Some(pair) = self.asking.take_if(|(for_site, at)| for_site == site && at == from) else { return false };
+        if !yes {
+            self.refused.push(pair);
+        } else if let Some(listed) = self.sites.iter_mut().find(|listed| listed.host == pair.0) {
+            listed.files.push(pair.1);
+        }
+        true
+    }
+}
+
 /// What to do about an address on the way to a file.
 #[derive(Debug, PartialEq)]
 pub enum Step {
@@ -277,6 +377,48 @@ mod tests {
         assert_eq!(on(&sites, "https://www.example.com/model/1"), Some(&sites[0]));
         // Where files come from isn't a site a tool may start from, and neither is a plain page.
         assert!(on(&sites, "https://cdn.example.net/").is_none() && on(&sites, "http://example.com/").is_none() && on(&sites, "about:blank").is_none());
+    }
+
+    #[test]
+    fn the_owner_changes_the_rules() {
+        let mut rules = Rules::default();
+        assert!(!rules.on && rules.sites.is_empty());
+        assert_eq!(rules, Rules::from(&json!(null)));
+        rules.change(&json!({ "on": true })).unwrap();
+        for add in ["https://www.example.com/x", "example.com", "another.org"] {
+            rules.change(&json!({ "add": add })).unwrap();
+        }
+        assert!(rules.change(&json!({ "add": "192.168.1.1" })).is_err());
+        assert_eq!(rules.sites.iter().map(|site| site.host.as_str()).collect::<Vec<_>>(), ["another.org", "example.com"]);
+        assert_eq!(Rules::from(&rules.kept()), rules);
+        // Anything but a plain yes is off.
+        assert!(!Rules::from(&json!({ "on": "true" })).on);
+        rules.change(&json!({ "on": false })).unwrap();
+        assert!(!rules.on);
+    }
+
+    #[test]
+    fn another_address_is_asked_about_once() {
+        let mut rules = Rules::default();
+        rules.change(&json!({ "add": "example.com" })).unwrap();
+        assert_eq!(rules.ask("evil.net", "cdn.example.net"), Asked::Refused);
+        assert_eq!(rules.ask("example.com", "cdn.example.net"), Asked::Asking);
+        assert_eq!(rules.ask("example.com", "cdn.example.net"), Asked::Asking);
+        assert_eq!(rules.ask("example.com", "evil.net"), Asked::Busy);
+        assert_eq!(Rules::from(&rules.kept()), rules);
+        // Only what was shown can be answered.
+        assert!(!rules.answer("example.com", "evil.net", true) && !rules.answer("another.org", "cdn.example.net", true));
+        assert!(rules.sites[0].files.is_empty());
+        assert!(rules.answer("example.com", "cdn.example.net", true) && !rules.answer("example.com", "cdn.example.net", true));
+        assert_eq!(rules.sites, [site()]);
+        assert_eq!(rules.ask("example.com", "evil.net"), Asked::Asking);
+        assert!(rules.answer("example.com", "evil.net", false));
+        assert_eq!(rules.ask("example.com", "evil.net"), Asked::Refused);
+        assert_eq!(rules.sites, [site()]);
+        assert_eq!(Rules::from(&rules.kept()), rules);
+        // Taken off the list, all that was said about a site is forgotten.
+        rules.change(&json!({ "remove": "example.com" })).unwrap();
+        assert_eq!(rules, Rules::default());
     }
 
     #[test]
