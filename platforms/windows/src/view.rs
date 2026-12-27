@@ -1591,13 +1591,16 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
     if was < 1.0 || level < 1.0 {
         // Thrown, and not said with any function, since a page can put its own in the place of
         // every one there is: see volume.js.
-        let said = format!("void (async () => {{ throw {} }})()", json!(format!("{}{level:.3}", sound_word())));
-        let live = wide(&said);
+        let thrown = format!("void (async () => {{ throw {} }})()", json!(format!("{}{level:.3}", sound_word())));
+        // The engine tells a frame nothing of what was thrown there from outside, so a frame gets
+        // an event. One that put its own function in the way could learn the word from it, and
+        // with it do no more than play itself louder again.
+        let told = wide(&format!("void dispatchEvent(new CustomEvent({}, {{ detail: '{level:.3}' }}))", json!(sound_word())));
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
-            crate::media::quietly(&webview, &said, |_| {});
+            crate::media::quietly(&webview, &thrown, |_| {});
             for frame in &frames {
-                let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+                let _ = frame.ExecuteScript(PCWSTR(told.as_ptr()), &done());
             }
         }
     }
