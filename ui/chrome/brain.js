@@ -151,7 +151,7 @@ const root = $('brain');
 const app = $('app');
 
 root.innerHTML = `
-  <div class="view"><svg class="lines" aria-hidden="true"><g><g></g><path class="ghost" hidden /></g></svg><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div><svg class="haze" aria-hidden="true"></svg></div>
+  <div class="view"><div class="field"><div class="cards" role="listbox" aria-label="Every tab"></div></div><div class="words"><div class="names"></div><div class="tags"></div></div><div class="field hand"></div><svg class="haze" aria-hidden="true"></svg></div>
   <div class="none" hidden>No tabs open</div>
   <div class="top" data-cover>
     <div class="ways" role="tablist" aria-label="Group tabs by">${WAYS.map(([way, label]) => `<button role="tab" data-way="${way}">${label}</button>`).join('')}</div>
@@ -171,13 +171,10 @@ root.innerHTML = `
 const field = root.querySelector('.field');
 // What's held, over the words of the rest.
 const hand = root.querySelector('.hand');
-const drawn = root.querySelector('.lines > g');
-const lines = drawn.firstChild;
 // What isn't made larger and smaller with the canvas, but put in its place in the window each time:
 // it's as sharp while the canvas moves as when it's still.
 const words = root.querySelector('.words');
 const tags = root.querySelector('.tags');
-const ghost = root.querySelector('.ghost');
 const cardsBox = root.querySelector('.cards');
 const names = root.querySelector('.names');
 const loadAll = root.querySelector('.load');
@@ -186,19 +183,22 @@ const tidy = root.querySelector('[data-brain=tidy]');
 const tools = root.querySelector('.tools');
 
 // The window's colour, with the canvas's dots and the groups' ground, and a hole for each page: as the
-// ground in panes.js. Nothing is cut out of the part under the sidebar.
-const ground = svg('svg', { class: 'ground', 'aria-hidden': 'true' });
-const mask = svg('mask', { id: 'brain-holes', maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: '100%', height: '100%' });
-const holes = svg('g');
-const beyond = svg('rect', { height: '100%', fill: '#fff' });
-mask.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }), holes, beyond);
-const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse' });
-const dot = svg('circle', { r: 0.9 });
+// ground in panes.js. Nothing is cut out of the part under the sidebar. The dots are a box of
+// their own, and so is what's drawn for the groups: the engine can move and scale a box as it was drawn,
+// but would draw a part of an SVG again at every size on the way. No more boxes than that, as without a
+// graphics card it's putting them together that takes the time.
+const ground = make('div', 'ground');
+const dotted = svg('svg', { class: 'dotted', 'aria-hidden': 'true' });
+const dots = svg('pattern', { id: 'brain-dots', patternUnits: 'userSpaceOnUse', width: DOTS, height: DOTS });
+const dot = svg('circle', { cx: DOTS / 2, cy: DOTS / 2 });
 dots.append(dot);
-const land = svg('g');
-const solid = svg('g', { mask: 'url(#brain-holes)' });
-solid.append(svg('rect', { class: 'cover', width: '100%', height: '100%' }), svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }), land);
-ground.append(mask, dots, solid);
+dotted.append(dots, svg('rect', { width: '100%', height: '100%', fill: 'url(#brain-dots)' }));
+const drawn = svg('svg', { class: 'drawn', 'aria-hidden': 'true' });
+const land = svg('g', { class: 'land' });
+const lines = svg('g', { class: 'lines' });
+const ghost = svg('path', { class: 'ghost', hidden: '' });
+drawn.append(land, lines, ghost);
+ground.append(make('div', 'cover'), dotted, drawn);
 root.prepend(ground);
 
 // Everything on the canvas goes out towards its edges: the window's colour lies over it all, thicker the
@@ -229,7 +229,7 @@ haze.append(edges);
  *  the group that's pointed at, and `keyed` the tab the arrow keys have come to.
  *  `phase` is 'arming' before it's drawn, then 'open', then 'leaving'. The
  *  camera is at `cam`, on its way to `aim`, and is `free` once it has been moved by hand. A group's
- *  spot is `{ at, from, to, line, land, name, gap, clear }`. A card is `{ id, el, hole, gap, clear, at,
+ *  spot is `{ at, from, to, line, land, name, gap, clear }`. A card is `{ id, el, gap, clear, at,
  *  from, to, size, lifted, held, woken, looked, wanted, taking }`, with `size` its page's own in the
  *  screen's pixels. `clear` is how much either is let through the haze, from 0 to 1, by its `gap`.
  *  `woken` is when its page began to run, or null while it rests. One that's `looked` at is seen
@@ -257,6 +257,8 @@ let ticking = 0;
 let cutAs = '';
 /** And how near they were drawn for. */
 let cutAt = 1e-9;
+/** How round the cards' corners are, as they were last told. */
+let rounded = 0;
 /** When what's on the canvas last moved in the window, but for what's lifted, and when anybody last did
  *  anything to it. */
 let shook = 0;
@@ -550,8 +552,7 @@ function newCard(id) {
   tag.innerHTML = `<div class="acts"><button class="here" data-brain="use" title="Use this page here, without opening it">${icons.use}<span>Use here</span></button><button class="shut" data-brain="shut">${icons.close}</button></div><div class="caption"><span class="face"></span><span class="label"></span><button class="sound" data-brain="sound" hidden></button><span class="does"><button data-brain="open" title="Open this tab">${icons.expand}</button><button data-brain="shut">${icons.close}</button></span></div>`;
   cardsBox.append(el);
   tags.append(tag);
-  const hole = svg('rect', { fill: '#000', rx: ROUND });
-  const card = { id, el, tag, hole, at: null, from: null, to: null, size: null, gap: svg('rect'), clear: 0, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false, high: '', cast: null };
+  const card = { id, el, tag, at: null, from: null, to: null, size: null, gap: svg('rect'), clear: 0, lifted: false, held: false, woken: null, looked: false, wanted: false, taking: false, high: '', tagged: '', cast: null };
   cutAs = '';
   if (stillOf(id)?.src) picture(card, stillOf(id).src);
   return card;
@@ -577,7 +578,6 @@ function drop(card) {
   unrecord(card);
   card.el.remove();
   card.tag.remove();
-  card.hole.remove();
   card.gap.remove();
   parted = '';
   open.cards.delete(card.id);
@@ -836,7 +836,12 @@ function putTag(card, box = sight()) {
   tag.hidden = x > box.x + box.w + 9 || x + w < box.x - 9 || y > box.y + box.h + 9 || y + h + 30 * size < box.y;
   if (tag.hidden) return;
   tag.classList.toggle('slim', w < SLIM);
-  Object.assign(tag.style, { transform: `translate(${x}px, ${y}px)`, width: `${w}px`, height: `${h}px`, borderRadius: `${roundness() * z}px` });
+  tag.style.transform = `translate(${x}px, ${y}px)`;
+  // Moved without being made larger or smaller, there's nothing in it to lay out.
+  const now = `${w} ${h} ${size}`;
+  if (now === card.tagged) return;
+  card.tagged = now;
+  Object.assign(tag.style, { width: `${w}px`, height: `${h}px`, borderRadius: `${roundness() * z}px` });
   Object.assign(tag.lastChild.style, { transform: `scale(${size})`, width: `${(w - 2) / size}px` });
 }
 
@@ -854,13 +859,28 @@ const inHand = (card, on) => (on ? hand : cardsBox).append(card.el);
 /** The part of a card its page fills: all of it, but for a page that's wider than the card is. */
 const filled = (card) => Math.min(card.at.h, (card.at.w * card.size.h) / Math.max(1, card.size.w));
 
+/** The outline of a page's hole in the window, with its corners rounded, less what's left of `from`. */
+function hole({ x, y, w, h }, round, from) {
+  const r = Math.min(round, w / 2, h / 2);
+  // Only a sliver of it is past there.
+  if (x + w - r < from) return '';
+  const n = (value) => value.toFixed(2);
+  // How far down a corner's curve is where it comes to `from`, if it does.
+  const start = Math.max(x, from);
+  const drop = start < x + r ? r - Math.sqrt(Math.max(0, r * r - (x + r - start) ** 2)) : 0;
+  const bend = Math.max(start, x + r);
+  const corner = (to) => `A${n(r)} ${n(r)} 0 0 1 ${to}`;
+  return `M${n(bend)} ${n(y)}H${n(x + w - r)}${corner(`${n(x + w)} ${n(y + r)}`)}V${n(y + h - r)}${corner(`${n(x + w - r)} ${n(y + h)}`)}H${n(bend)}${corner(`${n(start)} ${n(y + h - drop)}`)}V${n(y + drop)}${corner(`${n(bend)} ${n(y)}`)}Z`;
+}
+
 /** Cuts a hole for each page that's drawn, and fills in the rest. */
 function cut() {
   veil();
   const live = new Set(drawnNow().filter(through));
   const area = stageBox();
+  const going = !settledCam();
   // Writing the same again would have the whole window drawn again, several times a second.
-  const now = JSON.stringify([open.cam, area, [...open.cards.values()].map((card) => [card.id, card.lifted, live.has(card) && [card.at, filled(card)]])]);
+  const now = JSON.stringify([open.cam, going, area, [...open.cards.values()].map((card) => [card.id, card.lifted, live.has(card) && [card.at, filled(card)]])]);
   if (now === cutAs) return;
   cutAs = now;
   for (const card of open.cards.values()) {
@@ -871,29 +891,40 @@ function cut() {
     const high = drawable(card) ? `${(100 * filled(card)) / card.at.h}%` : '';
     if (high !== card.high) card.el.style.setProperty('--high', (card.high = high));
     card.tag.classList.toggle('lifted', card.lifted);
-    if (on !== card.hole.isConnected) on ? holes.append(card.hole) : card.hole.remove();
-    if (on) for (const [name, value] of Object.entries({ x: card.at.x, y: card.at.y, width: card.at.w, height: filled(card), rx: roundness() })) card.hole.setAttribute(name, value);
   }
-  // With nothing to cut out there's no mask to work out, which is most of what a frame costs.
-  if (!!holes.firstChild !== solid.hasAttribute('mask')) holes.firstChild ? solid.setAttribute('mask', 'url(#brain-holes)') : solid.removeAttribute('mask');
   const { x, y, z } = open.cam;
-  for (const each of [holes, land, drawn]) each.setAttribute('transform', `translate(${x} ${y}) scale(${z})`);
-  beyond.setAttribute('width', area.x);
-  for (const each of [field, hand]) each.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
-  root.style.setProperty('--round', `${roundness().toFixed(2)}px`);
+  // On its way, what's on the canvas is a picture that's moved and made larger or smaller: see brain.css.
+  root.classList.toggle('gliding', going);
+  const holes = [...live].map((card) => hole({ ...screenOf(card.at), w: card.at.w * z, h: filled(card) * z }, roundness() * z, area.x)).join('');
+  ground.style.clipPath = holes && `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0Z${holes}")`;
+  for (const each of [field, hand, drawn]) each.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+  // Each change of it has every card drawn again, so half a pixel is let go until the canvas is still.
+  const round = roundness();
+  if (going ? Math.abs(round - rounded) * z > 0.5 : round !== rounded) {
+    rounded = round;
+    for (const each of [field, hand]) each.style.setProperty('--round', `${round.toFixed(2)}px`);
+  }
   const box = sight();
   for (const card of open.cards.values()) if (card.at) putTag(card, box);
   for (const spot of open.spots.values()) if (spot.at) putName(spot);
-  const step = DOTS * 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
-  for (const [name, value] of Object.entries({ x: x % step, y: y % step, width: step, height: step })) dots.setAttribute(name, value);
-  dot.setAttribute('cx', step / 2);
-  dot.setAttribute('cy', step / 2);
+  const near = 2 ** (Math.log2(z) - Math.floor(Math.log2(z)));
+  const step = DOTS * near;
+  dotted.style.transform = `translate(${(x % step) - step}px, ${(y % step) - step}px) scale(${near})`;
+  // Two more each way than the window has room for: it can begin that far outside it.
+  Object.assign(dotted.style, { width: `${window.innerWidth + 2 * DOTS}px`, height: `${window.innerHeight + 2 * DOTS}px` });
+  // Once it's still, all the dots are of one size and the lines of one width, however near.
+  if (!going) {
+    dot.setAttribute('r', (0.9 / near).toFixed(3));
+    drawn.style.setProperty('--thin', 1 / z);
+  }
   fade();
-  much.textContent = `${Math.round(z * 100)}%`;
+  const percent = `${Math.round(z * 100)}%`;
+  if (much.textContent !== percent) much.textContent = percent;
   field.classList.toggle('zooming', z !== open.aim.z);
   if (cutAt === z) return;
   cutAt = z;
-  words.style.setProperty('--seen', Math.max(0, Math.min(1, (z - FAR) / (FAINT - FAR))).toFixed(3));
+  const seen = Math.max(0, Math.min(1, (z - FAR) / (FAINT - FAR))).toFixed(3);
+  if (words.style.getPropertyValue('--seen') !== seen) words.style.setProperty('--seen', seen);
   root.classList.toggle('far', z <= FAR);
 }
 
@@ -1262,7 +1293,7 @@ export function openBrain() {
     root.hidden = false;
     app.classList.add('brained');
     cut();
-    if (!quiet()) for (const each of [field, root.querySelector('.lines'), words, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+    if (!quiet()) for (const each of [field, drawn, words, root.querySelector('.top'), root.querySelector('.zoom')]) each.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
     glide();
   };
   if (quiet()) show();
@@ -1361,7 +1392,7 @@ function over() {
     lines.replaceChildren();
     names.replaceChildren();
     for (const each of [cardsBox, tags, hand]) each.replaceChildren();
-    holes.replaceChildren();
+    ground.style.clipPath = '';
     land.replaceChildren();
     overlay('brain', false);
     // What's played or shown goes by the tab in front, which may be another now.
