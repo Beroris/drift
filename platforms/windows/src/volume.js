@@ -215,14 +215,14 @@
   const reasonOf = reader(window.PromiseRejectionEvent, 'reason');
   const detailOf = reader(Custom, 'detail');
 
-  // Where Drift has a script world of its own, it says the level with an event. Its name is made
-  // afresh each run, so a page can't say it.
+  // Where Drift has a script world of its own, and to frames, it says the level with an event. Its
+  // name is made afresh each run, so a page can't say it.
   addEventListener(WORD, (event) => {
     call(stopImmediatePropagation, event, []);
     hear(call(detailOf, event, []));
   }, true);
 
-  // Where it has to speak from the page's own world, any function it called could be the page's.
+  // Where it speaks from the page's own world, any function it called could be the page's.
   // It throws instead, in a promise that nobody catches: this hears of it before the page does.
   addEventListener('unhandledrejection', (event) => {
     const reason = call(reasonOf, event, []);
