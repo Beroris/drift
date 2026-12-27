@@ -7,7 +7,9 @@
     // this world, and never written into the page.
     const refs = new Map();
     const named = new WeakMap();
-    let next = 1;
+    // They start somewhere a page can't guess, and past a million, which says that an outline has
+    // the facts below: a ref from before the page loaded again names nothing on the new one.
+    let next = 1000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 8000000);
     const styles = new Map();
     let sheets = 1;
 
@@ -170,7 +172,7 @@
     const nameOf = (frame) => {
       const { pathname, protocol } = viewOf(frame.contentDocument).location;
       const name = frame.getAttribute('title') || frame.getAttribute('name') || (/^https?:$/.test(protocol) ? pathname : '');
-      return inLine(name).replace(/"/g, "'").replace(/[[\]]/g, '').trim().slice(0, 80);
+      return inLine(name).replace(/[[\]]/g, '').trim().slice(0, 80);
     };
 
     /** Whether something is turned or tilted where it's drawn, so that where a point in it comes out
@@ -280,6 +282,9 @@
       return element;
     };
 
+    /** An attribute as it is written: a form's own field can be called getAttribute, and stand in for the real one. */
+    const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
+
     const seen = (element) => {
       if (!framesOf(element)?.every(shown)) return false;
       if (element.checkVisibility && !element.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })) return false;
@@ -288,26 +293,30 @@
     };
 
     const clip = (text, most) => (text.length > most ? `${text.slice(0, most)}\n[cut off: ${text.length - most} more characters]` : text);
-    /** A page's own words, for one line of an outline: they can't end it and begin another. */
-    const inLine = (text) => String(text ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ');
     const plain = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+
+    /** A page's own words, for one line of an outline: they can't end it, or a name or value in it. */
+    const inLine = (text) => String(text ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/"/g, "'");
 
     /** What a person would call an element. */
     const label = (element) => {
-      const said = element.getAttribute('aria-label') || element.getAttribute('alt') || element.getAttribute('title');
+      const said = attribute(element, 'aria-label') || attribute(element, 'alt') || attribute(element, 'title');
       if (said) return plain(said);
-      const by = element.getAttribute('aria-labelledby');
+      const by = attribute(element, 'aria-labelledby');
       if (by) return plain(by.split(/\s+/).map((id) => pageOf(element).getElementById(id)?.textContent ?? '').join(' '));
       if (element.labels?.length) return plain([...element.labels].map((each) => each.textContent).join(' '));
+      if (element.localName === 'input' && /^(button|submit|reset)$/.test(element.type)) return plain(element.value || element.type);
       if (element.placeholder) return plain(element.placeholder);
       return plain(element.innerText ?? element.textContent).slice(0, 120);
     };
 
+    const roles = new Set('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox complementary contentinfo definition deletion dialog document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(' '));
     const roleOf = (element) => {
       if (isSecret(element)) return 'password';
-      const role = inLine(element.getAttribute('role')).trim();
-      // Only Drift says where a frame's part of an outline begins, and nothing may look as if it did.
-      if (/^[a-z][a-z -]*$/i.test(role) && !/^frame\b/i.test(role)) return role;
+      // The first one there is, as a browser reads it. Anything else a page writes there is no role, and
+      // `frame` isn't one: only Drift says where a frame's part of an outline begins.
+      const role = (attribute(element, 'role') ?? '').toLowerCase().split(/\s+/).find((each) => roles.has(each));
+      if (role) return role;
       const tag = element.tagName.toLowerCase();
       if (/^h[1-6]$/.test(tag)) return `heading ${tag[1]}`;
       if (tag === 'a' && element.hasAttribute('href')) return 'link';
@@ -319,6 +328,49 @@
       if (element.isContentEditable && element.parentElement && !element.parentElement.isContentEditable) return 'textbox';
       if (['nav', 'main', 'header', 'footer', 'form', 'dialog'].includes(tag)) return tag;
       return null;
+    };
+
+    // A form can be called baseURI, and stand in for the page's own.
+    const baseOf = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI').get;
+    const autofill = new Set('on off name honorific-prefix given-name additional-name family-name honorific-suffix nickname username new-password current-password one-time-code organization-title organization street-address address-line1 address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp webauthn shipping billing home work mobile fax pager'.split(' '));
+
+    /** What an element is, whatever its page calls it: its tag, a field's type, what the browser would fill in there, and the site its form goes to when that is another one. */
+    const facts = (element, buttons) => {
+      const tag = element.localName;
+      let said = tag.replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'x';
+      if (/^(input|button)$/.test(tag)) said += ` type=${element.type}`;
+      // Only the words browsers know, so a page can't write a note here.
+      const auto = /^(input|textarea|select)$/.test(tag) ? (element.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).filter((each) => autofill.has(each)).join(' ') : '';
+      // The end of it is what says which field it is.
+      if (auto) said += ` autocomplete=${auto.slice(-60).trim()}`;
+      const form = /^(input|button|textarea|select)$/.test(tag) ? element.form : null;
+      if (form) {
+        // Enter goes the way of the form's first submit button, which can have an address of its own.
+        const button = /^(submit|image)$/.test(element.type) ? element : buttons.find((each) => each.form === form);
+        try {
+          const page = pageOf(element);
+          // A frame's page can be one written into this one, with no address of its own: a form there that
+          // names none goes nowhere else.
+          const own = /^about:/.test(page.location.href) ? location.href : page.location.href;
+          const to = new URL((button && attribute(button, 'formaction')) || attribute(form, 'action') || own, baseOf.call(page));
+          if (to.host !== location.host) said += ` to=${to.host || to.protocol.replace(/[^a-z0-9.-]/g, '')}`;
+          // The same site, but sent where anyone on the way can read it.
+          else if (to.protocol === 'http:' && location.protocol === 'https:') said += ` to=http:${to.host}`;
+        } catch {
+          said += ' to=unknown';
+        }
+      }
+      return `{${said}}`;
+    };
+
+    const lineOf = (element, role, buttons) => {
+      let line = `${role} "${inLine(label(element))}"`;
+      if (role === 'link') line += ` -> ${inLine(element.getAttribute('href') ?? '').trim().replace(/'/g, '%27').replace(/ /g, '%20')}`;
+      if (role === 'password') line += ' (value not shown)';
+      else if ('value' in element && role !== 'button' && role !== 'link' && element.tagName !== 'LI') line += ` value="${inLine(String(element.value).slice(0, 200))}"`;
+      if (element.checked) line += ' checked';
+      if (element.disabled) line += ' disabled';
+      return `${line} ${facts(element, buttons)} [${refOf(element)}]`;
     };
 
     const outline = (root) => {
@@ -337,25 +389,16 @@
 
     /** Adds what there is to list in one page, or part of it. What's in its frames isn't. */
     const list = (root, lines) => {
+      const buttons = [...Document.prototype.querySelectorAll.call(pageOf(root), 'button, input')].filter((each) => /^(submit|image)$/.test(each.type));
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
       for (let element = root; element && lines.length < 600; element = walker.nextNode()) {
         // A form whose fields take the names of its own parts can't be read, and says nothing. The rest can.
         try {
-          line(element, lines);
+          const role = roleOf(element);
+          if (!role || !seen(element)) continue;
+          lines.push(lineOf(element, role, buttons));
         } catch {}
       }
-    };
-
-    const line = (element, lines) => {
-      const role = roleOf(element);
-      if (!role || !seen(element)) return;
-      let said = `${role} "${inLine(label(element))}"`;
-      if (role === 'link') said += ` -> ${inLine(element.getAttribute('href'))}`;
-      if (role === 'password') said += ' (value not shown)';
-      else if ('value' in element && role !== 'button' && role !== 'link' && element.tagName !== 'LI') said += ` value="${inLine(String(element.value).slice(0, 200))}"`;
-      if (element.checked) said += ' checked';
-      if (element.disabled) said += ' disabled';
-      lines.push(`${said} [${refOf(element)}]`);
     };
 
     /** What part of a page says, and then what each frame in it does. */
