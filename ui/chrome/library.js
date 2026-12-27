@@ -290,7 +290,7 @@ const rowAt = (index) => list.querySelector(`.entry-row[data-index="${index}"]`)
 function toolsFor(entry) {
   const tools = [];
   if (entry.kind === 'file') {
-    if (under(entry)) tools.push(...(linux ? [] : [entry.it.state === 'paused' ? ['resume', 'play', 'Carry on'] : ['pause', 'pause', 'Pause']]), ['forget', 'close', 'Cancel']);
+    if (under(entry)) tools.push(...(linux || entry.it.by ? [] : [entry.it.state === 'paused' ? ['resume', 'play', 'Carry on'] : ['pause', 'pause', 'Pause']]), ['forget', 'close', 'Cancel']);
     else {
       if (entry.it.state === 'done' && !entry.it.gone) tools.push(['show', 'folder', 'Show in folder']);
       else tools.push(['again', 'reload', 'Download again']);
@@ -331,7 +331,7 @@ function light({ follow = false } = {}) {
 async function pick(entry, behind = false) {
   if (!entry) return;
   if (entry.kind === 'file') {
-    if (under(entry)) return linux ? undefined : entry.it.state === 'paused' ? files.resume(entry.it) : files.pause(entry.it);
+    if (under(entry)) return linux || entry.it.by ? undefined : entry.it.state === 'paused' ? files.resume(entry.it) : files.pause(entry.it);
     if (entry.it.state !== 'done') return tool(entry, 'again');
     if (await files.openFile(entry.it)) return behind ? undefined : closeLibrary();
     entry.it.gone = true;

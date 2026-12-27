@@ -68,6 +68,8 @@ struct State {
     /// Requests for one of the owner's tabs that the owner hasn't answered, by number.
     asks: HashMap<u64, Ask>,
     asked: u64,
+    /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
+    leaving: HashSet<String>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -178,7 +180,7 @@ pub fn glimpse(id: &str) -> bool {
 
 /// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.leaving.contains(id) || state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -225,10 +227,21 @@ pub fn gone(connection: u64) {
         let own = tab.shared.is_none();
         let_go(tab);
         if own {
-            emit(json!({ "e": "ai.close", "id": id }));
+            leave(&id);
         }
     }
     tell();
+}
+
+/// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
+/// held to what a tool may do.
+fn leave(id: &str) {
+    state(|state| state.leaving.insert(id.to_string()));
+    crate::fetch::closed(id);
+    if let Some(webview) = crate::view::webview(id) {
+        let _ = unsafe { webview.Stop() };
+    }
+    emit(json!({ "e": "ai.close", "id": id }));
 }
 
 /// Stops listening to a tab, and takes off what the tool changed about one that was the owner's.
@@ -390,6 +403,7 @@ pub fn closed(id: &str) {
     crate::fetch::closed(id);
     let mut naps = Vec::new();
     let had = state(|state| {
+        state.leaving.remove(id);
         state.loads.remove(id);
         state.going.remove(id);
         state.arrived.remove(id);
@@ -1090,7 +1104,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             let own = tab.shared.is_none();
             let_go(tab);
             if own {
-                emit(json!({ "e": "ai.close", "id": id }));
+                leave(&id);
             }
             tell();
             done(Ok(json!({ "text": if own { format!("Closed {short}.") } else { format!("Gave {short} back to the owner.") } })));
@@ -1172,7 +1186,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             }
             crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
         }
-        "click" => click(&short, &id, &word("selector"), done),
+        "click" => click(&short, &id, &word("selector"), None, done),
         "type" => typing(&short, &id, &args, done),
         "fill" => {
             let fields = args["fields"].clone();
@@ -1337,7 +1351,8 @@ fn set_view(connection: u64, short: &str, id: &str, args: &Value, done: Done) {
     });
 }
 
-pub fn click(short: &str, id: &str, selector: &str, done: Done) {
+/// Clicks what `selector` finds. `file` is the number of the file the click is for, if it's for one.
+pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
     let (tab, page) = (short.to_string(), id.to_string());
     peek::hold(id);
     let release = page.clone();
@@ -1364,7 +1379,7 @@ pub fn click(short: &str, id: &str, selector: &str, done: Done) {
                     Ok(at) => {
                         let (page, what) = (inner.clone(), target.clone());
                         placed(&inner, &target, &at.clone(), false, move |right| match right {
-                            Ok(()) => press(&tab, &page, &what, &at, done),
+                            Ok(()) => press(&tab, &page, &what, &at, file, done),
                             Err(why) => done(Err(why)),
                         });
                     }
@@ -1377,7 +1392,7 @@ pub fn click(short: &str, id: &str, selector: &str, done: Done) {
                 Ok(now) => {
                     let mut at = at;
                     (at["x"], at["y"]) = (now["x"].clone(), now["y"].clone());
-                    press(&tab, &page, &what, &at, done);
+                    press(&tab, &page, &what, &at, file, done);
                 }
                 Err(why) => done(Err(why)),
             });
@@ -1386,13 +1401,15 @@ pub fn click(short: &str, id: &str, selector: &str, done: Done) {
 }
 
 /// Presses the mouse where `at` says, and lets go. `what` is what's meant to be there.
-fn press(tab: &str, id: &str, what: &str, at: &Value, done: Done) {
+fn press(tab: &str, id: &str, what: &str, at: &Value, file: Option<u64>, done: Done) {
     let (tab, what) = (tab.to_string(), what.to_string());
     let covered = at["covered"].as_str().map(|over| format!(" Something else was on top of it there: {over}, which may have taken the click.")).unwrap_or_default();
     // What that is called is the page's own word for it.
     let name = at["name"].as_str().filter(|name| !name.is_empty()).map(str::to_string);
     let before = std::time::Instant::now();
-    crate::fetch::pressing(id);
+    if file.is_some_and(|number| !crate::fetch::pressing(number)) {
+        return done(Err(format!("{what} wasn't clicked.")));
+    }
     for (kind, buttons) in [("mousePressed", 1), ("mouseReleased", 0)] {
         page::tool(id, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": at["x"], "y": at["y"], "button": "left", "buttons": buttons, "clickCount": 1 }), |_| {});
     }

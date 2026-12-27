@@ -58,8 +58,9 @@ fn still(name: &str, turn: u64) -> bool {
     GOING.with(|going| going.borrow().get(name).is_some_and(|(now, _)| *now == turn))
 }
 
-/// Holds one that's fetched for an AI tool, so the owner can pause and stop it like any other. See
-/// fetch.rs, which watches it and tells how it stands.
+/// Holds one that's fetched for an AI tool, so the owner can stop it. See fetch.rs, which
+/// watches it and tells how it stands. It can't be paused: the engine would ask for the rest by
+/// itself, with nothing looking at where that leads.
 pub fn hold(name: &str, download: &ICoreWebView2DownloadOperation) {
     GOING.with(|going| going.borrow_mut().insert(name.to_string(), (0, vec![download.clone()])));
 }
@@ -153,7 +154,8 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
     let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
     match what {
         "dl.pause" | "dl.resume" | "dl.cancel" => {
-            let done = going(&word("name")).is_some_and(|download| unsafe {
+            let fetched = word("name").starts_with(crate::fetch::MARK);
+            let done = (!fetched || what == "dl.cancel") && going(&word("name")).is_some_and(|download| unsafe {
                 match what {
                     "dl.pause" => download.Pause().is_ok(),
                     "dl.resume" => download.Resume().is_ok(),

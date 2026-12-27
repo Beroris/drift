@@ -267,6 +267,11 @@ pub fn trust(address: &str) -> bool {
     })
 }
 
+/// Whether the person has let a certificate past for the site at `address`, whichever it was.
+pub fn let_past(address: &str) -> bool {
+    site_of(address).is_some_and(|site| state(|state| state.trusted.iter().any(|(trusted, _)| *trusted == site)))
+}
+
 /// Whether an address is the page that says a site has no secure version.
 fn warning(address: &str) -> bool {
     address.strip_prefix(bridge::SITE).is_some_and(|page| page.starts_with("pages/insecure.html?"))

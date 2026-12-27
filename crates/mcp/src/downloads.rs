@@ -258,6 +258,17 @@ fn public6(v6: Ipv6Addr) -> bool {
     }
 }
 
+/// Whether an address is one of the devices beside this computer, or the computer itself, going by the
+/// addresses it has. With IPv6 each device at home has one that looks as if it's anywhere: what they
+/// share is the start, which a home is given 56 bits of at the most as a rule.
+pub fn beside(address: IpAddr, own: &[IpAddr]) -> bool {
+    let start = |v6: Ipv6Addr| u128::from(v6) >> 72;
+    own.iter().any(|own| match (address, *own) {
+        (IpAddr::V6(address), IpAddr::V6(own)) => start(address) == start(own),
+        (address, own) => address == own,
+    })
+}
+
 /// Files a system may act on when their folder is only shown, or that stand for something else:
 /// shortcuts, and what sets up a folder.
 const SHORTCUTS: &[&str] = &[
@@ -282,7 +293,7 @@ pub fn program(name: &str) -> bool {
         "exe", "com", "scr", "cpl", "msi", "msp", "mst", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "gadget", "msc", "bat", "cmd", "ps1", "ps1xml", "ps2", "psm1", "psd1", "psc1", "vb", "vbs", "vbe", "js", "jse", "ws", "wsf",
         "wsc", "wsh", "sct", "hta", "chm", "hlp", "reg", "inf", "jar", "jnlp", "py", "pyw", "pyc", "pyz", "pyzw", "pl", "rb", "php", "lua", "ahk", "au3", "sh", "bash", "zsh", "fish", "csh", "ksh", "run", "bin", "appimage", "deb", "rpm", "flatpak",
         "flatpakref", "flatpakrepo", "snap", "apk", "app", "command", "tool", "workflow", "action", "pkg", "mpkg", "dmg", "iso", "img", "vhd", "vhdx", "mobileconfig", "terminal", "scpt", "scptd", "applescript", "dll", "sys", "drv", "ocx", "xll", "xlam", "docm",
-        "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi",
+        "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi", "wsb", "ppkg", "msu", "mdb", "accdb", "accde", "mde", "ade", "adp", "xlsb", "xla", "slk", "iqy",
     ];
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).trim().to_lowercase();
     PROGRAMS.contains(&ending.as_str()) || SHORTCUTS.contains(&ending.as_str())
@@ -394,6 +405,19 @@ mod tests {
         for wrong in ["", "example", "*.example.com", "example.com:8080", "192.168.1.1", "ftp://example.com", "exa mple.com", "a..b.com", "-a.com", "caf\u{e9}.com"] {
             assert!(host(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn devices_at_home_with_addresses_of_their_own() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let own = [ip("2a00:1:2:3400::5"), ip("81.2.3.4")];
+        for home in ["2a00:1:2:3400::5", "2a00:1:2:3400::99", "2a00:1:2:34ff:aaaa::1", "81.2.3.4"] {
+            assert!(public(ip(home)) && beside(ip(home), &own), "{home}");
+        }
+        for away in ["2a00:1:2:3500::5", "2a00:1:3::1", "81.2.3.5", "::ffff:81.2.3.4"] {
+            assert!(!beside(ip(away), &own), "{away}");
+        }
+        assert!(!beside(ip("2a00:1:2:3400::5"), &[]));
     }
 
     #[test]
