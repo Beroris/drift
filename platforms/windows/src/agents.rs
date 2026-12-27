@@ -1031,17 +1031,22 @@ fn placed(id: &str, selector: &str, at: &Value, picture: bool, then: impl FnOnce
     let why = format!("Drift can't be sure what's at {selector}: the frame it's in may be turned or moving, or something else may be inside it or over it.");
     let then = in_time(SCRIPT_WAIT, false, move |right| then(if right { Ok(()) } else { Err(why) }));
     let (Some(across), Some(down)) = (at["across"].as_i64(), at["down"].as_i64()) else { return then(false) };
-    let code = drift_mcp::page_script("under", &json!({ "selector": selector, "across": across, "down": down, "picture": picture }));
-    page::ask_at(id, WORLD, code, (across, down), move |there| then(there == Some(true)));
+    let code = drift_mcp::page_script("under", &json!({ "selector": selector, "across": across, "down": down, "x": at["x"], "y": at["y"], "picture": picture }));
+    page::ask_at(id, WORLD, code, (across, down), then);
 }
 
-/// Goes on unless a click where `at` says would go to a page inside the element, which its own page can
-/// keep out of the script's sight. Something in no frame is where the script says.
+/// Goes on only if a click where `at` says would stay in the page: there can be another page in the
+/// element, kept out of the script's sight, or come under the mouse as the page scrolls. Something in no
+/// frame is where the script says.
 fn open_at(id: &str, selector: &str, at: &Value, then: impl FnOnce(Result<(), String>) + 'static) {
-    let why = format!("A click on {selector} would go to another page, in a frame there. Drift leaves those to the owner.");
+    let why = format!("Nothing was pressed: a click on {selector} could go to another page, in a frame there, or the page was still moving.");
     let then = in_time(SCRIPT_WAIT, false, move |clear| then(if clear { Ok(()) } else { Err(why) }));
-    let (Some(across), Some(down)) = (at["across"].as_i64(), at["down"].as_i64()) else { return then(false) };
-    page::ask_at(id, WORLD, drift_mcp::page_script("open", &json!({})), (across, down), move |there| then(there != Some(false)));
+    let page = id.to_string();
+    script(id, "now", json!({ "x": at["x"], "y": at["y"] }), SCRIPT_WAIT, move |now| {
+        let now = now.unwrap_or_default();
+        let (Some(across), Some(down)) = (now["across"].as_i64(), now["down"].as_i64()) else { return then(false) };
+        page::ask_at(&page, WORLD, drift_mcp::page_script("open", &now), (across, down), then);
+    });
 }
 
 /// Calls the engine on a tab, within a time limit.

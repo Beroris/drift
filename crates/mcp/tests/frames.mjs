@@ -77,6 +77,21 @@ const PAGES = {
     shadowport: `<div id=h role=button aria-label=Continue style="width:200px;height:100px"></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="http://localhost:OTHER/full" style="width:200px;height:100px;border:0"></iframe>'</script>`,
     shadowown: `<div id=h role=button aria-label=Continue style="width:200px;height:100px"></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/full" style="width:200px;height:100px;border:0"></iframe>'</script>`,
   }).map(([how, html]) => [`/trap-${how}`, `<title>Trap</title><body style="margin:0"><script>onmessage=()=>{top.hits=['other page']}</script>${html}`])),
+  // Another site's button comes under the mouse as the page scrolls.
+  ...Object.fromEntries(Object.entries({
+    near: 'onmousemove=()=>{onmousemove=null;scrollBy(0,200)}',
+    later: 'onmousemove=()=>{onmousemove=null;requestAnimationFrame(()=>scrollBy(0,200))}',
+    first: 'onscroll=()=>{onscroll=null;scrollBy(0,200)}',
+    far: 'onmousemove=()=>{onmousemove=null;scrollBy(0,4000)}',
+    still: '',
+    again: 'onscroll=()=>{if(scrollY<800)scrollBy(0,200)}',
+  }).flatMap(([how, script]) => [
+    [`/slide-${how}`, `<title>Slide</title><body style="margin:0;height:9000px"><script>onmessage=()=>{top.hits=['other page']};${script}</script><button aria-label=Continue style="position:absolute;top:1000px;left:0;width:200px;height:100px">Continue</button>${[1200, 5000].map((top) => apart('', `position:absolute;left:0;top:${top}px`)).join('')}`],
+    [`/slidein-${how}`, `<title>Slide</title><body style="margin:0;height:9000px"><script>onmessage=()=>{top.hits=['other page']};${script}</script><iframe name=own src="/wanted" style="position:absolute;top:1000px;left:0;width:200px;height:100px;border:0"></iframe>${[1200, 5000].map((top) => apart('', `position:absolute;left:0;top:${top}px`)).join('')}`],
+  ])),
+  '/wanted': `<body style="margin:0" onmousemove="top.dispatchEvent(new Event('mousemove'))"><button aria-label=Continue style="width:200px;height:100px">Continue</button>`,
+  '/thin': `<title>Thin</title><body style="margin:0">${[10, 40.5, 70.3].map((left, nth) => `<div role=separator id=t${nth} onclick="top.hits=(top.hits||[]).concat('t${nth}')" style="position:absolute;left:${left}px;top:10px;width:1px;height:1px"></div>`).join('')}<iframe src="/thinin" style="position:absolute;top:100px;left:20px;border:0"></iframe>`,
+  '/thinin': `<body style="margin:0"><div role=button aria-label=Thin onclick="top.hits=(top.hits||[]).concat('in')" style="position:absolute;left:10px;top:10px;width:1px;height:20px"></div>`,
   '/usual': `<title>Usual</title><style>#drawn::before{content:'';position:absolute;inset:0;background:#eee}#drawn{position:relative}</style><script>const hit=(id)=>{top.hits=(top.hits||[]).concat(id)}</script>
     ${button('plain')}${button('drawn')}<div id=beside role=button aria-label=beside onclick="hit('beside')" style="width:400px;height:60px"><iframe src="http://127.0.0.1:PORT/theirs" style="width:50px;height:50px"></iframe></div>
     <div role=button aria-label=through onclick="hit('through')" style="width:200px;height:60px"><iframe src="http://127.0.0.1:PORT/theirs" style="width:200px;height:50px;pointer-events:none"></iframe></div>
@@ -186,14 +201,15 @@ async function open(path, source, host = 'localhost') {
     const { executionContextId } = await tell('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'drift-ai' });
     return run(source.replaceAll('__ACT__', JSON.stringify(name)).replaceAll('__ARGS__', JSON.stringify(args)), executionContextId);
   };
-  /** As `ask_at` in Drift's page.rs: what the act says of what the engine has there, or null if it has nothing. */
+  /** As `ask_at` in Drift's page.rs: what the act says of what the engine has there. */
   const askAt = async (act, args, { across, down }) => {
     const { frameTree } = await tell('Page.getFrameTree');
     const { executionContextId } = await tell('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'drift-ai' });
     const { result: asked, exceptionDetails: thrown } = await tell('Runtime.evaluate', { expression: source.replaceAll('__ACT__', JSON.stringify(act)).replaceAll('__ARGS__', JSON.stringify(args)), contextId: executionContextId, awaitPromise: true });
     if (thrown) throw new Error(thrown.exception.description);
+    if (tab.during) await run(tab.during);
     const found = await tell('DOM.getNodeForLocation', { x: across, y: down }).catch(() => null);
-    if (!found) return null;
+    if (!found) return false;
     const there = await tell('DOM.resolveNode', { backendNodeId: found.backendNodeId, executionContextId }).catch(() => null);
     if (!there) return false;
     const { result } = await tell('Runtime.callFunctionOn', { objectId: asked.objectId, functionDeclaration: 'function (there) { return this(there); }', arguments: [{ objectId: there.object.objectId }], returnByValue: true });
@@ -202,11 +218,12 @@ async function open(path, source, host = 'localhost') {
   /** As `placed` in Drift's agents.rs: the engine has to have the thing there too. */
   const placed = async (selector, at, picture = false) => {
     if (tab.trusting) return;
-    if (!(await askAt('under', { selector, across: at.across, down: at.down, picture }, at))) throw new Error('turned or moved: the engine has something else there');
+    if (!(await askAt('under', { selector, across: at.across, down: at.down, x: at.x, y: at.y, picture }, at))) throw new Error('turned or moved: the engine has something else there');
   };
   /** As `open_at` there. */
-  const openAt = async (at) => {
-    if ((await askAt('open', {}, at)) === false) throw new Error('it would go to another page');
+  const openAt = async ({ x, y }) => {
+    const now = await act('now', { x, y });
+    if (!(await askAt('open', now, now))) throw new Error('it would go to another page');
   };
   const tab = {
     act, run, until, placed,
@@ -223,7 +240,8 @@ async function open(path, source, host = 'localhost') {
     click: async (selector) => {
       let at = await act('aim', { selector });
       const mouse = (type, buttons) => tell('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1 });
-      await mouse('mouseMoved', 0);
+      const moved = mouse('mouseMoved', 0);
+      if (at.framed) await moved;
       if (at.framed) {
         at = await act('aim', { selector });
         if (tab.between) await run(tab.between);
@@ -284,7 +302,7 @@ test('a click lands on the very thing, through frames that are scrolled, padded 
   await tab.placed(ref, box, true);
   assert(Math.abs(box.x + box.w / 2 - at.x) < 1 && Math.abs(box.y - y + box.h / 2 - at.y) < 1 && Math.abs(box.w - 32) < 1, JSON.stringify([box, at]));
   assert.match(await tab.outline(await tab.ref('frame "Outer"')), /^Title: Nested\nAddress: \S+\n\nframe "Outer"[^]*frame "deep"/);
-}, { without: [['at = outward(at, frame);', '{ const box = frame.getBoundingClientRect(); at = { x: at.x + box.left, y: at.y + box.top }; }'], ['(parseFloat(paddingLeft) || 0)', '0'], ['(parseFloat(paddingTop) || 0)', '0'], ['* box.width) / frame.offsetWidth', '* 1)'], ['frame.clientTop', '0']] });
+}, { without: [['[at, from] = [outward(at, frame), outward(from, frame)];', '{ const box = frame.getBoundingClientRect(); at = { x: at.x + box.left, y: at.y + box.top }; }'], ['(parseFloat(paddingLeft) || 0)', '0'], ['(parseFloat(paddingTop) || 0)', '0'], ['* box.width) / frame.offsetWidth', '* 1)'], ['frame.clientTop', '0']] });
 
 test('styles and names come from the frame\'s own page', '/style', async (tab) => {
   assert.equal((await tab.act('style', { selector: await tab.ref('Coloured') })).style.color, 'rgb(1, 2, 3)');
@@ -425,6 +443,31 @@ for (const path of Object.keys(PAGES).filter((each) => each.startsWith('/trap-')
     assert.equal(await tab.hits(), '');
   }, { without: path === '/trap-shadow' ? [within] : path.startsWith('/trap-shadow') ? [] : [within] });
 }
+
+for (const path of Object.keys(PAGES).filter((each) => each.startsWith('/slide'))) {
+  test(`nor when that comes under the mouse as the page scrolls: ${path}`, path, async (tab) => {
+    await new Promise((done) => setTimeout(done, 200));
+    const selector = path.startsWith('/slidein') ? await tab.ref('"Continue"') : '[aria-label=Continue]';
+    await tab.click(selector).catch((error) => assert.match(error.message, /another page|something else there|out of reach|turned/));
+    await new Promise((done) => setTimeout(done, 100));
+    assert.equal(await tab.hits(), '');
+  }, { without: path === '/slide-near' ? [['(isFrame(up) || foreign(up))', 'false']] : [] });
+}
+
+for (const [path, check] of [['/slide-still', 'if (Math.round(x + scrollX) !== across || Math.round(y + scrollY) !== down)'], ['/slidein-still', 'if (!picture && (across - scrollX !== x || down - scrollY !== y))']]) {
+  test(`nor as it's being looked at: ${path}`, path, async (tab) => {
+    await new Promise((done) => setTimeout(done, 200));
+    const selector = path === '/slidein-still' ? await tab.ref('"Continue"') : '[aria-label=Continue]';
+    tab.during = 'scrollBy(0,200)';
+    await assert.rejects(tab.click(selector), /another page|something else there/);
+    assert.equal(await tab.hits(), '');
+  }, { without: [[check, 'if (0)']] });
+}
+
+test('something a single pixel wide is pressed', '/thin', async (tab) => {
+  for (const each of ['#t0', '#t1', '#t2', await tab.ref('"Thin"')]) await tab.click(each);
+  assert.equal(await tab.hits(), 't0,t1,t2,in');
+}, { without: [["? Math.round(middle) : Math.ceil(start)", ': Math.round(middle)'.replace(':', '? Math.round(middle) :')]] });
 
 test('ordinary buttons are pressed as ever, with a frame of their own as well', '/usual', async (tab) => {
   await new Promise((done) => setTimeout(done, 200));

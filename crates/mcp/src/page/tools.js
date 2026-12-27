@@ -100,7 +100,7 @@
     // ---------- Frames ----------
 
     const FRAMES = __FRAMES__;
-    const HOLDERS = /^(iframe|frame|object|embed)$/;
+    const HOLDERS = /^(iframe|frame|object|embed|fencedframe)$/;
     const isFrame = (element) => /^(iframe|frame)$/.test(kindOf(element));
     const framesIn = (root) => (isFrame(root) ? [root] : [...Element.prototype.querySelectorAll.call(root, 'iframe, frame')]);
 
@@ -120,6 +120,7 @@
      *  also show a picture, or nothing: only an `object` says which. */
     const foreign = (element) => {
       const kind = kindOf(element);
+      if (kind === 'fencedframe') return true;
       if (kind === 'embed') return !element.getSVGDocument();
       return (isFrame(element) || (kind === 'object' && windowOf(element) !== null)) && !ours(element);
     };
@@ -201,33 +202,41 @@
 
     /** Brings an element into view, and says where its middle is in the window's CSS pixels, and what its
      *  own page has there: itself, something in it, or something over it. For a picture it's no matter if
-     *  something is over a frame it's in: `clear` says whether nothing is. */
-    const spot = (element, what, picture = false) => {
-      element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+     *  something is over a frame it's in: `clear` says whether nothing is. Looked at again, it's left where
+     *  it is: a page can answer each scroll with one of its own. */
+    const spot = (element, what, { picture = false, again = false } = {}) => {
+      if (!again) element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       const box = element.getBoundingClientRect();
       if (box.width < 1 || box.height < 1) throw new Error(`${what} takes up no room on the page.`);
       let at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      let from = { x: box.left, y: box.top };
       const top = pageOf(element).elementFromPoint(at.x, at.y);
       const path = framesOf(element);
-      if (!path.length) {
-        const [across, down] = [Math.round(at.x + scrollX), Math.round(at.y + scrollY)];
-        return { x: across - scrollX, y: down - scrollY, across, down, top, framed: false };
-      }
+      // The engine is asked about whole pixels of the page, and the click has to be where it was asked: the
+      // nearest to the middle that's still in the element.
+      const place = (more) => {
+        const whole = (middle, start) => (Math.round(middle) >= start && Math.round(middle) < 2 * middle - start ? Math.round(middle) : Math.ceil(start));
+        const [across, down] = [whole(at.x + scrollX, from.x + scrollX), whole(at.y + scrollY, from.y + scrollY)];
+        return { x: across - scrollX, y: down - scrollY, across, down, top, ...more };
+      };
+      if (!path.length) return place({ framed: false });
       // Out through each frame it's in. A page further out can have something over the frame, or show
       // only part of it, and a click would go there: that isn't risked.
       if (!top) throw new Error(`${what} is out of reach: its frame doesn't show it.`);
       let clear = true;
       for (const frame of path) {
         if (turned(frame)) throw new Error(LOST(what));
-        at = outward(at, frame);
+        [at, from] = [outward(at, frame), outward(from, frame)];
         if (pageOf(frame).elementFromPoint(at.x, at.y) === frame) continue;
         clear = false;
         if (!picture) throw new Error(`${what} is out of reach: something is over the frame it's in, or the frame is out of sight there.`);
       }
-      // The engine is asked about whole pixels of the page, and the click has to be where it was asked.
-      const [across, down] = [Math.round(at.x + scrollX), Math.round(at.y + scrollY)];
-      return { x: across - scrollX, y: down - scrollY, across, down, top, framed: true, clear };
+      return place({ framed: true, clear });
     };
+
+    /** Lets the page do what it does about the mouse, such as scroll: two frames, or a moment if it isn't
+     *  being drawn. */
+    const drawn = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise((done) => setTimeout(done, 100))]);
 
     /** What `spot` found over an element, if it did: not what it's in, nor what's in it. */
     const lid = (element, top) => (top && top !== element && !Node.prototype.contains.call(element, top) && !Node.prototype.contains.call(top, element) ? top : null);
@@ -374,7 +383,7 @@
       box({ selector }) {
         const element = must(selector);
         const path = framesOf(element);
-        const at = path.length ? spot(element, selector, true) : null;
+        const at = path.length ? spot(element, selector, { picture: true }) : null;
         // In a frame, only what the frame shows can be in a picture.
         let box = element.getBoundingClientRect();
         for (const frame of path) {
@@ -389,13 +398,16 @@
       /** Says of what the engine has at that point of the page whether it's what a click is meant for: the
        *  element or something in it, or what the element's own page says is over it there. A picture may
        *  have other pages in it. A click may not go to one: nobody would know what it pressed. */
-      under({ selector, across, down, picture }) {
+      async under({ selector, across, down, x, y, picture }) {
+        if (!picture) await drawn();
         const element = must(selector);
-        const at = spot(element, selector, picture);
-        if (at.across !== across || at.down !== down) throw new Error(LOST(selector));
+        const at = spot(element, selector, { picture, again: true });
+        if (at.across !== across || at.down !== down || (!picture && (at.x !== x || at.y !== y))) throw new Error(LOST(selector));
         const over = lid(element, at.top);
         if (!picture && over !== told) throw new Error(`Something came over ${selector}.`);
         return (there) => {
+          // Where it was looked at, and where the mouse is pressed, are only one place while nothing scrolls.
+          if (!picture && (across - scrollX !== x || down - scrollY !== y)) return false;
           try {
             if (kindOfNode(there) === Node.TEXT_NODE) there = above(there);
           } catch {
@@ -408,10 +420,16 @@
           return false;
         };
       },
-      /** The same for something in no frame, which the page itself can be asked about: only that a click
-       *  wouldn't go to a page in it that the page keeps out of sight, from another site or not. */
-      open() {
+      /** Where in the page a point of the window is by now. */
+      async now({ x, y }) {
+        await drawn();
+        return { x, y, across: Math.round(x + scrollX), down: Math.round(y + scrollY) };
+      },
+      /** The same as `under` for something in no frame, which the page itself can be asked about: only that a
+       *  click there wouldn't go to a page that this one keeps out of sight, from another site or not. */
+      open({ x, y, across, down }) {
         return (there) => {
+          if (Math.round(x + scrollX) !== across || Math.round(y + scrollY) !== down) return false;
           try {
             kindOfNode(there);
           } catch {
