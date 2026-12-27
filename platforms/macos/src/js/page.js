@@ -180,12 +180,11 @@
   // A frame that plays sound is one Drift has to tell when the tab's volume changes.
   let playing = false;
   const media = (event) => {
-    if (playing || !(event.type === '__SOUND__.on' || event.target instanceof HTMLMediaElement)) return;
+    if (playing || !(event.target instanceof HTMLMediaElement)) return;
     playing = true;
     post({ k: 'media' });
   };
-  // The last is the volume script's word for a page that plays through Web Audio.
-  for (const name of ['loadstart', 'play', '__SOUND__.on']) addEventListener(name, media, { capture: true, passive: true });
+  for (const name of ['loadstart', 'play']) addEventListener(name, media, { capture: true, passive: true });
 
   // On one of Drift's own pages, messages to and from Drift go through here: see
   // drift-page-port.js, which runs in the page's own world.

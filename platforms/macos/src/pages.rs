@@ -837,15 +837,12 @@ fn heard(message: &WKScriptMessage) {
                         emit(json!({ "e": "hover", "id": id, "url": url }));
                     }
                 }
-                "media" => {
-                    app(|app| {
-                        if let Some(view) = app.views.get_mut(&id)
-                            && view.frames.len() < 64 {
-                                view.frames.push(frame.retain());
-                            }
-                    });
-                    web::frame_plays(&id, &frame);
-                }
+                "media" => app(|app| {
+                    if let Some(view) = app.views.get_mut(&id)
+                        && view.frames.len() < 64 {
+                            view.frames.push(frame.retain());
+                        }
+                }),
                 "ctx" => {
                     if let Some(view) = app(|app| app.views.get(&id).map(|view| view.web.clone())) {
                         *view.ivars().clicked.borrow_mut() = Some(said.clone());
