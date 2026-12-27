@@ -99,10 +99,16 @@ impl<L: Link> Server<L> {
     }
 }
 
+/// Whether tools may look into a page's frames: see [`page_script`].
+pub(crate) const FRAMES: bool = cfg!(windows);
+
 /// The script that does `act` in a page, with `args`, for the browser to run in a script world
 /// of its own: see `page/tools.js` for what each act does and answers.
+///
+/// It looks into a page's frames on Windows alone. The Mac's and Linux's engine is another one, where
+/// what keeps passwords and hidden buttons safe in a frame hasn't been tried: `tests/frames.mjs` does.
 pub fn page_script(act: &str, args: &Value) -> String {
-    include_str!("page/tools.js").replace("__ACT__", &json!(act).to_string()).replace("__ARGS__", &args.to_string())
+    include_str!("page/tools.js").replace("__FRAMES__", if FRAMES { "true" } else { "false" }).replace("__ACT__", &json!(act).to_string()).replace("__ARGS__", &args.to_string())
 }
 
 fn error(id: Value, code: i64, text: &str) -> Value {
