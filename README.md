@@ -247,6 +247,10 @@ in your browser instead of a separate one.
   your download folder.
   - If a site keeps its files at another address, Drift shows you which and you allow it or don't.
   - Nothing is fetched from your home network or your PC, or over a connection that can't be trusted.
+    One rare case can get past that: a device at home with a public IPv6 address of its own, if a site you
+    listed points its name at it just after Drift has looked the name up, and the device holds a trusted
+    certificate for that name.
+  - A slow file is given up on when hardly any of it comes for a minute and a half.
   - A file never replaces another, and Drift never opens one by itself. Your downloads list says which
     tool fetched it, and pressing a program there shows it in its folder instead of starting it.
   - Shortcut files are refused, and so are sites that turn automated tools away.

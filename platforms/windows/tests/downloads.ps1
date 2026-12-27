@@ -15,9 +15,10 @@ all, so they get addresses that nobody else can reach this PC by.
 
 -Off is for a Drift built with switches for its own checks, which only a test build has: it turns
 one off, to show that the test which looks after it fails then. -Then runs another script in place of
-the tests, once Drift is up and a tool is in it.
+the tests, once Drift is up and a tool is in it. -With is for such a build as well: 'slowclose' has a tab
+that was a tool's stay for some seconds more, so that what it does meanwhile can be seen.
 #>
-param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then)
+param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then, [string]$With = '')
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split '[, ]+' } | Where-Object { $_ })
 
@@ -124,7 +125,7 @@ New-Item -ItemType Directory $data, $given | Out-Null
 @{ aiTools = $true; downloads = $given; updates = 'off'; suggest = $false; secureDns = $false } | ConvertTo-Json | Set-Content "$data\settings.json"
 $files = @('cdn.example.net', 'www.example.org', 'example.net', 'localtest.me', 'badcert.example.org')
 @{ on = $true; sites = @(@{ site = 'models.example.com'; files = $files }, @{ site = 'second.example.com'; files = @('cdn.example.net') }, @{ site = 'worker.example.com'; files = @('cdn.example.net') }, @{ site = 'badcert.example.org'; files = @() }) } | ConvertTo-Json -Depth 5 | Set-Content "$data\ai-downloads.json"
-if ($Off) { Set-Content "$data\off.txt" $Off }
+if ($Off -or $With) { Set-Content "$data\off.txt" "$Off $With" }
 $env:DRIFT_DATA_DIR, $env:DRIFT_DEV, $env:DRIFT_DEV_PORT = $data, "$data\none", [Inside]::Port
 if (-not $Then) { $env:DRIFT_TEST = '1' }
 $map = ($names.GetEnumerator() | ForEach-Object { "MAP $($_.Key) $($_.Value)" }) -join ', '
@@ -370,11 +371,13 @@ try {
             $other.Start('download', (At $tab)) | Out-Null
             Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
             Start-Sleep -Milliseconds 1200
+            $before = @([Web]::Asked.ToArray() -match '/model').Count
             $other.Dispose()
-            Start-Sleep 4
+            Start-Sleep 6
             # The first may have come while the tool was still there.
             if (Loose) { "in the owner's folder: $(Loose)" }
             if (@(Files).Count -gt 1) { "saved: $(Files)" }
+            if ($With -match 'slowclose') { Add-Content "$Out\results.txt" "      asked for after it went: $(@([Web]::Asked.ToArray() -match '/model').Count - $before)" }
         }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
@@ -400,6 +403,9 @@ try {
             Until 'the half a file going' { -not (Arriving) } 5
             $state = Interface "import('drift://app/chrome/downloads.js').then(files => files.all().at(-1).state)"
             if ($state -ne '"stopped"') { "the list says $state" }
+            # The next can be fetched at once.
+            $said = $tool.Call('download', (At (Page $tool plain)))
+            if ($said -notmatch 'is saved') { "still taken: $said" }
         }
         owner_presses = {
             $tab = Page $tool owners
@@ -425,6 +431,12 @@ try {
             $took = ((Get-Date) - $since).TotalSeconds
             Add-Content "$Out\results.txt" "      150 MB in $([Math]::Round($took, 1)) s, Drift itself $([int]((Get-Process -Id $drift.Id).PeakWorkingSet64 / 1MB)) MB at most"
             if ($said -notmatch 'is saved' -or (Get-Item "$folder\model.stl").Length -ne 150000000) { "said: $said" }
+        }
+        hardly_comes = {
+            $tab = Page $tool drip
+            $since = Get-Date
+            do { $said = $tool.Call('download', (At $tab)) } while ($said -match 'still on its way' -and ((Get-Date) - $since).TotalMinutes -lt 4)
+            if ($said -notmatch 'too slowly' -or (Files) -or ((Get-Date) - $since).TotalSeconds -gt 110) { "after $([int]((Get-Date) - $since).TotalSeconds) s: $said" }
         }
         too_large_unsaid = {
             $tab = Page $tool endless
@@ -455,6 +467,7 @@ try {
     # One file after another, so that some set off just as the tab is closing.
     [Web]::Pages['floods'] = & $script "fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"
     [Web]::Pages['endless'] = & $goes 'https://cdn.example.net/endless'
+    [Web]::Pages['drip'] = & $goes 'https://cdn.example.net/drip'
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'

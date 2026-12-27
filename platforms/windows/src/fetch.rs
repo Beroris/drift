@@ -12,6 +12,12 @@
 //! Drift writes the file itself, from what the engine hands it. The engine's own downloads won't do: it
 //! goes back by itself for the rest of one that broke off, with nothing looking at where that leads,
 //! and it doesn't survive that in a view whose requests are held.
+//!
+//! What this can't rule out: the engine says whether the file came from the internet, the home network or
+//! this computer, but not the exact address. So a device at home that has an address of its own on the
+//! internet, as IPv6 gives them, looks like any other site if the name leads elsewhere when Drift looks it
+//! up and to the device a moment later. The owner has to have listed that name, and the device has to
+//! hold a certificate for it that the whole world trusts.
 
 use crate::app::{Target, after, app, emit, from_worker, later};
 use crate::util::wide;
@@ -86,10 +92,12 @@ const READY: u64 = 30_000;
 const PERMIT: u64 = 30_000;
 /// How long the engine has to say who really answered, once there's an answer.
 const REAL_WAIT: Duration = Duration::from_secs(5);
-/// How long a file may go without a byte coming before it's given up.
-const STUCK: Duration = Duration::from_secs(120);
+/// How long a file may go with hardly any of it coming before it's given up.
+const STUCK: Duration = Duration::from_secs(90);
+/// Less than this many bytes in that time counts as hardly any.
+const LITTLE: i64 = 100_000;
 /// The longest one file may take in all, however steadily it comes: others wait for it.
-const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
+const LONGEST: Duration = Duration::from_secs(2 * 60 * 60);
 /// How long how one ended is kept for the tool to ask, and of how many.
 const OVER_KEPT: Duration = Duration::from_secs(10 * 60);
 const OVER_MOST: usize = 8;
@@ -158,10 +166,22 @@ struct Job {
     got: i64,
     total: i64,
     since: Instant,
+    /// When it last got anywhere, and how much there was then.
     moved: Instant,
+    marked: i64,
     waiter: Option<Done>,
     /// Counts the calls that have waited, so a wait that ran out can't end a later one.
     turn: u64,
+}
+
+impl Job {
+    /// This much of the file is here.
+    fn came(&mut self, got: i64) {
+        self.got = got;
+        if got - self.marked >= LITTLE {
+            (self.marked, self.moved) = (got, Instant::now());
+        }
+    }
 }
 
 type Listening = (ICoreWebView2DevToolsProtocolEventReceiver, i64);
@@ -267,6 +287,7 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
         total: 0,
         since: Instant::now(),
         moved: Instant::now(),
+        marked: 0,
         waiter: None,
         turn: 0,
     };
@@ -635,7 +656,7 @@ fn watch_over(number: u64) {
         return finish(Err("The file took too long, so Drift gave up on it.".into()));
     }
     if left.is_zero() {
-        return finish(Err("The file stopped coming, so Drift gave up on it.".into()));
+        return finish(Err("The file stopped coming, or came too slowly, so Drift gave up on it.".into()));
     }
     after(left.as_millis() as u64 + 100, move || watch_over(number));
 }
@@ -953,10 +974,7 @@ fn read(number: u64, stream: Value, said: Instant) {
                 return None;
             }
             let written = job.file.as_mut().is_some_and(|file| std::io::Write::write_all(file, &bytes).is_ok());
-            job.got += bytes.len() as i64;
-            if !bytes.is_empty() {
-                job.moved = Instant::now();
-            }
+            job.came(job.got + bytes.len() as i64);
             if said.elapsed() >= Duration::from_millis(300) {
                 said = Instant::now();
                 tell(job, "going", &job.folder.join(&job.name));
@@ -1097,7 +1115,7 @@ fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
         unsafe { download.BytesReceived(&mut got)? };
         job(|job| {
             if job.number == number {
-                (job.got, job.moved) = (got, Instant::now());
+                job.came(got);
                 if said.get().elapsed() >= Duration::from_millis(300) {
                     said.set(Instant::now());
                     tell(job, "going", &job.folder.join(&job.name));
