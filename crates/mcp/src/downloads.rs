@@ -293,7 +293,7 @@ pub fn program(name: &str) -> bool {
         "exe", "com", "scr", "cpl", "msi", "msp", "mst", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "gadget", "msc", "bat", "cmd", "ps1", "ps1xml", "ps2", "psm1", "psd1", "psc1", "vb", "vbs", "vbe", "js", "jse", "ws", "wsf",
         "wsc", "wsh", "sct", "hta", "chm", "hlp", "reg", "inf", "jar", "jnlp", "py", "pyw", "pyc", "pyz", "pyzw", "pl", "rb", "php", "lua", "ahk", "au3", "sh", "bash", "zsh", "fish", "csh", "ksh", "run", "bin", "appimage", "deb", "rpm", "flatpak",
         "flatpakref", "flatpakrepo", "snap", "apk", "app", "command", "tool", "workflow", "action", "pkg", "mpkg", "dmg", "iso", "img", "vhd", "vhdx", "mobileconfig", "terminal", "scpt", "scptd", "applescript", "dll", "sys", "drv", "ocx", "xll", "xlam", "docm",
-        "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi", "wsb", "ppkg", "msu", "mdb", "accdb", "accde", "mde", "ade", "adp", "xlsb", "xla", "slk", "iqy",
+        "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi", "wsb", "ppkg", "msu", "mdb", "accdb", "accde", "mde", "ade", "adp", "xlsb", "xla", "slk", "iqy", "dqy", "oqy", "rqy",
     ];
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).trim().to_lowercase();
     PROGRAMS.contains(&ending.as_str()) || SHORTCUTS.contains(&ending.as_str())

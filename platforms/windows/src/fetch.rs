@@ -376,13 +376,16 @@ fn finish(result: Result<Value, String>) {
     later(move || unview(number));
     match job.waiter.take() {
         Some(waiter) => waiter(result),
-        None => OVER.with(|over| {
-            let mut over = over.borrow_mut();
+        None => {
+            // Where the page is by now: the click may have changed the end of its address.
+            let page = view::webview(&job.tab).map_or_else(|| job.page.clone(), |webview| text(|value| unsafe { webview.Source(value) }));
+            let mut over = OVER.with(|over| over.take());
             if over.len() >= OVER_MOST {
                 over.remove(0);
             }
-            over.push(Over { connection: job.connection, tab: job.tab.clone(), selector: job.selector.clone(), page: job.page.clone(), at: Instant::now(), result });
-        }),
+            over.push(Over { connection: job.connection, tab: job.tab.clone(), selector: job.selector.clone(), page, at: Instant::now(), result });
+            OVER.with(|kept| kept.replace(over));
+        }
     }
 }
 
@@ -442,7 +445,16 @@ fn fail(number: u64, request: &Value) {
 pub fn gone(connection: u64) {
     OVER.with(|over| over.borrow_mut().retain(|over| over.connection != connection));
     if job(|job| job.connection == connection).unwrap_or(false) {
+        hush();
         finish(Err("The tool went.".into()));
+    }
+}
+
+/// The page was clicked for a file that hasn't set off, and the tool won't have it any more. The owner
+/// may be keeping the tab: what the click began doesn't become a download of theirs.
+fn hush() {
+    if let Some(webview) = job(|job| (job.stage == Stage::Pressed).then(|| job.tab.clone())).flatten().and_then(|tab| view::webview(&tab)) {
+        let _ = unsafe { webview.Stop() };
     }
 }
 
@@ -450,6 +462,7 @@ pub fn gone(connection: u64) {
 pub fn closed(id: &str) {
     OVER.with(|over| over.borrow_mut().retain(|over| over.tab != id));
     if job(|job| job.tab == id && matches!(job.stage, Stage::Ready | Stage::Pressed)).unwrap_or(false) {
+        hush();
         finish(Err("The tab closed before a file set off.".into()));
     }
 }
@@ -791,13 +804,15 @@ fn hop(number: u64, about: Value) {
 
 /// Whether an address is on this computer or the home network, as far as can be told from here.
 fn home(address: IpAddr) -> bool {
-    !public(address) || beside(address, &own())
+    !public(address) || beside(address, &own(address))
 }
 
-/// The addresses this computer has towards the internet. Nothing is sent to find out: the ones asked
-/// about are kept for examples, and are only for the system to say which way it would go.
-fn own() -> Vec<IpAddr> {
-    [("0.0.0.0:0", "192.0.2.1:9"), ("[::]:0", "[2001:db8::1]:9")]
+/// The addresses this computer has towards the internet, and on the way to `address`, which with a VPN
+/// may be others. Nothing is sent to find out: the system only says which way it would go, and the
+/// first two asked about are kept for examples.
+fn own(address: IpAddr) -> Vec<IpAddr> {
+    let towards = if address.is_ipv6() { format!("[{address}]:9") } else { "192.0.2.1:9".into() };
+    [("0.0.0.0:0", "192.0.2.1:9"), ("[::]:0", "[2001:db8::1]:9"), (if address.is_ipv6() { "[::]:0" } else { "0.0.0.0:0" }, towards.as_str())]
         .into_iter()
         .filter_map(|(from, to)| {
             let socket = UdpSocket::bind(from).ok()?;
@@ -817,9 +832,9 @@ fn reply(number: u64, request: &Value, status: u64, headers: &Value) {
     {
         // Where it leads is looked at when it's gone to. One that isn't to a website never comes that
         // far: it would be handed to whatever program on this PC takes it.
-        let to = to.trim_start_matches(|each: char| each.is_whitespace() || each.is_control());
-        let odd = address::scheme(to).is_some_and(|scheme| scheme != "https");
-        if let Some(why) = odd.then(|| job(|job| job.site.clone())).flatten().and_then(|site| refused(&site, to)) {
+        let to: String = to.chars().filter(|each| !each.is_whitespace() && !each.is_control()).collect();
+        let odd = address::scheme(&to).is_some_and(|scheme| scheme != "https");
+        if let Some(why) = odd.then(|| job(|job| job.site.clone())).flatten().and_then(|site| refused(&site, &to)) {
             fail(number, request);
             return finish(Err(why));
         }

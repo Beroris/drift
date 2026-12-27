@@ -84,7 +84,7 @@ on('view', (message) => {
 /** Makes a tool's tab the owner's: it joins the workspace's tabs, and the tool no longer has it. */
 function keep(tab) {
   delete tab.ai;
-  send('ai.gone', { id: tab.id });
+  send('ai.gone', { id: tab.id, kept: true });
   arrange([tab.id], { list: 'tabs', index: Infinity }, space());
   changed();
 }

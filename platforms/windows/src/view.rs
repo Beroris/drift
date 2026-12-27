@@ -1573,7 +1573,7 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     emit(json!({ "e": "open", "urls": [address], "popup": true }));
                     return Ok(());
                 }
-                if crate::agents::glimpse(&opener) {
+                if crate::agents::glimpse(&opener) || crate::agents::leaving(&opener) {
                     return arguments.SetHandled(true);
                 }
                 if crate::fetch::window(&opener, &address, &arguments) {
@@ -1740,6 +1740,7 @@ pub fn close(id: &str) {
     crate::media::forget(id);
     crate::page::closed(id);
     crate::outlook::closed(id);
+    crate::agents::shut(id);
     secure::forget(id);
     CRASHED.with(|crashed| crashed.borrow_mut().remove(id));
     let (view, pages, device) = app(|app| {

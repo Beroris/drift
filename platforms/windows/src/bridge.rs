@@ -918,7 +918,7 @@ pub fn command(from: &Target, message: Value) {
         "ai.stop" => crate::agents::stop(number(&message, "client") as u64),
         "ai.unshare" => crate::agents::unshare(&id),
         "ai.forget" => crate::agents::forget(word(&message, "key")),
-        "ai.gone" => crate::agents::closed(&id),
+        "ai.gone" => crate::agents::closed(&id, message.get("kept").and_then(Value::as_bool).unwrap_or(false)),
         // Only from the Settings page: see [`may`]. The interface passes on what other pages say.
         "ai.downloads" if *from != Target::Ui => answer(crate::fetch::change(&message).err().map_or(Value::Null, Value::from)),
         "ai.from" => crate::fetch::answer(word(&message, "site"), word(&message, "from"), message.get("yes").and_then(Value::as_bool).unwrap_or(false)),

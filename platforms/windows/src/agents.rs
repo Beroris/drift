@@ -233,14 +233,21 @@ pub fn gone(connection: u64) {
     tell();
 }
 
+/// Whether a tab was a tool's own and is only waiting to be closed.
+pub fn leaving(id: &str) -> bool {
+    state(|state| state.leaving.contains(id))
+}
+
+/// A page has closed: nothing more can come from it.
+pub fn shut(id: &str) {
+    state(|state| state.leaving.remove(id));
+}
+
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
 /// held to what a tool may do.
 fn leave(id: &str) {
     state(|state| state.leaving.insert(id.to_string()));
     crate::fetch::closed(id);
-    if let Some(webview) = crate::view::webview(id) {
-        let _ = unsafe { webview.Stop() };
-    }
     emit(json!({ "e": "ai.close", "id": id }));
 }
 
@@ -399,11 +406,16 @@ pub fn unshare(id: &str) {
 }
 
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
-pub fn closed(id: &str) {
+pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
     let mut naps = Vec::new();
     let had = state(|state| {
-        state.leaving.remove(id);
+        if kept {
+            state.leaving.remove(id);
+        } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
+            // Its page is still there for a moment.
+            state.leaving.insert(id.to_string());
+        }
         state.loads.remove(id);
         state.going.remove(id);
         state.arrived.remove(id);
@@ -426,7 +438,7 @@ pub fn closed(id: &str) {
         call_off(nap);
     }
     // One that's still there is the owner's now, and goes by the owner's settings.
-    if let Some(webview) = crate::view::webview(id) {
+    if let Some(webview) = crate::view::webview(id).filter(|_| !leaving(id)) {
         crate::view::apply(&webview);
         unsafe {
             if let Ok(settings) = webview.Settings() {
