@@ -398,8 +398,13 @@ fn dismantle(id: &str) {
         if let Some(frame) = mini.frame {
             let _ = frame.controller.Close();
         }
-        let _ = DestroyWindow(mini.hwnd);
+        // Its page may still be waiting to be closed, and goes before the window it's in: see `view::shut`.
+        let _ = ShowWindow(mini.hwnd, SW_HIDE);
     }
+    let hwnd = mini.hwnd;
+    later(move || unsafe {
+        let _ = DestroyWindow(hwnd);
+    });
 }
 
 /// The page `id` has been closed, and its window goes with it, if it has one.
