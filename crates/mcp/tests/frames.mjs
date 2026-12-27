@@ -168,7 +168,8 @@ for (const each of globSync('drift-frames-*', { cwd: tmpdir() })) {
 
 const folder = mkdtempSync(join(tmpdir(), 'drift-frames-'));
 // It's spoken to through a pipe, and ends by itself when that closes: also if this is ended from outside.
-const browser = spawn(program, ['--remote-debugging-pipe', `--user-data-dir=${folder}`, '--no-first-run', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+// Each site has a process of its own in it, as in Drift, which the shell alone wouldn't do.
+const browser = spawn(program, ['--remote-debugging-pipe', '--site-per-process', `--user-data-dir=${folder}`, '--no-first-run', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
 const [, , errors, orders, answers] = browser.stdio;
 
 // However this ends, the browser goes and its profile with it.
@@ -254,15 +255,17 @@ async function open(path, source, host = 'localhost') {
     const { result } = await tell('Runtime.callFunctionOn', { objectId: asked.objectId, functionDeclaration: 'function (there) { return this(there); }', arguments: [{ objectId: there.object.objectId }], returnByValue: true });
     return result.value === true;
   };
+  /** A number as it may be once it has been through Drift: its last digit isn't always kept. */
+  const sent = (number) => number * (1 + 2 ** -51);
   /** As `placed` in Drift's agents.rs: the engine has to have the thing there too. */
   const placed = async (selector, at, picture = false) => {
     if (tab.trusting) return;
-    if (!(await askAt('under', { selector, across: at.across, down: at.down, x: at.x, y: at.y, picture }, at))) throw new Error('turned or moved: the engine has something else there');
+    if (!(await askAt('under', { selector, across: at.across, down: at.down, x: sent(at.x), y: sent(at.y), picture }, at))) throw new Error('turned or moved: the engine has something else there');
   };
   /** As `open_at` there. */
   const openAt = async ({ x, y }) => {
     const now = await act('now', { x, y });
-    if (!(await askAt('open', now, now))) throw new Error('it would go to another page');
+    if (!(await askAt('open', { ...now, x: sent(now.x), y: sent(now.y) }, now))) throw new Error('it would go to another page');
     return now;
   };
   const tab = {
@@ -493,7 +496,7 @@ for (const path of Object.keys(PAGES).filter((each) => each.startsWith('/slide')
   }, { without: path === '/slide-near' ? [['(isFrame(up) || foreign(up))', 'false']] : [] });
 }
 
-for (const [path, check] of [['/slide-still', 'if (across - scrollX !== x || down - scrollY !== y)'], ['/slidein-still', 'if (!picture && (across - scrollX !== x || down - scrollY !== y))']]) {
+for (const [path, check] of [['/slide-still', 'if (astray(across - scrollX, x) || astray(down - scrollY, y))'], ['/slidein-still', 'if (!picture && (astray(across - scrollX, x) || astray(down - scrollY, y)))']]) {
   test(`nor as it's being looked at: ${path}`, path, async (tab) => {
     await new Promise((done) => setTimeout(done, 200));
     const selector = path === '/slidein-still' ? await tab.ref('"Continue"') : '[aria-label=Continue]';

@@ -234,9 +234,13 @@
       return place({ framed: true, clear });
     };
 
+    /** Whether a place is another by now. Part of a pixel may be lost on the way through Drift and back,
+     *  but only far less than this of it. */
+    const astray = (one, other) => !(Math.abs(one - other) < 0.01);
+
     /** Lets the page do what it does about the mouse, such as scroll: two frames, or a moment if it isn't
      *  being drawn. */
-    const drawn = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise((done) => setTimeout(done, 100))]);
+    const drawn = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), new Promise((done) => setTimeout(done, 500))]);
 
     /** What `spot` found over an element, if it did: not what it's in, nor what's in it. */
     const lid = (element, top) => (top && top !== element && !Node.prototype.contains.call(element, top) && !Node.prototype.contains.call(top, element) ? top : null);
@@ -402,12 +406,12 @@
         if (!picture) await drawn();
         const element = must(selector);
         const at = spot(element, selector, { picture, again: true });
-        if (at.across !== across || at.down !== down || (!picture && (at.x !== x || at.y !== y))) throw new Error(LOST(selector));
+        if (at.across !== across || at.down !== down || (!picture && (astray(at.x, x) || astray(at.y, y)))) throw new Error(LOST(selector));
         const over = lid(element, at.top);
         if (!picture && over !== told) throw new Error(`Something came over ${selector}.`);
         return (there) => {
           // Where it was looked at, and where the mouse is pressed, are only one place while nothing scrolls.
-          if (!picture && (across - scrollX !== x || down - scrollY !== y)) return false;
+          if (!picture && (astray(across - scrollX, x) || astray(down - scrollY, y))) return false;
           try {
             if (kindOfNode(there) === Node.TEXT_NODE) there = above(there);
           } catch {
@@ -431,7 +435,7 @@
        *  click there wouldn't go to a page that this one keeps out of sight, from another site or not. */
       open({ x, y, across, down }) {
         return (there) => {
-          if (across - scrollX !== x || down - scrollY !== y) return false;
+          if (astray(across - scrollX, x) || astray(down - scrollY, y)) return false;
           try {
             kindOfNode(there);
           } catch {
