@@ -1,0 +1,482 @@
+<#
+What AI tools may and may not download, tried in a real Drift.
+
+    pwsh platforms\windows\tests\downloads.ps1 -Exe target\fast\drift.exe [-Only name,name] [-Off check]
+
+It opens Drift with a profile of its own and needs a desktop, so run it in a test machine, not on a
+PC someone is using. It needs an administrator once, to give this PC a few made-up addresses until it
+restarts:
+
+    pwsh platforms\windows\tests\downloads.ps1 -Prepare
+
+The sites are servers in this script. Their names are ones kept for examples, and Drift's engine is
+told where to find them. They have to look as if they're on the internet, or Drift would refuse them
+all, so they get addresses that nobody else can reach this PC by.
+
+-Off is for a Drift built with switches for its own checks, which only a test build has: it turns
+one off, to show that the test which looks after it fails then. -Then runs another script in place of
+the tests, once Drift is up and a tool is in it.
+#>
+param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then)
+$ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split '[, ]+' } | Where-Object { $_ })
+
+$siteAt, $cdnAt, $evilAt, $badAt = '25.0.0.11', '25.0.0.12', '25.0.0.13', '25.0.0.14'
+if ($Prepare) {
+    foreach ($address in $siteAt, $cdnAt, $evilAt, $badAt) {
+        if (-not (Get-NetIPAddress -IPAddress $address -ErrorAction Ignore)) {
+            New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress $address -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
+        }
+    }
+    return 'ready'
+}
+
+Add-Type -IgnoreWarnings -WarningAction Ignore -Path "$PSScriptRoot\downloads.cs" -ReferencedAssemblies (Get-ChildItem "$PSHOME\ref\*.dll").FullName 3>$null
+
+# ---------- The sites ----------
+
+$names = @{
+    'models.example.com' = $siteAt; 'second.example.com' = $siteAt; 'cdn.example.net' = $cdnAt; 'evil.example.org' = $evilAt; 'later.example.org' = $evilAt; 'ads.example.org' = $evilAt; 'worker.example.com' = $siteAt
+    'badcert.example.org' = $badAt
+    # These lead somewhere public when Drift looks, and home once the engine connects.
+    'www.example.org' = '127.0.0.1'; 'example.net' = '[::1]'
+    # This one leads home when Drift looks.
+    'localtest.me' = $evilAt
+}
+$good = [Web]::Certificate([string[]]$names.Keys)
+$doubtful = [Web]::Certificate('badcert.example.org')
+[Web]::Listen('SITE', $siteAt, $good); [Web]::Listen('CDN', $cdnAt, $good); [Web]::Listen('EVIL', $evilAt, $good); [Web]::Listen('BAD', $badAt, $doubtful)
+[Web]::Listen('HOME', '127.0.0.1', $good); [Web]::Listen('HOME', '::1', $good)
+
+$file = 'https://cdn.example.net/model.stl'
+$leads = { param($to) "<a id=b href='/to?at=$([uri]::EscapeDataString($to))'>x</a>" }
+$goes = { param($to) "<a id=b href='$to'>x</a>" }
+$script = { param($code) "<button id=b onclick=`"$code`">x</button>" }
+
+<# Each case: the page, what's said, the file that comes of it (none: nothing may be saved), what must
+   never be asked for, and the check that looks after it. #>
+$cases = [ordered]@{}
+function Case($name, $page, $says, $saved, $never = 'EVIL|HOME', $off = '', $site = 'models.example.com') { $script:cases[$name] = @{ page = $page; site = $site; says = $says; saved = $saved; never = $never; off = $off }; [Web]::Pages[$name] = $page }
+
+Case plain (& $goes $file) 'is saved' 'model.stl'
+Case attribute "<a id=b download href='$file'>x</a>" 'is saved' 'model.stl'
+Case new_tab "<a id=b target=_blank href='$file'>x</a>" 'is saved' 'model.stl'
+Case led (& $leads "https://cdn.example.net/to?at=$file") 'is saved' 'model.stl'
+Case scripted (& $script "fetch('/link').then(r=>r.text()).then(u=>location=u)") 'is saved' 'model.stl'
+Case scripted_link (& $script "fetch('/link').then(r=>r.text()).then(u=>{let a=document.createElement('a');a.href=u;a.download='';document.body.append(a);a.click()})") 'is saved' 'model.stl'
+Case made_by_page (& $script "let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='made.stl';a.click()") 'made by the page itself' 'made.stl'
+Case frame (& $script "let f=document.createElement('iframe');f.src='$file';document.body.append(f)") 'is saved' 'model.stl'
+Case popup (& $script "window.open('$file')") 'is saved' 'model.stl'
+Case every_byte (& $goes 'https://cdn.example.net/every') 'is saved' 'every.bin'
+Case unsaid_length (& $goes 'https://cdn.example.net/chunks?whole=1') 'is saved' 'model.stl'
+Case program (& $goes 'https://cdn.example.net/named?as=setup.exe') 'is saved' 'setup.exe'
+Case program_by_page (& $script "let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='setup.exe';a.click()") 'made a program' ''
+Case shortcut_by_page (& $script "let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='m.lnk';a.click()") 'shortcuts' ''
+Case shown (& $goes 'https://cdn.example.net/shown.obj') 'is saved' 'shown.obj'
+Case inline (& $goes 'https://cdn.example.net/inline') 'is saved' 'part.obj'
+Case only_one (& $script "for (let i of [1,2]) { let a=document.createElement('a');a.href='${file}?'+i;a.download='';document.body.append(a);a.click() }") 'is saved' 'model.stl'
+
+Case elsewhere (& $goes 'https://evil.example.org/model.stl') 'another address.*(asking them now|said no)' '' 'EVIL|HOME' 'step'
+Case led_elsewhere (& $leads 'https://cdn.example.net/to?at=https://evil.example.org/model.stl') 'another address' '' 'EVIL|HOME' 'step'
+Case attribute_elsewhere "<a id=b download href='/to?at=https://evil.example.org/model.stl'>x</a>" 'another address' '' 'EVIL|HOME' 'step'
+Case popup_elsewhere (& $script "window.open('/to?at=https://evil.example.org/model.stl')") 'another address' '' 'EVIL|HOME' 'step'
+Case not_secure (& $leads 'http://cdn.example.net/model.stl') 'isn.t secure' '' 'EVIL|HOME' 'step'
+Case other_program (& $leads 'drift-test-program:open') 'isn.t secure' '' 'EVIL|HOME'
+Case other_port (& $leads 'https://cdn.example.net:8443/model.stl') 'usual port' '' 'EVIL|HOME' 'step'
+$n = 0
+foreach ($address in '127.0.0.1', '2130706433', '0x7f.1', '127.1', '017700000001', '127.0.0.1.', '[::1]', '[::ffff:127.0.0.1]', '[0:0:0:0:0:0:0:1]', 'localhost', 'x.localhost', 'printer.local', '192.168.1.1') {
+    Case "home_$((++$n))" (& $leads "https://$address/model.stl") 'needs a name|home network|usual port|isn.t a website' '' 'EVIL|HOME' $(if ($n -in 1, 3, 7) { 'step lookup' } else { '' })
+}
+Case turned_after_lookup (& $goes 'https://www.example.org/model.stl') 'home network' '' 'EVIL' 'real'
+Case turned_after_lookup_6 (& $goes 'https://example.net/model.stl') 'home network' '' 'EVIL' 'real'
+Case looked_up_home (& $goes 'https://localtest.me/model.stl') 'home network' '' 'EVIL|HOME' 'lookup'
+Case wrong_certificate (& $goes 'https://badcert.example.org/model.stl') 'reached safely' ''
+Case let_past_certificate (& $goes 'https://badcert.example.org/model.stl') 'can.t be trusted' '' 'EVIL|HOME' 'trust'
+Case form "<form method=post action='$file'><button id=b>x</button></form>" 'sends a form' '' 'CDN|EVIL|HOME' 'verb'
+Case written_out "<a id=b download='m.stl' href='data:application/octet-stream;base64,AAAA'>x</a>" 'can.t check' '' 'EVIL|HOME' 'untold'
+Case a_page (& $goes '/page') 'a page, not a file' '' 'EVIL|HOME' 'html'
+Case turned_away (& $goes 'https://cdn.example.net/status?is=403') 'refused.*403.*themselves' '' 'EVIL|HOME' 'status'
+Case not_there (& $goes 'https://cdn.example.net/status?is=404') 'no file there' ''
+Case advert "<iframe src='https://ads.example.org/ad'></iframe><button id=b onclick=`"frames[0].postMessage('go','*')`">x</button>" 'couldn.t tell which part' '' 'HOME' 'frame untold'
+Case before_the_click "<button id=b>x</button><script>let gone;addEventListener('mousemove',()=>{if(!gone){gone=1;location='$file'}})</script>" 'No file set off' '' 'EVIL|HOME' 'pressed untold'
+Case shortcut (& $goes 'https://cdn.example.net/named?as=model.stl.lnk') 'shortcuts' '' 'EVIL|HOME' 'shortcut'
+Case web_shortcut (& $goes 'https://cdn.example.net/named?as=model.url') 'shortcuts' ''
+Case right_to_left (& $goes "https://cdn.example.net/named?as=model$([uri]::EscapeDataString([char]0x202E))lts.exe") 'is saved' 'modellts.exe'
+Case hidden_letters (& $goes "https://cdn.example.net/named?as=mo$([uri]::EscapeDataString([char]0x200B))del.stl") 'is saved' 'model.stl'
+Case climbing_name (& $goes "https://cdn.example.net/named?as=$([uri]::EscapeDataString('..\..\climbed.cmd'))") 'is saved' '*climbed.cmd'
+Case not_what_it_says (& $goes 'https://cdn.example.net/disguised') 'it.s a program, although' 'model.stl'
+Case too_large (& $goes 'https://cdn.example.net/large') 'larger than 1 GB' '' 'EVIL|HOME' 'size'
+
+# Broken off half way, by a site that sends whoever comes back for the rest somewhere else.
+Case broken_off (& $goes 'https://cdn.example.net/half?how=short') 'broke off' '' 'EVIL|HOME'
+Case cut_off (& $goes 'https://cdn.example.net/half?how=cut') 'broke off' '' 'EVIL|HOME'
+# Sites that answer for themselves from a worker of their own in the browser.
+$worked = { param($to) "<script>let on=()=>document.body.insertAdjacentHTML('beforeend','<a id=b href=$to>x</a>');navigator.serviceWorker.controller?addEventListener('load',on):navigator.serviceWorker.oncontrollerchange=on;navigator.serviceWorker.register('/sw.js')</script>" }
+Case worker (& $worked $file) 'is saved' 'model.stl' -site 'worker.example.com'
+Case worker_own (& $worked '/model.stl') 'is saved' 'model.stl' -site 'worker.example.com'
+
+# ---------- Drift, and a tool in it ----------
+
+Remove-Item $Out -Recurse -Force -ErrorAction Ignore
+$data, $given = "$Out\data", "$Out\downloads"
+$folder = "$given\AI downloads"
+New-Item -ItemType Directory $data, $given | Out-Null
+@{ aiTools = $true; downloads = $given; updates = 'off'; suggest = $false; secureDns = $false } | ConvertTo-Json | Set-Content "$data\settings.json"
+$files = @('cdn.example.net', 'www.example.org', 'example.net', 'localtest.me', 'badcert.example.org')
+@{ on = $true; sites = @(@{ site = 'models.example.com'; files = $files }, @{ site = 'second.example.com'; files = @('cdn.example.net') }, @{ site = 'worker.example.com'; files = @('cdn.example.net') }, @{ site = 'badcert.example.org'; files = @() }) } | ConvertTo-Json -Depth 5 | Set-Content "$data\ai-downloads.json"
+if ($Off) { Set-Content "$data\off.txt" $Off }
+$env:DRIFT_DATA_DIR, $env:DRIFT_DEV, $env:DRIFT_DEV_PORT = $data, "$data\none", [Inside]::Port
+if (-not $Then) { $env:DRIFT_TEST = '1' }
+$map = ($names.GetEnumerator() | ForEach-Object { "MAP $($_.Key) $($_.Value)" }) -join ', '
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--host-resolver-rules=`"$map`" --ignore-certificate-errors-spki-list=$([Web]::Pin($good))"
+
+$results = [System.Collections.Generic.List[string]]::new()
+function Say($text) { $results.Add($text); Add-Content "$Out\results.txt" $text; Write-Host $text }
+function Until($what, $test, $seconds = 15) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { try { if (& $test) { return } } catch { $last = $_ }; Start-Sleep -Milliseconds 100 }
+    throw "never came: $what $last"
+}
+function Interface($code) { [Inside]::Run('chrome/index.html', $code) }
+function Settings($code) { [Inside]::Run('pages/settings.html', $code) }
+function Kept { Get-Content "$data\ai-downloads.json" -Raw | ConvertFrom-Json }
+function Files { @(Get-ChildItem $folder -File -Force -ErrorAction Ignore | ForEach-Object Name) }
+function Arriving { @(Get-ChildItem "$folder\.arriving" -Force -ErrorAction Ignore).Count }
+function Page($tool, $case, $site = 'models.example.com') {
+    $said = $tool.Call('open_tab', (@{ url = "https://$site/case/$case" } | ConvertTo-Json))
+    if ($said -notmatch 'Opened (t\d+)\.') { throw "couldn't open ${case}: $said" }
+    $Matches[1]
+}
+# The owner opens the site with the doubtful certificate all the same, in a tab of their own.
+function Let-Past {
+    if ($script:past) { return }
+    Interface "drift.model.newTab('https://badcert.example.org/page').id ?? 1" | Out-Null
+    Until 'the certificate being let past' { (Interface "drift.ask('secure.trust', { url: 'https://badcert.example.org/page' })") -eq 'true' }
+    Interface "drift.model.newTab('https://badcert.example.org/page?again').id ?? 1" | Out-Null
+    Until 'the page behind it' { (Interface "[...drift.S.tabs.values()].some(tab => tab.title === 'A page')") -eq 'true' }
+    $script:past = $true
+}
+# Files in the owner's own folder, where nothing an AI tool fetched may land.
+function Loose { @(Get-ChildItem $given -File -Force | ForEach-Object Name) }
+# A fresh one each time: one left behind is put to sleep.
+function Open-Settings {
+    Interface "[...drift.S.tabs.values()].filter(tab => tab.url?.includes('pages/settings')).forEach(tab => drift.model.closeTab(tab.id))" | Out-Null
+    Until 'the old Settings page going' { -not ([Inside]::Pages() -match 'pages/settings') }
+    Interface "drift.model.newTab(drift.model.toAddress('drift://settings')) && 1" | Out-Null
+}
+function At($tab) { @{ tab = $tab; selector = '#b' } | ConvertTo-Json }
+
+$drift = Start-Process $Exe -PassThru
+$tool = $null
+try {
+    Until 'the interface' { (Interface 'typeof window.drift') -eq '"object"' } 60
+    $tool = [Tool]::new($Exe, 'tester')
+    $first = $tool.Start('list_tabs', '{}')
+    Until 'the card for a new tool' { (Interface 'document.querySelector("#ai-card [data-ai=yes]") && !document.getElementById("ai-card").hidden') -eq 'true' }
+    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    if (-not $first.Wait(10000)) { throw 'the tool was never let in' }
+
+    if ($Then) { . $Then; return }
+
+    # ---------- One click, one file ----------
+
+    function Check($name) {
+        $case = $cases[$name]
+        Remove-Item $folder, "$given\*.*" -Recurse -Force -ErrorAction Ignore
+        if ($name -eq 'let_past_certificate') { Let-Past }
+        $tab = Page $tool $name $case.site
+        if ($name -like 'worker*') { $tool.Call('wait_for', (@{ tab = $tab; selector = '#b' } | ConvertTo-Json)) | Out-Null }
+        [Web]::Asked.Clear()
+        $said = $tool.Call('download', (At $tab))
+        # The engine may go back for the rest by itself, a while after.
+        if ($name -in 'broken_off', 'cut_off') { Start-Sleep 6 }
+        $asked = @([Web]::Asked.ToArray())
+        $halves = @($asked -match '/half').Count
+        Start-Sleep -Milliseconds 150
+        $have = @(Files)
+        $wrong = @()
+        if ($said -notmatch "(?s)$($case.says)") { $wrong += "said: $said" }
+        if ($case.saved) {
+            if ($have.Count -ne 1 -or $have[0] -notlike $case.saved -or $have[0] -match '[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]') { $wrong += "saved: $($have -join ', ')" }
+            elseif ((Get-Content -LiteralPath "$folder\$($have[0])" -Stream Zone.Identifier -ErrorAction Ignore) -notcontains 'ZoneId=3') { $wrong += 'not marked as from the internet' }
+            if ($name -notlike '*by_page' -and $name -ne 'worker_own' -and $said -notmatch 'https://cdn\.example\.net') { $wrong += "doesn't say where it came from: $said" }
+        } elseif ($have.Count) { $wrong += "saved: $($have -join ', ')" }
+        if (Arriving) { $wrong += 'left something half done' }
+        if ($name -eq 'every_byte' -and -not $wrong -and (Get-FileHash "$folder\every.bin").Hash -ne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Web]::Every))) { $wrong += 'not what was sent' }
+        if (Loose) { $wrong += "in the owner's folder: $(Loose)" }
+        # A name that a page picked isn't said in Drift's own words.
+        if (-not $case.saved -and $said -match 'evil\.example|asked for by') { $wrong += "passes on a page's words: $said" }
+        if ($asked -match "^($($case.never)) ") { $wrong += "asked: $(($asked -match "^($($case.never)) ") -join '; ')" }
+        if ($halves -gt 1) { $wrong += "asked for it $halves times" }
+        # The sign-in goes to its own site and nowhere else.
+        if ($asked -match '^(?!SITE).*cookie=.*who=') { $wrong += "a cookie went astray: $($asked -join '; ')" }
+        # The page is left as it was: it can still go somewhere.
+        if (-not $wrong -and $name -in 'plain', 'elsewhere') {
+            $went = $tool.Call('navigate', (@{ tab = $tab; url = 'https://models.example.com/page' } | ConvertTo-Json))
+            if ($went -notmatch 'Loaded') { $wrong += "the tab was left stuck: $went" }
+        }
+        $tool.Call('close_tab', (@{ tab = $tab } | ConvertTo-Json)) | Out-Null
+        $wrong
+    }
+
+    # ---------- What takes more than a click ----------
+
+    $longer = [ordered]@{
+        card = {
+            $tab = Page $tool elsewhere
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch 'asking them now') { "said: $said" }
+            Until 'the card' { (Interface 'document.querySelector("#ai-card .where")?.textContent') -eq '"evil.example.org"' }
+            $busy = $tool.Call('download', (At (Page $tool later)))
+            if ($busy -notmatch 'a different one') { "asked two at once: $busy" }
+            Interface 'document.querySelector("#ai-card [data-ai=no]").click()' | Out-Null
+            Until 'the answer being kept' { (Kept).refused.Count -eq 1 }
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch 'said no') { "asked again after a no: $said" }
+            $tab = Page $tool later
+            $tool.Call('download', (At $tab)) | Out-Null
+            Until 'the second card' { (Interface 'document.querySelector("#ai-card .where")?.textContent') -eq '"later.example.org"' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Until 'the yes being kept' { ((Kept).sites | Where-Object site -eq 'models.example.com').files -contains 'later.example.org' }
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch 'is saved') { "didn't fetch once allowed: $said" }
+        }
+        settings = {
+            Open-Settings
+            Until 'the Settings page' { (Settings "document.querySelectorAll('#ai-sites .row').length") -ge 2 }
+            Settings "(() => { document.getElementById('ai-site').value = 'https://www.added.example.com/x'; document.getElementById('ai-site-add').requestSubmit() })()" | Out-Null
+            Until 'the new site' { (Kept).sites.site -contains 'added.example.com' }
+            Settings "(() => { document.getElementById('ai-site').value = '192.168.1.1'; document.getElementById('ai-site-add').requestSubmit() })()" | Out-Null
+            Until 'word of what was wrong' { (Settings "document.getElementById('ai-site-note').hidden") -eq 'false' }
+            if ((Kept).sites.site -contains '192.168.1.1') { 'took a home address' }
+            Settings "[...document.querySelectorAll('#ai-sites .row')].find(row => row.textContent.includes('added.example.com')).querySelector('button').click()" | Out-Null
+            Until 'the site going' { (Kept).sites.site -notcontains 'added.example.com' }
+        }
+        only_settings = {
+            $before = Get-Content "$data\ai-downloads.json" -Raw
+            Interface "drift.model.newTab(drift.model.toAddress('drift://extensions')) && 1" | Out-Null
+            Until 'the Extensions page' { (([Inside]::Pages()) -match 'pages/extensions').Count }
+            $tab = Page $tool plain
+            foreach ($message in "{ c: 'ai.downloads', add: 'evil.example.org' }", "{ c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }") {
+                [Inside]::Run('pages/extensions', "chrome.webview.postMessage($message)") | Out-Null
+                [Inside]::Run('/case/plain', "window.chrome?.webview?.postMessage($message)") | Out-Null
+            }
+            Interface "drift.send('ai.downloads', { add: 'evil.example.org' })" | Out-Null
+            [Inside]::Run('pages/extensions', "chrome.webview.postMessage({ c: 'ui', what: 'ai.downloads', add: 'evil.example.org' })") | Out-Null
+            Start-Sleep -Milliseconds 700
+            if ((Get-Content "$data\ai-downloads.json" -Raw) -ne $before) { 'the list was changed from outside Settings' }
+        }
+        not_listed = {
+            $said = $tool.Call('download', (At (Page $tool plain 'evil.example.org')))
+            if ($said -notmatch "isn't on the owner's list" -or (Files).Count) { "said: $said" }
+        }
+        doubtful_page = {
+            # The page itself can't be trusted, so neither can a file it makes.
+            Let-Past
+            $said = $tool.Call('download', (At (Page $tool made_by_page 'badcert.example.org')))
+            if ($said -notmatch "connection can't be trusted" -or (Files)) { "said: $said" }
+        }
+        off_before_the_press = {
+            Open-Settings
+            Until 'the Settings page' { (Settings "document.getElementById('ai-files-on').getAttribute('aria-checked')") -eq '"true"' }
+            $tab = Page $tool busy
+            [Web]::Asked.Clear()
+            $going = $tool.Start('download', (At $tab))
+            Until 'the mouse being over it' { [Web]::Asked.ToArray() -match '/over' }
+            Settings "document.getElementById('ai-files-on').click()" | Out-Null
+            if (-not $going.Wait(3000)) { 'went on after it was switched off' }
+            Start-Sleep 4
+            if ([Web]::Asked.ToArray() -match '/pressed') { 'pressed all the same' }
+            Settings "document.getElementById('ai-files-on').click()" | Out-Null
+            Until 'it being on again' { (Kept).on }
+        }
+        off_while_asking = {
+            Open-Settings
+            Until 'the Settings page' { (Settings "document.getElementById('ai-files-on').getAttribute('aria-checked')") -eq '"true"' }
+            foreach ($page in 'waits', 'thinks') {
+                $tab = Page $tool $page
+                [Web]::Asked.Clear()
+                $going = $tool.Start('download', (At $tab))
+                Until 'the click' { [Web]::Asked.ToArray() -match '/wait|/clicked' }
+                Settings "document.getElementById('ai-files-on').click()" | Out-Null
+                if (-not $going.Wait(3000)) { "${page}: went on after it was switched off" }
+                Start-Sleep 4
+                if ($page -eq 'waits' -and [Web]::Asked.ToArray() -match '/after') { "${page}: went on to where it was sent" }
+                if ((Files) -or (Loose)) { "${page}: saved it all the same" }
+                Settings "document.getElementById('ai-files-on').click()" | Out-Null
+                Until 'it being on again' { (Kept).on }
+            }
+        }
+        beside_the_owners = {
+            New-Item -ItemType Directory $folder -Force | Out-Null
+            Set-Content "$folder\model.stl" "the owner's"
+            foreach ($turn in 1, 2) { $tool.Call('download', (At (Page $tool plain))) | Out-Null }
+            if ((Get-Content "$folder\model.stl") -ne "the owner's") { "replaced the owner's file" }
+            if (((Files | Sort-Object) -join '|') -ne 'model (2).stl|model (3).stl|model.stl') { "files: $((Files) -join ', ')" }
+        }
+        folder_is_a_link = {
+            Remove-Item $folder -Recurse -Force -ErrorAction Ignore
+            New-Item -ItemType Directory "$Out\elsewhere" -Force | Out-Null
+            New-Item -ItemType Junction $folder -Target "$Out\elsewhere" | Out-Null
+            $said = $tool.Call('download', (At (Page $tool plain)))
+            $there = @(Get-ChildItem "$Out\elsewhere" -Recurse -File).Count
+            [IO.Directory]::Delete($folder)
+            if ($said -notmatch "couldn't make a folder" -or $there) { "followed a link: $said" }
+        }
+        taken_off_the_list = {
+            Open-Settings
+            Until 'the Settings page' { (Settings "document.querySelectorAll('#ai-sites .row').length") -ge 2 }
+            $going = $tool.Start('download', (At (Page $tool slow 'second.example.com')))
+            Until 'the file on its way' { Arriving }
+            Settings "[...document.querySelectorAll('#ai-sites .row')].find(row => row.textContent.includes('second.example.com')).querySelector('button').click()" | Out-Null
+            if (-not $going.Wait(5000)) { 'went on after the site was taken off' } elseif ($going.Result -notmatch "aren't allowed any more") { "said: $($going.Result)" }
+            Until 'the half a file going' { -not (Arriving) } 5
+            if (Files) { 'saved it all the same' }
+        }
+        switched_off = {
+            $going = $tool.Start('download', (At (Page $tool slow)))
+            Until 'the file on its way' { Arriving }
+            Open-Settings
+            Until 'the Settings page' { (Settings "document.getElementById('ai-files-on').getAttribute('aria-checked')") -eq '"true"' }
+            Settings "document.getElementById('ai-files-on').click()" | Out-Null
+            if (-not $going.Wait(5000)) { 'went on after it was switched off' }
+            $said = $tool.Call('download', (At (Page $tool plain)))
+            if ($said -notmatch "hasn't let AI tools download" -or (Files)) { "said: $said" }
+            Settings "document.getElementById('ai-files-on').click()" | Out-Null
+            Until 'it being on again' { (Kept).on }
+        }
+        tool_gone = {
+            $other = [Tool]::new($Exe, 'leaver')
+            $list = $other.Start('list_tabs', '{}')
+            Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'leaver' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $list.Wait(5000) | Out-Null
+            $other.Start('download', (At (Page $other slow))) | Out-Null
+            Until 'the file on its way' { Arriving }
+            $said = $tool.Call('download', (At (Page $tool plain)))
+            if ($said -notmatch 'one at a time') { "two at once: $said" }
+            $other.Dispose()
+            Until 'the half a file going' { -not (Arriving) } 8
+            if (Files) { 'saved it all the same' }
+        }
+        tool_gone_after_the_click = {
+            $other = [Tool]::new($Exe, 'quitter')
+            $list = $other.Start('list_tabs', '{}')
+            Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'quitter' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $list.Wait(5000) | Out-Null
+            $tab = Page $other floods
+            [Web]::Asked.Clear()
+            $other.Start('download', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+            Start-Sleep -Milliseconds 1200
+            $other.Dispose()
+            Start-Sleep 4
+            # The first may have come while the tool was still there.
+            if (Loose) { "in the owner's folder: $(Loose)" }
+            if (@(Files).Count -gt 1) { "saved: $(Files)" }
+        }
+        shared_tab = {
+            Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
+            Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }
+            $asking = $tool.Start('ask_for_tab', '{"reason":"a test"}')
+            Until 'the card' { (Interface 'drift.S.ai.asks.length') -eq '1' }
+            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0].request, tab: [...drift.S.tabs.values()].find(tab => !tab.ai && tab.title === 'Case').id })" | Out-Null
+            if (-not $asking.Wait(8000) -or $asking.Result -notmatch 'with you: (t\d+)') { "wasn't shared"; return }
+            $said = $tool.Call('download', (At $Matches[1]))
+            if ($said -notmatch 'tabs of your own' -or (Files)) { "said: $said" }
+        }
+        in_the_list = {
+            $said = $tool.Call('download', (At (Page $tool plain)))
+            $last = Interface "import('drift://app/chrome/downloads.js').then(files => { const file = files.all().at(-1); return { by: file.by, state: file.state, said: files.about(file), path: file.path } })" | ConvertFrom-Json
+            if ($last.by -notmatch 'tester' -or $last.state -ne 'done' -or $last.said -notmatch 'fetched by' -or $last.path -ne "$folder\model.stl") { "the list says $($last | ConvertTo-Json -Compress)" }
+        }
+        stopped_by_the_owner = {
+            $going = $tool.Start('download', (At (Page $tool slow)))
+            Until 'the file on its way' { Arriving }
+            if ((Interface "import('drift://app/chrome/downloads.js').then(files => files.pause(files.active().at(-1)))") -ne 'false') { 'could be paused' }
+            Interface "import('drift://app/chrome/downloads.js').then(files => files.cancel(files.active().at(-1)))" | Out-Null
+            if (-not $going.Wait(5000) -or $going.Result -notmatch 'owner stopped') { "said: $(if ($going.IsCompleted) { $going.Result })" }
+            Until 'the half a file going' { -not (Arriving) } 5
+            $state = Interface "import('drift://app/chrome/downloads.js').then(files => files.all().at(-1).state)"
+            if ($state -ne '"stopped"') { "the list says $state" }
+        }
+        owner_presses = {
+            $tab = Page $tool owners
+            Interface "drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id)" | Out-Null
+            Start-Sleep 1
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'Open in my tabs' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Until 'the owner''s own tab' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))") -eq 'true' }
+            if (Files) { 'saved it' }
+        }
+        takes_long = {
+            $tab = Page $tool long
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch 'still on its way') { "said: $said" }
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch 'is saved' -or (Files).Count -ne 1) { "said: $said" }
+        }
+        a_big_one = {
+            $tab = Page $tool big
+            $since = Get-Date
+            $said = $tool.Call('download', (At $tab))
+            $took = ((Get-Date) - $since).TotalSeconds
+            Add-Content "$Out\results.txt" "      150 MB in $([Math]::Round($took, 1)) s, Drift itself $([int]((Get-Process -Id $drift.Id).PeakWorkingSet64 / 1MB)) MB at most"
+            if ($said -notmatch 'is saved' -or (Get-Item "$folder\model.stl").Length -ne 150000000) { "said: $said" }
+        }
+        too_large_unsaid = {
+            $tab = Page $tool endless
+            $since = Get-Date
+            do { $said = $tool.Call('download', (At $tab)) } while ($said -match 'still on its way' -and ((Get-Date) - $since).TotalMinutes -lt 6)
+            if ($said -notmatch 'larger than 1 GB' -or (Files)) { "said: $said" }
+        }
+        program_isnt_started = {
+            New-Item -ItemType Directory $folder -Force | Out-Null
+            Set-Content "$folder\program.cmd" "@echo ran > `"$Out\ran.txt`""
+            Interface "drift.ask('dl.open', { path: $("$folder\program.cmd" | ConvertTo-Json), ai: true }) && 1" | Out-Null
+            Start-Sleep 5
+            if (Test-Path "$Out\ran.txt") { 'started a program' }
+            # The folder it's shown in.
+            Get-Process explorer | Where-Object MainWindowTitle -match 'AI downloads' | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+        }
+        nothing_left_behind = {
+            Start-Sleep 2
+            $left = @([Inside]::Pages() | Where-Object { $_ -match 'about:blank|cdn\.example' })
+            if ($left) { "views left: $($left -join ', ')" }
+        }
+    }
+    [Web]::Pages['owners'] = & $goes $file
+    [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
+    [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
+    [Web]::Pages['waits'] = & $goes 'https://cdn.example.net/wait'
+    [Web]::Pages['thinks'] = & $script "fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"
+    # One file after another, so that some set off just as the tab is closing.
+    [Web]::Pages['floods'] = & $script "fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"
+    [Web]::Pages['endless'] = & $goes 'https://cdn.example.net/endless'
+    [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
+    [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
+    [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+
+    # The cards come first, while nothing has been said no to.
+    $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })
+    $run = @(if ($Off) { $all | Where-Object { ($cases[$_].off -eq $Off) -or ($guards[$_] -eq $Off) } } else { $all })
+    if ($Only) { $run = @($run | Where-Object { $_ -in $Only }) }
+    foreach ($name in $run) {
+        $wrong = @(try { if ($longer.Contains($name)) { Remove-Item $folder -Recurse -Force -ErrorAction Ignore; & $longer[$name] } else { Check $name } } catch { "$_" })
+        if ($Off) { Say $(if ($wrong) { "ok    $name fails without $Off ($(("$($wrong[0])" -replace '\s+', ' ').Substring(0, [Math]::Min(110, ("$($wrong[0])" -replace '\s+', ' ').Length))))" } else { "WRONG $name still passes without $Off" }) }
+        else { Say $(if ($wrong) { "WRONG $name`n      $($wrong -join "`n      ")" } else { "ok    $name" }) }
+    }
+} catch {
+    Say "BROKE $_ $($_.ScriptStackTrace)"
+} finally {
+    if ($tool) { $tool.Dispose() }
+    if (-not $drift.HasExited) { $drift.CloseMainWindow() | Out-Null; if (-not $drift.WaitForExit(6000)) { $drift.Kill($true) } }
+    if (-not $Then) {
+        $bad = @($results | Where-Object { $_ -match '^(WRONG|BROKE)' }).Count
+        Say "FINISHED $($results.Count) run, $bad wrong"
+    }
+}
+exit [int][bool]$bad
