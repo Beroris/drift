@@ -10,7 +10,7 @@ pub fn definitions() -> Vec<Value> {
     let tab = json!({ "type": "string", "description": "Which tab, as list_tabs names it (\"t1\"). Leave it out for the tab you used last." });
     let frames = if crate::FRAMES { "After the page itself comes what's in each of its frames, from a line that names the frame to the next such line. A frame from another site isn't read, only counted. " } else { "" };
     let selector = |what: &str| json!({ "type": "string", "description": format!("A CSS selector, or a ref such as \"e12\" from read_page's outline, for {what}.") });
-    vec![
+    let mut tools = vec![
         tool(
             "list_tabs",
             "Lists the tabs you may use: the ones you opened, and any the owner has shared with you. You can't see the owner's other tabs. Says which one you used last.",
@@ -123,7 +123,16 @@ pub fn definitions() -> Vec<Value> {
             json!({ "tab": tab, "selector": selector("what to wait for"), "text": { "type": "string", "description": "Text to wait for, in place of a selector." }, "gone": { "type": "boolean", "description": "Wait for it to go instead." }, "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 30000, "description": "Default 5000." } }),
             &[],
         ),
-    ]
+    ];
+    if crate::DOWNLOADS {
+        tools.push(tool(
+            "download",
+            "Clicks a download button or link in a tab of your own, and saves the one file that click starts in the owner's \"AI downloads\" folder. It only works on sites the owner has listed in Drift's Settings, under AI tools: you can't change that list, so if a site isn't on it, ask the person you're working for to add it. It takes a button or link, never an address. If the file takes longer than about a minute you're told how far it is: call this again with the same tab and selector to keep waiting. Answers with the file's name, size, type, where it was saved and the site it really came from. Signing in, paying, accepting terms and proving you're a person are left to the owner. Don't open or run the file unless you were asked to.",
+            json!({ "tab": tab, "selector": selector("the button or link that starts the download") }),
+            &["selector"],
+        ));
+    }
+    tools
 }
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -159,7 +168,7 @@ pub fn check(name: &str, args: &Value) -> Result<Value, String> {
         }
         "add_css" if word("css").is_none() => return Err("add_css needs some css.".into()),
         "add_css" if word("css").is_some_and(|css| css.len() > 200_000) => return Err("That's too much CSS for one go.".into()),
-        "computed_style" | "click" if word("selector").is_none() => return Err(format!("{name} needs a selector.")),
+        "computed_style" | "click" | "download" if word("selector").is_none() => return Err(format!("{name} needs a selector.")),
         "fill" if !args.get("fields").is_some_and(Value::is_array) => return Err("fill needs a list of fields.".into()),
         "wait_for" if word("selector").is_none() && word("text").is_none() => return Err("wait_for needs a selector or some text.".into()),
         "type" if word("text").is_none() && word("key").is_none() && args.get("text").is_none() => return Err("type needs some text or a key.".into()),
@@ -221,6 +230,7 @@ mod tests {
                 assert!(tool["inputSchema"]["properties"].get(required.as_str().unwrap()).is_some(), "{name}: {required}");
             }
         }
+        assert_eq!(exists("download"), crate::DOWNLOADS);
         assert!(exists("screenshot") && !exists("run_script") && !exists("cookies"));
     }
 

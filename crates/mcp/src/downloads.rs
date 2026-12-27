@@ -265,6 +265,36 @@ const SHORTCUTS: &[&str] = &[
 ];
 const FOLDER_FILES: &[&str] = &["desktop.ini", "autorun.inf"];
 
+/// What a site's answer means when it isn't a file, for the tool. A site that turns a program away is
+/// taken at its word: nothing is tried to get round it.
+pub fn turned_down(status: u64) -> String {
+    match status {
+        401 | 402 | 403 | 407 | 429 | 451 | 503 => format!("The site refused to give Drift this file (error {status}). It may want a sign-in, or not let automated tools download. Drift doesn't work around that: ask the person you're working for to download it themselves, in a tab of their own."),
+        404 | 410 => format!("The site says there's no file there (error {status})."),
+        _ => format!("The site didn't give a file (error {status}). It may work if you try again later."),
+    }
+}
+
+/// Whether opening a file by this name would run it, or have something else run it. One that a tool
+/// fetched is shown in its folder instead when the owner clicks it in Drift.
+pub fn program(name: &str) -> bool {
+    const PROGRAMS: &[&str] = &[
+        "exe", "com", "scr", "cpl", "msi", "msp", "mst", "msix", "msixbundle", "appx", "appxbundle", "appinstaller", "application", "gadget", "msc", "bat", "cmd", "ps1", "ps1xml", "ps2", "psm1", "psd1", "psc1", "vb", "vbs", "vbe", "js", "jse", "ws", "wsf",
+        "wsc", "wsh", "sct", "hta", "chm", "hlp", "reg", "inf", "jar", "jnlp", "py", "pyw", "pyc", "pyz", "pyzw", "pl", "rb", "php", "lua", "ahk", "au3", "sh", "bash", "zsh", "fish", "csh", "ksh", "run", "bin", "appimage", "deb", "rpm", "flatpak",
+        "flatpakref", "flatpakrepo", "snap", "apk", "app", "command", "tool", "workflow", "action", "pkg", "mpkg", "dmg", "iso", "img", "vhd", "vhdx", "mobileconfig", "terminal", "scpt", "scptd", "applescript", "dll", "sys", "drv", "ocx", "xll", "xlam", "docm",
+        "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi",
+    ];
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).trim().to_lowercase();
+    PROGRAMS.contains(&ending.as_str()) || SHORTCUTS.contains(&ending.as_str())
+}
+
+/// Whether a file that starts with `first` is a program while its name says it's something else. The
+/// name is what a system goes by, so opening it wouldn't run it, but it isn't what it says it is.
+pub fn disguised(name: &str, first: &[u8]) -> bool {
+    const STARTS: &[&[u8]] = &[b"MZ", b"\x7fELF", b"#!", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"L\0\0\0\x01\x14\x02\0"];
+    !program(name) && STARTS.iter().any(|start| first.starts_with(start))
+}
+
 /// The name a file is saved under, from the one the site gives it: one part, that every system can
 /// have, with nothing in it that hides what it is. `Err` says why it can't be saved.
 pub fn name(suggested: &str) -> Result<String, &'static str> {
@@ -456,6 +486,28 @@ mod tests {
         let long = name(&format!("{}.tar.gz", "\u{e9}".repeat(300))).unwrap();
         assert!(long.len() <= 180 && long.ends_with(".gz"), "{long}");
         assert!(name(&"a".repeat(400)).unwrap().len() <= 180);
+    }
+
+    #[test]
+    fn programs_are_known() {
+        for runs in ["setup.exe", "Setup.MSI", "a.stl.exe", "x.ps1", "x.sh", "x.AppImage", "x.dmg", "x.lnk", "book.xlsm"] {
+            assert!(program(runs), "{runs}");
+        }
+        for plain in ["model.stl", "model.3mf", "a.zip", "exe", "a.exe.txt", "a.pdf", ""] {
+            assert!(!program(plain), "{plain}");
+        }
+    }
+
+    #[test]
+    fn a_program_under_another_name() {
+        assert!(disguised("model.stl", b"MZ\x90\0") && disguised("photo.jpg", b"\x7fELF\x02") && disguised("notes.txt", b"#!/bin/sh\n"));
+        assert!(!disguised("setup.exe", b"MZ\x90\0") && !disguised("model.stl", b"solid cube") && !disguised("model.stl", b""));
+    }
+
+    #[test]
+    fn a_refusal_is_said_plainly() {
+        assert!(turned_down(403).contains("doesn't work around") && turned_down(429).contains("themselves"));
+        assert!(turned_down(404).contains("no file") && !turned_down(500).contains("refused"));
     }
 
     #[test]

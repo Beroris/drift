@@ -58,6 +58,16 @@ fn still(name: &str, turn: u64) -> bool {
     GOING.with(|going| going.borrow().get(name).is_some_and(|(now, _)| *now == turn))
 }
 
+/// Holds one that's fetched for an AI tool, so the owner can pause and stop it like any other. See
+/// fetch.rs, which watches it and tells how it stands.
+pub fn hold(name: &str, download: &ICoreWebView2DownloadOperation) {
+    GOING.with(|going| going.borrow_mut().insert(name.to_string(), (0, vec![download.clone()])));
+}
+
+pub fn unhold(name: &str) {
+    drop(GOING.with(|going| going.borrow_mut().remove(name)));
+}
+
 /// Tells the interface how a download stands.
 fn report(name: &str, from: &str, download: &ICoreWebView2DownloadOperation) -> &'static str {
     let (mut state, mut why, mut got, mut total) = (COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE, 0i64, 0i64);
@@ -88,9 +98,9 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let mut token = 0i64;
     let starting = DownloadStartingEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
-        // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+        // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
         if crate::agents::owns(&from) {
-            return unsafe { arguments.SetCancel(true) };
+            return crate::fetch::started(&from, &arguments);
         }
         let download = unsafe { arguments.DownloadOperation()? };
         let (name, turn) = take(&download);
@@ -157,11 +167,13 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
         "dl.open" | "dl.show" => {
             let path = word("path");
             let there = Path::new(&path).is_absolute() && Path::new(&path).exists();
+            // A program that an AI tool fetched is shown, and never started from here.
+            let shown = message.get("ai").and_then(Value::as_bool).unwrap_or(false) && drift_mcp::downloads::program(&path);
             if there {
                 let hwnd = app(|app| app.hwnd);
                 let path = wide(&path);
                 unsafe {
-                    if what == "dl.open" {
+                    if what == "dl.open" && !shown {
                         ShellExecuteW(Some(hwnd), w!("open"), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL);
                     } else {
                         let item = ILCreateFromPathW(PCWSTR(path.as_ptr()));

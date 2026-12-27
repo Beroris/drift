@@ -9,7 +9,7 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf } from './model.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab } from './model.js';
 import { $, face, makeRow, updateRow, report } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -24,9 +24,11 @@ S.ai = { on: false, clients: [], asks: [] };
 let waiting = [];
 /** What the owner has just answered, by its card's key, until the host says it's settled. */
 const answered = new Set();
-const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : `ask:${each.request}`);
+const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
+/** The tool's tab that the owner pressed a download in, which came to nothing. */
+let blocked = '';
 /** Tabs being woken to be shared: id to request number. */
 const waking = new Map();
 
@@ -49,6 +51,12 @@ on('ai', (message) => {
 on('ai.open', (message) => aiTab(message.id, message.url, message.client));
 
 on('ai.wake', (message) => wake(message.id));
+
+on('ai.blocked', (message) => {
+  if (!showing().includes(message.id)) return;
+  blocked = message.id;
+  changed();
+});
 
 // The tool has gone. A tab of its that the owner is looking at becomes the owner's.
 on('ai.close', (message) => {
@@ -153,8 +161,18 @@ function likely(tabs, { site, words }) {
   return best?.id ?? null;
 }
 
+/** What the card is about now. Word of a stopped download comes last, and goes with its tab. */
+function front() {
+  if (!S.ai.on) return null;
+  if (waiting[0]) return waiting[0];
+  const tab = S.tabs.get(blocked);
+  if (tab?.ai && showing().includes(tab.id)) return { kind: 'blocked', tab: tab.id, name: S.ai.clients.find((client) => client.tabs.includes(tab.id))?.name ?? 'an AI tool' };
+  blocked = '';
+  return null;
+}
+
 function drawCard() {
-  const now = S.ai.on ? waiting[0] : null;
+  const now = front();
   if (!now) {
     chosen.clear();
     return card.hidden || leave(card, { done: () => { card.hidden = true; report(); } });
@@ -162,7 +180,7 @@ function drawCard() {
   const key = keyOf(now);
   if (card.dataset.key !== key) {
     card.dataset.key = key;
-    card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard }[now.kind]();
+    card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard, blocked: blockedCard }[now.kind]();
     card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
     if (now.kind === 'from') card.querySelector('.where').textContent = now.from;
     if (now.kind === 'ask') {
@@ -184,6 +202,10 @@ function drawCard() {
 const helloCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> wants to use Drift</span></div>`
   + '<p class="note">It gets tabs of its own, signed in as you are, and can ask you for one of yours. It can\u2019t see your other tabs, passwords or history.</p>'
   + '<div class="buttons"><button class="quiet" data-ai="no">Not now</button><button class="primary" data-ai="yes">Allow</button></div>';
+
+const blockedCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text">This tab belongs to <b class="who"></b></span></div>`
+  + '<p class="note">Files don\u2019t download from an AI tool\u2019s tab when you press them. Open the page in a tab of your own to get it.</p>'
+  + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Open in my tabs</button></div>';
 
 const fromCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> sends its files from <b class="who where"></b></span></div>`
   + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Allow</button></div>';
@@ -222,7 +244,7 @@ function drawPicker(now) {
 }
 
 card.addEventListener('click', (event) => {
-  const now = waiting[0];
+  const now = front();
   if (!now) return;
   const row = event.target.closest('[data-tab]');
   if (row) {
@@ -231,6 +253,11 @@ card.addEventListener('click', (event) => {
   }
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
+  if (now.kind === 'blocked') {
+    blocked = '';
+    if (what === 'yes') newTab(S.tabs.get(now.tab).url);
+    return changed();
+  }
   waiting.shift();
   answered.add(keyOf(now));
   if (now.kind === 'hello') send('ai.allow', { client: now.client, yes: what === 'yes', remember: what === 'yes' });

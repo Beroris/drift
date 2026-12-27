@@ -445,7 +445,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             Target::Page(id) => {
                 if id.starts_with('~') {
                     // Outlook's goes to its address as a tab does, once it's listened to.
-                    if !crate::outlook::dress(id, &controller, &webview)? {
+                    if !crate::outlook::dress(id, &controller, &webview)? && !crate::fetch::dress(id, &webview)? {
                         setup_unseen(id, &webview, address.take())?;
                     }
                 } else {
@@ -1574,6 +1574,9 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     return Ok(());
                 }
                 if crate::agents::glimpse(&opener) {
+                    return arguments.SetHandled(true);
+                }
+                if crate::fetch::window(&opener, &address, &arguments) {
                     return arguments.SetHandled(true);
                 }
                 if links::window(&opener, &arguments, &address, by_user, !key_held(VK_CONTROL) && !key_held(VK_SHIFT)) {

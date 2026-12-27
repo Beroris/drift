@@ -2,11 +2,31 @@
 //!
 //! What may be fetched is decided in `drift_mcp::downloads`, the same on every system. The owner's
 //! switch and list are kept in a file of their own, apart from the other settings, on this PC only.
+//!
+//! A tool never gives an address. It clicks something in a tab of its own, and for a short while
+//! after, the first file that sets off is caught before the page gets it. Drift then goes to the
+//! same address in a view of its own, with the same sign-ins, where every address on the way is
+//! looked at before it's gone to, and where each really led is looked at before a byte is kept.
+//! The page can't reach that view. One file is fetched at a time.
 
-use crate::{agents, bridge, log};
-use drift_mcp::downloads::Rules;
-use serde_json::Value;
-use std::cell::RefCell;
+use crate::app::{Target, after, app, emit, from_worker, later};
+use crate::util::wide;
+use crate::view::{self, text};
+use crate::{agents, bridge, downloads, jars, log, page, peek};
+use agents::Done;
+use drift_mcp::address;
+use drift_mcp::downloads::{Asked, MOST, Rules, Step, on, public, turned_down};
+use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::net::{IpAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::{
+    BasicAuthenticationRequestedEventHandler, BytesReceivedChangedEventHandler, DevToolsProtocolEventReceivedEventHandler, DownloadStartingEventHandler, NewWindowRequestedEventHandler, StateChangedEventHandler,
+};
+use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+use windows::core::{Interface, PCWSTR};
 
 /// The file the owner's rules are kept in.
 const KEPT: &str = "ai-downloads";
@@ -34,6 +54,11 @@ pub fn change(what: &Value) -> Result<(), &'static str> {
     rules(|rules| rules.change(what))?;
     log!("ai downloads: the owner changed the rules");
     keep();
+    // One under way that's no longer allowed goes no further.
+    let site = job(|job| job.site.clone());
+    if site.is_some_and(|site| !rules(|rules| rules.on && rules.sites.iter().any(|listed| listed.host == site))) {
+        finish(Err("The owner stopped it: this site's files aren't allowed any more.".into()));
+    }
     Ok(())
 }
 
@@ -41,5 +66,969 @@ pub fn change(what: &Value) -> Result<(), &'static str> {
 pub fn answer(site: &str, from: &str, yes: bool) {
     if rules(|rules| rules.answer(site, from, yes)) {
         keep();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// One file on its way
+// ---------------------------------------------------------------------------------------------
+
+/// How long a tool's call waits before it's told how far the file is.
+const WAIT: u64 = 55_000;
+/// How long after the click a file has to set off.
+const PERMIT: u64 = 30_000;
+/// How long the engine has to say where a file really came from, once it's here.
+const REAL_WAIT: Duration = Duration::from_secs(5);
+/// How long a file may go without a byte coming before it's given up.
+const STUCK: Duration = Duration::from_secs(120);
+/// The most addresses one file may lead through.
+const HOPS: u32 = 20;
+/// The view files are fetched in, and the folder they end up in, within the owner's own.
+const VIEW: &str = "~fetch";
+const FOLDER: &str = "AI downloads";
+/// Where one is while it isn't whole.
+const ARRIVING: &str = ".arriving";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    /// Getting ready to click.
+    Ready,
+    /// The mouse is being pressed: the next file is the one.
+    Pressed,
+    /// It has been caught, and is asked for apart from the page.
+    Asking,
+    /// It's coming in.
+    Coming,
+}
+
+struct Job {
+    number: u64,
+    connection: u64,
+    by: String,
+    short: String,
+    tab: String,
+    selector: String,
+    /// The site on the owner's list, and the page there that it was started from.
+    site: String,
+    page: String,
+    stage: Stage,
+    /// The page's main frame, as the engine calls it.
+    main: String,
+    listening: Vec<Listening>,
+    /// Addresses the page's own frames went to that weren't caught, as another site's are.
+    seen: Vec<String>,
+    /// The page is drawn, and kept awake, until the file has set off.
+    held: bool,
+    busy: bool,
+    /// Where it's being asked for now, how many there have been, and what the site calls it.
+    url: String,
+    hops: u32,
+    kind: String,
+    /// The engine has said that `url` was really answered by an address out on the internet, over
+    /// a connection that can be trusted.
+    real: bool,
+    download: Option<ICoreWebView2DownloadOperation>,
+    name: String,
+    part: PathBuf,
+    folder: PathBuf,
+    got: i64,
+    total: i64,
+    moved: Instant,
+    waiter: Option<Done>,
+    /// Counts the calls that have waited, so a wait that ran out can't end a later one.
+    turn: u64,
+}
+
+type Listening = (ICoreWebView2DevToolsProtocolEventReceiver, i64);
+
+/// How one ended when nobody was waiting to hear: kept for the next call that asks.
+struct Over {
+    connection: u64,
+    tab: String,
+    selector: String,
+    result: Result<Value, String>,
+}
+
+thread_local! {
+    static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
+    static OVER: RefCell<Option<Over>> = const { RefCell::new(None) };
+    /// The tab and the address of the last one that was caught. The page's own go at it, which was
+    /// called off, may still be told of as a download.
+    static CAUGHT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static MADE: Cell<u64> = const { Cell::new(0) };
+    /// What the fetching view listens to, held for as long as the view is there.
+    static VIEWS: RefCell<Vec<Listening>> = const { RefCell::new(Vec::new()) };
+}
+
+fn job<T>(act: impl FnOnce(&mut Job) -> T) -> Option<T> {
+    JOB.with(|job| job.borrow_mut().as_mut().map(act))
+}
+
+/// Whether this is still the file that's on its way, for what's heard back later.
+fn still(number: u64) -> bool {
+    job(|job| job.number == number).unwrap_or(false)
+}
+
+/// Drift is ending: see [`crate::app::ending`].
+pub fn ending() {
+    let held = (JOB.with(|job| job.take()), VIEWS.with(|views| views.take()));
+    drop(held);
+}
+
+/// A tool's call: clicks `selector` in its own tab and fetches the file that sets off, or waits on
+/// for one it asked for before.
+pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str, done: Done) {
+    let same = |other: (u64, &str, &str)| other == (connection, id, selector);
+    if let Some(over) = OVER.with(|over| over.borrow_mut().take_if(|over| same((over.connection, &over.tab, &over.selector)))) {
+        return done(over.result);
+    }
+    match job(|job| same((job.connection, &job.tab, &job.selector))) {
+        Some(true) => return wait(done),
+        Some(false) => return done(Err("Another file is on its way, and Drift fetches one at a time for AI tools. Try again once it's here.".into())),
+        None => {}
+    }
+    if !rules(|rules| rules.on) {
+        return done(Err("The owner hasn't let AI tools download files. It's in Drift's Settings, under AI tools: only they can turn it on.".into()));
+    }
+    let Some(webview) = view::webview(id) else { return done(Err(format!("{short} has no page."))) };
+    let at = text(|value| unsafe { webview.Source(value) });
+    let Some(site) = rules(|rules| on(&rules.sites, &at).map(|site| site.host.clone())) else {
+        return done(Err(format!("{short} is on {}, which isn't on the owner's list of sites to download from. Only they can add it, in Drift's Settings, under AI tools.", address::site(&at))));
+    };
+    let folder = match folder() {
+        Ok(folder) => folder,
+        Err(why) => return done(Err(why)),
+    };
+    let number = MADE.get() + 1;
+    MADE.set(number);
+    let made = Job {
+        number,
+        connection,
+        by,
+        short: short.into(),
+        tab: id.into(),
+        selector: selector.into(),
+        site,
+        page: at,
+        stage: Stage::Ready,
+        main: String::new(),
+        listening: Vec::new(),
+        seen: Vec::new(),
+        held: peek::hold(id),
+        busy: true,
+        url: String::new(),
+        hops: 0,
+        kind: String::new(),
+        real: false,
+        download: None,
+        name: String::new(),
+        part: PathBuf::new(),
+        folder,
+        got: 0,
+        total: 0,
+        moved: Instant::now(),
+        waiter: None,
+        turn: 0,
+    };
+    JOB.with(|job| *job.borrow_mut() = Some(made));
+    agents::began(connection, id);
+    wait(done);
+    log!("ai downloads: {number} gets ready in {id}");
+    let heard = listen(&webview, "Fetch.requestPaused", move |about| paused(number, about));
+    job(|job| job.listening.extend(heard));
+    let (page, short, selector) = (id.to_string(), short.to_string(), selector.to_string());
+    page::tool(id, "Page.getFrameTree", &json!({}), move |tree| {
+        let Some(main) = tree.ok().and_then(|tree| tree["frameTree"]["frame"]["id"].as_str().map(str::to_string)).filter(|_| still(number)) else {
+            return end(number, Err("Drift couldn't look at the page.".into()));
+        };
+        job(|job| job.main = main);
+        let stages = json!({ "patterns": [{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }] });
+        page::tool(&page.clone(), "Fetch.enable", &stages, move |on| {
+            if !still(number) {
+                return;
+            }
+            if on.is_err() {
+                return end(number, Err("Drift couldn't watch the page for the file.".into()));
+            }
+            agents::click(&short, &page, &selector, Box::new(move |clicked| {
+                // A click that did nothing yet is waited on. One that couldn't be made is the end.
+                if let Err(why) = clicked
+                    && job(|job| job.number == number && matches!(job.stage, Stage::Ready | Stage::Pressed)).unwrap_or(false)
+                {
+                    end(number, Err(why));
+                }
+            }));
+        });
+    });
+}
+
+/// The mouse is about to be pressed in a tab. What sets off before this is the page's own doing.
+pub fn pressing(id: &str) {
+    let Some(webview) = job(|job| job.tab == id && job.stage == Stage::Ready).unwrap_or(false).then(|| view::webview(id)).flatten() else { return };
+    // The page may have gone elsewhere since it was looked at.
+    let at = text(|value| unsafe { webview.Source(value) });
+    let Some(number) = job(|job| {
+        let there = rules(|rules| on(&rules.sites, &at).is_some_and(|site| site.host == job.site));
+        if there {
+            (job.page, job.stage) = (at, Stage::Pressed);
+        }
+        there.then_some(job.number)
+    })
+    .flatten() else {
+        return finish(Err("The page went to another site before the click.".into()));
+    };
+    after(PERMIT, move || {
+        if job(|job| job.number == number && job.stage == Stage::Pressed).unwrap_or(false) {
+            end(number, Err(format!("No file set off within {} seconds of the click. The site may want something first, such as a sign-in or a choice.", PERMIT / 1000)));
+        }
+    });
+}
+
+/// Has a call wait for the file, but not for ever.
+fn wait(done: Done) {
+    let Some((number, turn, before)) = job(|job| {
+        job.turn += 1;
+        (job.number, job.turn, job.waiter.replace(done))
+    }) else {
+        return;
+    };
+    if let Some(before) = before {
+        before(Err("Another call is waiting for this file now.".into()));
+    }
+    after(WAIT, move || {
+        let waiter = job(|job| if job.number == number && job.turn == turn { job.waiter.take().map(|waiter| (waiter, job.got, job.total, job.short.clone())) } else { None }).flatten();
+        if let Some((waiter, got, total, short)) = waiter {
+            let far = if total > 0 { format!("{got} of {total} bytes are here") } else { format!("{got} bytes are here") };
+            waiter(Ok(json!({ "text": format!("The file from {short} is still on its way: {far}. Call download again with the same tab and selector to keep waiting for it.") })));
+        }
+    });
+}
+
+/// Ends a file by its number, if it's still the one.
+fn end(number: u64, result: Result<Value, String>) {
+    if still(number) {
+        finish(result);
+    }
+}
+
+/// It's over, one way or the other: nothing of it is left but the file, if there is one.
+fn finish(result: Result<Value, String>) {
+    let Some(mut job) = JOB.with(|job| job.borrow_mut().take()) else { return };
+    let tab = loose(&mut job);
+    log!("ai downloads: {} ended: {}", job.number, result.as_ref().map_or_else(|why| why.as_str(), |_| "saved"));
+    tab.let_go();
+    if let Some(download) = job.download.take() {
+        downloads::unhold(&called(job.number));
+        if result.is_err() {
+            let _ = unsafe { download.Cancel() };
+            tell(&job, "failed", &job.part);
+            sweep(&job.folder);
+        }
+    }
+    // Not from inside the view's own event.
+    later(|| {
+        if JOB.with(|job| job.borrow().is_none()) {
+            unview();
+        }
+    });
+    match job.waiter.take() {
+        Some(waiter) => waiter(result),
+        None => OVER.with(|over| *over.borrow_mut() = Some(Over { connection: job.connection, tab: job.tab.clone(), selector: job.selector.clone(), result })),
+    }
+}
+
+/// What a file has of the tab it was started in, taken from it to be let go of outside [`job`]: what
+/// that touches may ask about the file.
+struct Loose {
+    tab: String,
+    connection: u64,
+    listening: Vec<Listening>,
+    held: bool,
+    busy: bool,
+}
+
+fn loose(job: &mut Job) -> Loose {
+    Loose { tab: job.tab.clone(), connection: job.connection, listening: std::mem::take(&mut job.listening), held: std::mem::take(&mut job.held), busy: std::mem::take(&mut job.busy) }
+}
+
+impl Loose {
+    fn let_go(self) {
+        for (receiver, token) in &self.listening {
+            let _ = unsafe { receiver.remove_DevToolsProtocolEventReceived(*token) };
+        }
+        if self.held {
+            peek::release(&self.tab);
+        }
+        if self.busy {
+            if view::webview(&self.tab).is_some() {
+                page::tool(&self.tab, "Fetch.disable", &json!({}), |_| {});
+            }
+            agents::ended(self.connection, &self.tab);
+        }
+    }
+}
+
+fn unview() {
+    let heard = VIEWS.with(|views| views.take());
+    for (receiver, token) in heard {
+        let _ = unsafe { receiver.remove_DevToolsProtocolEventReceived(token) };
+    }
+    if app(|app| app.views.contains_key(VIEW) || app.pending.contains_key(VIEW)) {
+        view::close(VIEW);
+    }
+}
+
+/// The tool has gone. What it was fetching stops, and what it hadn't heard is forgotten.
+pub fn gone(connection: u64) {
+    OVER.with(|over| over.borrow_mut().take_if(|over| over.connection == connection));
+    if job(|job| job.connection == connection).unwrap_or(false) {
+        finish(Err("The tool went.".into()));
+    }
+}
+
+/// A tab has closed, or is the owner's now. A file that has set off comes all the same.
+pub fn closed(id: &str) {
+    if job(|job| job.tab == id && matches!(job.stage, Stage::Ready | Stage::Pressed)).unwrap_or(false) {
+        finish(Err("The tab closed before a file set off.".into()));
+    }
+}
+
+/// Listens to one of the engine's developer events.
+fn listen(webview: &ICoreWebView2, event: &str, then: impl Fn(Value) + 'static) -> Option<Listening> {
+    let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, arguments| {
+        if let Some(arguments) = arguments
+            && let Ok(about) = serde_json::from_str::<Value>(&text(|value| unsafe { arguments.ParameterObjectAsJson(value) }))
+        {
+            then(about);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let receiver = webview.GetDevToolsProtocolEventReceiver(PCWSTR(wide(event).as_ptr())).ok()?;
+        receiver.add_DevToolsProtocolEventReceived(&handler, &mut token).ok()?;
+        Some((receiver, token))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Catching it, in the tool's tab
+// ---------------------------------------------------------------------------------------------
+
+/// The page, or a frame in it, is about to go somewhere, and is held until it's let go on.
+fn paused(number: u64, about: Value) {
+    let Some((tab, main, pressed)) = job(|job| (job.number == number).then(|| (job.tab.clone(), job.main.clone(), job.stage == Stage::Pressed))).flatten() else { return };
+    let (request, url, frame) = (about["requestId"].clone(), word(&about["request"]["url"]), word(&about["frameId"]));
+    let go_on = move |tab: &str, request: &Value| page::tool(tab, "Fetch.continueRequest", &json!({ "requestId": request }), |_| {});
+    if !pressed {
+        return go_on(&tab, &request);
+    }
+    let verb = word(&about["request"]["method"]);
+    let from = about["request"]["headers"].as_object().and_then(|headers| headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"))).map(|(_, value)| word(value)).unwrap_or_default();
+    let take = move |tab: &str, request: &Value| {
+        page::tool(tab, "Fetch.failRequest", &json!({ "requestId": request, "errorReason": "Aborted" }), |_| {});
+        catch(number, &url, &verb, &from);
+    };
+    if frame == main {
+        return take(&tab, &request);
+    }
+    // A hidden frame of the page's own is a common way to start a file. One from another site isn't
+    // the page, and one that goes somewhere the owner hasn't allowed may be nothing to do with it:
+    // both are left alone, as they would be without the click.
+    let url = word(&about["request"]["url"]);
+    let here = tab.clone();
+    page::tool(&tab, "Page.getFrameTree", &json!({}), move |tree| {
+        let ours = tree.is_ok_and(|tree| own_frame(&tree["frameTree"], &frame));
+        let allowed = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| job.site.clone())).flatten().is_some_and(|site| step(&site, &url) == Step::Go);
+        if ours && allowed {
+            return take(&here, &request);
+        }
+        if ours {
+            job(|job| job.seen.push(url));
+        }
+        go_on(&here, &request);
+    });
+}
+
+/// Whether a frame is the page's own: from the same site to the scheme and port, or with nothing in it
+/// yet, all the way up. A frame the engine doesn't list isn't.
+fn own_frame(top: &Value, frame: &str) -> bool {
+    fn find(branch: &Value, frame: &str, site: &str) -> bool {
+        let url = word(&branch["frame"]["url"]);
+        if !(url.is_empty() || url.starts_with("about:") || address::site(&url) == site) {
+            return false;
+        }
+        word(&branch["frame"]["id"]) == frame || branch["childFrames"].as_array().into_iter().flatten().any(|child| find(child, frame, site))
+    }
+    find(top, frame, &address::site(&word(&top["frame"]["url"])))
+}
+
+fn word(value: &Value) -> String {
+    value.as_str().unwrap_or("").to_string()
+}
+
+fn step(site: &str, address: &str) -> Step {
+    rules(|rules| rules.sites.iter().find(|listed| listed.host == site).map_or(Step::Never("The site isn't allowed any more."), |site| site.step(address)))
+}
+
+/// What to do about an address, once the owner's rules have been asked: nothing if it may be gone
+/// to, or why the file can't be had. One the owner could allow is put to them.
+fn refused(site: &str, address: &str) -> Option<String> {
+    match step(site, address) {
+        Step::Go => None,
+        Step::Never(why) => Some(format!("Drift didn't fetch the file. {why}")),
+        Step::Ask(from) => Some(match rules(|rules| rules.ask(site, &from)) {
+            Asked::Asking => {
+                keep();
+                agents::nudge();
+                format!("{site} sends this file from {from}, which the owner hasn't allowed yet. Drift is asking them now. Once they've allowed it, call download again.")
+            }
+            Asked::Refused => format!("{site} sends this file from {from}, and the owner has said no to that."),
+            Asked::Busy => format!("{site} sends this file from {from}, which the owner hasn't allowed. Drift is still asking them about another address: try again once they've answered."),
+        }),
+    }
+}
+
+/// The file has set off for `url`: it's asked for again apart from the page.
+fn catch(number: u64, url: &str, verb: &str, from: &str) {
+    let Some((site, tab)) = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| (job.site.clone(), job.tab.clone()))).flatten() else { return };
+    CAUGHT.with(|caught| *caught.borrow_mut() = Some((tab, url.to_string())));
+    if verb != "GET" {
+        return finish(Err("The button sends a form, which Drift doesn't do for a file. Ask the person you're working for to download it.".into()));
+    }
+    if let Some(why) = refused(&site, url) {
+        return finish(Err(why));
+    }
+    let Some(tab) = job(|job| {
+        (job.stage, job.url, job.moved) = (Stage::Asking, url.to_string(), Instant::now());
+        loose(job)
+    }) else {
+        return;
+    };
+    let from_tab = tab.tab.clone();
+    tab.let_go();
+    log!("ai downloads: {number} set off");
+    let (url, from) = (url.to_string(), from.to_string());
+    later(move || {
+        if !still(number) {
+            return;
+        }
+        unview();
+        jars::put(VIEW, &jars::of(&from_tab));
+        let then = move |webview: Option<&ICoreWebView2>| match webview.cloned() {
+            Some(webview) => later(move || ask(number, &webview, url, from)),
+            None => end(number, Err("Drift couldn't open a view to fetch the file in.".into())),
+        };
+        view::create(Target::Page(VIEW.into()), None, Some(Box::new(then)));
+    });
+    after(STUCK.as_millis() as u64, move || watch_over(number));
+}
+
+/// Gives up on a file that has stopped coming.
+fn watch_over(number: u64) {
+    let Some(left) = job(|job| (job.number == number).then(|| STUCK.saturating_sub(job.moved.elapsed()))).flatten() else { return };
+    if left.is_zero() {
+        return finish(Err("The file stopped coming, so Drift gave up on it.".into()));
+    }
+    after(left.as_millis() as u64 + 100, move || watch_over(number));
+}
+
+/// The page asked for a new window. Says whether that was the file, which then needs none.
+pub fn window(opener: &str, address: &str, arguments: &ICoreWebView2NewWindowRequestedEventArgs) -> bool {
+    let Some((number, page)) = job(|job| (job.tab == opener && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone()))).flatten() else { return false };
+    if !address::web(address) || address.starts_with("about:") {
+        return false;
+    }
+    // Only for the page itself, or a frame from the same site.
+    let by = arguments.cast::<ICoreWebView2NewWindowRequestedEventArgs3>().and_then(|arguments| unsafe { arguments.OriginalSourceFrameInfo() }).map(|frame| text(|value| unsafe { frame.Source(value) })).unwrap_or_default();
+    if address::site(&by) != address::site(&page) {
+        return false;
+    }
+    catch(number, address, "GET", &by);
+    true
+}
+
+/// A file has started in one of the tools' own tabs. It's stopped, unless it's one the page made
+/// itself in answer to the click, which no other address has anything to do with.
+pub fn started(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> windows::core::Result<()> {
+    let download = unsafe { arguments.DownloadOperation()? };
+    let url = text(|value| unsafe { download.Uri(value) });
+    let Some((number, page, site, seen)) = job(|job| (job.tab == id && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone(), job.site.clone(), job.seen.contains(&url)))).flatten() else {
+        unsafe { arguments.SetCancel(true)? };
+        if CAUGHT.with(|caught| caught.borrow_mut().take_if(|(tab, at)| tab == id && *at == url)).is_none() {
+            agents::stopped(id);
+        }
+        return Ok(());
+    };
+    if url.strip_prefix("blob:").is_some_and(|rest| address::site(rest) == address::site(&page)) {
+        if let Some(tab) = job(|job| {
+            job.real = true;
+            loose(job)
+        }) {
+            tab.let_go();
+        }
+        return take_in(number, arguments, &download);
+    }
+    unsafe { arguments.SetCancel(true)? };
+    let why = if url.starts_with("data:") || url.starts_with("blob:") {
+        "The page made the file itself in a way Drift can't check. Ask the person you're working for to download it.".to_string()
+    } else if seen {
+        refused(&site, &url).unwrap_or_else(|| "Drift couldn't follow the file to where it came from.".into())
+    } else {
+        "Drift couldn't tell which part of the page started that file, so it was stopped.".to_string()
+    };
+    end(number, Err(why));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fetching it, in a view of its own
+// ---------------------------------------------------------------------------------------------
+
+/// Sets up the view files are fetched in. Nothing is ever shown in it, or run.
+pub fn dress(id: &str, webview: &ICoreWebView2) -> windows::core::Result<bool> {
+    if id != VIEW {
+        return Ok(false);
+    }
+    unsafe {
+        let settings = webview.Settings()?;
+        settings.SetIsScriptEnabled(false)?;
+        settings.SetIsWebMessageEnabled(false)?;
+        settings.SetAreDefaultScriptDialogsEnabled(false)?;
+        let mut token = 0i64;
+        webview.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetHandled(true)))), &mut token)?;
+        webview.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(|_, arguments| {
+                let Some(arguments) = arguments else { return Ok(()) };
+                let download = arguments.DownloadOperation()?;
+                match job(|job| (job.stage == Stage::Asking).then_some(job.number)).flatten() {
+                    Some(number) => take_in(number, &arguments, &download),
+                    None => arguments.SetCancel(true),
+                }
+            })),
+            &mut token,
+        )?;
+        // One that asks who's there is for the owner to answer, in a tab of theirs.
+        if let Ok(webview) = webview.cast::<ICoreWebView2_10>() {
+            webview.add_BasicAuthenticationRequested(&BasicAuthenticationRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetCancel(true)))), &mut token)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Asks for the file, with every step of the way held until it has been looked at.
+fn ask(number: u64, webview: &ICoreWebView2, url: String, from: String) {
+    if !still(number) {
+        return;
+    }
+    let heard = [
+        listen(webview, "Fetch.requestPaused", move |about| hop(number, about)),
+        listen(webview, "Network.requestWillBeSent", move |about| answered(number, &about["redirectResponse"])),
+        listen(webview, "Network.responseReceived", move |about| answered(number, &about["response"])),
+    ];
+    let all = heard.iter().all(Option::is_some);
+    VIEWS.with(|views| views.borrow_mut().extend(heard.into_iter().flatten()));
+    if !all {
+        return finish(Err("Drift couldn't watch where the file comes from.".into()));
+    }
+    // Each has to be in place before the next: without them nothing would be looked at.
+    let steps = vec![
+        ("Network.enable", json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0 })),
+        // Straight from the site: neither of these says where a file came from.
+        ("Network.setCacheDisabled", json!({ "cacheDisabled": true })),
+        ("Network.setBypassServiceWorker", json!({ "bypass": true })),
+        ("Fetch.enable", json!({ "patterns": [{ "urlPattern": "*", "requestStage": "Request" }, { "urlPattern": "*", "requestStage": "Response" }] })),
+    ];
+    fn next(number: u64, mut steps: std::vec::IntoIter<(&'static str, Value)>, then: Box<dyn FnOnce()>) {
+        let Some((method, parameters)) = steps.next() else { return then() };
+        page::tool(VIEW, method, &parameters, move |done| match done {
+            Ok(_) if still(number) => next(number, steps, then),
+            Ok(_) => {}
+            Err(_) => end(number, Err("Drift couldn't watch where the file comes from.".into())),
+        });
+    }
+    next(
+        number,
+        steps.into_iter(),
+        Box::new(move || {
+            // The site sees the page it came from as far as the page would have let it.
+            let mut go = json!({ "url": url });
+            if !from.is_empty() {
+                (go["referrer"], go["referrerPolicy"]) = (json!(from), json!("strictOriginWhenCrossOrigin"));
+            }
+            page::tool(VIEW, "Page.navigate", &go, move |went| {
+                // A file isn't a page, so going to one is always called off. Anything else is why it
+                // couldn't be had: the name isn't there, or the certificate can't be trusted.
+                let why = went.ok().map(|went| word(&went["errorText"])).unwrap_or_default();
+                if !matches!(why.as_str(), "" | "net::ERR_ABORTED") {
+                    end(number, Err(format!("The site couldn't be reached safely ({why}).")));
+                }
+            });
+        }),
+    );
+}
+
+/// Drift is about to go somewhere for the file, or has been answered, and is held until this says.
+fn hop(number: u64, about: Value) {
+    let request = about["requestId"].clone();
+    let fail = |request: &Value| page::tool(VIEW, "Fetch.failRequest", &json!({ "requestId": request, "errorReason": "BlockedByClient" }), |_| {});
+    let Some(site) = job(|job| (job.number == number && job.stage == Stage::Asking).then(|| job.site.clone())).flatten() else { return fail(&request) };
+    let url = word(&about["request"]["url"]);
+    if let Some(status) = about["responseStatusCode"].as_u64() {
+        return reply(number, &request, status, &about["responseHeaders"]);
+    }
+    if about["resourceType"] != json!("Document") {
+        return fail(&request);
+    }
+    if about["request"]["method"] != json!("GET") {
+        fail(&request);
+        return finish(Err("The site wants something sent to it for the file, which Drift doesn't do.".into()));
+    }
+    let hops = job(|job| {
+        job.hops += 1;
+        (job.url, job.real, job.moved) = (url.clone(), false, Instant::now());
+        job.hops
+    });
+    let why = if hops > Some(HOPS) { Some("The file led through too many addresses.".to_string()) } else { refused(&site, &url) };
+    if let Some(why) = why {
+        fail(&request);
+        return finish(Err(why));
+    }
+    // Where the name leads, before anything is sent there. The engine looks it up again for itself, so
+    // what counts is the address it says it reached: see `answered`. A name that can't be found here
+    // may still be found by the engine's own secure lookup, and is judged there.
+    let host = address::site(&url).trim_start_matches("https://").to_string();
+    let request = request.to_string();
+    std::thread::spawn(move || {
+        let home = (host.as_str(), 443).to_socket_addrs().is_ok_and(|mut found| found.any(|at| !public(at.ip())));
+        from_worker(move || {
+            let request: Value = serde_json::from_str(&request).unwrap_or_default();
+            if home || !still(number) {
+                page::tool(VIEW, "Fetch.failRequest", &json!({ "requestId": request, "errorReason": "BlockedByClient" }), |_| {});
+                return end(number, Err(HOME.into()));
+            }
+            page::tool(VIEW, "Fetch.continueRequest", &json!({ "requestId": request }), |_| {});
+        });
+    });
+}
+
+const HOME: &str = "Drift didn't fetch the file: its address leads to the home network or this computer.";
+
+/// The site has answered, and the answer waits: only a file is let through.
+fn reply(number: u64, request: &Value, status: u64, headers: &Value) {
+    let header = |wanted: &str| headers.as_array().into_iter().flatten().find(|each| each["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(wanted))).map(|each| word(&each["value"]));
+    if (300..400).contains(&status) && header("location").is_some() {
+        return page::tool(VIEW, "Fetch.continueRequest", &json!({ "requestId": request }), |_| {});
+    }
+    let kind = header("content-type").unwrap_or_default().split(';').next().unwrap_or("").trim().to_lowercase();
+    let given = header("content-disposition").unwrap_or_default();
+    let attached = given.trim_start().to_lowercase().starts_with("attachment");
+    let why = if status != 200 {
+        Some(turned_down(status))
+    } else if !attached && matches!(kind.as_str(), "" | "text/html" | "application/xhtml+xml") {
+        Some("That leads to a page, not a file. Use click to go there, and look for the download on it.".to_string())
+    } else {
+        None
+    };
+    if let Some(why) = why {
+        page::tool(VIEW, "Fetch.failRequest", &json!({ "requestId": request, "errorReason": "Aborted" }), |_| {});
+        return finish(Err(why));
+    }
+    job(|job| job.kind = kind);
+    if attached {
+        return page::tool(VIEW, "Fetch.continueRequest", &json!({ "requestId": request }), |_| {});
+    }
+    // One the engine would show, such as a picture or plain text, is saved as well. It keeps the
+    // name the site gives it.
+    let mut headers: Vec<Value> = headers.as_array().into_iter().flatten().filter(|each| !each["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case("content-disposition"))).cloned().collect();
+    let named = given.split_once(';').map(|(_, rest)| format!(";{rest}")).unwrap_or_default();
+    headers.push(json!({ "name": "Content-Disposition", "value": format!("attachment{named}") }));
+    page::tool(VIEW, "Fetch.continueResponse", &json!({ "requestId": request, "responseCode": 200, "responseHeaders": headers }), move |done| {
+        if done.is_err() {
+            end(number, Err("Drift couldn't take the file in.".into()));
+        }
+    });
+}
+
+/// The engine says who really answered. Nothing of the file is kept until it's known that this was
+/// somewhere on the internet, over a connection with a certificate that holds good by itself: one the
+/// owner has let past in a tab doesn't.
+fn answered(number: u64, response: &Value) {
+    // The engine's own page about something that went wrong has pictures in it, from nowhere.
+    if !response["url"].as_str().is_some_and(address::web) || !still(number) {
+        return;
+    }
+    let real = word(&response["remoteIPAddress"]);
+    let real = real.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
+    let why = match real {
+        Ok(real) if !public(real) => HOME.to_string(),
+        Ok(_) if response["securityState"] != json!("secure") => "Drift didn't fetch the file: the connection can't be trusted.".to_string(),
+        Ok(_) => {
+            job(|job| job.real |= response["url"] == json!(job.url));
+            return;
+        }
+        Err(_) => "Drift didn't fetch the file: it couldn't tell which address it really came from.".to_string(),
+    };
+    finish(Err(why));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Taking it in
+// ---------------------------------------------------------------------------------------------
+
+/// The folder files are put in, made if it isn't there: a real one, not a link to somewhere else.
+fn folder() -> Result<PathBuf, String> {
+    let chosen = app(|app| app.settings.get("downloads").and_then(Value::as_str).filter(|path| Path::new(path).is_absolute()).map(PathBuf::from));
+    let folder = chosen.or_else(crate::util::downloads_dir).ok_or("Drift couldn't find the owner's download folder.")?.join(FOLDER);
+    for each in [folder.clone(), folder.join(ARRIVING)] {
+        let _ = std::fs::create_dir(&each);
+        if !std::fs::symlink_metadata(&each).is_ok_and(|about| about.is_dir() && !about.file_type().is_symlink()) {
+            return Err("Drift couldn't make a folder for the file in the owner's download folder.".into());
+        }
+    }
+    // What an earlier run left half done.
+    sweep(&folder);
+    Ok(folder)
+}
+
+/// Clears away files of Drift's own that never became whole. The engine may still have hold of
+/// one it has just been told to stop: that goes the next time.
+fn sweep(folder: &Path) {
+    for each in std::fs::read_dir(folder.join(ARRIVING)).into_iter().flatten().flatten() {
+        if each.file_name().to_string_lossy().starts_with("drift-") {
+            let _ = std::fs::remove_file(each.path());
+        }
+    }
+    let _ = std::fs::remove_dir(folder.join(ARRIVING));
+}
+
+/// What a file goes by between Drift and its list of downloads.
+fn called(number: u64) -> String {
+    format!("ai{number}-{:x}", std::process::id())
+}
+
+/// Tells the interface how it stands, for the owner's list of downloads.
+fn tell(job: &Job, state: &str, path: &Path) {
+    emit(json!({ "e": "download", "name": called(job.number), "tab": "", "state": state, "got": job.got, "total": job.total.max(0), "why": 0, "url": job.url, "path": path.to_string_lossy(), "by": job.by }));
+}
+
+/// Takes in the one file there is, once it's known where it came from.
+fn take_in(number: u64, arguments: &ICoreWebView2DownloadStartingEventArgs, download: &ICoreWebView2DownloadOperation) -> windows::core::Result<()> {
+    unsafe { arguments.SetHandled(true)? };
+    let stop = |why: String| {
+        let stopped = unsafe { arguments.SetCancel(true) };
+        end(number, Err(why));
+        stopped
+    };
+    let given = text(|value| unsafe { arguments.ResultFilePath(value) });
+    let name = match drift_mcp::downloads::name(&given) {
+        Ok(name) => name,
+        Err(why) => return stop(why.into()),
+    };
+    let mut total = 0i64;
+    let _ = unsafe { download.TotalBytesToReceive(&mut total) };
+    if total > MOST as i64 {
+        return stop(TOO_LARGE.into());
+    }
+    let Some(part) = job(|job| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+        (job.stage, job.name, job.total, job.moved) = (Stage::Coming, name, total, Instant::now());
+        job.part = job.folder.join(ARRIVING).join(format!("drift-{now:x}.part"));
+        job.part.clone()
+    }) else {
+        return unsafe { arguments.SetCancel(true) };
+    };
+    let hold = unsafe { arguments.GetDeferral()? };
+    let (arguments, download) = (arguments.clone(), download.clone());
+    later(move || once_real(number, Instant::now(), arguments, hold, download, part));
+    Ok(())
+}
+
+const TOO_LARGE: &str = "The file is larger than 1 GB, the most Drift fetches for an AI tool. Ask the person you're working for to download it.";
+
+/// Lets the engine write the file once it has said who it came from.
+fn once_real(number: u64, since: Instant, arguments: ICoreWebView2DownloadStartingEventArgs, hold: ICoreWebView2Deferral, download: ICoreWebView2DownloadOperation, part: PathBuf) {
+    let real = job(|job| (job.number == number).then_some(job.real)).flatten();
+    if real == Some(false) && since.elapsed() < REAL_WAIT {
+        after(30, move || once_real(number, since, arguments, hold, download, part));
+        return;
+    }
+    let ready = real == Some(true) && std::fs::create_dir_all(part.parent().unwrap_or(&part)).is_ok() && unsafe { arguments.SetResultFilePath(PCWSTR(wide(&part.to_string_lossy()).as_ptr())).is_ok() } && follow(number, &download);
+    if !ready {
+        let _ = unsafe { arguments.SetCancel(true) };
+    }
+    let _ = unsafe { hold.Complete() };
+    if !ready {
+        return end(number, Err("Drift didn't keep the file: it couldn't tell which address it really came from.".into()));
+    }
+    downloads::hold(&called(number), &download);
+    job(|job| {
+        job.download = Some(download);
+        tell(job, "going", &job.folder.join(&job.name));
+    });
+}
+
+/// Watches a file come in.
+fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
+    let mut token = 0i64;
+    let said = Cell::new(Instant::now());
+    let came = BytesReceivedChangedEventHandler::create(Box::new(move |download, _| {
+        let Some(download) = download else { return Ok(()) };
+        let mut got = 0i64;
+        unsafe { download.BytesReceived(&mut got)? };
+        job(|job| {
+            if job.number == number {
+                (job.got, job.moved) = (got, Instant::now());
+                if said.get().elapsed() >= Duration::from_millis(300) {
+                    said.set(Instant::now());
+                    tell(job, "going", &job.folder.join(&job.name));
+                }
+            }
+        });
+        if got > MOST as i64 {
+            later(move || end(number, Err(TOO_LARGE.into())));
+        }
+        Ok(())
+    }));
+    let changed = StateChangedEventHandler::create(Box::new(move |download, _| {
+        let Some(download) = download else { return Ok(()) };
+        let (mut state, mut why) = (COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE);
+        unsafe {
+            download.State(&mut state)?;
+            download.InterruptReason(&mut why)?;
+        }
+        // Once this has returned: the engine is still in the middle of it.
+        later(move || match state {
+            COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => arrived(number),
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED if why == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED => pause(number),
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED if why == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => end(number, Err("The owner stopped the download.".into())),
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => end(number, Err(format!("The file broke off on the way (reason {}).", why.0))),
+            _ => {}
+        });
+        Ok(())
+    }));
+    unsafe { download.add_BytesReceivedChanged(&came, &mut token).is_ok() && download.add_StateChanged(&changed, &mut token).is_ok() }
+}
+
+/// The owner has paused it, in their list. It isn't given up on while it waits for them.
+fn pause(number: u64) {
+    let paused = job(|job| {
+        if job.number != number {
+            return false;
+        }
+        job.moved = Instant::now() + Duration::from_secs(24 * 60 * 60);
+        tell(job, "paused", &job.folder.join(&job.name));
+        true
+    });
+    if paused == Some(true) {
+        log!("ai downloads: {number} paused by the owner");
+    }
+}
+
+/// The whole file is here: it's marked, given its name beside the others and told of.
+fn arrived(number: u64) {
+    let Some((part, folder, name)) = job(|job| (job.number == number).then(|| (job.part.clone(), job.folder.clone(), job.name.clone()))).flatten() else { return };
+    let size = std::fs::symlink_metadata(&part).ok().filter(|about| about.is_file()).map(|about| about.len());
+    let saved = match size {
+        Some(size) if size > MOST => Err(TOO_LARGE.to_string()),
+        Some(size) => mark(&part).and_then(|()| place(&part, &folder, &name)).map(|path| (path, size)).map_err(|error| {
+            log!("ai downloads: {number} can't be put in place: {error}");
+            "The file came, but Drift couldn't put it in the download folder.".to_string()
+        }),
+        None => Err("The file was taken away as it arrived. The virus scanner may have stopped it.".into()),
+    };
+    let (path, size) = match saved {
+        Ok(saved) => saved,
+        Err(why) => return finish(Err(why)),
+    };
+    let mut first = [0u8; 16];
+    let read = std::fs::File::open(&path).and_then(|mut file| std::io::Read::read(&mut file, &mut first)).unwrap_or(0);
+    let warning = if drift_mcp::downloads::disguised(&name, &first[..read]) { " Careful: it's a program, although its name says it's something else. Tell the person you're working for, and don't use it." } else { "" };
+    let answer = job(|job| {
+        job.got = size as i64;
+        tell(job, "done", &path);
+        // The page made a `blob:` itself. Otherwise the last address on the way is where it was.
+        let from = if job.url.is_empty() { format!("{}, made by the page itself", address::site(&job.page)) } else { address::site(&job.url) };
+        json!({
+            "text": format!("The file from {} is saved. What it's called and what it's said to be come from the site.{warning}", job.short),
+            "page": { "name": path.file_name().map(|name| name.to_string_lossy().into_owned()), "bytes": size, "type": job.kind, "path": path.to_string_lossy(), "page_site": address::site(&job.page), "came_from": from },
+        })
+    });
+    let _ = std::fs::remove_dir(folder.join(ARRIVING));
+    finish(Ok(answer.unwrap_or_default()));
+}
+
+/// Marks a file as from the internet, which Windows and other programs go by, if the engine hasn't.
+fn mark(path: &Path) -> std::io::Result<()> {
+    let mark = PathBuf::from(format!("{}:Zone.Identifier", path.to_string_lossy()));
+    if std::fs::read_to_string(&mark).is_ok_and(|text| text.contains("ZoneId=3") || text.contains("ZoneId=4")) {
+        return Ok(());
+    }
+    std::fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
+/// Gives a file its name, or the next one that's free. It never takes the place of another: Windows
+/// refuses that itself, however close together two come.
+fn place(part: &Path, folder: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let (stem, ending) = name.rfind('.').filter(|dot| *dot > 0).map_or((name, ""), |dot| name.split_at(dot));
+    let from = wide(&part.to_string_lossy());
+    let mut last = Ok(());
+    for number in 1..1000 {
+        let path = folder.join(if number == 1 { name.to_string() } else { format!("{stem} ({number}){ending}") });
+        last = unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(wide(&path.to_string_lossy()).as_ptr()), MOVE_FILE_FLAGS(0)) };
+        if last.is_ok() {
+            return Ok(path);
+        }
+        if std::fs::symlink_metadata(&path).is_err() {
+            break;
+        }
+    }
+    Err(last.map_or_else(Into::into, |()| std::io::ErrorKind::AlreadyExists.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_pages_own_frames() {
+        let tree = json!({
+            "frame": { "id": "top", "url": "https://example.com/model" },
+            "childFrames": [
+                { "frame": { "id": "empty", "url": "" } },
+                { "frame": { "id": "blank", "url": "about:blank" } },
+                { "frame": { "id": "same", "url": "https://example.com/x" }, "childFrames": [{ "frame": { "id": "inner", "url": "about:blank" } }] },
+                { "frame": { "id": "advert", "url": "https://evil.net/" }, "childFrames": [{ "frame": { "id": "hidden", "url": "about:blank" } }, { "frame": { "id": "back", "url": "https://example.com/y" } }] },
+                { "frame": { "id": "port", "url": "https://example.com:8443/" } },
+                { "frame": { "id": "plain", "url": "http://example.com/" } },
+            ]
+        });
+        for ours in ["top", "empty", "blank", "same", "inner"] {
+            assert!(own_frame(&tree, ours), "{ours}");
+        }
+        for other in ["advert", "hidden", "back", "port", "plain", "elsewhere", ""] {
+            assert!(!own_frame(&tree, other), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_file_never_takes_anothers_place() {
+        let folder = std::env::temp_dir().join(format!("drift-place-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("model.stl"), "the owner's").unwrap();
+        let mut names = Vec::new();
+        for turn in ["one", "two"] {
+            let part = folder.join("drift-x.part");
+            std::fs::write(&part, turn).unwrap();
+            mark(&part).unwrap();
+            let path = place(&part, &folder, "model.stl").unwrap();
+            assert!(std::fs::read_to_string(format!("{}:Zone.Identifier", path.display())).unwrap().contains("ZoneId=3"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), turn);
+            names.push(path.file_name().unwrap().to_string_lossy().into_owned());
+        }
+        assert_eq!(names, ["model (2).stl", "model (3).stl"]);
+        assert_eq!(std::fs::read_to_string(folder.join("model.stl")).unwrap(), "the owner's");
+        assert!(place(&folder.join("not there"), &folder, "x.stl").is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

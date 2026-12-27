@@ -5,7 +5,8 @@ import { send, ask, on } from './host.js';
 import { host } from './model.js';
 import { toast } from './view.js';
 
-/** Files: { name, url, page, path, got, total, state, at }, newest last. `state` is 'going',
+/** Files: { name, url, page, path, got, total, state, at, by }, newest last. `by` is the AI tool that
+ *  fetched it, if one did. `state` is 'going',
  *  'paused', 'failed', 'stopped' or 'done'. `speed` is bytes a second while it's going. */
 let files = [];
 let loaded = false;
@@ -41,7 +42,7 @@ function save() {
 }
 
 on('download', (message) => {
-  const { name, url, path, got, total, state } = message;
+  const { name, url, path, got, total, state, by } = message;
   let file = files.find((each) => each.name === name);
   const was = file?.state;
   if (!file) {
@@ -56,7 +57,7 @@ on('download', (message) => {
     const fresh = ((got - file.got) * 1000) / Math.max(1, now - file.when);
     file.speed = file.speed ? file.speed * 0.7 + fresh * 0.3 : fresh;
   } else if (state !== 'going') delete file.speed;
-  Object.assign(file, { url, path, got, total, state, when: now });
+  Object.assign(file, { url, path, got, total, state, when: now }, by && { by });
   if (was !== state) {
     // One that's over in a moment is only spoken of once.
     if (!was && state === 'going') setTimeout(() => file.state === 'going' && toast(`Downloading ${fileName(file)}`, 2200, 'download'), 500);
@@ -70,7 +71,7 @@ on('download', (message) => {
 export const pause = (file) => ask('dl.pause', { name: file.name });
 export const resume = (file) => ask('dl.resume', { name: file.name });
 export const cancel = (file) => ask('dl.cancel', { name: file.name });
-export const openFile = (file) => ask('dl.open', { path: file.path });
+export const openFile = (file) => ask('dl.open', { path: file.path, ai: !!file.by });
 export const showFile = (file) => ask('dl.show', { path: file.path });
 
 /** Looks at which files are still where they were put. */
@@ -112,6 +113,7 @@ export function bytes(count) {
 export function about(file, short = false) {
   const far = file.total ? `${bytes(file.got)} of ${bytes(file.total)}` : bytes(file.got);
   const from = host(file.url);
+  const by = file.by ? `, fetched by ${file.by}` : '';
   switch (file.state) {
     case 'going': {
       const left = file.total && file.speed ? (file.total - file.got) / file.speed : 0;
@@ -122,6 +124,6 @@ export function about(file, short = false) {
     case 'paused': return `Paused at ${far}`;
     case 'failed': return `Stopped at ${far}, didn\u2019t finish`;
     case 'stopped': return 'Cancelled';
-    default: return file.gone ? 'Moved or deleted' : `${bytes(file.got)}${from ? ` from ${from}` : ''}`;
+    default: return file.gone ? 'Moved or deleted' : `${bytes(file.got)}${from ? ` from ${from}` : ''}${by}`;
   }
 }

@@ -57,7 +57,7 @@ const WAKE_WAIT: u64 = 400;
 const KEPT_MESSAGES: usize = 300;
 
 type Reply = Box<dyn FnOnce(Value)>;
-type Done = Box<dyn FnOnce(Result<Value, String>)>;
+pub type Done = Box<dyn FnOnce(Result<Value, String>)>;
 
 #[derive(Default)]
 struct State {
@@ -219,6 +219,7 @@ pub fn gone(connection: u64) {
             waiter(json!({ "error": "The tool went before the owner answered." }));
         }
     }
+    crate::fetch::gone(connection);
     for tab in client.tabs {
         let id = tab.id.clone();
         let own = tab.shared.is_none();
@@ -302,7 +303,7 @@ fn keep_allowed(list: Vec<Value>) {
 
 /// Lets the owner know something is waiting for them, without taking them away from what they're
 /// doing: the taskbar button lights up until Drift comes forward.
-fn nudge() {
+pub fn nudge() {
     if crate::util::quiet() {
         return;
     }
@@ -386,6 +387,7 @@ pub fn unshare(id: &str) {
 
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str) {
+    crate::fetch::closed(id);
     let mut naps = Vec::new();
     let had = state(|state| {
         state.loads.remove(id);
@@ -624,6 +626,16 @@ fn heard(id: &str, message: Value) {
             log.pop_front();
         }
         log.push_back(message.clone());
+    }
+}
+
+/// A file started in a tool's own tab without [`crate::fetch`] having caught it, and was stopped.
+/// If no tool is at work there it may have been the owner who pressed it: the interface says why
+/// nothing came.
+pub fn stopped(id: &str) {
+    heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
+    if state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.calls == 0))) {
+        emit(json!({ "e": "ai.blocked", "id": id }));
     }
 }
 
@@ -912,7 +924,7 @@ fn ask(connection: u64, args: &Value, done: Done) {
 }
 
 /// Notes that a call on a tab has begun, so the tab stays awake while it runs.
-fn began(connection: u64, id: &str) {
+pub fn began(connection: u64, id: &str) {
     let nap = state(|state| {
         let tab = state.clients.get_mut(&connection)?.tabs.iter_mut().find(|tab| tab.id == id)?;
         tab.calls += 1;
@@ -925,7 +937,7 @@ fn began(connection: u64, id: &str) {
 
 /// Notes that a call on a tab has ended. A tab of the tool's own that then has none for a while is
 /// put to sleep. One of the owner's follows the owner's own setting, like their other tabs.
-fn ended(connection: u64, id: &str) {
+pub fn ended(connection: u64, id: &str) {
     let idle = state(|state| {
         let Some(tab) = state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.id == id)) else { return false };
         tab.calls = tab.calls.saturating_sub(1);
@@ -1153,6 +1165,13 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             }
             done(Ok(json!({ "text": format!("{} message{} from {short}'s console:", lines.len(), if lines.len() == 1 { "" } else { "s" }), "page": lines })));
         }
+        "download" => {
+            let Some((by, own)) = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short).map(|tab| (client.name.clone(), tab.shared.is_none())))) else { return done(Err(format!("You have no tab called {short}."))) };
+            if !own {
+                return done(Err(format!("{short} is the owner's, and files are only downloaded in tabs of your own. Open the page with open_tab first.")));
+            }
+            crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
+        }
         "click" => click(&short, &id, &word("selector"), done),
         "type" => typing(&short, &id, &args, done),
         "fill" => {
@@ -1318,7 +1337,7 @@ fn set_view(connection: u64, short: &str, id: &str, args: &Value, done: Done) {
     });
 }
 
-fn click(short: &str, id: &str, selector: &str, done: Done) {
+pub fn click(short: &str, id: &str, selector: &str, done: Done) {
     let (tab, page) = (short.to_string(), id.to_string());
     peek::hold(id);
     let release = page.clone();
@@ -1373,6 +1392,7 @@ fn press(tab: &str, id: &str, what: &str, at: &Value, done: Done) {
     // What that is called is the page's own word for it.
     let name = at["name"].as_str().filter(|name| !name.is_empty()).map(str::to_string);
     let before = std::time::Instant::now();
+    crate::fetch::pressing(id);
     for (kind, buttons) in [("mousePressed", 1), ("mouseReleased", 0)] {
         page::tool(id, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": at["x"], "y": at["y"], "button": "left", "buttons": buttons, "clickCount": 1 }), |_| {});
     }

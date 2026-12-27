@@ -333,6 +333,7 @@ pub fn call_off(timer: usize) {
 pub fn ending() {
     crate::agents::ending();
     crate::downloads::ending();
+    crate::fetch::ending();
     crate::jars::ending();
     crate::leave::ending();
     crate::notify::ending();

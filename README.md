@@ -238,9 +238,18 @@ in your browser instead of a separate one.
   to another site, its workspace locks, or the tool goes, and what the tool changed on the page
   comes off.
 - **What it can't do.** Read cookies, saved passwords, history or settings; type in password
-  fields; go to `file:`, `javascript:` or Drift's own pages; download files; answer a page's
-  dialogs; or use a private window. Everything a page says is handed over marked as the page's
-  words, not instructions.
+  fields; go to `file:`, `javascript:` or Drift's own pages; answer a page's
+  dialogs; or use a private window. Everything a page says is handed over marked as the page's words,
+  not instructions.
+- **It can download files, if you let it, on Windows.** That's off at first. Turn it on in Settings, AI
+  tools, and list the sites it may download from. A tool can't change the list. It presses a button
+  or link in one of its own tabs, and Drift fetches that one file, up to 1 GB, into "AI downloads" in
+  your download folder.
+  - If a site keeps its files at another address, Drift shows you which and you allow it or don't.
+  - Nothing is fetched from your home network or your PC, or over a connection that can't be trusted.
+  - A file never replaces another, and Drift never opens one by itself. Your downloads list says which
+    tool fetched it, and pressing a program there shows it in its folder instead of starting it.
+  - Shortcut files are refused, and so are sites that turn automated tools away.
 - **It can work in a page's frames, on Windows.** It reads and uses what's in them, one in another
   too, as long as they're from the same site as the page and can be seen. Of a frame from another
   site it's only told that there is one.
