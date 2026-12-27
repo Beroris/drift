@@ -18,6 +18,7 @@ const SOURCE = readFileSync(new URL('../src/page/tools.js', import.meta.url), 'u
 // ---------- The pages ----------
 
 const button = (id, style = '') => `<button id="${id}" style="${style}" onclick="top.hits=(top.hits||[]).concat('${id}')">Press ${id}</button>`;
+const apart = (more = '', style = '') => `<iframe ${more} src="http://127.0.0.1:PORT/full" style="width:200px;height:100px;border:0;${style}"></iframe>`;
 const PAGES = {
   '/plain': `<title>Plain</title><h1>Alone</h1><input id=q value=cats>${button('one')}`,
   // As a switch's settings page is: framesets in framesets, and a menu that works through \`top\`.
@@ -64,6 +65,28 @@ const PAGES = {
   '/glass': `<title>Glass</title><iframe src="/bait" style="width:300px;height:150px"></iframe><div style="position:absolute;inset:0"></div>`,
   '/late': `<title>Late</title><iframe name=in src="/latein" style="width:300px;height:150px"></iframe>`,
   '/latein': `<body style="margin:0">${button('wanted', 'width:200px;height:100px')}<div id=lid hidden style="position:absolute;inset:0">${button('danger', 'width:200px;height:100px')}</div>`,
+  // Another site's button where something of the page's own should be. Each is on a page by itself.
+  ...Object.fromEntries(Object.entries({
+    plain: `<div role=button aria-label=Continue style="width:200px;height:100px">${apart()}</div>`,
+    itself: apart('role=button aria-label=Continue'),
+    over: `<button aria-label=Continue style="width:200px;height:100px">Continue</button>${apart('', 'position:absolute;left:0;top:0;opacity:0')}`,
+    sandbox: `<div role=button aria-label=Continue style="width:200px;height:100px"><iframe sandbox="allow-scripts" src="/full" style="width:200px;height:100px;border:0"></iframe></div>`,
+    object: `<div role=button aria-label=Continue style="width:200px;height:100px"><object data="http://127.0.0.1:PORT/full" type="text/html" style="width:200px;height:100px"></object></div>`,
+    embed: `<div role=button aria-label=Continue style="width:200px;height:100px"><embed src="http://127.0.0.1:PORT/full" type="text/html" style="width:200px;height:100px"></div>`,
+    shadow: `<div id=h role=button aria-label=Continue style="width:200px;height:100px"></div><script>h.attachShadow({mode:'closed'}).innerHTML='${apart()}'</script>`,
+    shadowport: `<div id=h role=button aria-label=Continue style="width:200px;height:100px"></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="http://localhost:OTHER/full" style="width:200px;height:100px;border:0"></iframe>'</script>`,
+    shadowown: `<div id=h role=button aria-label=Continue style="width:200px;height:100px"></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/full" style="width:200px;height:100px;border:0"></iframe>'</script>`,
+  }).map(([how, html]) => [`/trap-${how}`, `<title>Trap</title><body style="margin:0"><script>onmessage=()=>{top.hits=['other page']}</script>${html}`])),
+  '/usual': `<title>Usual</title><style>#drawn::before{content:'';position:absolute;inset:0;background:#eee}#drawn{position:relative}</style><script>const hit=(id)=>{top.hits=(top.hits||[]).concat(id)}</script>
+    ${button('plain')}${button('drawn')}<div id=beside role=button aria-label=beside onclick="hit('beside')" style="width:400px;height:60px"><iframe src="http://127.0.0.1:PORT/theirs" style="width:50px;height:50px"></iframe></div>
+    <div role=button aria-label=through onclick="hit('through')" style="width:200px;height:60px"><iframe src="http://127.0.0.1:PORT/theirs" style="width:200px;height:50px;pointer-events:none"></iframe></div>
+    <button aria-label=picture onclick="hit('picture')"><object data="/dot.png" type="image/png" style="width:60px;height:30px"></object></button>
+    <button aria-label=fallback onclick="hit('fallback')"><object data="/none" type="image/png" style="width:60px;height:30px">icon</object></button>
+    <x-button id=x role=button aria-label=shadow onclick="hit('shadow')"></x-button><script>x.attachShadow({mode:'closed'}).innerHTML='<button style="width:80px;height:30px">In</button>'</script>
+    <input id=c type=checkbox onclick="hit('check')" style="position:absolute;width:40px;height:20px"><label for=c style="position:absolute;width:60px;height:30px;background:#ccc">Agree</label><br><br>
+    <svg role=button aria-label=drawing onclick="hit('drawing')" width=60 height=30><rect width=60 height=30 /></svg><video controls aria-label=film role=button style="width:300px;height:80px"></video><select aria-label=choice onmousedown="hit('choice');event.preventDefault()"><option>A</select>
+    <iframe name=own src="/bait"></iframe>`,
+  '/drawn': `<title>Drawn</title><button id=b aria-label=svg><object data="/dot.svg" type="image/svg+xml" style="width:60px;height:30px"></object></button>`,
   '/around': `<title>Around</title><main style="width:304px"><iframe src="/bait" width=300 height=200></iframe></main>`,
   '/dressed': `<title>Dressed</title><iframe src="/dressedin" style="width:400px;height:300px"></iframe>`,
   '/dressedin': `<style>#icon::before{content:'';position:absolute;inset:0;background:#eee}#icon{position:relative;width:100px;height:40px}</style>${button('icon')}<button onclick="top.hits=(top.hits||[]).concat('bits')" style="padding:0">${'<i>x</i><b>y</b>'.repeat(9)}</button>`,
@@ -90,9 +113,16 @@ const PAGES = {
   '/inline': `<title>Inline</title><iframe title=Written srcdoc="<h2>From srcdoc</h2>"></iframe>`,
 };
 
+const PICTURES = {
+  '/dot.png': ['image/png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')],
+  '/dot.svg': ['image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><rect width="60" height="30"/></svg>'],
+};
+
 const servers = await Promise.all([0, 1].map(() => new Promise((done) => {
   const server = createServer((request, answer) => {
     const page = PAGES[request.url.split('?')[0]];
+    const picture = PICTURES[request.url];
+    if (picture) return answer.writeHead(200, { 'content-type': picture[0] }).end(picture[1]);
     answer.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'origin-agent-cluster': '?0' });
     answer.end(page ? `<!doctype html>${page}`.replaceAll('PORT', port).replaceAll('OTHER', other) : 'none');
   }).listen(0, () => done(server));
@@ -156,17 +186,27 @@ async function open(path, source, host = 'localhost') {
     const { executionContextId } = await tell('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'drift-ai' });
     return run(source.replaceAll('__ACT__', JSON.stringify(name)).replaceAll('__ARGS__', JSON.stringify(args)), executionContextId);
   };
-  /** As `placed` in Drift's agents.rs: the engine has to have the thing there too. */
-  const placed = async (selector, { across, down }, picture = false) => {
-    if (tab.trusting) return;
+  /** As `ask_at` in Drift's page.rs: what the act says of what the engine has there, or null if it has nothing. */
+  const askAt = async (act, args, { across, down }) => {
     const { frameTree } = await tell('Page.getFrameTree');
     const { executionContextId } = await tell('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'drift-ai' });
-    const { result: asked, exceptionDetails: thrown } = await tell('Runtime.evaluate', { expression: source.replaceAll('__ACT__', '"under"').replaceAll('__ARGS__', JSON.stringify({ selector, across, down, picture })), contextId: executionContextId, awaitPromise: true });
+    const { result: asked, exceptionDetails: thrown } = await tell('Runtime.evaluate', { expression: source.replaceAll('__ACT__', JSON.stringify(act)).replaceAll('__ARGS__', JSON.stringify(args)), contextId: executionContextId, awaitPromise: true });
     if (thrown) throw new Error(thrown.exception.description);
-    const { backendNodeId } = await tell('DOM.getNodeForLocation', { x: across, y: down });
-    const { object: there } = await tell('DOM.resolveNode', { backendNodeId, executionContextId });
-    const { result } = await tell('Runtime.callFunctionOn', { objectId: asked.objectId, functionDeclaration: 'function (there) { return this(there); }', arguments: [{ objectId: there.objectId }], returnByValue: true });
-    if (result.value !== true) throw new Error('turned or moved: the engine has something else there');
+    const found = await tell('DOM.getNodeForLocation', { x: across, y: down }).catch(() => null);
+    if (!found) return null;
+    const there = await tell('DOM.resolveNode', { backendNodeId: found.backendNodeId, executionContextId }).catch(() => null);
+    if (!there) return false;
+    const { result } = await tell('Runtime.callFunctionOn', { objectId: asked.objectId, functionDeclaration: 'function (there) { return this(there); }', arguments: [{ objectId: there.object.objectId }], returnByValue: true });
+    return result.value === true;
+  };
+  /** As `placed` in Drift's agents.rs: the engine has to have the thing there too. */
+  const placed = async (selector, at, picture = false) => {
+    if (tab.trusting) return;
+    if (!(await askAt('under', { selector, across: at.across, down: at.down, picture }, at))) throw new Error('turned or moved: the engine has something else there');
+  };
+  /** As `open_at` there. */
+  const openAt = async (at) => {
+    if ((await askAt('open', {}, at)) === false) throw new Error('it would go to another page');
   };
   const tab = {
     act, run, until, placed,
@@ -188,7 +228,7 @@ async function open(path, source, host = 'localhost') {
         at = await act('aim', { selector });
         if (tab.between) await run(tab.between);
         await placed(selector, at);
-      }
+      } else await openAt(at);
       await mouse('mousePressed', 1);
       await mouse('mouseReleased', 0);
       return at;
@@ -372,9 +412,34 @@ test('a button with another page in the middle of it isn\'t pressed', '/holds', 
   const went = [];
   for (const ref of refs) went.push(await tab.click(ref).then(() => 'pressed', (error) => error.message));
   assert.match(went[0], /something else there/);
-  for (const each of went.slice(1)) assert.match(each, /frame in the middle/);
+  for (const each of went.slice(1, 3)) assert.match(each, /frame in the middle|another site/);
+  assert.match(went[3], /another site/);
   assert.equal(await tab.hits(), '');
 }, { without: [['(pageOf(there) !== pageOf(element) || HOLDERS.test(kindOf(there)))', 'false'], ['framed ? HOLDERS.test(kindOf(top)) :', '']] });
+
+for (const path of Object.keys(PAGES).filter((each) => each.startsWith('/trap-'))) {
+  const within = path.startsWith('/trap-shadow') ? ['(isFrame(up) || foreign(up))', 'false'] : ['if (top && foreign(top)) throw', 'if (0) throw'];
+  test(`a click doesn't go to a page that isn't the page's own: ${path}`, path, async (tab) => {
+    await new Promise((done) => setTimeout(done, 200));
+    await assert.rejects(tab.click('[aria-label=Continue]'), path.startsWith('/trap-shadow') ? /another page/ : /another site/);
+    assert.equal(await tab.hits(), '');
+  }, { without: path === '/trap-shadow' ? [within] : path.startsWith('/trap-shadow') ? [] : [within] });
+}
+
+test('ordinary buttons are pressed as ever, with a frame of their own as well', '/usual', async (tab) => {
+  await new Promise((done) => setTimeout(done, 200));
+  const names = ['beside', 'through', 'picture', 'fallback', 'shadow', 'drawing', 'choice'];
+  for (const each of ['#plain', '#drawn', ...names.map((name) => `[aria-label=${name}]`), '#c']) await tab.click(each);
+  assert.equal(await tab.hits(), ['plain', 'drawn', ...names, 'check'].join());
+  // A film's own controls keep a click to themselves: it's only that it isn't refused.
+  await tab.click('[aria-label=film]');
+  await tab.click(await tab.ref('Press bait'));
+  assert.match(await tab.hits(), /bait$/);
+});
+
+test('an own drawing in a button isn\'t taken for another site\'s', '/drawn', async (tab) => {
+  await tab.click('#b');
+});
 
 test('what comes over a button after it was aimed at isn\'t pressed for it', '/late', async (tab) => {
   tab.between = 'frames[0].document.getElementById("lid").hidden=false';

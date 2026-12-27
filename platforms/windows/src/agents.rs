@@ -16,6 +16,7 @@
 //! - A password field is never read or typed in.
 //! - What's in a page's frames is read and used only where they're from the same site as the page, to
 //!   the scheme and port, and only while the frame can be seen. The limits above hold in them too.
+//! - A click never goes to a frame from another site.
 //! - Nothing reaches cookies, saved passwords, history or settings: no tool asks for them, and no
 //!   tool runs a script of its own.
 //!
@@ -1031,7 +1032,16 @@ fn placed(id: &str, selector: &str, at: &Value, picture: bool, then: impl FnOnce
     let then = in_time(SCRIPT_WAIT, false, move |right| then(if right { Ok(()) } else { Err(why) }));
     let (Some(across), Some(down)) = (at["across"].as_i64(), at["down"].as_i64()) else { return then(false) };
     let code = drift_mcp::page_script("under", &json!({ "selector": selector, "across": across, "down": down, "picture": picture }));
-    page::ask_at(id, WORLD, code, (across, down), then);
+    page::ask_at(id, WORLD, code, (across, down), move |there| then(there == Some(true)));
+}
+
+/// Goes on unless a click where `at` says would go to a page inside the element, which its own page can
+/// keep out of the script's sight. Something in no frame is where the script says.
+fn open_at(id: &str, selector: &str, at: &Value, then: impl FnOnce(Result<(), String>) + 'static) {
+    let why = format!("A click on {selector} would go to another page, in a frame there. Drift leaves those to the owner.");
+    let then = in_time(SCRIPT_WAIT, false, move |clear| then(if clear { Ok(()) } else { Err(why) }));
+    let (Some(across), Some(down)) = (at["across"].as_i64(), at["down"].as_i64()) else { return then(false) };
+    page::ask_at(id, WORLD, drift_mcp::page_script("open", &json!({})), (across, down), move |there| then(there != Some(false)));
 }
 
 /// Calls the engine on a tab, within a time limit.
@@ -1335,7 +1345,11 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
         }
         Ok(at) => {
             page::tool(&page, "Input.dispatchMouseEvent", &json!({ "type": "mouseMoved", "x": at["x"], "y": at["y"], "button": "none", "buttons": 0, "clickCount": 1 }), |_| {});
-            press(&tab, &page, &what, &at, done);
+            let inner = page.clone();
+            open_at(&inner, &what.clone(), &at.clone(), move |clear| match clear {
+                Ok(()) => press(&tab, &page, &what, &at, done),
+                Err(why) => done(Err(why)),
+            });
         }
         Err(why) => done(Err(why)),
     });

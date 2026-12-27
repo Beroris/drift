@@ -32,6 +32,7 @@
     const shadowOf = asker(Element, 'shadowRoot');
     const slotOf = asker(Element, 'assignedSlot');
     const shownBy = asker(HTMLObjectElement, 'contentDocument');
+    const windowOf = asker(HTMLObjectElement, 'contentWindow');
     const connected = asker(Node, 'isConnected');
     const viewOf = asker(Document, 'defaultView');
     const bodyOf = asker(Document, 'body');
@@ -105,15 +106,24 @@
 
     /** What a frame shows, if tools may look into it: a page from the very site the tab is on. Two of
      *  a kind that have both set `document.domain` can see into each other, and still aren't that. */
-    const inside = (frame) => {
-      if (!FRAMES) return null;
+    const inside = (frame) => (FRAMES ? ours(frame) : null);
+    const ours = (frame) => {
       try {
-        const page = frame.contentDocument;
+        const page = kindOf(frame) === 'object' ? shownBy(frame) : frame.contentDocument;
         return page && viewOf(page)?.origin === self.origin ? page : null;
       } catch {
         return null;
       }
     };
+
+    /** Whether a click on an element would go to a page from another site. An `object` or an `embed` can
+     *  also show a picture, or nothing: only an `object` says which. */
+    const foreign = (element) => {
+      const kind = kindOf(element);
+      if (kind === 'embed') return !element.getSVGDocument();
+      return (isFrame(element) || (kind === 'object' && windowOf(element) !== null)) && !ours(element);
+    };
+    const FOREIGN = (what) => `A click on ${what} would go to another site's page, in a frame there. Drift leaves those to the owner.`;
 
     /** The frames an element is in, the nearest first, or null if it's in none that's still there: a
      *  page that a frame has left keeps its elements, and they go on thinking they're on it. */
@@ -199,7 +209,10 @@
       let at = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
       const top = pageOf(element).elementFromPoint(at.x, at.y);
       const path = framesOf(element);
-      if (!path.length) return { ...at, top, framed: false };
+      if (!path.length) {
+        const [across, down] = [Math.round(at.x + scrollX), Math.round(at.y + scrollY)];
+        return { x: across - scrollX, y: down - scrollY, across, down, top, framed: false };
+      }
       // Out through each frame it's in. A page further out can have something over the frame, or show
       // only part of it, and a click would go there: that isn't risked.
       if (!top) throw new Error(`${what} is out of reach: its frame doesn't show it.`);
@@ -395,6 +408,23 @@
           return false;
         };
       },
+      /** The same for something in no frame, which the page itself can be asked about: only that a click
+       *  wouldn't go to a page in it that the page keeps out of sight, from another site or not. */
+      open() {
+        return (there) => {
+          try {
+            kindOfNode(there);
+          } catch {
+            there = there.element;
+          }
+          let last = there;
+          for (let up = there; up; up = above(up)) {
+            if (kindOfNode(up) === Node.ELEMENT_NODE && (isFrame(up) || foreign(up))) return false;
+            last = up;
+          }
+          return last === document;
+        };
+      },
       size() {
         const page = document.documentElement;
         const view = visualViewport;
@@ -435,7 +465,8 @@
         // Its middle is as good as anywhere, and nobody would know what's there.
         if (isFrame(element) && inside(element)) throw new Error(`${selector} is a frame: click something in it. read_page lists what it has.`);
         const { x, y, top, framed, across, down } = spot(element, selector);
-        if (top && (framed ? HOLDERS.test(kindOf(top)) : isFrame(top) && inside(top))) throw new Error(`There's a frame in the middle of ${selector}: a click would go there. If it can be read, read_page lists what it has.`);
+        if (top && foreign(top)) throw new Error(FOREIGN(selector));
+        if (top && (framed ? HOLDERS.test(kindOf(top)) : isFrame(top) && inside(top))) throw new Error(`There's a frame in the middle of ${selector}: click something in it. read_page lists what it has.`);
         const covered = (told = lid(element, top));
         return { x, y, framed, across, down, covered: covered ? `<${TAGS.has(kindOf(top)) ? kindOf(top) : 'element'}>` : null, name: covered ? inLine(label(top)).slice(0, 60) : null };
       },

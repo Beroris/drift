@@ -126,24 +126,27 @@ pub fn run_in(id: &str, world: &'static str, code: String, answer: impl FnOnce(V
 
 /// Asks the function that `code` comes to about what the engine has at a point of the page, in whole CSS
 /// pixels from its top left: what a click there would press, however the frames around it are moved,
-/// turned or zoomed. If it can't be told, the answer is no.
-pub fn ask_at(id: &str, world: &'static str, code: String, (across, down): (i64, i64), answer: impl FnOnce(bool) + 'static) {
+/// turned or zoomed. If it can't be told, the answer is no, but none if the engine has nothing there.
+pub fn ask_at(id: &str, world: &'static str, code: String, (across, down): (i64, i64), answer: impl FnOnce(Option<bool>) + 'static) {
     let page = id.to_string();
     evaluate(id, world, code, false, move |found| {
-        let (Some(asked), context) = (found["object"].as_str().map(str::to_string), found["context"].clone()) else { return answer(false) };
+        let (Some(asked), context) = (found["object"].as_str().map(str::to_string), found["context"].clone()) else { return answer(Some(false)) };
         let held = page.clone();
         tool(&page, "DOM.getNodeForLocation", &json!({ "x": across, "y": down }), move |there| {
-            let node = there.map(|there| there["backendNodeId"].clone()).unwrap_or_default();
+            let Ok(there) = there else {
+                tool(&held, "Runtime.releaseObject", &json!({ "objectId": asked }), |_| {});
+                return answer(None);
+            };
             let page = held.clone();
-            tool(&held, "DOM.resolveNode", &json!({ "backendNodeId": node, "executionContextId": context }), move |there| {
+            tool(&held, "DOM.resolveNode", &json!({ "backendNodeId": there["backendNodeId"], "executionContextId": context }), move |there| {
                 let there = there.map(|there| there["object"]["objectId"].clone()).unwrap_or_default();
                 if there.is_null() {
                     tool(&page, "Runtime.releaseObject", &json!({ "objectId": asked }), |_| {});
-                    return answer(false);
+                    return answer(Some(false));
                 }
                 let ask = json!({ "objectId": asked, "functionDeclaration": "function (there) { return this(there); }", "arguments": [{ "objectId": there }], "returnByValue": true });
                 tool(&page, "Runtime.callFunctionOn", &ask, move |said| {
-                    answer(said.is_ok_and(|said| said["result"]["value"] == json!(true)));
+                    answer(Some(said.is_ok_and(|said| said["result"]["value"] == json!(true))));
                 });
                 for held in [json!(asked), there] {
                     tool(&page, "Runtime.releaseObject", &json!({ "objectId": held }), |_| {});
