@@ -7,7 +7,9 @@
     // this world, and never written into the page.
     const refs = new Map();
     const named = new WeakMap();
-    let next = 1;
+    // They start somewhere a page can't guess, and past a million, which says that an outline has
+    // the facts below: a ref from before the page loaded again names nothing on the new one.
+    let next = 1000000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 8000000);
     const styles = new Map();
     let sheets = 1;
 
@@ -90,6 +92,9 @@
       return element;
     };
 
+    /** An attribute as it is written: a form's own field can be called getAttribute, and stand in for the real one. */
+    const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
+
     const seen = (element) => {
       if (element.checkVisibility && !element.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true })) return false;
       const box = element.getBoundingClientRect();
@@ -99,20 +104,26 @@
     const clip = (text, most) => (text.length > most ? `${text.slice(0, most)}\n[cut off: ${text.length - most} more characters]` : text);
     const plain = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
 
+    /** A page's own words, for one line of an outline: they can't end it, or a name or value in it. */
+    const inLine = (text) => String(text ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/"/g, "'");
+
     /** What a person would call an element. */
     const label = (element) => {
-      const said = element.getAttribute('aria-label') || element.getAttribute('alt') || element.getAttribute('title');
+      const said = attribute(element, 'aria-label') || attribute(element, 'alt') || attribute(element, 'title');
       if (said) return plain(said);
-      const by = element.getAttribute('aria-labelledby');
+      const by = attribute(element, 'aria-labelledby');
       if (by) return plain(by.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' '));
       if (element.labels?.length) return plain([...element.labels].map((each) => each.textContent).join(' '));
+      if (element.localName === 'input' && /^(button|submit|reset)$/.test(element.type)) return plain(element.value || element.type);
       if (element.placeholder) return plain(element.placeholder);
       return plain(element.innerText ?? element.textContent).slice(0, 120);
     };
 
+    const roles = new Set('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox complementary contentinfo definition deletion dialog document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(' '));
     const roleOf = (element) => {
       if (isSecret(element)) return 'password';
-      const role = element.getAttribute('role');
+      // The first one there is, as a browser reads it. Anything else a page writes there is no role.
+      const role = (attribute(element, 'role') ?? '').toLowerCase().split(/\s+/).find((each) => roles.has(each));
       if (role) return role;
       const tag = element.tagName.toLowerCase();
       if (/^h[1-6]$/.test(tag)) return `heading ${tag[1]}`;
@@ -127,19 +138,56 @@
       return null;
     };
 
+    // A form can be called baseURI, and stand in for the page's own.
+    const baseOf = Object.getOwnPropertyDescriptor(Node.prototype, 'baseURI').get;
+    const autofill = new Set('on off name honorific-prefix given-name additional-name family-name honorific-suffix nickname username new-password current-password one-time-code organization-title organization street-address address-line1 address-line2 address-line3 address-level4 address-level3 address-level2 address-level1 country country-name postal-code cc-name cc-given-name cc-additional-name cc-family-name cc-number cc-exp cc-exp-month cc-exp-year cc-csc cc-type transaction-currency transaction-amount language bday bday-day bday-month bday-year sex url photo tel tel-country-code tel-national tel-area-code tel-local tel-local-prefix tel-local-suffix tel-extension email impp webauthn shipping billing home work mobile fax pager'.split(' '));
+
+    /** What an element is, whatever its page calls it: its tag, a field's type, what the browser would fill in there, and the site its form goes to when that is another one. */
+    const facts = (element, buttons) => {
+      const tag = element.localName;
+      let said = tag.replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'x';
+      if (/^(input|button)$/.test(tag)) said += ` type=${element.type}`;
+      // Only the words browsers know, so a page can't write a note here.
+      const auto = /^(input|textarea|select)$/.test(tag) ? (element.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).filter((each) => autofill.has(each)).join(' ') : '';
+      // The end of it is what says which field it is.
+      if (auto) said += ` autocomplete=${auto.slice(-60).trim()}`;
+      const form = /^(input|button|textarea|select)$/.test(tag) ? element.form : null;
+      if (form) {
+        // Enter goes the way of the form's first submit button, which can have an address of its own.
+        const button = /^(submit|image)$/.test(element.type) ? element : buttons.find((each) => each.form === form);
+        try {
+          const to = new URL(button?.getAttribute('formaction') || attribute(form, 'action') || location.href, baseOf.call(document));
+          if (to.host !== location.host) said += ` to=${to.host || to.protocol.replace(/[^a-z0-9.-]/g, '')}`;
+          // The same site, but sent where anyone on the way can read it.
+          else if (to.protocol === 'http:' && location.protocol === 'https:') said += ` to=http:${to.host}`;
+        } catch {
+          said += ' to=unknown';
+        }
+      }
+      return `{${said}}`;
+    };
+
+    const lineOf = (element, role, buttons) => {
+      let line = `${role} "${inLine(label(element))}"`;
+      if (role === 'link') line += ` -> ${inLine(element.getAttribute('href') ?? '').trim().replace(/'/g, '%27').replace(/ /g, '%20')}`;
+      if (role === 'password') line += ' (value not shown)';
+      else if ('value' in element && role !== 'button' && role !== 'link' && element.tagName !== 'LI') line += ` value="${inLine(String(element.value).slice(0, 200))}"`;
+      if (element.checked) line += ' checked';
+      if (element.disabled) line += ' disabled';
+      return `${line} ${facts(element, buttons)} [${refOf(element)}]`;
+    };
+
     const outline = (root) => {
       const lines = [];
+      const buttons = [...document.querySelectorAll('button, input')].filter((each) => /^(submit|image)$/.test(each.type));
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
       for (let element = root; element && lines.length < 600; element = walker.nextNode()) {
-        const role = roleOf(element);
-        if (!role || !seen(element)) continue;
-        let line = `${role} "${label(element)}"`;
-        if (role === 'link') line += ` -> ${element.getAttribute('href')}`;
-        if (role === 'password') line += ' (value not shown)';
-        else if ('value' in element && role !== 'button' && role !== 'link' && element.tagName !== 'LI') line += ` value="${String(element.value).slice(0, 200)}"`;
-        if (element.checked) line += ' checked';
-        if (element.disabled) line += ' disabled';
-        lines.push(`${line} [${refOf(element)}]`);
+        // A form whose fields take the names of its own parts can't be read, and says nothing. The rest of the page can.
+        try {
+          const role = roleOf(element);
+          if (!role || !seen(element)) continue;
+          lines.push(lineOf(element, role, buttons));
+        } catch {}
       }
       return lines.length ? lines.join('\n') : '(nothing to list: no headings, links, buttons or fields)';
     };
