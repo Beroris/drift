@@ -779,9 +779,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             app(|app| app.vim = Some(binds.clone()));
             give_keys(id, webview, binds);
         }
-        // A tab that was turned down before its page was made.
-        if let Some(level) = app(|app| app.volumes.get(id).copied()) {
-            sound_keep(id, webview, level);
+        // Every tab has this, at the level it was turned down to before its page was made, or full.
+        if !id.starts_with('~') {
+            sound_keep(id, webview, app(|app| app.volumes.get(id).copied()).unwrap_or(1.0));
         }
         if app(|app| app.silent.remove(id))
             && let Ok(webview) = webview.cast::<ICoreWebView2_8>()
@@ -1376,8 +1376,7 @@ fn give_keys(id: &str, webview: &ICoreWebView2, binds: String) {
     }
 }
 
-/// The name of the event the volume script is spoken to with, made afresh each run so a page
-/// can't say it.
+/// The word the volume script knows Drift by, made afresh each run so a page can't say it.
 fn sound_word() -> &'static String {
     use std::hash::{BuildHasher, Hasher};
     static WORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1431,10 +1430,9 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
     });
     let Some((webview, frames)) = found else { return };
     if was < 1.0 || level < 1.0 {
-        // A document that has the script is told the level; one that hasn't is given the script,
-        // unless the level is back to full, which is how it plays without it.
-        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let said = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
+        // Thrown, and not said with any function, since a page can put its own in the place of
+        // every one there is: see volume.js.
+        let said = format!("void (async () => {{ throw {} }})()", json!(format!("{}{level:.3}", sound_word())));
         let live = wide(&said);
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
@@ -1458,15 +1456,12 @@ fn sound_keep(id: &str, webview: &ICoreWebView2, level: f64) {
             let _ = webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&old).as_ptr()));
         }
     }
-    if level >= 1.0 {
-        return;
-    }
     let name = id.to_string();
     let page = webview.clone();
     let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
         // Changed again before the engine answered: this one comes straight back out.
         let kept = app(|app| {
-            let still = app.volumes.get(&name).is_some_and(|now| (now - level).abs() < 0.0005);
+            let still = (app.volumes.get(&name).copied().unwrap_or(1.0) - level).abs() < 0.0005;
             match app.views.get_mut(&name) {
                 Some(view) if still && view.sound.is_empty() => {
                     view.sound = script.clone();
