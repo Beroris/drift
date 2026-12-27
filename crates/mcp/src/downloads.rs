@@ -274,6 +274,8 @@ pub fn beside(address: IpAddr, own: &[IpAddr]) -> bool {
 const SHORTCUTS: &[&str] = &[
     "lnk", "url", "scf", "pif", "website", "library-ms", "search-ms", "searchconnector-ms", "appref-ms", "settingcontent-ms", "desktop", "directory", "webloc", "inetloc", "fileloc",
 ];
+/// Why one of those isn't saved.
+pub const SHORTCUT: &str = "Drift doesn't download shortcuts: some systems act on one as soon as its folder is shown.";
 const FOLDER_FILES: &[&str] = &["desktop.ini", "autorun.inf"];
 
 /// What a site's answer means when it isn't a file, for the tool. A site that turns a program away is
@@ -306,6 +308,75 @@ pub fn disguised(name: &str, first: &[u8]) -> bool {
     !program(name) && STARTS.iter().any(|start| first.starts_with(start))
 }
 
+/// What a site calls a file: by its `Content-Disposition` header, or else by the end of its address, with
+/// an ending that goes with its type if it has none. It's the site's word, for [`name`] to make safe.
+pub fn called(disposition: &str, address: &str, kind: &str) -> String {
+    let mut parts = Vec::new();
+    let (mut quoted, mut escaped, mut part) = (false, false, String::new());
+    for each in disposition.chars() {
+        match each {
+            _ if escaped => (escaped, _) = (false, part.push(each)),
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            ';' if !quoted => parts.push(std::mem::take(&mut part)),
+            _ => part.push(each),
+        }
+    }
+    parts.push(part);
+    let value = |wanted: &str| parts.iter().skip(1).find_map(|part| part.split_once('=').filter(|(name, _)| name.trim().eq_ignore_ascii_case(wanted)).map(|(_, value)| value.trim().to_string()));
+    let full = value("filename*").and_then(|value| {
+        let (set, rest) = value.split_once('\'')?;
+        let bytes = unescaped(rest.split_once('\'')?.1);
+        if set.eq_ignore_ascii_case("utf-8") { String::from_utf8(bytes).ok() } else { Some(bytes.iter().map(|each| *each as char).collect()) }
+    });
+    // Some send it as it is, and engines hand that on a byte to a letter.
+    let plain = || value("filename").map(|value| if value.chars().all(|each| (each as u32) < 256) { value.chars().map(|each| each as u8).collect() } else { value.into_bytes() }).map(|bytes| String::from_utf8_lossy(&unescaped(&String::from_utf8_lossy(&bytes))).into_owned());
+    let last = || {
+        let path = address.split_once("://").map_or("", |(_, rest)| rest).split(['?', '#']).next().unwrap_or("");
+        path.split_once('/').map(|(_, path)| String::from_utf8_lossy(&unescaped(path.rsplit('/').next().unwrap_or(""))).into_owned())
+    };
+    let some = |name: &String| !name.trim().is_empty();
+    let mut name = full.filter(some).or_else(|| plain().filter(some)).or_else(|| last().filter(some)).unwrap_or_else(|| "download".into());
+    if !name.trim_start_matches('.').contains('.') {
+        name.push_str(match kind {
+            "model/stl" | "application/sla" | "application/vnd.ms-pki.stl" => ".stl",
+            "model/3mf" | "application/vnd.ms-package.3dmanufacturing-3dmodel+xml" => ".3mf",
+            "model/obj" => ".obj",
+            "application/zip" | "application/x-zip-compressed" => ".zip",
+            "application/pdf" => ".pdf",
+            "application/json" => ".json",
+            "text/plain" => ".txt",
+            "text/csv" => ".csv",
+            "image/png" => ".png",
+            "image/jpeg" => ".jpg",
+            "image/webp" => ".webp",
+            "image/gif" => ".gif",
+            "image/svg+xml" => ".svg",
+            _ => "",
+        });
+    }
+    name
+}
+
+/// What's written with percent signs, as bytes.
+fn unescaped(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let (mut out, mut at) = (Vec::with_capacity(bytes.len()), 0);
+    while at < bytes.len() {
+        let hex = |at: usize| bytes.get(at).and_then(|each| (*each as char).to_digit(16)).map(|each| each as u8);
+        if bytes[at] == b'%'
+            && let (Some(high), Some(low)) = (hex(at + 1), hex(at + 2))
+        {
+            out.push(high << 4 | low);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
 /// The name a file is saved under, from the one the site gives it: one part, that every system can
 /// have, with nothing in it that hides what it is. `Err` says why it can't be saved.
 pub fn name(suggested: &str) -> Result<String, &'static str> {
@@ -321,7 +392,7 @@ pub fn name(suggested: &str) -> Result<String, &'static str> {
     };
     let lower = plain.to_lowercase();
     if SHORTCUTS.contains(&ending.trim_start_matches('.').to_lowercase().as_str()) || FOLDER_FILES.contains(&lower.as_str()) {
-        return Err("Drift doesn't download shortcuts: some systems act on one as soon as its folder is shown.");
+        return Err(SHORTCUT);
     }
     // Room is left for a number.
     if plain.len() > 180 {
@@ -405,6 +476,33 @@ mod tests {
         for wrong in ["", "example", "*.example.com", "example.com:8080", "192.168.1.1", "ftp://example.com", "exa mple.com", "a..b.com", "-a.com", "caf\u{e9}.com"] {
             assert!(host(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn what_a_site_calls_a_file() {
+        let at = "https://example.com/files/a%20part.stl?sig=x.exe#y.exe";
+        for (disposition, name) in [
+            ("", "a part.stl"),
+            ("attachment", "a part.stl"),
+            ("attachment; filename=b.stl", "b.stl"),
+            ("attachment; filename=\"b; c.stl\"; size=3", "b; c.stl"),
+            ("inline; FileName=\"say \\\"hi\\\".stl\"", "say \"hi\".stl"),
+            ("attachment; filename=\"old.stl\"; filename*=UTF-8''d%C3%A9.stl", "d\u{e9}.stl"),
+            ("attachment; filename*=iso-8859-1'en'd%E9.stl", "d\u{e9}.stl"),
+            ("attachment; filename=\"d\u{c3}\u{a9}.stl\"", "d\u{e9}.stl"),
+            ("attachment; filename=\"\"", "a part.stl"),
+            ("attachment; filename=\"model.stl%2Eexe\"", "model.stl.exe"),
+            ("filename=x.exe", "a part.stl"),
+        ] {
+            assert_eq!(called(disposition, at, ""), name, "{disposition}");
+        }
+        assert_eq!(called("", "https://example.com", ""), "download");
+        assert_eq!(called("", "https://example.com/get/12/", "application/zip"), "download.zip");
+        assert_eq!(called("", "https://example.com/12", "model/stl"), "12.stl");
+        assert_eq!(called("", "https://example.com/%", ""), "%");
+        // Whatever it's called, it's made safe after.
+        assert_eq!(name(&called("attachment; filename=\"..%2F..%2Fx.cmd\"", at, "")).as_deref(), Ok("x.cmd"));
+        assert!(name(&called("attachment; filename*=UTF-8''m.stl%2Elnk", at, "")).is_err());
     }
 
     #[test]

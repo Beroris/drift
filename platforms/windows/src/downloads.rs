@@ -58,17 +58,6 @@ fn still(name: &str, turn: u64) -> bool {
     GOING.with(|going| going.borrow().get(name).is_some_and(|(now, _)| *now == turn))
 }
 
-/// Holds one that's fetched for an AI tool, so the owner can stop it. See fetch.rs, which
-/// watches it and tells how it stands. It can't be paused: the engine would ask for the rest by
-/// itself, with nothing looking at where that leads.
-pub fn hold(name: &str, download: &ICoreWebView2DownloadOperation) {
-    GOING.with(|going| going.borrow_mut().insert(name.to_string(), (0, vec![download.clone()])));
-}
-
-pub fn unhold(name: &str) {
-    drop(GOING.with(|going| going.borrow_mut().remove(name)));
-}
-
 /// Tells the interface how a download stands.
 fn report(name: &str, from: &str, download: &ICoreWebView2DownloadOperation) -> &'static str {
     let (mut state, mut why, mut got, mut total) = (COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NONE, 0i64, 0i64);
@@ -154,8 +143,11 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value) + 'static
     let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
     match what {
         "dl.pause" | "dl.resume" | "dl.cancel" => {
-            let fetched = word("name").starts_with(crate::fetch::MARK);
-            let done = (!fetched || what == "dl.cancel") && going(&word("name")).is_some_and(|download| unsafe {
+            // One that's fetched for an AI tool can be stopped, and not paused.
+            if word("name").starts_with(crate::fetch::MARK) {
+                return answer(json!(what == "dl.cancel" && crate::fetch::stop(&word("name"))));
+            }
+            let done = going(&word("name")).is_some_and(|download| unsafe {
                 match what {
                     "dl.pause" => download.Pause().is_ok(),
                     "dl.resume" => download.Resume().is_ok(),

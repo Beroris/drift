@@ -383,6 +383,9 @@ fn serve(number: u64, end: HANDLE, cut: HANDLE) {
     }
 }
 
+/// How often a tool that waits for a long call is looked at, to see that it's still there.
+const GONE_CHECK: Duration = Duration::from_secs(2);
+
 /// Answers calls one at a time until the tool goes or the connection is cut.
 fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
     let mut garbage = 0;
@@ -419,7 +422,17 @@ fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
                 }),
             )
         });
-        let waited = unsafe { WaitForMultipleObjects(&[HANDLE(sign.0 as *mut _), cut], false, CALL_LIMIT.as_millis() as u32) };
+        let until = Instant::now() + CALL_LIMIT;
+        let waited = loop {
+            let waited = unsafe { WaitForMultipleObjects(&[HANDLE(sign.0 as *mut _), cut], false, GONE_CHECK.as_millis() as u32) };
+            if waited != WAIT_TIMEOUT || Instant::now() >= until {
+                break waited;
+            }
+            // Nobody is left to hear the answer to one that takes long, such as a file.
+            if unsafe { PeekNamedPipe(end, None, 0, None, None, None) }.is_err() {
+                return;
+            }
+        };
         let answer = if waited == WAIT_OBJECT_0 {
             heard.try_recv().unwrap_or_else(|_| json!({ "error": "Drift couldn't finish that." }))
         } else if waited == WAIT_TIMEOUT {

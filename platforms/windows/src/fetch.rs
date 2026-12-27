@@ -8,14 +8,18 @@
 //! same address in a view of its own, with the same sign-ins, where every address on the way is
 //! looked at before it's gone to, and where each really led is looked at before a byte is kept.
 //! The page can't reach that view. One file is fetched at a time.
+//!
+//! Drift writes the file itself, from what the engine hands it. The engine's own downloads won't do: it
+//! goes back by itself for the rest of one that broke off, with nothing looking at where that leads,
+//! and it doesn't survive that in a view whose requests are held.
 
 use crate::app::{Target, after, app, emit, from_worker, later};
 use crate::util::wide;
 use crate::view::{self, text};
-use crate::{agents, bridge, downloads, jars, log, page, peek, secure};
+use crate::{agents, bridge, jars, log, page, peek, secure};
 use agents::Done;
 use drift_mcp::address;
-use drift_mcp::downloads::{Asked, MOST, Rules, Step, beside, on, public, turned_down};
+use drift_mcp::downloads::{Asked, MOST, Rules, SHORTCUT, Step, beside, on, public, turned_down};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
@@ -80,7 +84,7 @@ const WAIT: u64 = 55_000;
 const READY: u64 = 30_000;
 /// How long after the click a file has to set off.
 const PERMIT: u64 = 30_000;
-/// How long the engine has to say where a file really came from, once it's here.
+/// How long the engine has to say who really answered, once there's an answer.
 const REAL_WAIT: Duration = Duration::from_secs(5);
 /// How long a file may go without a byte coming before it's given up.
 const STUCK: Duration = Duration::from_secs(120);
@@ -89,6 +93,8 @@ const LONGEST: Duration = Duration::from_secs(6 * 60 * 60);
 /// How long how one ended is kept for the tool to ask, and of how many.
 const OVER_KEPT: Duration = Duration::from_secs(10 * 60);
 const OVER_MOST: usize = 8;
+/// How much of a file is taken from the engine at a time.
+const PIECE: usize = 1 << 20;
 /// The most addresses one file may lead through.
 const HOPS: u32 = 20;
 /// What a file's view is called, before its number. Each has one of its own, so that nothing said late
@@ -136,13 +142,15 @@ struct Job {
     url: String,
     hops: u32,
     kind: String,
-    /// A step of the way that's held while where it leads is looked up.
+    /// What the engine holds until Drift has looked where it leads, or has all of the file.
     pending: Option<Value>,
+    /// Where the engine says the last answer came from: `Public` is out on the internet.
+    space: Option<String>,
     /// The owner stopped it.
     stopped: bool,
-    /// The engine has said that `url` was really answered by an address out on the internet, over
-    /// a connection that can be trusted.
-    real: bool,
+    /// What it's written to. One the page made comes as a download of the engine's instead: it's in the
+    /// page already, so there's nowhere to go for it.
+    file: Option<std::fs::File>,
     download: Option<ICoreWebView2DownloadOperation>,
     name: String,
     part: PathBuf,
@@ -248,8 +256,9 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
         hops: 0,
         kind: String::new(),
         pending: None,
+        space: None,
         stopped: false,
-        real: false,
+        file: None,
         download: None,
         name: String::new(),
         part: PathBuf::new(),
@@ -278,6 +287,10 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
             return end(number, Err("Drift couldn't look at the page.".into()));
         };
         job(|job| job.main = main);
+        // A site may have a worker in the browser that answers for it. What goes through one isn't held
+        // for the page, so it's left out while Drift waits for the file.
+        page::tool(&page, "Network.enable", &json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": 0 }), |_| {});
+        page::tool(&page, "Network.setBypassServiceWorker", &json!({ "bypass": true }), |_| {});
         let stages = json!({ "patterns": [{ "urlPattern": "*", "resourceType": "Document", "requestStage": "Request" }] });
         page::tool(&page.clone(), "Fetch.enable", &stages, move |on| {
             if !still(number) {
@@ -363,10 +376,13 @@ fn finish(result: Result<Value, String>) {
     if let Some(request) = job.pending.take() {
         fail(job.number, &request);
     }
-    if let Some(download) = job.download.take() {
-        downloads::unhold(&called(job.number));
+    drop(job.file.take());
+    let download = job.download.take();
+    if job.stage == Stage::Coming {
         if result.is_err() {
-            let _ = unsafe { download.Cancel() };
+            if let Some(download) = download {
+                let _ = unsafe { download.Cancel() };
+            }
             tell(&job, if job.stopped { "stopped" } else { "failed" }, &job.part);
             sweep(&job.folder);
         }
@@ -414,10 +430,24 @@ impl Loose {
         if self.busy {
             if view::webview(&self.tab).is_some() {
                 page::tool(&self.tab, "Fetch.disable", &json!({}), |_| {});
+                page::tool(&self.tab, "Network.setBypassServiceWorker", &json!({ "bypass": false }), |_| {});
+                page::tool(&self.tab, "Network.disable", &json!({}), |_| {});
             }
             agents::ended(self.connection, &self.tab);
         }
     }
+}
+
+/// The owner stops one, by what it goes by in their list.
+pub fn stop(name: &str) -> bool {
+    let theirs = job(|job| {
+        job.stopped |= called(job.number) == name;
+        called(job.number) == name
+    }) == Some(true);
+    if theirs {
+        finish(Err("The owner stopped the download.".into()));
+    }
+    theirs
 }
 
 /// The view a file is fetched in.
@@ -645,10 +675,7 @@ fn begun(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> window
         return Ok(());
     };
     if url.strip_prefix("blob:").is_some_and(|rest| address::site(rest) == address::site(&page)) {
-        if let Some(tab) = job(|job| {
-            job.real = true;
-            loose(job)
-        }) {
+        if let Some(tab) = job(loose) {
             tab.let_go();
         }
         after(STUCK.as_millis() as u64, move || watch_over(number));
@@ -682,17 +709,9 @@ pub fn dress(id: &str, webview: &ICoreWebView2) -> windows::core::Result<bool> {
         webview.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetHandled(true)))), &mut token)?;
         webview.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |_, arguments| {
-                let Some(arguments) = arguments else { return Ok(()) };
-                let asking = job(|job| job.number == number && job.stage == Stage::Asking).unwrap_or(false);
-                match arguments.DownloadOperation() {
-                    Ok(download) if asking => take_in(number, &arguments, &download),
-                    _ => {
-                        let stopped = arguments.SetCancel(true);
-                        // There's only ever one: another is the engine asking again by itself.
-                        end(number, Err("The file came in a way Drift can't check, so it was stopped.".into()));
-                        stopped
-                    }
-                }
+                // What's fetched never comes this way, so this got past Drift somehow.
+                later(move || end(number, Err("The file came in a way Drift can't check, so it was stopped.".into())));
+                arguments.map_or(Ok(()), |arguments| arguments.SetCancel(true))
             })),
             &mut token,
         )?;
@@ -713,8 +732,10 @@ fn ask(number: u64, webview: &ICoreWebView2, url: String, from: String) {
     }
     let heard = [
         listen(webview, "Fetch.requestPaused", move |about| hop(number, about)),
-        listen(webview, "Network.requestWillBeSent", move |about| answered(number, &about["redirectResponse"], false)),
-        listen(webview, "Network.responseReceived", move |about| answered(number, &about["response"], true)),
+        listen(webview, "Network.requestWillBeSent", move |about| answered(number, &about["redirectResponse"])),
+        listen(webview, "Network.responseReceivedExtraInfo", move |about| {
+            job(|job| if job.number == number { job.space = Some(word(&about["resourceIPAddressSpace"])) });
+        }),
     ];
     let all = heard.iter().all(Option::is_some);
     VIEWS.with(|views| views.borrow_mut().extend(heard.into_iter().flatten().map(|heard| (number, heard))));
@@ -764,7 +785,8 @@ fn hop(number: u64, about: Value) {
     let Some(site) = job(|job| (job.number == number && job.stage == Stage::Asking).then(|| job.site.clone())).flatten() else { return fail(number, &request) };
     let url = word(&about["request"]["url"]);
     if let Some(status) = about["responseStatusCode"].as_u64() {
-        return reply(number, &request, status, &about["responseHeaders"]);
+        job(|job| job.pending = Some(request));
+        return whence(number, Instant::now(), status, about["responseHeaders"].clone());
     }
     if about["resourceType"] != json!("Document") {
         return fail(number, &request);
@@ -775,16 +797,22 @@ fn hop(number: u64, about: Value) {
     }
     let hops = job(|job| {
         job.hops += 1;
-        (job.url, job.real, job.moved) = (url.clone(), false, Instant::now());
+        (job.url, job.space, job.moved) = (url.clone(), None, Instant::now());
         job.hops
     });
-    let why = if hops > Some(HOPS) { Some("The file led through too many addresses.".to_string()) } else { refused(&site, &url) };
+    let why = if hops > Some(HOPS) {
+        Some("The file led through too many addresses.".to_string())
+    } else if secure::let_past(&url) {
+        Some("Drift didn't fetch the file: the connection can't be trusted. The owner only let that past to look at the site.".to_string())
+    } else {
+        refused(&site, &url)
+    };
     if let Some(why) = why {
         fail(number, &request);
         return finish(Err(why));
     }
     // Where the name leads, before anything is sent there. The engine looks it up again for itself, so
-    // what counts is the address it says it reached: see `answered`. A name that can't be found here
+    // what counts is where it says it got to: see `whence`. A name that can't be found here
     // may still be found by the engine's own secure lookup, and is judged there.
     let host = address::site(&url).trim_start_matches("https://").to_string();
     job(|job| job.pending = Some(request));
@@ -824,8 +852,27 @@ fn own(address: IpAddr) -> Vec<IpAddr> {
 
 const HOME: &str = "Drift didn't fetch the file: its address leads to the home network or this computer.";
 
-/// The site has answered, and the answer waits: only a file is let through.
-fn reply(number: u64, request: &Value, status: u64, headers: &Value) {
+/// There's an answer, which waits until the engine has said where it really came from: nothing of it is
+/// read before that, and it's only heeded if it came from the internet. It has to have had a certificate
+/// that holds good for the site's name as well, which nothing at home has for a name that isn't its own.
+fn whence(number: u64, since: Instant, status: u64, headers: Value) {
+    let Some(space) = job(|job| (job.number == number).then(|| job.space.take())).flatten() else { return };
+    match space.as_deref() {
+        Some("Public") => {
+            if let Some(request) = job(|job| job.pending.take()).flatten() {
+                reply(number, request, status, &headers);
+            }
+        }
+        Some("Loopback" | "Local" | "Private") => end(number, Err(HOME.into())),
+        None if since.elapsed() < REAL_WAIT => {
+            after(20, move || whence(number, since, status, headers));
+        }
+        _ => end(number, Err("Drift didn't fetch the file: it couldn't tell which address it really came from.".into())),
+    }
+}
+
+/// The site has answered: only a file is let through.
+fn reply(number: u64, request: Value, status: u64, headers: &Value) {
     let header = |wanted: &str| headers.as_array().into_iter().flatten().find(|each| each["name"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(wanted))).map(|each| word(&each["value"]));
     if (300..400).contains(&status)
         && let Some(to) = header("location")
@@ -835,7 +882,7 @@ fn reply(number: u64, request: &Value, status: u64, headers: &Value) {
         let to: String = to.chars().filter(|each| !each.is_whitespace() && !each.is_control()).collect();
         let odd = address::scheme(&to).is_some_and(|scheme| scheme != "https");
         if let Some(why) = odd.then(|| job(|job| job.site.clone())).flatten().and_then(|site| refused(&site, &to)) {
-            fail(number, request);
+            fail(number, &request);
             return finish(Err(why));
         }
         return page::tool(&view_of(number), "Fetch.continueRequest", &json!({ "requestId": request }), |_| {});
@@ -843,58 +890,110 @@ fn reply(number: u64, request: &Value, status: u64, headers: &Value) {
     let kind = header("content-type").unwrap_or_default().split(';').next().unwrap_or("").trim().to_lowercase();
     let given = header("content-disposition").unwrap_or_default();
     let attached = given.trim_start().to_lowercase().starts_with("attachment");
+    let length = header("content-length").and_then(|length| length.trim().parse::<u64>().ok()).filter(|_| header("content-encoding").is_none_or(|how| how.trim().eq_ignore_ascii_case("identity")));
     let why = if status != 200 {
         Some(turned_down(status))
     } else if !attached && matches!(kind.as_str(), "" | "text/html" | "application/xhtml+xml") {
         Some("That leads to a page, not a file. Use click to go there, and look for the download on it.".to_string())
+    } else if length > Some(MOST) {
+        Some(TOO_LARGE.to_string())
     } else {
         None
     };
     if let Some(why) = why {
-        fail(number, request);
+        fail(number, &request);
         return finish(Err(why));
     }
-    job(|job| job.kind = kind);
-    // The engine goes back for the rest of a file that broke off if the site says it can, by itself and
-    // with nothing looking at where that leads: it isn't told so.
-    let mut left_out = vec!["accept-ranges", "etag", "last-modified"];
-    if !attached {
-        left_out.push("content-disposition");
+    // One the engine would show, such as a picture or plain text, is saved as well.
+    let url = job(|job| job.url.clone()).unwrap_or_default();
+    let ready = drift_mcp::downloads::name(&drift_mcp::downloads::called(&given, &url, &kind)).map_err(str::to_string).and_then(|name| {
+        job(|job| {
+            let part = part(&job.folder);
+            let file = std::fs::create_dir_all(job.folder.join(ARRIVING)).and_then(|()| std::fs::File::create_new(&part)).map_err(|_| "Drift couldn't write the file in the owner's download folder.")?;
+            (job.stage, job.name, job.kind, job.part, job.file) = (Stage::Coming, name, kind, part, Some(file));
+            (job.total, job.moved) = (length.unwrap_or(0) as i64, Instant::now());
+            tell(job, "going", &job.folder.join(&job.name));
+            Ok(())
+        })
+        .unwrap_or(Ok(()))
+    });
+    if let Err(why) = ready {
+        fail(number, &request);
+        return finish(Err(why));
     }
-    let mut headers: Vec<Value> = headers.as_array().into_iter().flatten().filter(|each| !each["name"].as_str().is_some_and(|name| left_out.iter().any(|out| name.eq_ignore_ascii_case(out)))).cloned().collect();
-    // One the engine would show, such as a picture or plain text, is saved as well. It keeps the
-    // name the site gives it.
-    if !attached {
-        let named = given.split_once(';').map(|(_, rest)| format!(";{rest}")).unwrap_or_default();
-        headers.push(json!({ "name": "Content-Disposition", "value": format!("attachment{named}") }));
+    job(|job| job.pending = Some(request.clone()));
+    page::tool(&view_of(number), "Fetch.takeResponseBodyAsStream", &json!({ "requestId": request }), move |stream| match stream {
+        Ok(stream) => read(number, stream["stream"].clone(), Instant::now()),
+        Err(_) => end(number, Err("Drift couldn't take the file in.".into())),
+    });
+}
+
+/// Where a file is while it isn't whole.
+fn part(folder: &Path) -> PathBuf {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    folder.join(ARRIVING).join(format!("drift-{now:x}.part"))
+}
+
+/// Takes the next piece of the file from the engine, until there's no more of it. `said` is when the
+/// interface was last told how far it is.
+fn read(number: u64, stream: Value, said: Instant) {
+    if !still(number) {
+        return;
     }
-    page::tool(&view_of(number), "Fetch.continueResponse", &json!({ "requestId": request, "responseCode": 200, "responseHeaders": headers }), move |done| {
-        if done.is_err() {
-            end(number, Err("Drift couldn't take the file in.".into()));
+    page::tool(&view_of(number), "IO.read", &json!({ "handle": stream, "size": PIECE }), move |piece| {
+        let bytes = piece.ok().and_then(|piece| {
+            let data = piece["data"].as_str()?;
+            let bytes = if piece["base64Encoded"] == json!(true) && !data.is_empty() { page::from_base64(data).ok()? } else { data.as_bytes().to_vec() };
+            Some((bytes, piece["eof"] == json!(true)))
+        });
+        let Some((bytes, over)) = bytes else { return end(number, Err(BROKE_OFF.into())) };
+        let mut said = said;
+        let Some(written) = job(|job| {
+            if job.number != number {
+                return None;
+            }
+            let written = job.file.as_mut().is_some_and(|file| std::io::Write::write_all(file, &bytes).is_ok());
+            job.got += bytes.len() as i64;
+            if !bytes.is_empty() {
+                job.moved = Instant::now();
+            }
+            if said.elapsed() >= Duration::from_millis(300) {
+                said = Instant::now();
+                tell(job, "going", &job.folder.join(&job.name));
+            }
+            Some((written, job.got, job.total))
+        })
+        .flatten() else {
+            return;
+        };
+        match written {
+            (false, ..) => end(number, Err("Drift couldn't write the file. The disk may be full.".into())),
+            (_, got, _) if got > MOST as i64 => end(number, Err(TOO_LARGE.into())),
+            // The engine doesn't say that it broke off, only that there's no more.
+            (_, got, total) if over && total > 0 && got != total => end(number, Err(BROKE_OFF.into())),
+            _ if over => arrived(number),
+            _ => read(number, stream, said),
         }
     });
 }
 
-/// The engine says who really answered. Nothing of the file is kept until it's known that this was
-/// somewhere on the internet, over a connection with a certificate that holds good by itself: one the
-/// owner has let past in a tab doesn't. `whole` is for the file itself, and not a step on the way.
-fn answered(number: u64, response: &Value, whole: bool) {
+const BROKE_OFF: &str = "The file broke off on the way. Call download again to start over.";
+
+/// The engine says who sent it on to somewhere else: that has to have been somewhere on the internet too,
+/// over a connection with a certificate that holds good.
+fn answered(number: u64, response: &Value) {
     // The engine's own page about something that went wrong has pictures in it, from nowhere.
     if !response["url"].as_str().is_some_and(address::web) || !still(number) {
         return;
     }
-    let real = word(&response["remoteIPAddress"]);
-    let real = real.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
-    let why = match real {
-        Ok(real) if home(real) => HOME.to_string(),
+    let from = word(&response["remoteIPAddress"]);
+    let from = from.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
+    finish(Err(match from {
+        Ok(from) if home(from) => HOME.to_string(),
         Ok(_) if response["securityState"] != json!("secure") => "Drift didn't fetch the file: the connection can't be trusted.".to_string(),
-        Ok(_) => {
-            job(|job| job.real |= whole && response["url"] == json!(job.url));
-            return;
-        }
+        Ok(_) => return,
         Err(_) => "Drift didn't fetch the file: it couldn't tell which address it really came from.".to_string(),
-    };
-    finish(Err(why));
+    }));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -937,7 +1036,7 @@ fn tell(job: &Job, state: &str, path: &Path) {
     emit(json!({ "e": "download", "name": called(job.number), "tab": "", "state": state, "got": job.got, "total": job.total.max(0), "why": 0, "url": job.url, "path": path.to_string_lossy(), "by": job.by }));
 }
 
-/// Takes in the one file there is, once it's known where it came from.
+/// Takes in a file that the page made by itself.
 fn take_in(number: u64, arguments: &ICoreWebView2DownloadStartingEventArgs, download: &ICoreWebView2DownloadOperation) -> windows::core::Result<()> {
     taken(number, arguments, download).or_else(|_| {
         let stopped = unsafe { arguments.SetCancel(true) };
@@ -954,54 +1053,41 @@ fn taken(number: u64, arguments: &ICoreWebView2DownloadStartingEventArgs, downlo
         stopped
     };
     let given = text(|value| unsafe { arguments.ResultFilePath(value) });
+    // The engine has given a shortcut another ending by now.
+    if given.to_lowercase().ends_with(".download") {
+        return stop(SHORTCUT.into());
+    }
     let name = match drift_mcp::downloads::name(&given) {
         Ok(name) => name,
         Err(why) => return stop(why.into()),
     };
+    // The engine holds on to one of these until a question is answered that nobody is shown.
+    if drift_mcp::downloads::program(&name) {
+        return stop("The page made a program by itself, which Drift doesn't take from a page. Ask the person you're working for to download it.".into());
+    }
     let mut total = 0i64;
     let _ = unsafe { download.TotalBytesToReceive(&mut total) };
     if total > MOST as i64 {
         return stop(TOO_LARGE.into());
     }
     let Some(part) = job(|job| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         (job.stage, job.name, job.total, job.moved) = (Stage::Coming, name, total, Instant::now());
-        job.part = job.folder.join(ARRIVING).join(format!("drift-{now:x}.part"));
+        (job.part, job.download) = (part(&job.folder), Some(download.clone()));
         job.part.clone()
     }) else {
         return unsafe { arguments.SetCancel(true) };
     };
-    let hold = unsafe { arguments.GetDeferral()? };
-    let (arguments, download) = (arguments.clone(), download.clone());
-    later(move || once_real(number, Instant::now(), arguments, hold, download, part));
+    if std::fs::create_dir_all(part.parent().unwrap_or(&part)).is_err() || !follow(number, download) {
+        return stop("Drift couldn't write the file in the owner's download folder.".into());
+    }
+    unsafe { arguments.SetResultFilePath(PCWSTR(wide(&part.to_string_lossy()).as_ptr()))? };
+    job(|job| tell(job, "going", &job.folder.join(&job.name)));
     Ok(())
 }
 
 const TOO_LARGE: &str = "The file is larger than 1 GB, the most Drift fetches for an AI tool. Ask the person you're working for to download it.";
 
-/// Lets the engine write the file once it has said who it came from.
-fn once_real(number: u64, since: Instant, arguments: ICoreWebView2DownloadStartingEventArgs, hold: ICoreWebView2Deferral, download: ICoreWebView2DownloadOperation, part: PathBuf) {
-    let real = job(|job| (job.number == number).then_some(job.real)).flatten();
-    if real == Some(false) && since.elapsed() < REAL_WAIT {
-        after(30, move || once_real(number, since, arguments, hold, download, part));
-        return;
-    }
-    let ready = real == Some(true) && std::fs::create_dir_all(part.parent().unwrap_or(&part)).is_ok() && unsafe { arguments.SetResultFilePath(PCWSTR(wide(&part.to_string_lossy()).as_ptr())).is_ok() } && follow(number, &download);
-    if !ready {
-        let _ = unsafe { arguments.SetCancel(true) };
-    }
-    let _ = unsafe { hold.Complete() };
-    if !ready {
-        return end(number, Err("Drift didn't keep the file: it couldn't tell which address it really came from.".into()));
-    }
-    downloads::hold(&called(number), &download);
-    job(|job| {
-        job.download = Some(download);
-        tell(job, "going", &job.folder.join(&job.name));
-    });
-}
-
-/// Watches a file come in.
+/// Watches a file that the page made come in.
 fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
     let mut token = 0i64;
     let said = Cell::new(Instant::now());
@@ -1009,21 +1095,15 @@ fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
         let Some(download) = download else { return Ok(()) };
         let mut got = 0i64;
         unsafe { download.BytesReceived(&mut got)? };
-        let again = job(|job| {
-            // Less than there was: the engine has begun again by itself.
-            let again = job.number == number && got < job.got;
-            if job.number == number && !again {
+        job(|job| {
+            if job.number == number {
                 (job.got, job.moved) = (got, Instant::now());
                 if said.get().elapsed() >= Duration::from_millis(300) {
                     said.set(Instant::now());
                     tell(job, "going", &job.folder.join(&job.name));
                 }
             }
-            again
         });
-        if again == Some(true) {
-            later(move || end(number, Err("The file broke off on the way.".into())));
-        }
         if got > MOST as i64 {
             later(move || end(number, Err(TOO_LARGE.into())));
         }
@@ -1039,11 +1119,7 @@ fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
         // Once this has returned: the engine is still in the middle of it.
         later(move || match state {
             COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => arrived(number),
-            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED if why == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED => {
-                job(|job| job.stopped |= job.number == number);
-                end(number, Err("The owner stopped the download.".into()));
-            }
-            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => end(number, Err(format!("The file broke off on the way (reason {}).", why.0))),
+            COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED => end(number, Err(format!("The page's file didn't come through (reason {}).", why.0))),
             _ => {}
         });
         Ok(())
@@ -1054,6 +1130,8 @@ fn follow(number: u64, download: &ICoreWebView2DownloadOperation) -> bool {
 /// The whole file is here: it's marked, given its name beside the others and told of.
 fn arrived(number: u64) {
     let Some((part, folder, name)) = job(|job| (job.number == number).then(|| (job.part.clone(), job.folder.clone(), job.name.clone()))).flatten() else { return };
+    // Let go of, so that it can be given its name.
+    job(|job| job.file = None);
     let size = std::fs::symlink_metadata(&part).ok().filter(|about| about.is_file()).map(|about| about.len());
     let saved = match size {
         Some(size) if size > MOST => Err(TOO_LARGE.to_string()),

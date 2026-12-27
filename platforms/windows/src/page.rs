@@ -506,7 +506,7 @@ fn gather(webview: ICoreWebView2, mut left: std::vec::IntoIter<Value>, repack: b
     });
 }
 
-fn from_base64(data: &str) -> windows::core::Result<Vec<u8>> {
+pub fn from_base64(data: &str) -> windows::core::Result<Vec<u8>> {
     let mut bytes = vec![0u8; data.len() / 4 * 3 + 3];
     let mut size = bytes.len() as u32;
     unsafe { CryptStringToBinaryA(data.as_bytes(), CRYPT_STRING_BASE64, Some(bytes.as_mut_ptr()), &mut size, None, None)? };
