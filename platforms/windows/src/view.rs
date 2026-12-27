@@ -370,7 +370,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             Target::Page(id) => match app(|app| app.pending.remove(id)) {
                 Some(address) => address,
                 None => {
-                    let _ = controller.Close();
+                    shut(controller);
                     return Ok(());
                 }
             },

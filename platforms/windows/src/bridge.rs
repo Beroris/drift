@@ -3,7 +3,7 @@
 //! The interface is a web page: it decides what tabs there are and where pages go. The host does
 //! what a page can't: makes and places the WebView2s, keeps files, moves the window.
 
-use crate::app::{self, Pane, Target, app, emit};
+use crate::app::{self, Pane, Target, app, emit, later};
 use crate::util::{self, wide};
 use crate::{ext, import, jars, leave, lock, log, mini, private, secure, update, view};
 use serde_json::{Value, json};
@@ -1034,8 +1034,11 @@ fn finish(hwnd: HWND) {
         let _ = KillTimer(Some(hwnd), 1);
     }
     save_window(hwnd);
-    leave::finish(hwnd, move || unsafe {
-        let _ = DestroyWindow(hwnd);
+    // Every view goes with the window, so not from inside an answer of one of theirs: see `view::shut`.
+    leave::finish(hwnd, move || {
+        later(move || unsafe {
+            let _ = DestroyWindow(hwnd);
+        });
     });
 }
 
