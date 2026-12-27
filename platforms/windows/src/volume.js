@@ -50,8 +50,11 @@
     real.value = new Proxy(real.value, {
       __proto__: null,
       apply(native, self, args) {
+        const first = args[0];
         try { act(self, args); } catch {}
-        return call(native, self, args);
+        const answer = call(native, self, args);
+        // `connect` answers with what it was given, which is to be the page's own.
+        return answer !== undefined && answer === args[0] ? first : answer;
       },
     });
     defineProperty(type.prototype, name, real);
