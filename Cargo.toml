@@ -23,6 +23,13 @@ strip = "symbols"
 # panic can't unwind anyway.
 panic = "abort"
 
+# For trying things out: it builds much faster than a release, and is never installed or released.
+[profile.fast]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+incremental = true
+
 [profile.dev]
 opt-level = 1
 panic = "abort"
