@@ -58,10 +58,11 @@ jobs:
       - name: Test
         run: cargo test -p drift-mcp -p drift-sync -p drift-windows --locked
 
-      # In the Edge that comes with the machine.
       - name: Test what AI tools can do in a page's frames
         if: success() || failure()
-        run: node crates/mcp/tests/frames.mjs
+        run: |
+          npx --yes @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path target/browsers
+          node crates/mcp/tests/frames.mjs
 
       # Also when a test failed, so that one run shows everything there is to fix.
       - name: Lint

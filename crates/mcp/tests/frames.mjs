@@ -1,16 +1,21 @@
 // What AI tools can and can't do in a page's frames: src/page/tools.js, run as Drift runs it, in a
-// script world of its own in a real browser without a window. Needs Node 22 and Edge or Chrome:
+// script world of its own in a real browser. Needs Node 22 and Chrome's headless shell, and only that:
+// Edge and Chrome themselves make a window for each tab even when headless, which fills Alt+Tab.
 //
+//   npx --yes @puppeteer/browsers@3.3.3 install chrome-headless-shell@159.0.8154.112 --path target/browsers
 //   node crates/mcp/tests/frames.mjs [part of a test's name]
+//
+// Set BROWSER to use a shell from somewhere else.
 //
 // A test of a limit also names the check that holds it (`without`). It's run again with that check
 // taken out, and has to fail then: a test that can't fail says nothing.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, globSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
 const SOURCE = readFileSync(new URL('../src/page/tools.js', import.meta.url), 'utf8').replaceAll('\r\n', '\n').replaceAll('__FRAMES__', 'true');
@@ -140,42 +145,74 @@ const servers = await Promise.all([0, 1].map(() => new Promise((done) => {
     if (picture) return answer.writeHead(200, { 'content-type': picture[0] }).end(picture[1]);
     answer.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'origin-agent-cluster': '?0' });
     answer.end(page ? `<!doctype html>${page}`.replaceAll('PORT', port).replaceAll('OTHER', other) : 'none');
-  }).listen(0, () => done(server));
+  }).listen(0, '127.0.0.1', () => done(server));
 })));
 const [port, other] = servers.map((server) => server.address().port);
 
 // ---------- The browser ----------
 
-const places = [process.env.BROWSER, 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/microsoft-edge', '/usr/bin/chromium', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
-const program = places.find((each) => each && existsSync(each));
-if (!program) throw new Error('No Edge or Chrome found: set BROWSER to one.');
-const folder = mkdtempSync(join(tmpdir(), 'drift-frames-'));
-const browser = spawn(program, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${folder}`, '--no-first-run', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-const address = await new Promise((done, fail) => {
-  let said = '';
-  browser.stderr.on('data', (data) => {
-    const found = /listening on (ws:\S+)/.exec((said += data));
-    if (found) done(found[1]);
-  });
-  browser.on('exit', () => fail(new Error(`The browser ended: ${said}`)));
-  setTimeout(() => fail(new Error('The browser took too long to start.')), 30_000).unref();
-});
+const kept = fileURLToPath(new URL('../../../target/browsers', import.meta.url));
+const program = process.env.BROWSER ?? globSync('chrome-headless-shell/*/*/chrome-headless-shell{,.exe}', { cwd: kept }).map((each) => join(kept, each)).at(-1);
+if (!program || !existsSync(program)) throw new Error("Chrome's headless shell isn't here: see the top of this file.");
+if (!/^chrome-headless-shell(\.exe)?$/i.test(basename(program))) throw new Error(`${program} would open windows: only chrome-headless-shell will do.`);
 
-const socket = new WebSocket(address);
-await new Promise((done) => (socket.onopen = done));
+// What a run that was ended from outside had to leave.
+for (const each of globSync('drift-frames-*', { cwd: tmpdir() })) {
+  const old = join(tmpdir(), each);
+  try {
+    if (Date.now() - statSync(old).mtimeMs > 3_600_000) rmSync(old, { recursive: true, force: true });
+  } catch {}
+}
+
+const folder = mkdtempSync(join(tmpdir(), 'drift-frames-'));
+// It's spoken to through a pipe, and ends by itself when that closes: also if this is ended from outside.
+const browser = spawn(program, ['--remote-debugging-pipe', `--user-data-dir=${folder}`, '--no-first-run', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+const [, , errors, orders, answers] = browser.stdio;
+
+// However this ends, the browser goes and its profile with it.
+process.on('exit', () => {
+  browser.kill();
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+  } catch (error) {
+    console.error(`Left behind: ${folder} (${error.code})`);
+  }
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+setTimeout(() => {
+  console.error('It took too long.');
+  process.exit(1);
+}, 600_000).unref();
+
+let said = '';
+errors.on('data', (data) => (said = (said + data).slice(-2000)));
 const waiting = new Map();
 let asked = 0;
-socket.onmessage = ({ data }) => {
-  const { id, result, error } = JSON.parse(data);
-  const wait = waiting.get(id);
-  waiting.delete(id);
-  if (error) wait?.fail(new Error(error.message));
-  else wait?.done(result);
+const lost = (why) => {
+  for (const wait of waiting.values()) wait.fail(new Error(`The browser ended: ${why}\n${said}`));
+  waiting.clear();
 };
+browser.on('error', (error) => lost(error.message));
+browser.on('exit', (code) => lost(code));
+orders.on('error', (error) => lost(error.message));
+let heard = '';
+answers.setEncoding('utf8');
+answers.on('data', (data) => {
+  const messages = (heard + data).split('\0');
+  heard = messages.pop();
+  for (const message of messages) {
+    const { id, result, error } = JSON.parse(message);
+    const wait = waiting.get(id);
+    waiting.delete(id);
+    if (error) wait?.fail(new Error(error.message));
+    else wait?.done(result);
+  }
+});
 const call = (method, params = {}, sessionId) => new Promise((done, fail) => {
   waiting.set(++asked, { done, fail });
-  socket.send(JSON.stringify({ id: asked, method, params, sessionId }));
+  orders.write(`${JSON.stringify({ id: asked, method, params, sessionId })}\0`);
 });
+console.log((await call('Browser.getVersion')).product);
 
 /** A tab at one of the pages, with what Drift would do in it. */
 async function open(path, source, host = 'localhost') {
@@ -628,10 +665,8 @@ try {
 } finally {
   await call('Browser.close').catch(() => {});
   for (const server of servers) server.close();
-  await new Promise((done) => (browser.exitCode === null ? browser.once('exit', done) : done()));
-  try {
-    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch {}
+  // `exit` above ends it if it won't, and clears up.
+  await Promise.race([new Promise((done) => (browser.exitCode === null ? browser.once('exit', done) : done())), new Promise((done) => setTimeout(done, 5000))]);
 }
 console.log(failed ? `${failed} failed` : 'All passed');
 process.exit(failed ? 1 : 0);
