@@ -114,8 +114,9 @@ export function openFind(words = '') {
   send('ui.focus');
   input.focus();
   input.select();
+  // What was counted on the page before isn't true of this one, which may take a while to count.
+  if (fresh) say(null);
   if (words || (fresh && input.value)) look();
-  else if (fresh) say(null);
   // What's selected on the page is most likely what's wanted.
   if (!words && !typing) {
     ask('view.selected', { id }).then((text) => {
