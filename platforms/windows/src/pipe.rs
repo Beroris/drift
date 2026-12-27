@@ -389,6 +389,9 @@ const GONE_CHECK: Duration = Duration::from_secs(2);
 /// Answers calls one at a time until the tool goes or the connection is cut.
 fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
     let mut garbage = 0;
+    // The program at the other end, to know when it's gone: a connection with something left to read
+    // still looks alive.
+    let other = other_end(end);
     loop {
         let line = match lines.next(Some(cut), None, MOST_IN) {
             Ok(line) => line,
@@ -429,7 +432,8 @@ fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
                 break waited;
             }
             // Nobody is left to hear the answer to one that takes long, such as a file.
-            if unsafe { PeekNamedPipe(end, None, 0, None, None, None) }.is_err() {
+            let left = other.as_ref().is_some_and(|other| unsafe { WaitForSingleObject(HANDLE(other.0 as *mut _), 0) } == WAIT_OBJECT_0);
+            if left || unsafe { PeekNamedPipe(end, None, 0, None, None, None) }.is_err() {
                 return;
             }
         };
@@ -449,7 +453,15 @@ fn talk(number: u64, end: HANDLE, cut: HANDLE, lines: &mut Lines) {
     }
 }
 
-/// An event that's closed when the last holder lets go of it.
+fn other_end(end: HANDLE) -> Option<Sign> {
+    let mut process = 0u32;
+    unsafe {
+        GetNamedPipeClientProcessId(end, &mut process).ok()?;
+        OpenProcess(PROCESS_SYNCHRONIZE, false, process).ok().map(|handle| Sign(handle.0 as isize))
+    }
+}
+
+/// An event, or a program, that's closed when the last holder lets go of it.
 struct Sign(isize);
 
 impl Drop for Sign {

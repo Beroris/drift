@@ -297,6 +297,7 @@ pub fn program(name: &str) -> bool {
         "flatpakref", "flatpakrepo", "snap", "apk", "app", "command", "tool", "workflow", "action", "pkg", "mpkg", "dmg", "iso", "img", "vhd", "vhdx", "mobileconfig", "terminal", "scpt", "scptd", "applescript", "dll", "sys", "drv", "ocx", "xll", "xlam", "docm",
         "dotm", "xlsm", "xltm", "pptm", "potm", "ppam", "ppsm", "sldm", "diagcab", "theme", "themepack", "rdp", "udl", "vsix", "crx", "xpi", "wsb", "ppkg", "msu", "mdb", "accdb", "accde", "mde", "ade", "adp", "xlsb", "xla", "slk", "iqy", "dqy", "oqy", "rqy",
     ];
+    let name = name.trim_end_matches(|each: char| each == '.' || each.is_whitespace());
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending).trim().to_lowercase();
     PROGRAMS.contains(&ending.as_str()) || SHORTCUTS.contains(&ending.as_str())
 }
@@ -383,31 +384,30 @@ pub fn name(suggested: &str) -> Result<String, &'static str> {
     let last = suggested.rsplit(['/', '\\']).next().unwrap_or("");
     let hidden = |each: char| matches!(each, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{061c}');
     let plain: String = last.chars().filter(|each| !each.is_control() && !hidden(*each)).map(|each| if "<>:\"|?*".contains(each) { '_' } else { each }).collect();
-    // Windows leaves off dots and spaces at the end, which would show another ending.
-    let ends = |text: &str| text.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).trim().to_string();
+    // Windows leaves off dots and spaces at the end, which would show another ending. All of them go at
+    // once, whatever order they're in, so that none is left behind another.
+    let ends = |text: &str| text.trim_matches(|each: char| each == '.' || each.is_whitespace()).to_string();
     let mut plain = ends(&plain);
-    let (stem, ending) = match plain.rfind('.') {
-        Some(dot) if plain.len() - dot <= 24 => (plain[..dot].to_string(), plain[dot..].to_string()),
-        _ => (plain.clone(), String::new()),
-    };
-    let lower = plain.to_lowercase();
-    if SHORTCUTS.contains(&ending.trim_start_matches('.').to_lowercase().as_str()) || FOLDER_FILES.contains(&lower.as_str()) {
-        return Err(SHORTCUT);
-    }
     // Room is left for a number.
     if plain.len() > 180 {
+        let (stem, ending) = plain.split_at(plain.rfind('.').filter(|dot| plain.len() - dot <= 24).unwrap_or(plain.len()));
         let mut at = 180 - ending.len();
         while !stem.is_char_boundary(at) {
             at -= 1;
         }
-        plain = format!("{}{ending}", stem[..at].trim_end());
+        plain = ends(&format!("{}{ending}", &stem[..at]));
+    }
+    // What it is goes by the name it ends up with: cutting it can bring out another ending.
+    let lower = plain.to_lowercase();
+    if lower.rsplit_once('.').is_some_and(|(_, ending)| SHORTCUTS.contains(&ending.trim())) || FOLDER_FILES.contains(&lower.as_str()) {
+        return Err(SHORTCUT);
     }
     if plain.is_empty() {
         return Ok("download".into());
     }
     // Names Windows keeps for devices, whatever comes after the first dot.
     let first = lower.split('.').next().unwrap_or("").trim();
-    let device = ["con", "prn", "aux", "nul"].contains(&first) || (first.len() == 4 && (first.starts_with("com") || first.starts_with("lpt")) && first.ends_with(|last: char| last.is_ascii_digit()));
+    let device = ["con", "prn", "aux", "nul"].contains(&first) || (first.chars().count() == 4 && (first.starts_with("com") || first.starts_with("lpt")) && first.ends_with(|last: char| last.is_ascii_digit() || "\u{b9}\u{b2}\u{b3}".contains(last)));
     Ok(if device { format!("_{plain}") } else { plain })
 }
 
@@ -608,11 +608,18 @@ mod tests {
         let long = name(&format!("{}.tar.gz", "\u{e9}".repeat(300))).unwrap();
         assert!(long.len() <= 180 && long.ends_with(".gz"), "{long}");
         assert!(name(&"a".repeat(400)).unwrap().len() <= 180);
+        // Dots and spaces of any kind, one behind another.
+        assert_eq!(name("setup.exe.\u{a0}.").as_deref(), Ok("setup.exe"));
+        assert_eq!(name("setup.exe \u{a0}. .\u{3000}").as_deref(), Ok("setup.exe"));
+        assert_eq!(name("COM\u{b9}.txt").as_deref(), Ok("_COM\u{b9}.txt"));
+        // Cut where another ending comes out: it's known by the name it's saved under.
+        let cut = name(&format!("{}.exe.{}", "a".repeat(176), "b".repeat(30))).unwrap();
+        assert!(cut.ends_with(".exe") && program(&cut), "{cut}");
     }
 
     #[test]
     fn programs_are_known() {
-        for runs in ["setup.exe", "Setup.MSI", "a.stl.exe", "x.ps1", "x.sh", "x.AppImage", "x.dmg", "x.lnk", "book.xlsm"] {
+        for runs in ["setup.exe", "Setup.MSI", "a.stl.exe", "x.ps1", "x.sh", "x.AppImage", "x.dmg", "x.lnk", "book.xlsm", "x.exe.", "x.exe.\u{a0}. "] {
             assert!(program(runs), "{runs}");
         }
         for plain in ["model.stl", "model.3mf", "a.zip", "exe", "a.exe.txt", "a.pdf", ""] {
@@ -636,6 +643,10 @@ mod tests {
     fn shortcuts_are_refused() {
         for shortcut in ["x.lnk", "x.LNK", "x.lnk.", "x.lnk ", "x.url", "a.scf", "a.library-ms", "a.searchConnector-ms", "a.desktop", "desktop.ini", "Desktop.INI", "dir/autorun.inf", "x.l\u{200b}nk", "x.webloc"] {
             assert!(name(shortcut).is_err(), "{shortcut:?}");
+        }
+        assert!(name("x.lnk.\u{a0}.").is_err() && name("desktop.ini.\u{2003}. ").is_err());
+        for (letters, more) in [(176, 30), (175, 30), (176, 200)] {
+            assert!(name(&format!("{}.lnk.{}", "a".repeat(letters), "b".repeat(more))).map_or(true, |name| !name.contains(".lnk")), "{letters}");
         }
         assert!(name("url").is_ok() && name("lnk.stl").is_ok() && name("settings.ini").is_ok());
     }

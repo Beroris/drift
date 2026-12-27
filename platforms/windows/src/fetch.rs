@@ -218,8 +218,14 @@ fn still(number: u64) -> bool {
 
 /// Drift is ending: see [`crate::app::ending`].
 pub fn ending() {
-    let held = (JOB.with(|job| job.take()), VIEWS.with(|views| views.take()));
-    drop(held);
+    let (job, views) = (JOB.with(|job| job.take()), VIEWS.with(|views| views.take()));
+    // Half a file is no use to anyone. One the engine still has hold of goes the next time.
+    if let Some(mut job) = job {
+        drop(job.file.take());
+        let _ = std::fs::remove_file(&job.part);
+        let _ = std::fs::remove_dir(job.folder.join(ARRIVING));
+    }
+    drop(views);
 }
 
 /// A tool's call: clicks `selector` in its own tab and fetches the file that sets off, or waits on
@@ -1168,11 +1174,13 @@ fn arrived(number: u64) {
     let warning = if drift_mcp::downloads::disguised(&name, &first[..read]) { " Careful: it's a program, although its name says it's something else. Tell the person you're working for, and don't use it." } else { "" };
     let answer = job(|job| {
         job.got = size as i64;
+        // The engine only says that there's no more, which is also what it says when it broke off.
+        let unsure = if !job.url.is_empty() && job.total == 0 && size > 0 { " The site didn't say how large it is, so Drift couldn't check that all of it came." } else { "" };
         tell(job, "done", &path);
         // The page made a `blob:` itself. Otherwise the last address on the way is where it was.
         let from = if job.url.is_empty() { format!("{}, made by the page itself", address::site(&job.page)) } else { address::site(&job.url) };
         json!({
-            "text": format!("The file from {} is saved. What it's called and what it's said to be come from the site.{warning}", job.short),
+            "text": format!("The file from {} is saved. What it's called and what it's said to be come from the site.{unsure}{warning}", job.short),
             "page": { "name": path.file_name().map(|name| name.to_string_lossy().into_owned()), "bytes": size, "type": job.kind, "path": path.to_string_lossy(), "page_site": address::site(&job.page), "came_from": from },
         })
     });

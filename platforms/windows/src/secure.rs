@@ -267,9 +267,16 @@ pub fn trust(address: &str) -> bool {
     })
 }
 
-/// Whether the person has let a certificate past for the site at `address`, whichever it was.
+/// Whether the person has let a certificate past for the site at `address`, whichever it was. The port
+/// doesn't come into it: the engine may take the same certificate on another without asking again.
 pub fn let_past(address: &str) -> bool {
-    site_of(address).is_some_and(|site| state(|state| state.trusted.iter().any(|(trusted, _)| *trusted == site)))
+    let Some(site) = site_of(address) else { return false };
+    state(|state| state.trusted.iter().any(|(trusted, _)| name_of(trusted) == name_of(&site)))
+}
+
+/// The name in what [`site_of`] gives, without a port or the dot it may end with.
+fn name_of(site: &str) -> &str {
+    site.rsplit_once(':').filter(|(_, port)| port.chars().all(|each| each.is_ascii_digit())).map_or(site, |(host, _)| host).trim_end_matches('.')
 }
 
 /// Whether an address is the page that says a site has no secure version.
@@ -341,6 +348,8 @@ mod tests {
         assert!(!doubted("https://router.home:8443/", "two".to_string()));
         assert!(!doubted("https://router.home/", "one".to_string()));
         assert!(!doubted("https://other.home:8443/", "one".to_string()));
+        // What an AI tool may fetch goes by the name alone.
+        assert!(let_past("https://router.home/x") && let_past("https://ROUTER.home.:8443/") && !let_past("https://other.home:8443/"));
     }
 
     #[test]

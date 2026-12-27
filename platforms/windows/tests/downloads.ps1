@@ -69,7 +69,11 @@ Case made_by_page (& $script "let a=document.createElement('a');a.href=window.UR
 Case frame (& $script "let f=document.createElement('iframe');f.src='$file';document.body.append(f)") 'is saved' 'model.stl'
 Case popup (& $script "window.open('$file')") 'is saved' 'model.stl'
 Case every_byte (& $goes 'https://cdn.example.net/every') 'is saved' 'every.bin'
-Case unsaid_length (& $goes 'https://cdn.example.net/chunks?whole=1') 'is saved' 'model.stl'
+Case unsaid_length (& $goes 'https://cdn.example.net/chunks?whole=1') "is saved.*couldn't check that all" 'model.stl'
+Case unsaid_and_cut (& $goes 'https://cdn.example.net/chunks') "broke off|couldn't check that all" '*'
+Case trailing_dots (& $goes "https://cdn.example.net/named?as=setup.exe.$([uri]::EscapeDataString([char]0xA0)).") 'is saved' 'setup.exe'
+Case shortcut_behind_dots (& $goes "https://cdn.example.net/named?as=x.lnk.$([uri]::EscapeDataString([char]0xA0)).") 'shortcuts' ''
+Case shortcut_cut_out (& $goes "https://cdn.example.net/named?as=$('a' * 176).lnk.$('b' * 30)") 'shortcuts' ''
 Case program (& $goes 'https://cdn.example.net/named?as=setup.exe') 'is saved' 'setup.exe'
 Case program_by_page (& $script "let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='setup.exe';a.click()") 'made a program' ''
 Case shortcut_by_page (& $script "let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='m.lnk';a.click()") 'shortcuts' ''
@@ -356,6 +360,9 @@ try {
             Until 'the file on its way' { Arriving }
             $said = $tool.Call('download', (At (Page $tool plain)))
             if ($said -notmatch 'one at a time') { "two at once: $said" }
+            # With something of its own still unread, which makes the connection look alive.
+            $other.Start('list_tabs', '{}') | Out-Null
+            Start-Sleep -Milliseconds 300
             $other.Dispose()
             Until 'the half a file going' { -not (Arriving) } 8
             if (Files) { 'saved it all the same' }
