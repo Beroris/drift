@@ -7,6 +7,7 @@
 //! tool is told here is trusted to keep it in bounds.
 
 pub mod address;
+pub mod downloads;
 pub mod tools;
 
 use serde_json::{Value, json};
