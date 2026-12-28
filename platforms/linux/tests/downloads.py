@@ -797,10 +797,12 @@ def tool_gone_after_the_click():
     if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
 
 
-def press():
-    """The owner presses where the page is. The first press only brings the window forward."""
-    way = 'xdotool mousemove 120 650 click 1; sleep 0.5; xdotool mousemove 700 400; sleep 0.3; xdotool mousemove 720 420; sleep 0.3; xdotool click 1'
-    subprocess.run(['sh', '-c', way], env=environment)
+def press(tab):
+    """The owner presses where a tab's page is. The first press only brings the window forward, and may
+    land on another tab in the sidebar."""
+    subprocess.run(['sh', '-c', 'xdotool mousemove 120 650 click 1; sleep 0.5'], env=environment)
+    interface(f'drift.model.activate({tab}.id) ?? 1')
+    subprocess.run(['sh', '-c', 'sleep 0.3; xdotool mousemove 700 400; sleep 0.3; xdotool mousemove 720 420; sleep 0.3; xdotool click 1'], env=environment)
 
 
 @test('late')
@@ -841,7 +843,7 @@ def too_soon(name, page):
     other.start('click', **at(tab))
     until('the click', lambda: any('/wait' in each for each in asked))
     other.go()
-    press()
+    press(theirs)
     until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
     time.sleep(4)
     if not any('/pressed' in each for each in asked): yield 'the press never got to the page'
@@ -883,7 +885,7 @@ def pressed_once_kept():
     other.go()
     until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
     time.sleep(1)
-    press()
+    press("[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/owners'))")
     try: until('the file', loose)
     except Exception: yield f"the press brought nothing: {interface('[...drift.S.tabs.values()].map(tab => [tab.url, !!tab.ai])')}"
     for each in loose(): (downloads / each).unlink()
@@ -931,7 +933,7 @@ def owner_presses():
     tool.page('owners')
     interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
     time.sleep(1)
-    press()
+    press("[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/owners'))")
     until('word of why nothing came', lambda: 'Open in my tabs' in (interface("document.getElementById('ai-card').textContent") or ''))
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
     until("the owner's own tab", lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
