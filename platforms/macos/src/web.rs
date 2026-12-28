@@ -481,14 +481,14 @@ pub fn create_frame(config: &WKWebViewConfiguration, mtm: MainThreadMarker) -> R
 }
 
 /// The scripts a page has, from what Drift knows of it now: the port for Drift's own pages,
-/// Drift's page script, and the volume and Vim keys scripts if they're wanted.
+/// Drift's page script, the volume script, and the Vim keys script if it's wanted.
 fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMarker) {
     let (level, vim, address) = app(|app| (app.volumes.get(id).copied(), vim_binds(&app.settings), app.views.get(id).map(|view| view.suited.clone()).unwrap_or_default()));
     let clicks = if id.starts_with('~') { json!({}) } else { crate::links::clicks() };
     unsafe {
         content.removeAllUserScripts();
         content.addUserScript(&script(PAGE_PORT, true, true, mtm));
-        content.addUserScript(&script(&PAGE_SCRIPT.replace("__CLICKS__", &clicks.to_string()), false, false, mtm));
+        content.addUserScript(&script(&PAGE_SCRIPT.replace("__CLICKS__", &clicks.to_string()).replace("__SOUND__", sound_word()), false, false, mtm));
         if !id.starts_with('~') {
             content.addUserScript(&script(CONSENT_SCRIPT, true, false, mtm));
             let own = crate::page::script_for(&address);
@@ -504,8 +504,9 @@ fn give_scripts(id: &str, content: &WKUserContentController, mtm: MainThreadMark
             content.addUserScript(&script(&drift, false, false, mtm));
             content.addUserScript(&script(&page, true, false, mtm));
         }
-        if let Some(level) = level.filter(|level| *level < 1.0) {
-            content.addUserScript(&script(&sound_script(level), true, false, mtm));
+        // Every tab has this, at the level it was turned down to, or full.
+        if !id.starts_with('~') {
+            content.addUserScript(&script(&sound_script(level.unwrap_or(1.0)), true, false, mtm));
         }
         if let Some(binds) = vim.filter(|_| !id.starts_with('~')) {
             content.addUserScript(&script(&keys_script(&binds), false, false, mtm));
@@ -1097,6 +1098,20 @@ fn sound_script(level: f64) -> String {
     VOLUME.replace("__SWITCH__", sound_word()).replace("__LEVEL__", &format!("{level:.3}"))
 }
 
+/// Tells one of a page's documents how loud to play, from Drift's own script world, where the page
+/// can't listen in.
+fn say_volume(web: &WKWebView, frame: Option<&WKFrameInfo>, level: f64, mtm: MainThreadMarker) {
+    run_quietly(web, &format!("void dispatchEvent(new CustomEvent({}, {{ detail: '{level:.3}' }}))", json!(sound_word())), frame, &drift_world(mtm));
+}
+
+/// Tells a frame that has just started to play sound how loud its tab is, which may have changed
+/// since the frame was loaded.
+pub fn frame_plays(id: &str, frame: &WKFrameInfo) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some((web, level)) = app(|app| app.views.get(id).map(|view| (view.web.clone(), app.volumes.get(id).copied().unwrap_or(1.0)))) else { return };
+    say_volume(&web, Some(frame), level, mtm);
+}
+
 /// Sets how loud a tab plays, from 0 to 1. The documents it's showing are told at once; with
 /// `settled`, the ones it loads from now on start at that level too.
 pub fn set_volume(id: &str, level: f64, settled: bool) {
@@ -1111,12 +1126,9 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
         return crate::rest::awake(&web, move || set_volume(&id, level, settled));
     }
     if was < 1.0 || level < 1.0 {
-        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let live = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
-        let world = unsafe { WKContentWorld::pageWorld(mtm) };
-        run_quietly(&web, &live, None, &world);
+        say_volume(&web, None, level, mtm);
         for frame in frames.iter().filter(|frame| !unsafe { frame.isMainFrame() }) {
-            run_quietly(&web, &live, Some(frame), &world);
+            say_volume(&web, Some(frame), level, mtm);
         }
     }
     if settled {
