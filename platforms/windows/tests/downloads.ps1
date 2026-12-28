@@ -179,11 +179,12 @@ Add-Type -Name Mouse -Namespace '' -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint more, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr more);
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, int[] box);
 public static int[] Box(IntPtr window) { var box = new int[4]; GetWindowRect(window, box); return box; }
 [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long place);
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint whose);
+public static uint Front() { uint whose; GetWindowThreadProcessId(GetForegroundWindow(), out whose); return whose; }
 public static uint At(int x, int y) { uint whose; GetWindowThreadProcessId(WindowFromPoint(((long)y << 32) | (uint)x), out whose); return whose; }
 '@
 # A tool of another name, which the owner lets in.
@@ -210,7 +211,9 @@ function Press-Mouse {
     foreach ($step in 5, 0) { [Mouse]::SetCursorPos($x + $step, $y) | Out-Null; Start-Sleep -Milliseconds 150 }
     [Mouse]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [Mouse]::mouse_event(4, 0, 0, 0, 0)
     Start-Sleep -Milliseconds 300
-    if ([Mouse]::GetForegroundWindow() -ne $drift.MainWindowHandle) { throw "the press didn't land in Drift, but in $(Get-Process | Where-Object MainWindowHandle -eq ([Mouse]::GetForegroundWindow()) | ForEach-Object ProcessName)" }
+    # A question of the engine's own, such as about a second file, comes to the front in a window of its own.
+    $front = (Get-Process -Id ([Mouse]::Front())).Name
+    if ($front -notin 'drift', 'msedgewebview2') { throw "the press didn't land in Drift, but in $front" }
 }
 # A tool goes from the tab the owner is at, and they press what's in it.
 function Press-Kept($name, $page, $before, $press) {
@@ -474,7 +477,7 @@ try {
                 $tab = Page $tool $page 'evil.example.org'
                 $tool.Call('click', (At $tab)) | Out-Null
                 $script:opened = ''
-                Until 'the page it opens' { if ($tool.Call('list_tabs', '{}') -match '"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models') { $script:opened = $Matches[1] }; $script:opened }
+                Until 'the page it opens' { if ($tool.Call('list_tabs', '{}') -match '"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models\.example\.com/case/opened') { $script:opened = $Matches[1] }; $script:opened }
                 Start-Sleep -Milliseconds 1600
                 foreach ($turn in 1..3) {
                     $said = $tool.Call('download', (At $script:opened))

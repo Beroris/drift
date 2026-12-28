@@ -618,7 +618,7 @@ def sent_on_by_its_opener():
 def by_opener(page):
     tab = tool.page(page, 'evil.example.org')
     tool.call('click', **at(tab))
-    opened = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models', tool.call('list_tabs')))[1]
+    opened = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models\.example\.com/case/opened', tool.call('list_tabs')))[1]
     time.sleep(1.6)
     for _ in range(3):
         said = tool.call('download', **at(opened))
