@@ -227,7 +227,8 @@ fn let_go(tab: Tab) {
     if tab.shared.is_some() {
         if tab.changed {
             undress(&tab.id);
-            script(&tab.id, "removeCss", json!({}), SCRIPT_WAIT, |_| {});
+            // It's no tool's by now, so this is asked of whatever page is there.
+            in_document(&tab.id, "", &script_body("removeCss", &json!({})), SCRIPT_WAIT, |_| {});
         }
         if tab.listening && !listening(&tab.id) {
             hear(&tab.id, false);
@@ -826,7 +827,7 @@ fn run(connection: u64, tool: &str, args: Value, done: Done) {
                     return act(&tool, connection, short, id, args, done);
                 }
                 let done = kept(connection, &id, &short, done);
-                act(&tool, connection, short, id, args, done);
+                act_now(&tool, connection, short, id, args, done);
             });
         }
     }
@@ -986,16 +987,55 @@ fn ended(connection: u64, id: &str) {
     after(300, move || hush(&id));
 }
 
+/// Whether a tool has a tab, its own or shared with it.
+fn holds(connection: u64, id: &str) -> bool {
+    state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)))
+}
+
+/// Does what a tool asked for, if the tab is still its to use: waiting for the page may have changed that.
+fn act_now(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
+    if !holds(connection, &id) || !still(&id) {
+        return done(Err(GONE.into()));
+    }
+    act(tool, connection, short, id, args, done);
+}
+
 /// For a tab that's taken back, or closed, while a call on it runs: what the call found isn't said.
 fn kept(connection: u64, id: &str, short: &str, done: Done) -> Done {
     let (id, short) = (id.to_string(), short.to_string());
     began(connection, &id);
     Box::new(move |result| {
         ended(connection, &id);
-        let has = state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)));
-        done(if has { result } else { Err(format!("{short} was taken back or closed while the call ran.")) })
+        let has = holds(connection, &id);
+        done(if has { result } else { Err(format!("{short} was taken back or closed, or went to another site, while the call ran.")) })
     })
 }
+
+/// Whether a tab is still one a tool may use, just before something is done in it: getting to it
+/// can take a while, and it may have been taken back, or have gone to another site than the one it was shared on.
+fn still(id: &str) -> bool {
+    match place(id) {
+        None => false,
+        Some(None) => true,
+        Some(Some(site)) => {
+            let (address, _) = describe(id);
+            let there = address.is_empty() || address::site(&address) == site;
+            if !there {
+                unshare(id);
+            }
+            there
+        }
+    }
+}
+
+/// Where tools may use a tab: anywhere for one of their own, or on the site it was shared on. None
+/// if it's no tool's.
+fn place(id: &str) -> Option<Option<String>> {
+    state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).find(|tab| tab.id == id).map(|tab| tab.shared.clone()))
+}
+
+/// What a tool is told of a tab that isn't [`still`] its to use.
+const GONE: &str = "The tab was taken back or closed, or has gone to another site.";
 
 /// Finds the tab a call is about, wakes its page if it was unloaded, and hands it to `act`.
 fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, String, Done) + 'static) {
@@ -1039,19 +1079,29 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
 
 /// Runs one of `page/tools.js`'s acts in a tab, within a time limit.
 fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
+    in_page(id, &script_body(act, &args), limit, then);
+}
+
+/// One of `page/tools.js`'s acts, as a function's body.
+fn script_body(act: &str, args: &Value) -> String {
     // It begins with words of its own on what it is, so it has lines to itself.
-    in_page(id, &format!("return await (\n{}\n);", drift_mcp::page_script(act, &args).trim_end()), limit, then);
+    format!("return await (\n{}\n);", drift_mcp::page_script(act, args).trim_end())
 }
 
 /// Runs `body`, a function's, in the tools' world in a page's main document, with `guard` for what
 /// tools_guard.js can do. The document says first that it's one the tool may use, since only
-/// there can nothing come in between.
+/// there can nothing come in between. A tab that's no tool's any more is left alone.
 fn in_page(id: &str, body: &str, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
+    match place(id) {
+        Some(place) => in_document(id, &format!("guard.here({});", json!(place)), body, limit, then),
+        None => then(Err(GONE.into())),
+    }
+}
+
+/// The same, after `here`, whoever has the tab.
+fn in_document(id: &str, here: &str, body: &str, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
     let Some(sheet) = app::sheet(id) else { return then(Err("The tab has no page.".into())) };
-    let place = state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).find(|tab| tab.id == id).map(|tab| tab.shared.clone()));
-    // What's taken off a tab that was shared, once it isn't: the page it's in is all that's asked.
-    let here = place.map(|place| format!("guard.here({});", json!(place))).unwrap_or_default();
     let code = format!("const guard = {}\n;try {{ {here} return {{ ok: (await (async () => {{ {body} }})()) ?? null }}; }} catch (error) {{ return {{ error: String(error?.message ?? error) }}; }}", GUARD.trim_end());
     sheet.call_async_javascript_function(&code, None, Some(AI_WORLD), None, gio::Cancellable::NONE, move |result| {
         then(match result {
@@ -1280,7 +1330,7 @@ fn shoot(short: &str, id: &str, args: &Value, done: Done) {
         let held = page.clone();
         let done = in_time(SHOT_WAIT, None, move |picture: Option<Vec<u8>>| {
             peek::release(&held);
-            in_page(&held, "guard.dots(false);", SCRIPT_WAIT, |_| {});
+            in_document(&held, "", "guard.dots(false);", SCRIPT_WAIT, |_| {});
             done(match picture {
                 Some(picture) => Ok(json!({ "text": said, "image": { "data": util::base64(&picture), "mime": if jpeg { "image/jpeg" } else { "image/png" } } })),
                 None => Err("The browser gave no picture.".into()),
@@ -1352,6 +1402,9 @@ fn set_view(connection: u64, short: &str, id: &str, args: &Value, done: Done) {
             Err(why) => return done(Err(why)),
         };
         let (w, h) = (width.unwrap_or(num(&size["vw"]) as u64), height.unwrap_or(num(&size["vh"]) as u64));
+        if !still(&page) {
+            return done(Err(GONE.into()));
+        }
         set_size(&page, Some((w as f64, h as f64)));
         settle_size(page, (w as f64, h as f64), 40, move |at| {
             done(match at {
