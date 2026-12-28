@@ -181,7 +181,7 @@ pub fn ask_about(id: &str, world: &'static str, code: String, kinds: &'static [&
             }
         });
         let until = Instant::now() + Duration::from_millis(limit);
-        Hunt { page, kinds, context: found["context"].clone(), until, counts: Vec::new(), nodes: Vec::new(), names: Vec::new(), then: Box::new(given) }.start();
+        Hunt { page, kinds, context: found["context"].clone(), until, seen: Vec::new(), nodes: Vec::new(), names: Vec::new(), then: Box::new(given) }.start();
     });
 }
 
@@ -192,14 +192,14 @@ type Found = Box<dyn FnOnce(Option<Vec<Value>>)>;
 
 /// A search of a page for the elements of some kinds, for [`ask_about`]: `then` gets the engine's names for them
 /// in the script world `context`. It gets none if anything goes wrong on the way, such as the page being left,
-/// another call like this one coming in between, or more or fewer being there at the end than at the start.
+/// another call like this one coming in between, or others being there at the end than at the start.
 struct Hunt {
     page: String,
     kinds: &'static [&'static str],
     context: Value,
     until: Instant,
-    /// How many there were of each kind, words that say the same included.
-    counts: Vec<usize>,
+    /// What there was of each kind, words that say the same included.
+    seen: Vec<Vec<Value>>,
     nodes: Vec<Value>,
     names: Vec<Value>,
     then: Found,
@@ -225,7 +225,8 @@ impl Hunt {
 
     fn finish(self, sure: bool) {
         tool(&self.page, "DOM.disable", &json!({}), |_| {});
-        if sure {
+        // Too late, nobody is waiting for them.
+        if sure && Instant::now() <= self.until {
             return (self.then)(Some(self.names));
         }
         for name in &self.names {
@@ -239,27 +240,33 @@ impl Hunt {
         let Some(kind) = self.kinds.get(nth) else { return if again { self.finish(true) } else { self.name() } };
         // Written so, it's looked for at the end of elements' names, in every shadow root: one can have a prefix,
         // such as `x:iframe`. It also finds words that say the same, which whoever asked has to leave out.
-        self.ask("DOM.performSearch", json!({ "query": format!("{kind}>") }), move |mut hunt, found| {
-            let Some(count) = found["resultCount"].as_u64().map(|count| count as usize) else { return hunt.finish(false) };
-            if again {
-                return if hunt.counts[nth] == count { hunt.search(nth + 1, true) } else { hunt.finish(false) };
-            }
-            hunt.counts.push(count);
-            if count == 0 {
-                return hunt.search(nth + 1, false);
-            }
-            if hunt.nodes.len() + count > MOST_FOUND {
-                return hunt.finish(false);
-            }
-            hunt.ask("DOM.getSearchResults", json!({ "searchId": found["searchId"], "fromIndex": 0, "toIndex": count }), move |mut hunt, mut found| {
-                let found = found["nodeIds"].as_array_mut().map(std::mem::take).unwrap_or_default();
-                if found.len() != count {
-                    return hunt.finish(false);
+        self.ask("DOM.performSearch", json!({ "query": format!("{kind}>") }), move |hunt, found| {
+            match found["resultCount"].as_u64().map(|count| count as usize) {
+                Some(0) => hunt.found(nth, again, Vec::new()),
+                Some(count) if count <= MOST_FOUND => {
+                    hunt.ask("DOM.getSearchResults", json!({ "searchId": found["searchId"], "fromIndex": 0, "toIndex": count }), move |hunt, mut found| {
+                        let nodes = found["nodeIds"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                        if nodes.len() == count { hunt.found(nth, again, nodes) } else { hunt.finish(false) }
+                    });
                 }
-                hunt.nodes.extend(found);
-                hunt.search(nth + 1, false);
-            });
+                _ => hunt.finish(false),
+            }
         });
+    }
+
+    fn found(mut self, nth: usize, again: bool, nodes: Vec<Value>) {
+        // The engine's numbers for them stay the same, and aren't used again.
+        if again && self.seen[nth] != nodes {
+            return self.finish(false);
+        }
+        if !again {
+            self.nodes.extend(nodes.iter().cloned());
+            self.seen.push(nodes);
+            if self.nodes.len() > MOST_FOUND {
+                return self.finish(false);
+            }
+        }
+        self.search(nth + 1, again);
     }
 
     /// Has the engine name them, one after the other.

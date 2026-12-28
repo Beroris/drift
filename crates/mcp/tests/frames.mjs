@@ -159,13 +159,9 @@ const PAGES = {
     const deep=c.attachShadow({mode:'closed'});deep.innerHTML='<div></div>';deep.firstChild.attachShadow({mode:'open'}).innerHTML='${apart()}'</script>`,
   '/rootsin': `<title>Roots</title><iframe src="/closedin" width=400 height=300></iframe>`,
   '/closedin': `<div id=h></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
-  '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100>`,
-  '/embedded': `<title>Embedded</title><embed src="/dot.png" type="image/png" width=60 height=30>`,
-  '/unset': `<title>Unset</title><embed width=300 height=100>`,
-  '/waits-embed': `<title>Waits</title><embed src="/dot.png" width=60 height=30>`,
-  '/waits-object': `<title>Waits</title><object data="/none" width=60 height=30></object>`,
+  '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100><embed src="/dot.png" type="image/png" width=60 height=30><embed src="http://127.0.0.1:PORT/full" type="image/svg+xml" width=60 height=30><embed src="/bait" type="text/html" style="display:none">`,
+  '/waits': `<title>Waits</title><object data="/none">Something else</object>`,
   '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
-  '/embeds': `<title>Embeds</title><embed src="/dot.png" type="image/png" width=60 height=30><embed src="/bait" type="text/html" width=300 height=100>`,
   '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
   '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
   '/longin': Array.from({ length: 620 }, (_, nth) => `<h2>Part ${nth}</h2>`).join(''),
@@ -327,12 +323,11 @@ async function open(path, source, host = 'localhost') {
     await tell('DOM.getDocument', { depth: 0 });
     const found = [];
     const kinds = ['object', 'embed', 'html', 'frame'].filter((each) => each !== tab.unfound);
-    const counts = [];
+    const seen = [];
     for (const kind of kinds) {
       const { searchId, resultCount } = await tell('DOM.performSearch', { query: `${kind}>` });
-      counts.push(resultCount);
-      if (!resultCount) continue;
-      for (const nodeId of (await tell('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount })).nodeIds) {
+      seen.push(resultCount ? (await tell('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount })).nodeIds : []);
+      for (const nodeId of seen.at(-1)) {
         const { object } = await tell('DOM.resolveNode', { nodeId, executionContextId });
         if (object.objectId) found.push(object.objectId);
         else assert.equal(object.subtype, 'null');
@@ -340,7 +335,11 @@ async function open(path, source, host = 'localhost') {
     }
     if (tab.amid) await run(tab.amid);
     let same = true;
-    for (const [nth, kind] of kinds.entries()) same &&= (await tell('DOM.performSearch', { query: `${kind}>` })).resultCount === counts[nth];
+    for (const [nth, kind] of kinds.entries()) {
+      const { searchId, resultCount } = await tell('DOM.performSearch', { query: `${kind}>` });
+      const again = resultCount ? (await tell('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount })).nodeIds : [];
+      same &&= again.join() === seen[nth].join();
+    }
     await tell('DOM.disable');
     return same || tab.trusting ? found : null;
   };
@@ -780,20 +779,10 @@ test('nor can one in a frame that\'s read', '/rootsin', async (tab) => {
   assert.deepEqual(await tab.frames(), [1, 0]);
 }, { without: [['at = read.has(frame) ? frame : null;', 'at = null;']] });
 
-test('a page in an object or an embed is counted', '/objects', async (tab) => {
+test('a page in an object is counted, and any embed', '/objects', async (tab) => {
   await settled();
-  assert.deepEqual(await tab.frames(), [2, 0]);
-}, { without: [['if (rest === embeds.length) embeds.forEach(add);\n        else', '']] });
-
-test('a picture in an embed isn\'t', '/embedded', async (tab) => {
-  await settled();
-  assert.deepEqual(await tab.frames(), [0, 0]);
-});
-
-test('Drift says so when it can\'t tell which embed has a page', '/embeds', async (tab) => {
-  await settled();
-  assert.equal((await tab.read()).facts.frames, null);
-}, { without: [['else if (rest !== 0 || embeds.some(waits)) count.sure = false;', '']] });
+  assert.deepEqual(await tab.frames(), [4, 1]);
+}, { without: [["if (kind === 'embed') return true;", '']] });
 
 test('a frame that has yet to load isn\'t read', '/slow', async (tab) => {
   await settled();
@@ -826,7 +815,6 @@ for (const [what, path, during, check] of [
   ['one comes', '/plain', 'document.body.append(document.createElement("iframe"))', 'now.known.size === count.known.size'],
   ['one goes', '/mixed', 'document.querySelector("iframe[name=other]").remove()', NOW],
   ['a hidden one is shown', '/within', 'document.querySelectorAll("iframe")[1].style.display=""', 'now.known.get(frame) === how'],
-  ['an embed gets a page', '/unset', 'document.querySelector("embed").src="/bait"; new Promise((done) => setTimeout(done, 400))', 'now.known.size === count.known.size'],
   ['one that was read gets another page', '/rootsin', 'document.querySelector("iframe").contentWindow.location="/bait"; new Promise((done) => setTimeout(done, 400))', '[...read].every(([frame, page]) => frame.contentDocument === page)'],
 ]) test(`Drift says so when ${what} while it looks`, path, async (tab) => {
   await settled();
@@ -849,6 +837,9 @@ test('or when one comes or goes in a closed shadow root meanwhile', '/roots', as
   await settled();
   tab.amid = 'shut.append(document.createElement("iframe"))';
   assert.equal((await tab.read()).facts.frames, null);
+  // As many as before, and not the same.
+  tab.amid = 'document.querySelector("p").remove(); shut.append(document.createElement("iframe"))';
+  assert.equal((await tab.read()).facts.frames, null);
   tab.trusting = true;
   tab.amid = 'shut.querySelector("iframe").remove()';
   assert.equal((await tab.read()).facts.frames, null);
@@ -859,7 +850,7 @@ test('one in a closed shadow root is counted once, whatever is written in it', '
   assert.deepEqual(await tab.frames(), [1, 0]);
 });
 
-for (const what of ['embed', 'object']) test(`Drift says so when an ${what} may still get a page`, `/waits-${what}`, async (tab) => {
+test('Drift says so when an object may still get a page', '/waits', async (tab) => {
   await settled();
   assert.equal((await tab.read()).facts.frames, null);
 }, { without: [['&& !hidden(element);', '&& false;']] });

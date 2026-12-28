@@ -448,9 +448,10 @@
       }
     };
 
-    /** Whether there's a page in a frame, or in an `object`. */
+    /** Whether there's a page in a frame, or in an `object`. An `embed` doesn't say, and is taken to have one. */
     const holds = (element) => {
       const kind = kindOf(element);
+      if (kind === 'embed') return true;
       // One that the engine has no use for is an element like any other.
       if (kind === 'fencedframe') return typeof HTMLFencedFrameElement === 'function';
       try {
@@ -470,9 +471,9 @@
 
     const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
 
-    /** Whether an `embed` or an `object` that has no page now may still get one, or something else that isn't a
-     *  picture: the engine only begins with it once it's laid out. */
-    const waits = (element) => !!attribute(element, kindOf(element) === 'embed' ? 'src' : 'data') && !/^\s*image\//i.test(attribute(element, 'type') ?? '') && !hidden(element);
+    /** Whether an `object` that has no page now may still get one: the engine only begins with it once it's laid
+     *  out. A drawing is a page to it, unlike these pictures. */
+    const waits = (element) => kindOf(element) === 'object' && !/^image\/(png|jpeg|gif|webp|avif)$/i.test(attribute(element, 'type') ?? '') && !hidden(element);
 
     /** Looks at every frame in the whole page, wherever it is: `known` has each with whether it's `read`, `shown`
      *  or `hidden`, and `sure` is whether that can be told of all. What's in a frame that isn't read goes with it. */
@@ -483,23 +484,13 @@
         if (read.has(frame)) look(frame.contentDocument);
       };
       const look = (root) => {
-        const embeds = [];
-        let pages = 0;
         for (const each of everyIn(root)) {
           const kind = kindOf(each);
           if (kind !== 'input' && shadowOf(each)) look(shadowOf(each));
-          if (kind === 'embed') embeds.push(each);
-          else if (HOLDERS.test(kind) && holds(each)) {
-            if (kind !== 'fencedframe') pages++;
-            add(each);
-          } else if (kind === 'object' && waits(each)) count.sure = false;
+          if (!HOLDERS.test(kind)) continue;
+          if (holds(each)) add(each);
+          else if (waits(each)) count.sure = false;
         }
-        if (!embeds.length) return;
-        // An `embed` won't say whether it has a page or a picture. Its window says how many pages there are,
-        // but not of a shadow root.
-        const rest = kindOfNode(root) === Node.DOCUMENT_NODE ? viewOf(root).length - pages : null;
-        if (rest === embeds.length) embeds.forEach(add);
-        else if (rest !== 0 || embeds.some(waits)) count.sure = false;
       };
       look(document);
       return count;
@@ -549,9 +540,8 @@
           }
         }
         if (!at || !closed) continue;
-        if (kindOf(each) === 'embed') count.sure = false;
-        else if (holds(each)) count.known.set(each, hidden(each) ? 'hidden' : 'shown');
-        else if (kindOf(each) === 'object' && waits(each)) count.sure = false;
+        if (holds(each)) count.known.set(each, hidden(each) ? 'hidden' : 'shown');
+        else if (waits(each)) count.sure = false;
       }
     };
 
