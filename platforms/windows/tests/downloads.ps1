@@ -17,8 +17,11 @@ all, so they get addresses that nobody else can reach this PC by.
 one off, to show that the test which looks after it fails then. -Then runs another script in place of
 the tests, once Drift is up and a tool is in it. -With is for such a build as well: 'slowclose' has a tab
 that was a tool's stay for some seconds more, so that what it does meanwhile can be seen.
+
+-Presses is a run of its own, for the tests in which the owner presses something with the mouse or a
+key. Drift is then in front, as it is for anyone, and the mouse moves by itself: leave it alone.
 #>
-param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then, [string]$With = '')
+param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then, [string]$With = '', [switch]$Presses)
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split '[, ]+' } | Where-Object { $_ })
 
@@ -140,7 +143,8 @@ $files = @('cdn.example.net', 'www.example.org', 'example.net', 'localtest.me', 
 @{ on = $true; sites = @(@{ site = 'models.example.com'; files = $files }, @{ site = 'second.example.com'; files = @('cdn.example.net') }, @{ site = 'worker.example.com'; files = @('cdn.example.net') }, @{ site = 'badcert.example.org'; files = @() }) } | ConvertTo-Json -Depth 5 | Set-Content "$data\ai-downloads.json"
 if ($Off -or $With) { Set-Content "$data\off.txt" "$Off $With" }
 $env:DRIFT_DATA_DIR, $env:DRIFT_DEV, $env:DRIFT_DEV_PORT = $data, "$data\none", [Inside]::Port
-if (-not $Then) { $env:DRIFT_TEST = '1' }
+# A quiet Drift steps back behind other windows whenever it's pressed.
+$env:DRIFT_TEST = if ($Then -or $Presses) { $null } else { '1' }
 $map = ($names.GetEnumerator() | ForEach-Object { "MAP $($_.Key) $($_.Value)" }) -join ', '
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--host-resolver-rules=`"$map`" --ignore-certificate-errors-spki-list=$([Web]::Pin($good))"
 
@@ -171,7 +175,17 @@ function Let-Past {
     $script:past = $true
 }
 # Files in the owner's own folder, where nothing an AI tool fetched may land.
-Add-Type -Name Mouse -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr to, uint what, IntPtr held, IntPtr place); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window); [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr more);'
+Add-Type -Name Mouse -Namespace '' -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint more, UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr more);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, int[] box);
+public static int[] Box(IntPtr window) { var box = new int[4]; GetWindowRect(window, box); return box; }
+[DllImport("user32.dll")] static extern IntPtr WindowFromPoint(long place);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint whose);
+public static uint At(int x, int y) { uint whose; GetWindowThreadProcessId(WindowFromPoint(((long)y << 32) | (uint)x), out whose); return whose; }
+'@
 # A tool of another name, which the owner lets in.
 function Let-In($name) {
     $other = [Tool]::new($Exe, $name)
@@ -181,23 +195,44 @@ function Let-In($name) {
     $list.Wait(5000) | Out-Null
     $other
 }
+# The owner presses the page where nothing else of Drift's is, with this PC's own mouse.
+# Drift opens its address bar over the page when no tab is open, and a press outside it only shuts it.
+function Close-Bar {
+    Interface "document.getElementById('bar').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) && 1" | Out-Null
+    Until 'the address bar going' { (Interface "document.getElementById('bar').hidden") -eq 'true' }
+    Start-Sleep 1
+}
 function Press-Mouse {
-    $place = 700 -bor (400 -shl 16)
-    foreach ($each in 0x200, 0x201, 0x202) { [Mouse]::PostMessageW($drift.MainWindowHandle, $each, [int]($each -eq 0x201), $place) | Out-Null }
+    $box = [Mouse]::Box($drift.MainWindowHandle)
+    $x, $y = ($box[0] + 700), ($box[1] + 400)
+    $over = Get-Process -Id ([Mouse]::At($x, $y))
+    if ($over.Name -notin 'drift', 'msedgewebview2') { throw "$($over.Name) is over Drift: run this from a window that's out of the way" }
+    foreach ($step in 5, 0) { [Mouse]::SetCursorPos($x + $step, $y) | Out-Null; Start-Sleep -Milliseconds 150 }
+    [Mouse]::mouse_event(2, 0, 0, 0, 0); Start-Sleep -Milliseconds 60; [Mouse]::mouse_event(4, 0, 0, 0, 0)
+    Start-Sleep -Milliseconds 300
+    if ([Mouse]::GetForegroundWindow() -ne $drift.MainWindowHandle) { throw "the press didn't land in Drift, but in $(Get-Process | Where-Object MainWindowHandle -eq ([Mouse]::GetForegroundWindow()) | ForEach-Object ProcessName)" }
 }
 # A tool goes from the tab the owner is at, and they press what's in it.
-function Press-Kept($name, $press) {
+function Press-Kept($name, $page, $before, $press) {
     $other = Let-In $name
-    Page $other owners | Out-Null
-    $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/owners'))"
+    Page $other $page | Out-Null
+    $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/$page'))"
     Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+    Close-Bar
+    & $before
     $other.Dispose()
     Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
     Start-Sleep 1
     & $press
     Until 'the file' { Loose }
-    Get-ChildItem $given -File -Force | Remove-Item -Force
+    Clear-Loose
     Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+}
+# Once they have come: a file goes by another name until then.
+function Clear-Loose {
+    Until 'the file being whole' { (Loose) -and -not ((Loose) -match 'crdownload|\.tmp$') }
+    Start-Sleep -Milliseconds 500
+    Get-ChildItem $given -File -Force | Remove-Item -Force
 }
 function Loose { @(Get-ChildItem $given -File -Force | ForEach-Object Name) }
 # A fresh one each time: one left behind is put to sleep.
@@ -447,19 +482,19 @@ try {
             foreach ($page in 'waits', 'thinks') {
                 $other = Let-In "$page keeper"
                 $tab = Page $other $page
-                Interface "drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/$page')).id) ?? 1" | Out-Null
+                Interface "drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/$page')).id) ?? 1" | Out-Null
                 [Web]::Asked.Clear()
                 $other.Start('click', (At $tab)) | Out-Null
                 Until 'the click' { [Web]::Asked.ToArray() -match '/wait|/clicked' }
                 $other.Dispose()
-                $theirs = "[...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/$page'))"
+                $theirs = "[...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/$page'))"
                 Until 'the tab being theirs' { (Interface "!!$theirs") -eq 'true' }
                 Start-Sleep 5
                 if (Loose) { "${page}: in the owner's folder: $(Loose)" }
                 if (Files) { "${page}: saved: $(Files)" }
                 Interface "drift.send('view.nav', { id: $theirs.id, url: '$file' }) ?? 1" | Out-Null
                 Until "the owner's own file" { Loose }
-                Get-ChildItem $given -File -Force | Remove-Item -Force
+                Clear-Loose
                 Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
             }
         }
@@ -467,9 +502,11 @@ try {
         pressed_too_soon = {
             $other = Let-In 'hasty'
             $tab = Page $other waits
-            $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/waits'))"
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/waits'))"
             Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
-            Start-Sleep 1
+            # Awake before the tool's click, so that the press that counts comes in time.
+            Close-Bar; Press-Mouse; Start-Sleep 1
+            [Inside]::Run('/case/waits', 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
             [Web]::Asked.Clear()
             $other.Start('click', (At $tab)) | Out-Null
             Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
@@ -477,18 +514,20 @@ try {
             Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
             Press-Mouse
             Start-Sleep 4
+            if ([Inside]::Run('/case/waits', 'window.pressed') -ne 'true') { 'the press never got to the page' }
             if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
         # A tab the owner has kept is theirs to press a file in, with the mouse or a key.
-        pressed_once_kept = { Press-Kept 'presser' { Press-Mouse } }
-        key_once_kept = { Press-Kept 'typist' {
-            [Mouse]::SetForegroundWindow($drift.MainWindowHandle) | Out-Null
-            Interface "drift.send('view.focus', { id: $theirs.id }) ?? 1" | Out-Null
-            Start-Sleep -Milliseconds 500
-            [Inside]::Run('/case/owners', 'document.getElementById("b").focus()') | Out-Null
-            [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0)
-        } }
+        pressed_once_kept = { Press-Kept 'presser' owners {} { Press-Mouse } }
+        key_once_kept = {
+            # The page has to have the keyboard first: they press an empty part of it while it's still the tool's.
+            Press-Kept 'typist' plain {
+                Press-Mouse
+                [Inside]::Run('/case/plain', 'document.getElementById("b").focus()') | Out-Null
+                if ([Inside]::Run('/case/plain', 'document.hasFocus()') -ne 'true') { throw "the page hasn't got the keyboard" }
+            } { [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0) }
+        }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
             Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }
@@ -581,11 +620,12 @@ try {
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })
     $run = @(if ($Off) { $all | Where-Object { ($cases[$_].off -eq $Off) -or ($guards[$_] -eq $Off) } } else { $all })
+    $run = @($run | Where-Object { ($_ -in 'pressed_too_soon', 'pressed_once_kept', 'key_once_kept') -eq [bool]$Presses })
     if ($Only) { $run = @($run | Where-Object { $_ -in $Only }) }
     foreach ($name in $run) {
         $wrong = @(try { if ($longer.Contains($name)) { Remove-Item $folder -Recurse -Force -ErrorAction Ignore; & $longer[$name] } else { Check $name } } catch { "$_" })

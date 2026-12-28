@@ -783,12 +783,12 @@ def kept_by_the_owner():
     for page in ('waits', 'thinks'):
         other = let_in(f'{page} keeper')
         tab = other.page(page)
-        interface(f"drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/{page}')).id) ?? 1")
+        interface(f"drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/{page}')).id) ?? 1")
         asked.clear()
         other.start('click', **at(tab))
         until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
         other.go()
-        theirs = f"[...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/{page}'))"
+        theirs = f"[...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/{page}'))"
         until('the tab being theirs', lambda: interface(f'!!{theirs}'))
         time.sleep(5)
         if loose() or files(): yield f'{page}: it came all the same: {loose()} {files()}'
@@ -803,7 +803,7 @@ def pressed_too_soon():
     """The owner presses something else in the tab while the tool's file is still on its way."""
     other = let_in('hasty')
     tab = other.page('waits')
-    theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/waits'))"
+    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/waits'))"
     interface(f'drift.model.activate({theirs}.id) ?? 1')
     time.sleep(1)
     asked.clear()
@@ -822,7 +822,7 @@ def closed_once_kept():
     """A kept tab that's fetching a file for the tool is closed before the site has answered."""
     other = let_in('closer')
     tab = other.page('begins')
-    theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/begins'))"
+    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/begins'))"
     interface(f'drift.model.activate({theirs}.id) ?? 1')
     asked.clear()
     other.start('click', **at(tab))
@@ -840,14 +840,14 @@ def pressed_once_kept():
     """A tab the owner has kept is theirs to press a file in."""
     other = let_in('presser')
     other.page('owners')
-    interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
+    interface("drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
     other.go()
     until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
     time.sleep(1)
     press()
     until('the file', loose)
     for each in loose(): (downloads / each).unlink()
-    interface("drift.model.closeTab([...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
+    interface("drift.model.closeTab([...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
 
 
 @test('shared')
