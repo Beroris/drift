@@ -530,13 +530,13 @@ fn describe(id: &str) -> (String, String) {
 
 /// A page has been made. While AI tools are on, each of its documents is watched for password
 /// fields from the start, or one a page has made readable since couldn't be told from the rest.
-/// One of a tool's own is held to what its tabs may do, too.
-pub fn made(id: &str, sheet: &Sheet) {
+/// One of a tool's own is held to what its tabs may do, too. Its settings are given to it as it's made:
+/// the engine falls over when they're changed on a window that a page is waiting for.
+pub fn made(id: &str) {
     if state(|state| state.on) {
         view::put_script(id, "ai-guard", Some(GUARD.to_string()));
     }
     if owns(id) {
-        sheet.set_settings(&view::settings(true));
         hear(id, true);
         hush(id);
     }
