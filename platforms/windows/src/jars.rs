@@ -41,10 +41,12 @@ struct State {
     /// While the shared jar's extensions are loaded again: what waits for that.
     held: Option<Vec<Task>>,
     /// Where the pages that wait for their extensions are to go.
-    going: HashMap<String, Rc<RefCell<String>>>,
+    going: HashMap<String, Going>,
 }
 
 type Task = Box<dyn FnOnce()>;
+/// Where a page that hasn't gone anywhere yet is to go.
+pub type Going = Rc<RefCell<String>>;
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
@@ -168,12 +170,20 @@ pub fn release() -> bool {
 /// Sends a page to an address once its jar has its extensions. One that's sent somewhere else while it
 /// waits only goes there.
 pub fn visit(id: &str, jar: &str, webview: &ICoreWebView2, address: String) {
-    if let Some(going) = state(|state| state.going.get(id).cloned()) {
-        *going.borrow_mut() = address;
-        return;
+    match state(|state| state.going.get(id).cloned()) {
+        Some(going) => *going.borrow_mut() = address,
+        None => depart(id, jar, webview, bound(id, address)),
     }
+}
+
+/// Says where a page will go when it [`depart`]s, unless [`visit`] says otherwise before then.
+pub fn bound(id: &str, address: String) -> Going {
     let going = Rc::new(RefCell::new(address));
     state(|state| state.going.insert(id.to_string(), going.clone()));
+    going
+}
+
+pub fn depart(id: &str, jar: &str, webview: &ICoreWebView2, going: Going) {
     let (id, page) = (id.to_string(), webview.clone());
     enter(jar, webview, move || {
         state(|state| {

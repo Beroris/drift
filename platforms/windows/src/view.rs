@@ -461,12 +461,14 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                 app::arrange();
                 mini::filled(id);
                 let (page, jar, name) = (webview.clone(), jars::of(id), id.clone());
+                // Sent somewhere else from here on, it goes there instead.
+                let going = address.map(|address| jars::bound(id, address));
                 let go = move || {
                     then.give(&page);
-                    if let Some(address) = address {
-                        crate::media::starting(&name, &page, &address);
+                    if let Some(going) = going {
+                        crate::media::starting(&name, &page, &going.borrow());
                         // In a jar that has only now been opened, once its extensions are there.
-                        jars::visit(&name, &jar, &page, address);
+                        jars::depart(&name, &jar, &page, going);
                     }
                 };
                 if id.starts_with('~') {
