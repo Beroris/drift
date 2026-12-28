@@ -185,7 +185,9 @@ fn run(asked: &Value, reply: Reply) {
             let right = word("button") == "right";
             let (down, up) = if right { (objc2_app_kit::NSEventType::RightMouseDown, objc2_app_kit::NSEventType::RightMouseUp) } else { (objc2_app_kit::NSEventType::LeftMouseDown, objc2_app_kit::NSEventType::LeftMouseUp) };
             let number = window.windowNumber();
-            let make = |kind| objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, flags, 0.0, number, None, 0, count, 1.0);
+            // Made now, as a real press is: the interface goes by when that was.
+            let when = objc2_foundation::NSProcessInfo::processInfo().systemUptime();
+            let make = |kind| objc2_app_kit::NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(kind, at, flags, when, number, None, 0, count, 1.0);
             let which = window::which(&view);
             if let (Some(press), Some(release)) = (make(down), make(up)) {
                 unsafe {

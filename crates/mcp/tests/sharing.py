@@ -439,8 +439,11 @@ def going_isnt_being_there():
     interface(f"(drift.model.navigate('{goes}', '{HERE}/slow'), 1)")
     if not called.wait(15): raise Exception('it never set off')
     interface(f"(drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{goes}', at: '{HERE}/slow' }}), 1)")
-    yield from refused(asking, 'on its way there')
+    wrong = list(refused(asking, 'on its way there'))
     done.set()
+    if wrong:
+        close(goes)
+        return (yield from wrong)
     # Once it's there, the same tab can be.
     until('the slow page', lambda: interface(f"(tab => !tab.loading && tab.title === 'Page /slow')(drift.S.tabs.get('{goes}'))"))
     asking = asked()
