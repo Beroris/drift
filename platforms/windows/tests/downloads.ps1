@@ -18,10 +18,13 @@ one off, to show that the test which looks after it fails then. -Then runs anoth
 the tests, once Drift is up and a tool is in it. -With is for such a build as well: 'slowclose' has a tab
 that was a tool's stay for some seconds more, so that what it does meanwhile can be seen.
 
+-Part 2/4 runs the second of four parts, for when there isn't time for all of it at once. Each starts afresh
+and needs nothing from the others.
+
 -Presses is a run of its own, for the tests in which the owner presses something with the mouse or a
 key. Drift is then in front, as it is for anyone, and the mouse moves by itself: leave it alone.
 #>
-param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then, [string]$With = '', [switch]$Presses)
+param([string]$Exe, [string[]]$Only, [string]$Off = '', [string]$Out = "$env:TEMP\drift-downloads", [switch]$Prepare, [string]$Then, [string]$With = '', [switch]$Presses, [string]$Part = '1/1')
 $ErrorActionPreference = 'Stop'
 $Only = @($Only | ForEach-Object { $_ -split '[, ]+' } | Where-Object { $_ })
 
@@ -227,25 +230,19 @@ function Press-Kept($name, $page, $before, $press) {
     Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
     Start-Sleep 1
     & $press
-    Get-Afresh $theirs
+    Get-FromCard $theirs
 }
-# What they pressed was kept back, and the card says so. The page in a tab of their own does bring it.
-function Get-Afresh($theirs) {
-    Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
+# What they pressed was kept back, and the card asks about it. One press there brings the file, and leaves no tab behind.
+function Get-FromCard($theirs) {
+    Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'Is this download yours\?' }
     Start-Sleep 1
     if ((Loose) -or (Files)) { "it came from the tool's page: $(Loose) $(Files)"; return }
-    $old = Interface "$theirs?.id"
-    $count = Interface 'drift.S.tabs.size'
+    $count = [int](Interface 'drift.S.tabs.size')
+    $said = Interface 'document.querySelector("#ai-card [data-ai=yes]").textContent'
+    if ($said -ne '"Download"') { "the card offers: $said" }
     Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
-    Start-Sleep 2
-    # A tab that only opened for the file has it at once, and there's no other then.
-    if (-not (Loose)) {
-        Until 'a tab of their own' { (Interface "$theirs.id") -ne $old -and (Interface "!$theirs.loading") -eq 'true' }
-        Close-Bar
-        Press-Mouse
-        try { Until 'the file' { Loose } } catch { 'the press in their own tab brought nothing' }
-    } elseif ((Interface 'drift.S.tabs.size') -ne $count) { 'it took another tab' }
-    if (Loose) { Clear-Loose }
+    Comes 'from the card'
+    try { Until 'the tab it came in going' { [int](Interface 'drift.S.tabs.size') -le $count } } catch { 'the tab it came in is still there' }
     Interface "drift.S.tabs.forEach((tab) => !tab.ai && /case|model\.stl/.test(tab.url) && drift.model.closeTab(tab.id)) ?? 1" | Out-Null
 }
 # They press something in a tab that has just become theirs, while the tool's file is still on its way.
@@ -294,6 +291,16 @@ function Share-Tab($id) {
 }
 function There($id) { (Interface "(tab => tab.loaded && !tab.loading && tab.title === 'Case')(drift.S.tabs.get($id))") -eq 'true' }
 function Had($id) { Interface "drift.S.tabs.get($id).had ?? ''" }
+# A tab of theirs that a tool has used, and a file pressed for in it that the card is asking about.
+function Hold-Back($page) {
+    $tab, $id = Lend $page
+    $tool.Call('scroll', "{`"tab`":`"$tab`",`"by`":10}") | Out-Null
+    $tool.Call('close_tab', "{`"tab`":`"$tab`"}") | Out-Null
+    [Inside]::Run("/case/$page", 'document.getElementById("b").click()') | Out-Null
+    Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'Is this download yours\?' }
+    Start-Sleep 1
+    $id
+}
 function Shut-Tab($id) { Interface "drift.model.closeTab($id) ?? 1" | Out-Null }
 # What the owner does next is theirs, and lands in their own folder.
 function Comes($what) {
@@ -637,7 +644,7 @@ try {
             Start-Sleep 4
             if ((Loose) -or (Files)) { "it came by itself: $(Loose) $(Files)"; Clear-Loose }
             Press-Mouse
-            Get-Afresh $theirs
+            Get-FromCard $theirs
         }
         # Drift has been started again since the tool had the page. The tab says so, and its page is told.
         marked_since_last_time = {
@@ -702,7 +709,7 @@ try {
             $opens = [ordered]@{ 'a tab' = "drift.model.newTab('$file', { opener: $theirs, had: drift.model.marked($theirs) }) && 1"; 'a glance' = "drift.model.openGlance('$file', $theirs, null, drift.model.marked($theirs)) ?? 1"; 'a split' = "drift.model.openBeside('$file', $theirs) && 1" }
             foreach ($how in $opens.Keys) {
                 Interface $opens[$how] | Out-Null
-                Until "the card for $how" { (Interface "!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('An AI tool used this page')") -eq 'true' }
+                Until "the card for $how" { (Interface "!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')") -eq 'true' }
                 if ((Loose) -or (Files)) { "${how}: it came: $(Loose) $(Files)" }
                 Interface "document.querySelector('#ai-card [data-ai=no]').click()" | Out-Null
                 Interface "(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !window.before.has(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate($theirs)) ?? 1" | Out-Null
@@ -736,7 +743,7 @@ try {
                 $tool.Call('click', (At $tab)) | Out-Null
                 if ((Had $id) -ne '"lent"') { "${page}: the tab doesn't say a tool used it: $(Had $id)" }
                 if ($taken) { Interface "drift.send('ai.unshare', { id: $id }) ?? 1" | Out-Null }
-                Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
+                Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'Is this download yours\?' }
                 Start-Sleep 1
                 if ((Loose) -or (Files)) { "$page, taken back ${taken}: it came: $(Loose) $(Files)" }
                 if (Loose) { Clear-Loose }
@@ -744,25 +751,62 @@ try {
             }
         }
         # The tool has only scrolled there, and has given the tab back. What's pressed may still be its doing, so
-        # it's kept back. The page afresh, from the card, brings it.
+        # it's kept back. One press on the card brings it, all of it, and their page stays where it was.
         shared_then_pressed = {
-            $tab, $id = Lend owners
-            $tool.Call('scroll', "{`"tab`":`"$tab`",`"by`":10}") | Out-Null
-            $tool.Call('close_tab', "{`"tab`":`"$tab`"}") | Out-Null
-            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
-            Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
-            Start-Sleep 1
-            if ((Loose) -or (Files)) { "it came: $(Loose) $(Files)" }
+            foreach ($each in @('owners', 0), @('slowly', 24000)) {
+                $page, $size = $each
+                $id = Hold-Back $page
+                if ((Loose) -or (Files)) { "${page}: it came: $(Loose) $(Files)" }
+                $tabs = Interface 'drift.S.tabs.size'
+                Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+                try { Until 'the tab it came in going' { (Loose) -and (Interface 'drift.S.tabs.size') -eq $tabs } 25 } catch { "${page}: $(Loose) came, with $(Interface 'drift.S.tabs.size') tabs where there were $tabs" }
+                if ($size -and (Get-ChildItem $given -File -Force | Select-Object -First 1).Length -ne $size) { "${page}: it was cut short" }
+                if ((Interface "drift.model.showing().includes($id) && !!drift.S.tabs.get($id).had") -ne 'true') { "${page}: their page isn't as it was" }
+                Comes $page
+                Shut-Tab $id
+            }
+        }
+        # The page makes the file itself, so there's no address to fetch it by. The card offers the page afresh.
+        shared_and_made_there = {
+            $id = Hold-Back made_by_page
+            $said = Interface 'document.querySelector("#ai-card [data-ai=yes]").textContent'
+            if ($said -ne '"Open in new tab"') { "the card offers: $said" }
             Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
-            $fresh = "[...drift.S.tabs.values()].find(tab => tab.id !== $id && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/owners'))"
+            $fresh = "[...drift.S.tabs.values()].find(tab => tab.id !== $id && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/made_by_page'))"
             Until 'a tab of their own' { (Interface "!!$fresh") -eq 'true' }
             $new = Interface "$fresh.id"
             # Both are at the same address: the old one goes, so that it's the new one that's pressed.
             Shut-Tab $id
-            Until 'the old page going' { @([Inside]::Pages() -match '/case/owners').Count -eq 1 }
-            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Until 'the old page going' { @([Inside]::Pages() -match '/case/made_by_page').Count -eq 1 }
+            [Inside]::Run('/case/made_by_page', 'document.getElementById("b").click()') | Out-Null
             Comes 'from the fresh page'
             Shut-Tab $new
+        }
+        # The page starts another file just as the owner presses Download. The press was for the first, so nothing
+        # comes of it. The card then says which it is, and that's the one it brings.
+        shared_and_swapped = {
+            $id = Hold-Back owners
+            Interface "(window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('named')) return; window.swapped.disconnect(); document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1" | Out-Null
+            [Inside]::Run('/case/owners', "location = 'https://cdn.example.net/named?as=other.stl'") | Out-Null
+            Until 'the press' { (Interface '!!window.pressed') -eq 'true' }
+            Start-Sleep 3
+            if (Loose) { "it came: $(Loose)" }
+            if ((Interface 'document.getElementById("ai-card").hidden') -eq 'true') { 'the card went' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Until 'the file' { Loose }
+            if (-not ((Loose) -match 'other|crdownload|\.tmp$')) { "it brought $(Loose)" }
+            Comes 'from the card'
+            Shut-Tab $id
+        }
+        # The site gives the file once, and a page to whoever asks again. The owner is shown it.
+        shared_and_a_page_instead = {
+            $id = Hold-Back once
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $shown = "[...drift.S.tabs.values()].find(tab => tab.url.includes('/once') && drift.model.showing().includes(tab.id))"
+            Until 'the page' { (Interface "!!$shown") -eq 'true' }
+            if ((Interface "!!$shown.had") -eq 'true' -or (Loose)) { "marked, or it came: $(Loose)" }
+            Interface "drift.model.closeTab($shown.id) ?? 1" | Out-Null
+            Shut-Tab $id
         }
         # Reading a page changes nothing in it: their own downloads there are theirs.
         shared_and_read = {
@@ -935,6 +979,8 @@ try {
     [Web]::Pages['starts'] = "<script>setTimeout(()=>location='/model.stl',1000)</script>"
     [Web]::Pages['opens_linked'] = "<a id=b target=_blank rel=opener style='position:fixed;inset:0' href='/case/linked'>x</a>"
     [Web]::Pages['linked'] = & $script "opener.location='/model.stl'"
+    [Web]::Pages['slowly'] = & $goes 'https://cdn.example.net/slow?for=6'
+    [Web]::Pages['once'] = & $goes 'https://cdn.example.net/once'
     [Web]::Pages['own_site'] = & $goes '/model.stl'
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
@@ -957,10 +1003,15 @@ try {
     $run = @(if ($Off) { $all | Where-Object { ($cases[$_].off -eq $Off) -or ($guards[$_] -eq $Off) } } else { $all })
     $run = @($run | Where-Object { ($_ -in $pressing) -eq [bool]$Presses })
     if ($Only) { $run = @($run | Where-Object { $_ -in $Only }) }
+    # Each part starts with the card, as the whole does.
+    $turn, $parts = $Part -split '/' | ForEach-Object { [int]$_ }
+    $at = 0
+    $run = @($run | Where-Object { $_ -eq 'card' -or ($at++ % $parts) -eq ($turn - 1) })
     foreach ($name in $run) {
+        $since = Get-Date
         $wrong = @(try { if ($longer.Contains($name)) { Remove-Item $folder -Recurse -Force -ErrorAction Ignore; & $longer[$name] } else { Check $name } } catch { "$_" })
         if ($Off) { Say $(if ($wrong) { "ok    $name fails without $Off ($(("$($wrong[0])" -replace '\s+', ' ').Substring(0, [Math]::Min(110, ("$($wrong[0])" -replace '\s+', ' ').Length))))" } else { "WRONG $name still passes without $Off" }) }
-        else { Say $(if ($wrong) { "WRONG $name`n      $($wrong -join "`n      ")" } else { "ok    $name" }) }
+        else { Say $(if ($wrong) { "WRONG $name`n      $($wrong -join "`n      ")" } else { "ok    $name ($([int]((Get-Date) - $since).TotalSeconds) s)" }) }
     }
 } catch {
     Say "BROKE $_ $($_.ScriptStackTrace)"

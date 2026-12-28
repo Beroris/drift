@@ -105,6 +105,10 @@ public static class Web {
             Pour(stream, 100000, 20000);
             if (Query("how") == "cut") client.Client.Close(0);
         }
+        else if (plain == "/once") {
+            if (times.AddOrUpdate(path, 1, (_, before) => before + 1) > 1) Say(stream, "200 OK", "Content-Type: text/html\r\n", Encoding.ASCII.GetBytes("<!doctype html><title>Gone</title>That link has been used"));
+            else Say(stream, "200 OK", model, body);
+        }
         // A few bytes a second, for as long as anyone takes them.
         else if (plain == "/drip") { Head(stream, "200 OK", model + "Content-Length: 900000\r\n"); Pour(stream, 900000, 200); }
         else if (plain == "/wait") { Thread.Sleep(2500); Say(stream, "302 There", "Location: https://cdn.example.net/after.stl\r\n", Array.Empty<byte>()); }

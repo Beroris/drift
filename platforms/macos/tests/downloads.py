@@ -10,6 +10,9 @@ this script, under names that are kept for examples, and nothing on the Mac is c
 profile and a downloads folder of its own, behind every other window, and is worked through the way in that it
 has for tests, never the real mouse or keyboard.
 
+--part 2/4 runs the second of four parts, for when there isn't time for all of it at once. Each starts afresh
+and needs nothing from the others.
+
 --off is for a Drift built with switches for its own checks, which only a test build has: it turns one
 off, to show that the test which looks after it fails then. --with is for such a build as well.
 """
@@ -19,6 +22,7 @@ from urllib.parse import quote, unquote
 parser = argparse.ArgumentParser()
 parser.add_argument('--drift', required=True)
 parser.add_argument('--only', default='')
+parser.add_argument('--part', default='1/1')
 parser.add_argument('--off', default='')
 parser.add_argument('--with', dest='more', default='')
 parser.add_argument('--out', default=os.path.join(tempfile.gettempdir(), 'drift-downloads'))
@@ -128,6 +132,10 @@ class Web(http.server.BaseHTTPRequestHandler):
             times[self.path] = times.get(self.path, 0) + 1
             if times[self.path] > 1: return self.say(headers={'Location': 'https://evil.example.org/model.stl'}, status=302)
             self.head(200, {**STL, 'Content-Length': 200000, 'Accept-Ranges': 'bytes', 'ETag': '"one"'}); self.pour(100000, 20000, 0.05)
+        elif plain == '/once':
+            times[self.path] = times.get(self.path, 0) + 1
+            if times[self.path] > 1: return self.say('<!doctype html><title>Gone</title>That link has been used', text('text/html'))
+            self.say('solid made up\nendsolid made up\n', STL)
         elif plain == '/drip': self.head(200, {**STL, 'Content-Length': 900000}); self.pour(900000, 200)
         elif plain == '/wait': time.sleep(2.5); self.say(headers={'Location': 'https://cdn.example.net/after.stl'}, status=302)
         elif plain == '/waits_itself': time.sleep(2.5); self.say('solid made up\nendsolid made up\n', {**STL, 'Content-Disposition': 'attachment; filename="model.stl"'})
@@ -305,7 +313,7 @@ pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('ht
              opens_led=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/to?at=https://evil.example.org/openers.stl',30),1500)"))
 PRESSED = """<script>addEventListener('mousedown',event=>event.isTrusted&&event.clientX>200&&fetch('/pressed'),true)</script>"""
 pages.update(starts="<script>setTimeout(()=>location='/model.stl',1000)</script>", opens_linked="<a id=b target=_blank rel=opener style='position:fixed;inset:0' href='/case/linked'>x</a>", linked=button("opener.location='/model.stl'"))
-pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
+pages.update(own_site=goes('/model.stl'), slowly=goes('https://cdn.example.net/slow?for=6'), once=goes('https://cdn.example.net/once'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
@@ -768,20 +776,25 @@ def press(tab, activate=True):
     if hit['view'] != id: raise Exception(f"pressed {hit['view']}, not the page")
 
 
-def afresh(theirs):
-    """What the owner pressed was kept back, and the card says so. The page in a tab of their own does bring it."""
-    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+def on_the_card(theirs):
+    """What the owner pressed was kept back, and the card asks about it. One press there brings the file, and
+    leaves no tab behind."""
+    until('word of why nothing came', lambda: 'Is this download yours?' in (interface("document.getElementById('ai-card').textContent") or ''))
     time.sleep(1)
     if loose() or files(): yield f"it came from the tool's page: {loose()} {files()}"; return
-    old = interface(f'{theirs}.id')
-    theirs = '[...drift.S.tabs.values()].at(-1)'
+    old, tabs = interface(f'{theirs}.id'), interface('drift.S.tabs.size')
+    yield from says_yes(tabs)
+    interface(f"drift.model.closeTab('{old}') ?? 1")
+
+
+def says_yes(tabs):
+    """They press Download on the card, with so many tabs open."""
+    said = interface("document.querySelector('#ai-card [data-ai=yes]').textContent")
+    if said != 'Download': yield f'the card offers: {said}'
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
-    until('a tab of their own', lambda: interface(f'{theirs}.id') != old and interface(f'!{theirs}.loading'))
-    press(theirs)
-    try: until('the file', loose)
-    except Exception: yield 'the press in their own tab brought nothing'
-    for each in loose(): (downloads / each).unlink()
-    interface(f"drift.model.closeTab({theirs}.id) ?? drift.model.closeTab('{old}') ?? 1")
+    yield from comes('from the card')
+    try: until('the tab it came in going', lambda: interface('drift.S.tabs.size') <= tabs)
+    except Exception: yield 'the tab it came in is still there'
 
 
 @test('late')
@@ -913,7 +926,7 @@ def put_away_once_kept():
     time.sleep(4)
     if loose() or files(): yield f'it came by itself: {loose()} {files()}'
     press(theirs)
-    yield from afresh(theirs)
+    yield from on_the_card(theirs)
 
 
 @test('late')
@@ -958,18 +971,12 @@ def old_page_after_a_new_address():
 
 @test('late')
 def window_once_kept():
-    """They press a link that opens a tab for the file. Asked for from the card, it comes in that tab."""
+    """They press a link that opens a tab for the file. Asked for from the card, it comes, and that tab goes."""
     yield from kept_and_pressed('opener', 'owns_window', comes_at_once)
 
 
 def comes_at_once(theirs):
-    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
-    time.sleep(1)
-    if loose() or files(): yield f"it came from the tool's page: {loose()} {files()}"; return
-    tabs = interface('drift.S.tabs.size')
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
-    until('the file', loose)
-    if interface('drift.S.tabs.size') != tabs: yield 'it took another tab'
+    yield from on_the_card('[...drift.S.tabs.values()].findLast(tab => !tab.ai)')
     interface("[...drift.S.tabs.values()].filter(tab => tab.url.endsWith('model.stl') || tab.url.endsWith('/case/owns_window')).forEach(tab => drift.model.closeTab(tab.id)) ?? 1")
 
 
@@ -984,7 +991,7 @@ def links_from_a_tools_page():
     opens = {'a tab': f"drift.model.newTab('{FILE}', {{ opener: '{theirs}', had: drift.model.marked('{theirs}') }}) && 1", 'a glance': f"drift.model.openGlance('{FILE}', '{theirs}', null, drift.model.marked('{theirs}')) ?? 1", 'a split': f"drift.model.openBeside('{FILE}', '{theirs}') && 1"}
     for how, code in opens.items():
         interface(code)
-        until(f'the card for {how}', lambda: interface("!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('An AI tool used this page')"))
+        until(f'the card for {how}', lambda: interface("!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')"))
         if loose() or files(): yield f'{how}: it came: {loose()} {files()}'
         interface("document.querySelector('#ai-card [data-ai=no]').click()")
         interface(f"(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !{json.dumps(sorted(before))}.includes(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate('{theirs}')) ?? 1")
@@ -1001,7 +1008,7 @@ def kept_with_tools_off():
     until('the tab being theirs', lambda: interface(f"!drift.S.tabs.get('{theirs}').ai"))
     interface('(drift.S.ai.on = false, 1)')
     press(f"drift.S.tabs.get('{theirs}')")
-    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    until('word of why nothing came', lambda: 'Is this download yours?' in (interface("document.getElementById('ai-card').textContent") or ''))
     if loose() or files(): yield f'it came: {loose()} {files()}'
     interface('(drift.S.ai.on = true, 1)')
     # Going to its own address again as a pinned tab does, or reloading it asleep, isn't the owner's choice of it.
@@ -1036,7 +1043,7 @@ def pressed_once_kept():
     yield from kept_and_pressed('presser', 'owners')
 
 
-def kept_and_pressed(name, page, then=afresh):
+def kept_and_pressed(name, page, then=on_the_card):
     other = let_in(name)
     other.page(page)
     theirs = newest(page)
@@ -1111,7 +1118,7 @@ def shared_and_clicked():
         tool.call('click', **at(tab))
         if had(id) != 'lent': yield f"{page}: the tab doesn't say a tool used it: {had(id)}"
         if taken: interface(f"drift.send('ai.unshare', {{ id: '{id}' }}) ?? 1")
-        until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+        until('word of why nothing came', lambda: 'Is this download yours?' in (interface("document.getElementById('ai-card').textContent") or ''))
         time.sleep(1)
         if loose() or files(): yield f'{page}, taken back {taken}: it came: {loose()} {files()}'
         for each in loose(): (downloads / each).unlink()
@@ -1121,19 +1128,76 @@ def shared_and_clicked():
 @test('shared')
 def shared_then_pressed():
     """The tool has only scrolled there, and has given the tab back. What's pressed may still be its doing, so it's
-    kept back. The page afresh, from the card, brings it."""
-    tab, id = lend('owners')
+    kept back. One press on the card brings it, all of it, and their page stays where it was."""
+    for page, size in (('owners', 0), ('slowly', 24000)):
+        id = held_back(page)
+        time.sleep(1)
+        if loose() or files(): yield f'{page}: it came: {loose()} {files()}'
+        tabs = interface('drift.S.tabs.size')
+        interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+        try: until('the tab it came in going', lambda: loose() and interface('drift.S.tabs.size') == tabs, 25)
+        except Exception: yield f'{page}: {loose()} came, with {interface("drift.S.tabs.size")} tabs where there were {tabs}'
+        if size and [(downloads / each).stat().st_size for each in loose()] != [size]: yield f'{page}: it was cut short'
+        if not interface(f"drift.model.showing().includes('{id}') && !!drift.S.tabs.get('{id}').had"): yield f"{page}: their page isn't as it was"
+        yield from comes(page)
+        theirs_again(id)
+
+
+def held_back(page):
+    """A tab of theirs that a tool has used, and a file pressed for in it that the card is asking about."""
+    tab, id = lend(page)
     tool.call('scroll', tab=tab, by=10)
     tool.call('close_tab', tab=tab)
     in_page(id, "document.querySelector('#b').click()")
-    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    until('word of why nothing came', lambda: 'Is this download yours?' in (interface("document.getElementById('ai-card').textContent") or ''))
+    return id
+
+
+@test()
+def shared_and_made_there():
+    """The page makes the file itself, so there's no address to fetch it by. The card offers the page afresh."""
+    id = held_back('made_by_page')
     time.sleep(1)
-    if loose() or files(): yield f'it came: {loose()} {files()}'
+    said = interface("document.querySelector('#ai-card [data-ai=yes]').textContent")
+    if said != 'Open in new tab': yield f'the card offers: {said}'
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
-    fresh = until('a tab of their own', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/owners'))?.id"))
+    fresh = until('a tab of their own', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/made_by_page'))?.id"))
     in_page(fresh, "document.querySelector('#b').click()")
     yield from comes('from the fresh page')
     theirs_again(fresh); theirs_again(id)
+
+
+@test()
+def shared_and_swapped():
+    """The page starts another file just as the owner presses Download. The press was for the first, so nothing comes
+    of it. The card then says which it is, and that's the one it brings."""
+    id = held_back('owners')
+    time.sleep(1)
+    interface("""(window.swapped = new MutationObserver(() => {
+        if (!document.getElementById('ai-card').textContent.includes('named')) return;
+        window.swapped.disconnect(); document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1;
+    })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1""")
+    in_page(id, "location = 'https://cdn.example.net/named?as=other.stl'")
+    until('the press', lambda: interface('!!window.pressed'))
+    time.sleep(3)
+    if loose(): yield f'it came: {loose()}'
+    if interface("document.getElementById('ai-card').hidden"): yield 'the card went'
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('the file', loose)
+    if loose() != ['other.stl']: yield f'it brought {loose()}'
+    yield from comes('from the card')
+    theirs_again(id)
+
+
+@test()
+def shared_and_a_page_instead():
+    """The site gives the file once, and a page to whoever asks again. The owner is shown it."""
+    id = held_back('once')
+    time.sleep(1)
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    shown = until('the page', lambda: interface("[...drift.S.tabs.values()].find(tab => tab.url.includes('/once') && drift.model.showing().includes(tab.id))?.id"))
+    if interface(f"!!drift.S.tabs.get('{shown}').had") or loose(): yield f'marked, or it came: {loose()}'
+    theirs_again(shown); theirs_again(id)
 
 
 @test()
@@ -1337,15 +1401,20 @@ try:
     everything = ['card', *cases, *(name for name in longer if name != 'card')]
     if given.off: everything = [name for name in everything if given.off in (cases.get(name, {}).get('off'), guards.get(name))]
     if given.only: everything = [name for name in everything if name in re.split('[, ]+', given.only)]
+    part, parts = map(int, given.part.split('/'))
+    # Each part starts with the card, as the whole does.
+    everything = [name for name in everything if name == 'card'] + [name for name in everything if name != 'card'][part - 1::parts]
     for name in everything:
+        since = time.time()
         wrong = wrong_with(name)
         count += 1
+        took = time.time() - since
         if given.off:
             wrongs += not wrong
             say(f'ok    {name} fails without {given.off} ({str(wrong[0])[:110]})' if wrong else f'WRONG {name} still passes without {given.off}')
         else:
             wrongs += bool(wrong)
-            say(f'WRONG {name}\n      ' + '\n      '.join(map(str, wrong)) if wrong else f'ok    {name}')
+            say(f'WRONG {name}\n      ' + '\n      '.join(map(str, wrong)) if wrong else f'ok    {name} ({took:.0f} s)')
         if drift.poll() is not None: raise Exception('Drift ended')
     if past_views := [each for each in asked if each.startswith('HOME')]: say(f'home was asked: {past_views}')
 except Exception as error:
