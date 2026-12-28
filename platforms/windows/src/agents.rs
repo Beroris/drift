@@ -78,6 +78,8 @@ struct State {
     going: HashMap<String, std::time::Instant>,
     /// When each page last finished loading, and whether it loaded.
     arrived: HashMap<String, (std::time::Instant, bool)>,
+    /// When a tool last pressed something in a tab.
+    acted: HashMap<String, std::time::Instant>,
     made: u64,
 }
 
@@ -241,6 +243,12 @@ pub fn leaving(id: &str) -> bool {
 /// A page has closed: nothing more can come from it.
 pub fn shut(id: &str) {
     state(|state| state.leaving.remove(id));
+    crate::fetch::unlinked(id);
+}
+
+/// A tool is about to press something in a tab.
+fn acted(id: &str) {
+    state(|state| state.acted.insert(id.to_string(), std::time::Instant::now()));
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -408,6 +416,14 @@ pub fn unshare(id: &str) {
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
+    // What a tool just pressed may be a file that's still on its way. It doesn't become the owner's.
+    let recent = state(|state| state.acted.remove(id)).is_some_and(|when| when.elapsed() < std::time::Duration::from_millis(crate::fetch::PERMIT));
+    if kept
+        && recent
+        && let Some(webview) = crate::view::webview(id)
+    {
+        let _ = unsafe { webview.Stop() };
+    }
     let mut naps = Vec::new();
     let had = state(|state| {
         if kept {
@@ -1198,8 +1214,14 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             }
             crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
         }
-        "click" => click(&short, &id, &word("selector"), None, done),
-        "type" => typing(&short, &id, &args, done),
+        "click" => {
+            acted(&id);
+            click(&short, &id, &word("selector"), None, done);
+        }
+        "type" => {
+            acted(&id);
+            typing(&short, &id, &args, done);
+        }
         "fill" => {
             let fields = args["fields"].clone();
             script(&id, "fill", json!({ "fields": fields }), SCRIPT_WAIT, move |result| done(result.map(|count| json!({ "text": format!("Filled in {count} field{} in {short}.", if count == 1 { "" } else { "s" }) }))));

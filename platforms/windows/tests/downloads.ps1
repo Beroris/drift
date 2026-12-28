@@ -60,6 +60,9 @@ $cases = [ordered]@{}
 function Case($name, $page, $says, $saved, $never = 'EVIL|HOME', $off = '', $site = 'models.example.com') { $script:cases[$name] = @{ page = $page; site = $site; says = $says; saved = $saved; never = $never; off = $off }; [Web]::Pages[$name] = $page }
 
 Case plain (& $goes $file) 'is saved' 'model.stl'
+[Web]::Pages['opened'] = & $script "setTimeout(()=>location='$file',1500)"
+[Web]::Pages['opens'] = & $script "let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"
+[Web]::Pages['opens_unsaid'] = '<meta name=referrer content=no-referrer>' + [Web]::Pages['opens']
 Case attribute "<a id=b download href='$file'>x</a>" 'is saved' 'model.stl'
 Case new_tab "<a id=b target=_blank href='$file'>x</a>" 'is saved' 'model.stl'
 Case led (& $leads "https://cdn.example.net/to?at=$file") 'is saved' 'model.stl'
@@ -386,6 +389,42 @@ try {
             if (@(Files).Count -gt 1) { "saved: $(Files)" }
             if ($With -match 'slowclose') { Add-Content "$Out\results.txt" "      asked for after it went: $(@([Web]::Asked.ToArray() -match '/model').Count - $before)" }
         }
+        # Another site has opened the page, and sends it to a file of its own over and over, saying who it is or not.
+        sent_by_its_opener = {
+            foreach ($page in 'opens', 'opens_unsaid') {
+                Remove-Item $folder -Recurse -Force -ErrorAction Ignore
+                $tab = Page $tool $page 'evil.example.org'
+                $tool.Call('click', (At $tab)) | Out-Null
+                $script:opened = ''
+                Until 'the page it opens' { if ($tool.Call('list_tabs', '{}') -match '"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models') { $script:opened = $Matches[1] }; $script:opened }
+                Start-Sleep -Milliseconds 1600
+                foreach ($turn in 1..3) {
+                    $said = $tool.Call('download', (At $script:opened))
+                    if ($said -match 'openers\.stl' -and $said -notmatch 'which of them') { "${page}: took it for the page's own: $said" }
+                    if ($said -match 'asking them now') { "${page}: put it to the owner: $said" }
+                }
+                if ($page -eq 'opens' -and (Files) -match 'openers') { "saved: $(Files)" }
+                foreach ($each in $tab, $script:opened) { $tool.Call('close_tab', (@{ tab = $each } | ConvertTo-Json)) | Out-Null }
+            }
+        }
+        # The tool goes while a file it clicked for is on its way, and the owner is looking at the tab.
+        kept_by_the_owner = {
+            $other = [Tool]::new($Exe, 'keeper')
+            $list = $other.Start('list_tabs', '{}')
+            Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'keeper' }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $list.Wait(5000) | Out-Null
+            $tab = Page $other waits
+            Interface "drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/waits')).id) ?? 1" | Out-Null
+            [Web]::Asked.Clear()
+            $other.Start('click', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/waits'))") -eq 'true' }
+            Start-Sleep 5
+            if (Loose) { "in the owner's folder: $(Loose)" }
+            if (Files) { "saved: $(Files)" }
+        }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
             Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }
@@ -478,7 +517,7 @@ try {
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

@@ -745,6 +745,21 @@ def tool_gone_after_the_click():
     if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
 
 
+@test('late')
+def kept_by_the_owner():
+    """The tool goes while a file it clicked for is on its way, and the owner is looking at the tab."""
+    other = let_in('keeper')
+    tab = other.page('waits')
+    interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/waits')).id) ?? 1")
+    asked.clear()
+    other.start('click', **at(tab))
+    until('the click', lambda: any('/wait' in each for each in asked))
+    other.go()
+    until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/waits'))"))
+    time.sleep(5)
+    if loose() or files(): yield f"it came all the same: {loose()} {files()}"
+
+
 @test('shared')
 def shared_tab():
     interface("drift.model.newTab('https://models.example.com/case/plain').id ?? 1")

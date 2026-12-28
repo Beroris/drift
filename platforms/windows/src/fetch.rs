@@ -28,6 +28,7 @@ use drift_mcp::address;
 use drift_mcp::downloads::{Asked, MOST, Rules, SHORTCUT, Step, beside, on, public, turned_down};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -89,7 +90,7 @@ const WAIT: u64 = 55_000;
 /// How long the page may take to be ready for the click.
 const READY: u64 = 30_000;
 /// How long after the click a file has to set off.
-const PERMIT: u64 = 30_000;
+pub const PERMIT: u64 = 30_000;
 /// How long the engine has to say who really answered, once there's an answer.
 const REAL_WAIT: Duration = Duration::from_secs(5);
 /// How long a file may go with hardly any of it coming before it's given up.
@@ -143,6 +144,8 @@ struct Job {
     listening: Vec<Listening>,
     /// Addresses the page's own frames went to that weren't caught, as another site's are.
     seen: Vec<String>,
+    /// Nothing says whether the page itself wanted this file.
+    unsure: bool,
     /// The page is drawn, and kept awake, until the file has set off.
     held: bool,
     busy: bool,
@@ -276,6 +279,7 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
         main: String::new(),
         listening: Vec::new(),
         seen: Vec::new(),
+        unsure: false,
         held: peek::hold(id),
         busy: true,
         url: String::new(),
@@ -556,12 +560,22 @@ fn paused(number: u64, about: Value) {
     }
     let verb = word(&about["request"]["method"]);
     let from = about["request"]["headers"].as_object().and_then(|headers| headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"))).map(|(_, value)| word(value)).unwrap_or_default();
-    let take = move |tab: &str, request: &Value| {
+    let by = from.clone();
+    let take = move |tab: &str, request: &Value, sure: bool| {
         page::tool(tab, "Fetch.failRequest", &json!({ "requestId": request, "errorReason": "Aborted" }), |_| {});
-        catch(number, &url, &verb, &from);
+        catch(number, &url, &verb, &from, sure);
     };
     if frame == main {
-        return take(&tab, &request);
+        // A page that opened this one, or was opened by it, can send it elsewhere from outside. The engine
+        // writes down which site asked, unless that site won't have it said: then it may be the page
+        // itself if nobody else has hold of the tab.
+        let page = job(|job| job.page.clone()).unwrap_or_default();
+        let ours = if by.is_empty() { !LINKED.with(|linked| linked.borrow().contains(&tab)) } else { address::site(&by) == address::site(&page) };
+        if ours {
+            return take(&tab, &request, true);
+        }
+        let allowed = by.is_empty() && job(|job| job.site.clone()).is_some_and(|site| step(&site, &word(&about["request"]["url"])) == Step::Go);
+        return if allowed { take(&tab, &request, false) } else { go_on(&tab, &request) };
     }
     // A hidden frame of the page's own is a common way to start a file. One from another site isn't
     // the page, and one that goes somewhere the owner hasn't allowed may be nothing to do with it:
@@ -572,7 +586,7 @@ fn paused(number: u64, about: Value) {
         let ours = tree.is_ok_and(|tree| own_frame(&tree["frameTree"], &frame));
         let allowed = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| job.site.clone())).flatten().is_some_and(|site| step(&site, &url) == Step::Go);
         if ours && allowed {
-            return take(&here, &request);
+            return take(&here, &request, true);
         }
         if ours {
             job(|job| job.seen.push(url));
@@ -622,7 +636,7 @@ fn refused(site: &str, address: &str) -> Option<String> {
 }
 
 /// The file has set off for `url`: it's asked for again apart from the page.
-fn catch(number: u64, url: &str, verb: &str, from: &str) {
+fn catch(number: u64, url: &str, verb: &str, from: &str, sure: bool) {
     let Some((site, tab)) = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| (job.site.clone(), job.tab.clone()))).flatten() else { return };
     CAUGHT.with(|caught| *caught.borrow_mut() = Some((tab, url.to_string())));
     if verb != "GET" {
@@ -632,7 +646,7 @@ fn catch(number: u64, url: &str, verb: &str, from: &str) {
         return finish(Err(why));
     }
     let Some(tab) = job(|job| {
-        (job.stage, job.url, job.moved) = (Stage::Asking, url.to_string(), Instant::now());
+        (job.stage, job.url, job.moved, job.unsure) = (Stage::Asking, url.to_string(), Instant::now(), !sure);
         loose(job)
     }) else {
         return;
@@ -667,6 +681,21 @@ fn watch_over(number: u64) {
     after(left.as_millis() as u64 + 100, move || watch_over(number));
 }
 
+thread_local! {
+    /// The pages that opened another, or were opened by one. Either can send the other elsewhere.
+    static LINKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// A page has opened another.
+pub fn linked(id: &str, opener: &str) {
+    LINKED.with(|linked| linked.borrow_mut().extend([id.to_string(), opener.to_string()]));
+}
+
+/// A page has closed.
+pub fn unlinked(id: &str) {
+    LINKED.with(|linked| linked.borrow_mut().remove(id));
+}
+
 /// The page asked for a new window. Says whether that was the file, which then needs none.
 pub fn window(opener: &str, address: &str, arguments: &ICoreWebView2NewWindowRequestedEventArgs) -> bool {
     let Some((number, page)) = job(|job| (job.tab == opener && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone()))).flatten() else { return false };
@@ -679,7 +708,7 @@ pub fn window(opener: &str, address: &str, arguments: &ICoreWebView2NewWindowReq
         return false;
     }
     // Which page it was is only said if the link lets it be, and that isn't known here: the site is enough.
-    catch(number, address, "GET", &format!("{}/", address::site(&by)));
+    catch(number, address, "GET", &format!("{}/", address::site(&by)), true);
     true
 }
 
@@ -1175,12 +1204,13 @@ fn arrived(number: u64) {
     let answer = job(|job| {
         job.got = size as i64;
         // The engine only says that there's no more, which is also what it says when it broke off.
-        let unsure = if !job.url.is_empty() && job.total == 0 && size > 0 { " The site didn't say how large it is, so Drift couldn't check that all of it came." } else { "" };
+        let cut = if !job.url.is_empty() && job.total == 0 && size > 0 { " The site didn't say how large it is, so Drift couldn't check that all of it came." } else { "" };
+        let unsure = if job.unsure { " Another page can send this tab to a file as well, and Drift couldn't tell which of them started this one: check that it's the one you meant." } else { "" };
         tell(job, "done", &path);
         // The page made a `blob:` itself. Otherwise the last address on the way is where it was.
         let from = if job.url.is_empty() { format!("{}, made by the page itself", address::site(&job.page)) } else { address::site(&job.url) };
         json!({
-            "text": format!("The file from {} is saved. What it's called and what it's said to be come from the site.{unsure}{warning}", job.short),
+            "text": format!("The file from {} is saved. What it's called and what it's said to be come from the site.{unsure}{cut}{warning}", job.short),
             "page": { "name": path.file_name().map(|name| name.to_string_lossy().into_owned()), "bytes": size, "type": job.kind, "path": path.to_string_lossy(), "page_site": address::site(&job.page), "came_from": from },
         })
     });
