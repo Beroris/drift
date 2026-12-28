@@ -40,6 +40,8 @@ struct State {
     asking: HashMap<String, Vec<Task>>,
     /// While the shared jar's extensions are loaded again: what waits for that.
     held: Option<Vec<Task>>,
+    /// Where the pages that wait for their extensions are to go.
+    going: HashMap<String, Rc<RefCell<String>>>,
 }
 
 type Task = Box<dyn FnOnce()>;
@@ -100,7 +102,11 @@ pub fn options(environment: &ICoreWebView2Environment3, jar: &str) -> Option<(IC
 
 /// A page has been closed. When it was the last of its jar, the jar's helper page goes as well.
 pub fn left(id: &str) {
-    let jar = state(|state| state.of.remove(id)).unwrap_or_default();
+    let jar = state(|state| {
+        state.going.remove(id);
+        state.of.remove(id)
+    })
+    .unwrap_or_default();
     if jar.is_empty() {
         return;
     }
@@ -150,11 +156,37 @@ pub fn hold() {
     });
 }
 
-/// The shared jar's extensions are as they should be.
-pub fn release() {
-    for then in state(|state| state.held.take()).into_iter().flatten() {
+/// The shared jar's extensions are as they should be. False if nothing was held any more.
+pub fn release() -> bool {
+    let Some(held) = state(|state| state.held.take()) else { return false };
+    for then in held {
         then();
     }
+    true
+}
+
+/// Sends a page to an address once its jar has its extensions. One that's sent somewhere else while it
+/// waits only goes there.
+pub fn visit(id: &str, jar: &str, webview: &ICoreWebView2, address: String) {
+    if let Some(going) = state(|state| state.going.get(id).cloned()) {
+        *going.borrow_mut() = address;
+        return;
+    }
+    let going = Rc::new(RefCell::new(address));
+    state(|state| state.going.insert(id.to_string(), going.clone()));
+    let (id, page) = (id.to_string(), webview.clone());
+    enter(jar, webview, move || {
+        state(|state| {
+            // The name may be another page's by now.
+            if state.going.get(&id).is_some_and(|now| Rc::ptr_eq(now, &going)) {
+                state.going.remove(&id);
+            }
+        });
+        let address = going.take();
+        unsafe {
+            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
+        }
+    });
 }
 
 /// Sees to a jar the first time one of its pages is made: its settings, and its extensions. `then`

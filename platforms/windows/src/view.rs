@@ -466,12 +466,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
                     if let Some(address) = address {
                         crate::media::starting(&name, &page, &address);
                         // In a jar that has only now been opened, once its extensions are there.
-                        let there = page.clone();
-                        let go = move || {
-                            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
-                        };
-                        // Drift's helper is what the extensions themselves wait for.
-                        if name == ext::BRIDGE { go() } else { jars::enter(&jar, &there, go) }
+                        jars::visit(&name, &jar, &page, address);
                     }
                 };
                 if id.starts_with('~') {
@@ -1880,11 +1875,7 @@ pub fn navigate(id: &str, address: &str) {
         }
     });
     if let Some(webview) = webview {
-        let (page, address) = (webview.clone(), address.to_string());
-        // After what it was made with, if that still waits for the jar's extensions.
-        jars::enter(&jars::of(id), &webview, move || unsafe {
-            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
-        });
+        jars::visit(id, &jars::of(id), &webview, address.to_string());
     }
 }
 

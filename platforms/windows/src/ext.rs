@@ -538,10 +538,20 @@ pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
                 match loaded {
                     Ok(extension) => {
                         loaded_as("", &id, now);
+                        want_off(&id, None);
                         then(describe(&extension).unwrap_or(Value::Null));
                         jars::restock(vec![id]);
                     }
-                    Err(error) => then(json!({ "error": error })),
+                    Err(error) => {
+                        // What the engine never took isn't kept, or it would be waited for at every start.
+                        each(move |found| {
+                            if !found.is_empty() && !found.iter().any(|extension| id_in(extension) == id) {
+                                let _ = std::fs::remove_file(record_path(&id));
+                                let _ = std::fs::remove_dir_all(folder().join(&id));
+                            }
+                        });
+                        then(json!({ "error": error }));
+                    }
                 }
                 changed();
             });
@@ -557,6 +567,10 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
         unsafe {
             let _ = match enable {
                 Some(on) => {
+                    // One that's being loaded again is left as this says, not as it was.
+                    if wanted_off(&id).is_some() {
+                        want_off(&id, Some(!on));
+                    }
                     let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
                         if let Some(then) = then.take() {
                             then(json!(result.is_ok()));
@@ -674,6 +688,23 @@ pub fn loaded_as(jar: &str, id: &str, stamp: Option<String>) {
     let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
 }
 
+/// While an extension is loaded again, which turns it on: whether it's to be off after. Kept with the
+/// notes, so that it's still known if Drift stops before that's done.
+fn wanted_off(id: &str) -> Option<bool> {
+    notes().get("off")?.get(id)?.as_bool()
+}
+
+fn want_off(id: &str, off: Option<bool>) {
+    let mut noted = notes();
+    let mut all = noted.get("off").and_then(Value::as_object).cloned().unwrap_or_default();
+    match off {
+        Some(off) => all.insert(id.to_string(), json!(off)),
+        None => all.remove(id),
+    };
+    noted.insert("off".into(), Value::Object(all));
+    let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
+}
+
 /// Writes down, where the blocker's own script looks, whether cookie banners are to be hidden.
 /// True if that's news. Done once the settings have been read and before the engine starts, too.
 pub fn tell_blocker() -> bool {
@@ -701,14 +732,17 @@ pub fn settled() {
 /// Loads an extension of the shared jar again from its files, and leaves it off if it was. What it has
 /// stored stays. `last` is let go of when that's done, however it went.
 fn load_again(extension: &ICoreWebView2BrowserExtension, last: Rc<jars::Last>) {
-    let on = unsafe { flag(|value| extension.IsEnabled(value)) };
     let id = id_in(extension);
+    let off = wanted_off(&id).unwrap_or_else(|| unsafe { !flag(|value| extension.IsEnabled(value)) });
+    want_off(&id, Some(off));
     let now = stamp(&id);
     load(&folder().join(&id), move |loaded| {
         log!("extensions: {id} loaded again, its files are new: {}", loaded.is_ok());
         let Ok(extension) = loaded else { return };
-        if on {
+        // Asked again, as it may have been turned on or off meanwhile.
+        if !wanted_off(&id).unwrap_or(off) {
             loaded_as("", &id, now);
+            want_off(&id, None);
             return changed();
         }
         // Loading one turns it on.
@@ -716,6 +750,7 @@ fn load_again(extension: &ICoreWebView2BrowserExtension, last: Rc<jars::Last>) {
             let _ = &last;
             if result.is_ok() {
                 loaded_as("", &id, now.clone());
+                want_off(&id, None);
             }
             changed();
             Ok(())
@@ -730,7 +765,11 @@ fn load_again(extension: &ICoreWebView2BrowserExtension, last: Rc<jars::Last>) {
 /// starts its page, and looks for updates in a while.
 pub fn start() {
     // Pages aren't kept waiting for long, whatever becomes of the extensions.
-    app::after(HOLD_LIMIT, jars::release);
+    app::after(HOLD_LIMIT, || {
+        if jars::release() {
+            log!("extensions: still being loaded again after {HOLD_LIMIT} ms, pages go on without");
+        }
+    });
     let place = folder().join("helper");
     let _ = std::fs::create_dir_all(&place);
     let mut stale = false;
@@ -754,7 +793,13 @@ pub fn start() {
             open_bridge();
         }
         let outdated = outdated("");
-        let last = jars::Last::new(jars::release);
+        let any = !outdated.is_empty();
+        let last = jars::Last::new(move || {
+            // The other jars didn't wait for it, and may have taken one for on that is off.
+            if !jars::release() && any {
+                jars::restock(Vec::new());
+            }
+        });
         for extension in found.iter().filter(|extension| outdated.contains(&id_in(extension))) {
             load_again(extension, last.clone());
         }
