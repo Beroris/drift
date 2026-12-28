@@ -133,7 +133,7 @@ export function save() {
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   const value = {
     v: 1,
-    tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id)).map(keep),
+    tabs: [...S.tabs.values()].filter((tab) => listed.has(tab.id) && tab.fetching === undefined).map(keep),
     spaces: S.spaces.map(({ id, name, pinned, tree, tabs, tabTree, active, splits, icon, hue, own, lock }) => ({ id, name, pinned, tree, tabs, tabTree, active, splits: splits.map((split) => ({ tree: split.tree })), icon, hue, own, lock })),
     essentials: S.essentials,
     space: S.space,
@@ -608,9 +608,11 @@ function neighbour(here, id) {
  * A tab closed straight after a page opened it leads back to that page. `forget` leaves it out
  * of the tabs that can be reopened.
  */
-export function closeTab(id, { forget = false } = {}) {
+/** `quiet` is for one that goes by itself, behind what the owner is at: the keyboard stays where it is. */
+export function closeTab(id, { forget = false, quiet = false } = {}) {
   const tab = S.tabs.get(id);
   if (!tab) return;
+  const front = current()?.id;
   if (glanceOf(id)) return closeGlance({ glance: glanceOf(id) });
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   S.picked.delete(id);
@@ -638,7 +640,7 @@ export function closeTab(id, { forget = false } = {}) {
     send('view.close', { id });
   }
   const now = current();
-  if (now) activate(now.id);
+  if (now && !(quiet && now.id === front)) activate(now.id);
   changed();
 }
 
@@ -667,6 +669,8 @@ export function navigate(id, url, chosen = true) {
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   tab.url = url;
   tab.crashed = false;
+  // Made only to fetch a file, it's the owner's to keep now: see agents.js.
+  delete tab.fetching;
   if (tab.had && chosen) {
     // What the tool did in the old page can't follow them to a new one.
     if (tab.lent) send('ai.unshare', { id });

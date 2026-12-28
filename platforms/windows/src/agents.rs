@@ -299,11 +299,11 @@ fn touch(id: &str) {
 }
 
 /// Has a page drawn to be looked at. One that was out of sight is told so.
-fn draw(id: &str) {
+pub fn draw(id: &str) -> bool {
     if !peek::drawn(id) {
         touch(id);
     }
-    peek::hold(id);
+    peek::hold(id)
 }
 
 /// A tool has one of the owner's tabs loaded again, which has had no page for a while. What the page does as it

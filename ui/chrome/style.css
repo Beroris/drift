@@ -847,7 +847,9 @@ body:not(.dragging) .tab.strayed:not(.playing, .naming):hover > :is(.face, .glan
 #ai-card .who { color: var(--text); font-weight: 500; }
 #ai-card .why { margin: 0; color: var(--text); overflow-wrap: anywhere; max-height: 5.4em; overflow: auto; }
 #ai-card .note { margin: 0; color: var(--faint); font-size: 12px; line-height: 1.45; }
-#ai-card .file { margin: 0; color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#ai-card .file { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+#ai-card .file span { display: block; }
+#ai-card .site { color: var(--text); }
 #ai-card .none { margin: 0; padding: 8px; color: var(--faint); font-size: 12px; }
 #ai-card .pick { display: flex; flex-direction: column; gap: 2px; max-height: 196px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
 #ai-card .choice { display: flex; align-items: center; gap: 9px; height: 32px; flex: none; padding: 0 8px; border-radius: 7px; color: var(--muted); text-align: left; transition: background 0.12s, color 0.12s; }

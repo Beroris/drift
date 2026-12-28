@@ -26,6 +26,7 @@ parser.add_argument('--with', dest='more', default='')
 parser.add_argument('--out', default='/tmp/drift-downloads')
 parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
 given = parser.parse_args()
+if not re.fullmatch(r'(\d+)/(\d+)', given.part) or not 1 <= int(given.part.split('/')[0]) <= int(given.part.split('/')[1]): parser.error('--part is like 2/4')
 DRIFT, OUT = os.path.realpath(given.drift), pathlib.Path(given.out).resolve()
 UI = pathlib.Path(__file__).resolve().parents[3] / 'ui'
 SITE, CDN, EVIL, BAD = '25.0.0.11', '25.0.0.12', '25.0.0.13', '25.0.0.14'
@@ -860,7 +861,7 @@ def says_yes(tabs):
     if said != 'Download': yield f'the card offers: {said}'
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
     yield from comes('from the card')
-    try: until('the tab it came in going', lambda: interface('drift.S.tabs.size') <= tabs)
+    try: until('the tab it came in going', lambda: interface('drift.S.tabs.size') <= tabs and not interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('model.stl'))"))
     except Exception: yield 'the tab it came in is still there'
 
 
@@ -1228,24 +1229,60 @@ def shared_and_made_there():
 
 @test()
 def shared_and_swapped():
-    """The page starts another file just as the owner presses Download. The press was for the first, so nothing comes
-    of it. The card then says which it is, and that's the one it brings."""
+    """The page starts another file while the card asks about the owner's, and it looks much the same. The card stays
+    with the first, and Download brings that. Then it asks about the other, and a second press at once doesn't count."""
     id = held_back('owners')
-    time.sleep(1)
-    interface("""(window.swapped = new MutationObserver(() => {
-        if (!document.getElementById('ai-card').textContent.includes('named')) return;
-        window.swapped.disconnect(); document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1;
-    })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1""")
     in_page(id, "location = 'https://cdn.example.net/named?as=other.stl'")
-    until('the press', lambda: interface('!!window.pressed'))
     time.sleep(3)
     if loose(): yield f'it came: {loose()}'
-    if interface("document.getElementById('ai-card').hidden"): yield 'the card went'
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    says = "document.querySelector('#ai-card .rest')?.textContent"
+    if interface(says) != '/model.stl': yield f'the card says {interface(says)}'
+    interface("[1, 2].forEach(() => document.querySelector('#ai-card [data-ai=yes]').click()) ?? 1")
     until('the file', loose)
-    if loose() != ['other.stl']: yield f'it brought {loose()}'
+    if interface(says) != '/named?as=other.stl': yield f'the card then says {interface(says)}'
+    time.sleep(2)
+    if loose() != ['model.stl']: yield f'it brought {loose()}'
     yield from comes('from the card')
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('the other', loose)
+    if loose() != ['other.stl']: yield f'it then brought {loose()}'
+    yield from comes('from the card again')
     theirs_again(id)
+
+
+@test()
+def shared_and_gone_on():
+    """The owner goes somewhere else in the tab the file is coming in. The tab stays when the file is done."""
+    id = held_back('slowly')
+    time.sleep(1)
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('the file on its way', loose)
+    coming = "[...drift.S.tabs.values()].find(tab => tab.fetching)"
+    fresh = until('the tab it comes in', lambda: interface(f"{coming}?.id"))
+    interface(f"drift.model.navigate('{fresh}', 'https://models.example.com/page?theirs') ?? 1")
+    until('the file being whole', lambda: [(downloads / each).stat().st_size for each in loose()] == [24000], 25)
+    time.sleep(2)
+    if not interface(f"!!drift.S.tabs.get('{fresh}')"): yield 'their page was closed'
+    yield from comes('from the card')
+    theirs_again(fresh); theirs_again(id)
+
+
+@test()
+def shared_and_far_off():
+    """A name as long as they come can't push the end of the site's out of sight, and the page is there to be opened."""
+    id = held_back('owners')
+    far = '.'.join(['accounts-example-com'] * 11) + '.example.org'
+    interface(f"import('/chrome/agents.js').then(agents => agents.withheld({{ id: '{id}', url: 'https://{far}/' + 'a'.repeat(300) + '.stl' }})) && 1")
+    time.sleep(1)
+    interface("document.querySelector('#ai-card [data-ai=no]').click()")
+    until('the next', lambda: interface("document.querySelector('#ai-card .site')?.textContent") == far)
+    if not interface("(() => { const card = document.getElementById('ai-card').getBoundingClientRect(), site = document.querySelector('#ai-card .site').getBoundingClientRect(); return site.bottom < card.bottom && card.bottom <= innerHeight && document.querySelector('#ai-card .site').scrollWidth <= Math.ceil(site.width); })()"): yield "the site's name is cut"
+    if not interface("document.querySelector('#ai-card .rest').textContent.endsWith('.stl')"): yield 'the end of the file is cut'
+    time.sleep(1)
+    interface("document.querySelector('#ai-card [data-ai=page]').click()")
+    fresh = until('the page afresh', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.url.endsWith('/case/owners'))?.id"))
+    if loose(): yield f'it came: {loose()}'
+    theirs_again(fresh); theirs_again(id)
 
 
 @test()
@@ -1254,7 +1291,7 @@ def shared_and_a_page_instead():
     id = held_back('once')
     time.sleep(1)
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
-    shown = until('the page', lambda: interface("[...drift.S.tabs.values()].find(tab => tab.url.includes('/once') && drift.model.showing().includes(tab.id))?.id"))
+    shown = until('the page', lambda: interface("[...drift.S.tabs.values()].find(tab => tab.url.includes('cdn.example.net/once') && drift.model.showing().includes(tab.id))?.id"))
     if interface(f"!!drift.S.tabs.get('{shown}').had") or loose(): yield f'marked, or it came: {loose()}'
     theirs_again(shown); theirs_again(id)
 

@@ -56,6 +56,8 @@ export const isMini = (id) => minis.has(id);
 
 /** The address of the page in a mini window, or nothing. */
 export const miniAt = (id) => minis.get(id)?.url ?? '';
+/** The tab that opened one, whose sign-ins it has. */
+export const miniFrom = (id) => minis.get(id)?.opener ?? null;
 
 /** Makes the page a tab of the main window. It isn't loaded again: the page itself moves. */
 async function keep(mini) {

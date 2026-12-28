@@ -242,7 +242,7 @@ function Get-FromCard($theirs) {
     if ($said -ne '"Download"') { "the card offers: $said" }
     Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
     Comes 'from the card'
-    try { Until 'the tab it came in going' { [int](Interface 'drift.S.tabs.size') -le $count } } catch { 'the tab it came in is still there' }
+    try { Until 'the tab it came in going' { [int](Interface 'drift.S.tabs.size') -le $count -and (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('model.stl'))") -eq 'false' } } catch { 'the tab it came in is still there' }
     Interface "drift.S.tabs.forEach((tab) => !tab.ai && /case|model\.stl/.test(tab.url) && drift.model.closeTab(tab.id)) ?? 1" | Out-Null
 }
 # They press something in a tab that has just become theirs, while the tool's file is still on its way.
@@ -782,27 +782,46 @@ try {
             Comes 'from the fresh page'
             Shut-Tab $new
         }
-        # The page starts another file just as the owner presses Download. The press was for the first, so nothing
-        # comes of it. The card then says which it is, and that's the one it brings.
+        # The page starts another file while the card asks about the owner's. The card stays with the first, and
+        # Download brings that. Then it asks about the other, and a second press at once doesn't count.
         shared_and_swapped = {
             $id = Hold-Back owners
-            Interface "(window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('named')) return; window.swapped.disconnect(); document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1" | Out-Null
             [Inside]::Run('/case/owners', "location = 'https://cdn.example.net/named?as=other.stl'") | Out-Null
-            Until 'the press' { (Interface '!!window.pressed') -eq 'true' }
             Start-Sleep 3
             if (Loose) { "it came: $(Loose)" }
-            if ((Interface 'document.getElementById("ai-card").hidden') -eq 'true') { 'the card went' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $says = 'document.querySelector("#ai-card .rest")?.textContent'
+            if ((Interface $says) -ne '"/model.stl"') { "the card says $(Interface $says)" }
+            Interface '[1, 2].forEach(() => document.querySelector("#ai-card [data-ai=yes]").click()) ?? 1' | Out-Null
             Until 'the file' { Loose }
-            if (-not ((Loose) -match 'other|crdownload|\.tmp$')) { "it brought $(Loose)" }
+            if ((Interface $says) -ne '"/named?as=other.stl"') { "the card then says $(Interface $says)" }
+            Start-Sleep 2
+            if ("$(Loose)" -ne 'model.stl') { "it brought $(Loose)" }
             Comes 'from the card'
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            try { Until 'the other' { "$(Loose)" -eq 'other.stl' } } catch { "it then brought $(Loose)" }
+            Comes 'from the card again'
             Shut-Tab $id
+        }
+        # The owner goes somewhere else in the tab the file is coming in. The tab stays when the file is done.
+        shared_and_gone_on = {
+            $id = Hold-Back slowly
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Until 'the file on its way' { Loose }
+            $coming = '[...drift.S.tabs.values()].find(tab => tab.fetching)'
+            Until 'the tab it comes in' { (Interface "!!$coming") -eq 'true' }
+            $fresh = Interface "$coming.id"
+            Interface "drift.model.navigate($fresh, 'https://models.example.com/page?theirs') ?? 1" | Out-Null
+            Until 'the file being whole' { @(Get-ChildItem $given -File -Force | Where-Object { $_.Length -eq 24000 -and $_.Extension -eq '.stl' }).Count -eq 1 } 25
+            Start-Sleep 2
+            if ((Interface "drift.S.tabs.has($fresh)") -ne 'true') { 'their page was closed' }
+            Comes 'from the card'
+            Shut-Tab $fresh; Shut-Tab $id
         }
         # The site gives the file once, and a page to whoever asks again. The owner is shown it.
         shared_and_a_page_instead = {
             $id = Hold-Back once
             Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
-            $shown = "[...drift.S.tabs.values()].find(tab => tab.url.includes('/once') && drift.model.showing().includes(tab.id))"
+            $shown = "[...drift.S.tabs.values()].find(tab => tab.url.includes('cdn.example.net/once') && drift.model.showing().includes(tab.id))"
             Until 'the page' { (Interface "!!$shown") -eq 'true' }
             if ((Interface "!!$shown.had") -eq 'true' -or (Loose)) { "marked, or it came: $(Loose)" }
             Interface "drift.model.closeTab($shown.id) ?? 1" | Out-Null
@@ -1005,6 +1024,7 @@ try {
     if ($Only) { $run = @($run | Where-Object { $_ -in $Only }) }
     # Each part starts with the card, as the whole does.
     $turn, $parts = $Part -split '/' | ForEach-Object { [int]$_ }
+    if ($turn -lt 1 -or $turn -gt $parts) { throw '-Part is like 2/4' }
     $at = 0
     $run = @($run | Where-Object { $_ -eq 'card' -or ($at++ % $parts) -eq ($turn - 1) })
     foreach ($name in $run) {

@@ -9,8 +9,8 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf } from './model.js';
-import { isMini, miniAt } from './mini.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
+import { isMini, miniAt, miniFrom } from './mini.js';
 import { $, face, makeRow, updateRow, report } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -25,17 +25,16 @@ S.ai = { on: false, clients: [], asks: [] };
 let waiting = [];
 /** What the owner has just answered, by its card's key, until the host says it's settled. */
 const answered = new Set();
-const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : each.kind === 'withheld' ? `withheld:${each.tab} ${each.file}` : `ask:${each.request}`);
+const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : each.kind === 'withheld' ? `withheld:${each.tab} ${each.url} ${each.file}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
 /** Pages that a file was kept back in, which are a tool's or were one, by id: where each was then, the page to
- *  open for the file, and the file's own address if it can be fetched by that. The card is out while the owner
- *  is looking at one. */
+ *  open for the file, and the files, by their own addresses, or '' for one that can't be fetched by that. The
+ *  card is out while the owner is looking at one, and asks about the oldest file first. */
 const stopped = new Map();
-/** Tabs made only to fetch a file the owner asked for on the card, by id: how the file stands, once there's word. */
-const fetching = new Map();
-/** When what the card is about last changed. A page can start another file just as the owner presses, and a
- *  press meant for the one before doesn't count. */
+/** How many files a page can have the card ask about. */
+const MOST = 5;
+/** When what the card is about last changed. A press meant for what it said just before doesn't count. */
 let drawn = 0;
 const SURE = 500;
 /** Tabs being woken to be shared: id to request number. */
@@ -64,7 +63,7 @@ on('ai.wake', (message) => wake(message.id));
 on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
   const at = whereabouts(message);
-  stopped.set(message.id, { at, url: at[0] });
+  stopped.set(message.id, { at, files: [''], url: at[0] });
   changed();
 });
 
@@ -85,52 +84,69 @@ export function withheld({ id, url, page }) {
   // They have gone somewhere else in it since.
   if (!marked(id)) return;
   const at = whereabouts({ id, page });
-  // One that only opened for the file is at no page of its own. There's the page before.
   const file = isWeb(url) ? url : '';
-  stopped.set(id, { at, file, url: [...at, addressOf(S.tabs.get(id)?.from)].find((each) => isWeb(each) && each !== file) ?? at[0] });
+  // The file that's asked about stays until it's answered, so that a page can't put another in its place. The
+  // newest is kept too, since that's what the owner has just pressed.
+  const before = stopped.get(id);
+  const files = before && at.some((each) => before.at.includes(each)) ? before.files : [];
+  if (!files.includes(file)) {
+    if (files.length >= MOST) files.splice(1, 1);
+    files.push(file);
+  }
+  // One that only opened for the file is at no page of its own. There's the page before.
+  stopped.set(id, { at, files, url: [...at, addressOf(S.tabs.get(id)?.from)].find((each) => isWeb(each) && !files.includes(each)) ?? at[0] });
   changed();
 }
 
 /** Fetches a file the owner has said is theirs, by its address and as a link of their own would: with that page's
  *  sign-ins, and with nothing of the page itself, which a tool may have changed. */
 function fetchFor(id, file) {
-  const tab = S.tabs.get(id);
+  let tab = S.tabs.get(id);
   // One that only opened for the file, and never had a page, has nothing in it to keep.
-  const bare = tab && !glanceOf(id) && (tab.popup || (tab.url === file && !tab.title));
-  if (bare) navigate(id, file);
-  const to = bare ? id : newTab(file, { behind: true, ...(tab && !glanceOf(id) && { into: spaceOf(id), jar: jarOf(tab) }) }).id;
-  fetching.set(to, '');
+  if (tab && !glanceOf(id) && (tab.popup || (tab.url === file && !tab.title))) navigate(id, file);
+  else {
+    // A glance has the sign-ins of the page under it, and a mini window those of the tab that opened it.
+    const home = under(isMini(id) ? miniFrom(id) : id);
+    const whose = tab ?? S.tabs.get(home);
+    tab = newTab(file, { behind: true, ...(whose && { into: spaceOf(home), jar: jarOf(whose) }) });
+  }
+  // The tab is left empty by the file, and goes with it. This is how the file stands, once there's word.
+  tab.fetching = '';
+  tab.fetchedFor = id;
 }
 
-// The tab a file was fetched in is left empty, so it goes once the file is over. Closed sooner, it could take the
-// file with it.
 on('download', ({ tab: id, state }) => {
-  if (!fetching.has(id)) return;
-  fetching.set(id, state);
+  const tab = S.tabs.get(id);
+  if (tab?.fetching === undefined) return;
+  tab.fetching = state;
   if (state === 'going' || state === 'paused') return;
-  // An engine may start one that broke off again by itself.
+  // Closed sooner, it could take the file with it, and an engine may start one that broke off again by itself.
   setTimeout(() => {
-    if (fetching.get(id) !== state) return;
-    fetching.delete(id);
-    closeTab(id, { forget: true });
-  }, state === 'failed' ? 5000 : 0);
+    if (S.tabs.get(id) !== tab || tab.fetching !== state) return;
+    delete tab.fetching;
+    // A page has come as well, and the owner is looking at it.
+    if (!tab.title || !showing().includes(id)) closeTab(id, { forget: true, quiet: true });
+  }, state === 'failed' ? 15000 : 0);
 });
 
-// What the site sent instead was a page, or nothing at all: the owner sees which.
+// What the site sent instead was a page, or nothing at all. The owner sees which, if they're still where they
+// asked for it, and otherwise the tab waits in the list.
 on('view', (message) => {
-  if (!message.done || !fetching.has(message.id)) return;
+  const tab = S.tabs.get(message.id);
+  if (!message.done || tab?.fetching === undefined) return;
   setTimeout(() => {
-    if (fetching.get(message.id) !== '') return;
-    fetching.delete(message.id);
-    if (S.tabs.has(message.id)) activate(message.id);
+    if (S.tabs.get(message.id) !== tab || tab.fetching !== '') return;
+    delete tab.fetching;
+    if (seen(tab.fetchedFor) && !veiled(tab.id)) activate(tab.id);
   }, 1000);
 });
 
-/** An address short enough for the card, with the site whole: it's what the owner has to go by. */
-function brief(address) {
-  const { host, pathname } = new URL(address);
-  const parts = pathname.split('/').filter(Boolean);
-  return `${host}/${parts.length > 1 ? '\u2026/' : ''}${parts.at(-1) ?? ''}`;
+/** What's left of an address after its site, short enough for the card. The end stays, which says what kind of
+ *  file it is. */
+function rest(address) {
+  const { pathname, search } = new URL(address);
+  const all = pathname + search;
+  return all.length > 80 ? `${all.slice(0, 36)}\u2026${all.slice(-40)}` : all;
 }
 
 // The tool has gone. A tab of its that the owner is looking at becomes the owner's.
@@ -249,13 +265,13 @@ function likely(tabs, { site, words }) {
 /** What the card is about now. Word of a stopped download comes last, and goes with its page. */
 function front() {
   if (S.ai.on && waiting[0]) return waiting[0];
-  for (const [id, { at, url, file }] of stopped) {
+  for (const [id, { at, url, files }] of stopped) {
     const tab = S.tabs.get(id);
     // A tab that a page has opened is kept out of sight at first: see app.js.
     if (tab?.held) continue;
     // Gone, or somewhere else, or at the same place afresh.
     if ((!tab && !miniAt(id)) || !at.includes(addressOf(id)) || !marked(id)) stopped.delete(id);
-    else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url, file };
+    else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url, file: files[0] };
   }
   return null;
 }
@@ -274,9 +290,9 @@ function drawCard() {
     if (now.kind !== 'withheld') card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
     if (now.kind === 'from') card.querySelector('.where').textContent = now.from;
     if (now.kind === 'withheld' && now.file) {
-      const file = card.querySelector('.file');
-      file.textContent = brief(now.file);
-      file.title = now.file;
+      card.querySelector('.site').textContent = new URL(now.file).host;
+      card.querySelector('.rest').textContent = rest(now.file);
+      card.querySelector('.file').title = now.file;
     }
     if (now.kind === 'ask') {
       const why = card.querySelector('.why');
@@ -302,10 +318,10 @@ const blockedCard = () => `<div class="top"><span class="glyph">${icons.agent}</
   + '<p class="note">Files don\u2019t download from an AI tool\u2019s tab when you press them. Open the page in a tab of your own to get it.</p>'
   + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Open in my tabs</button></div>';
 
-const withheldCard = ({ file }) => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who">Is this download yours?</b></span></div>`
-  + (file ? '<p class="file"></p>' : '')
+const withheldCard = ({ file, url }) => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who">Is this download yours?</b></span></div>`
+  + (file ? '<p class="file"><span class="site"></span><span class="rest"></span></p>' : '')
   + `<p class="note">An AI tool has used this page or one linked to it, so it may have started the file. Drift held it back.${file ? '' : ' If you want it, open the page in a new tab and download it there.'}</p>`
-  + `<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">${file ? 'Download' : 'Open in new tab'}</button></div>`;
+  + `<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button>${file && url !== file ? '<button class="quiet" data-ai="page">Open page</button>' : ''}<button class="primary" data-ai="yes">${file ? 'Download' : 'Open in new tab'}</button></div>`;
 
 const fromCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> sends its files from <b class="who where"></b></span></div>`
   + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Allow</button></div>';
@@ -355,9 +371,12 @@ card.addEventListener('click', (event) => {
   if (!what) return;
   if (now.kind === 'blocked' || now.kind === 'withheld') {
     // Only what the card says now, and has said long enough to be read.
-    if (what === 'yes' && now.kind === 'withheld' && (card.dataset.key !== keyOf(now) || performance.now() - drawn < SURE)) return;
-    stopped.delete(now.tab);
-    if (what === 'yes') now.file ? fetchFor(now.tab, now.file) : newTab(now.url);
+    if (now.kind === 'withheld' && (card.dataset.key !== keyOf(now) || performance.now() - drawn < SURE)) return;
+    const { files } = stopped.get(now.tab);
+    files.shift();
+    if (!files.length || what === 'page') stopped.delete(now.tab);
+    if (what === 'yes' && now.file) fetchFor(now.tab, now.file);
+    else if (what !== 'no') newTab(now.url);
     return changed();
   }
   waiting.shift();
