@@ -565,10 +565,15 @@ pub fn unshare(id: &str) {
 pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
     let mut naps = Vec::new();
+    let there = crate::view::webview(id).is_some();
     let had = state(|state| {
-        if kept {
+        if kept && there {
             state.leaving.remove(id);
             state.fresh.insert(id.to_string(), false);
+        } else if kept {
+            // It has no page yet, or no more. The next one it has is marked as it's made: [`back`].
+            state.leaving.remove(id);
+            state.past.insert(id.to_string());
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -593,7 +598,7 @@ pub fn closed(id: &str, kept: bool) {
         }
         had
     });
-    if kept {
+    if kept && there {
         watch_keys();
     }
     for nap in naps {

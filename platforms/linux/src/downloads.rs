@@ -103,7 +103,10 @@ pub fn begun(download: &webkit::Download) {
                 crate::agents::withheld(&from);
                 download.cancel();
             }
-            None if past => download.cancel(),
+            None if past => {
+                log!("a file from a tool's tab that has closed was stopped");
+                download.cancel();
+            }
             None => settle(download, suggested),
         }
         true
