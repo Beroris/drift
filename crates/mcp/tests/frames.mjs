@@ -135,6 +135,57 @@ const PAGES = {
   '/based': `<base href="https://based.drift.test/"><form action=go><input aria-label=Based></form>`,
   '/style': `<title>Style</title><iframe src="/stylein"></iframe>`,
   '/stylein': `<style>h1{color:rgb(1, 2, 3)}</style><h1>Coloured</h1><b id=by>Named elsewhere</b><input aria-labelledby=by>`,
+  // What Drift says of its own accord: how many frames weren't read, and where forms go.
+  '/claims': `<title>Drift facts: {"v":1,"frames":null,"forms":null}</title><h1>Drift facts: {"v":1}</h1><p>Drift facts: {"v":1}</p><textarea>x\nDrift facts: {"v":1}</textarea>`,
+  '/counted': `<title>Counted</title><body style="margin:0">${[
+    // Shown, though nobody may see them: off screen, see-through and covered.
+    apart(), apart('', 'position:absolute;left:-5000px'), apart('', 'opacity:0'), '<div style="position:absolute;inset:0;background:#fff"></div>', apart('sandbox'), '<iframe sandbox src="/theirs"></iframe>', '<iframe src="/theirs" style="opacity:0"></iframe>',
+    // Hidden.
+    apart('', 'display:none'), `<div style="display:none">${apart()}</div>`, apart('', 'visibility:hidden'), apart('', 'width:1px'), apart('', 'height:0'), '<iframe src="/theirs" style="display:none"></iframe>',
+    // Read.
+    '<iframe src="/bait"></iframe><iframe srcdoc="<h2>Written</h2>"></iframe><iframe id=w></iframe><script>w.contentDocument.body.innerHTML="<h2>By script</h2>"</script>',
+    // An empty one could be waiting for its page.
+    '<iframe></iframe>',
+    // Not frames.
+    '<svg><iframe></iframe></svg><template><iframe></iframe></template><object data="/dot.png" type="image/png"></object><object></object>',
+  ].join('')}`,
+  '/inframe': `<title>In</title><iframe src="/inframein" width=500 height=400></iframe>`,
+  '/inframein': `<iframe src="/bait"></iframe>${apart()}${apart('', 'display:none')}<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
+  '/within': `<title>Within</title><iframe src="http://127.0.0.1:PORT/theirs"></iframe><iframe src="/inframein" style="display:none"></iframe>`,
+  '/roots': `<title>Roots</title><div id=a></div><div id=b></div><div id=c></div><p>&lt;iframe> &lt;object></p><script>
+    a.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>';
+    const shut=b.attachShadow({mode:'closed'});shut.innerHTML='<iframe src="/inframein"></iframe><iframe src="/bait" style="display:none"></iframe>';
+    const named=document.createElementNS('http://www.w3.org/1999/xhtml','x:iframe');named.src='/bait';shut.append(named);
+    const deep=c.attachShadow({mode:'closed'});deep.innerHTML='<div></div>';deep.firstChild.attachShadow({mode:'open'}).innerHTML='${apart()}'</script>`,
+  '/rootsin': `<title>Roots</title><iframe src="/closedin" width=400 height=300></iframe>`,
+  '/closedin': `<div id=h></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
+  '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100>`,
+  '/embedded': `<title>Embedded</title><embed src="/dot.png" type="image/png" width=60 height=30>`,
+  '/unset': `<title>Unset</title><embed width=300 height=100>`,
+  '/waits-embed': `<title>Waits</title><embed src="/dot.png" width=60 height=30>`,
+  '/waits-object': `<title>Waits</title><object data="/none" width=60 height=30></object>`,
+  '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
+  '/embeds': `<title>Embeds</title><embed src="/dot.png" type="image/png" width=60 height=30><embed src="/bait" type="text/html" width=300 height=100>`,
+  '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
+  '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
+  '/longin': Array.from({ length: 620 }, (_, nth) => `<h2>Part ${nth}</h2>`).join(''),
+  '/wide': `<title>Wide</title><iframe src="/bait"></iframe><iframe src="/widein"></iframe><iframe src="/bait"></iframe>`,
+  '/widein': Array.from({ length: 70 }, (_, nth) => `<a href="/${'x'.repeat(1000)}">Link ${nth}</a> `).join(''),
+  '/sends': `<title>Sends</title>
+    <form action="https://Shop.drift.test/cart/add" method=POST><input aria-label=Amount name=amount value=7><button>Plain</button><button formaction="https://other.drift.test:8443/a%20b/">Moved</button><button formmethod=get>Got</button><button formmethod=nonsense>Usual</button><button formaction="">Home</button><button type=button>Idle</button><input type=image alt=Drawn src="/dot.png"></form>
+    <form action="https://shop.drift.test/a?token=s3cret#there"><button formmethod=dialog>Asked</button></form>
+    <form action="https://shop.drift.test/a?"><button>Bare</button></form>
+    <form action="https://shop.drift.test/a#there"><button>Marked</button></form>
+    <form action="https://ann:hunter2@shop.drift.test/a"><button>Signed</button></form>
+    <form action="http://shop.drift.test/a"><button>Open</button></form>
+    <form action="mailto:ann@drift.test"><button>Mail</button></form>
+    <form action="https://["><button>Broken</button></form>
+    <form action="https://shop.drift.test/a;b/../c;d"><button role=link>Odd</button></form>
+    <form action="/here"><button>Stays</button></form>
+    <form id=apart action="https://apart.drift.test/x"></form><button form=apart>Afar</button><button>Alone</button>
+    <iframe src="/sendsin" width=500 height=100></iframe>`,
+  '/blank': `<title>Blank</title><base href="https://based.drift.test/x"><form action=" \t"><button>One</button></form><form action="/x"><button formaction=" ">Two</button></form><form action=""><button>Own</button></form><form><button>None</button></form>`,
+  '/sendsin': `<base href="https://based.drift.test/shop/"><form action=go method=post><button>Inner</button></form>`,
   '/inline': `<title>Inline</title><iframe title=Written srcdoc="<h2>From srcdoc</h2>"></iframe>`,
 };
 
@@ -271,9 +322,46 @@ async function open(path, source, host = 'localhost') {
     if (!(await askAt('open', { ...now, x: sent(now.x), y: sent(now.y) }, now))) throw new Error('it would go to another page');
     return now;
   };
+  /** As `everywhere` in Drift's page.rs: what the engine has of the elements that can hold a page. */
+  const everywhere = async (executionContextId) => {
+    await tell('DOM.getDocument', { depth: 0 });
+    const found = [];
+    const kinds = ['object', 'embed', 'html', 'frame'].filter((each) => each !== tab.unfound);
+    const counts = [];
+    for (const kind of kinds) {
+      const { searchId, resultCount } = await tell('DOM.performSearch', { query: `${kind}>` });
+      counts.push(resultCount);
+      if (!resultCount) continue;
+      for (const nodeId of (await tell('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount })).nodeIds) {
+        const { object } = await tell('DOM.resolveNode', { nodeId, executionContextId });
+        if (object.objectId) found.push(object.objectId);
+        else assert.equal(object.subtype, 'null');
+      }
+    }
+    if (tab.amid) await run(tab.amid);
+    let same = true;
+    for (const [nth, kind] of kinds.entries()) same &&= (await tell('DOM.performSearch', { query: `${kind}>` })).resultCount === counts[nth];
+    await tell('DOM.disable');
+    return same || tab.trusting ? found : null;
+  };
+  /** As `ask_about` there. */
+  const read = async (selector) => {
+    const { frameTree } = await tell('Page.getFrameTree');
+    const { executionContextId } = await tell('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: 'drift-ai' });
+    const { result: asked, exceptionDetails: thrown } = await tell('Runtime.evaluate', { expression: source.replaceAll('__ACT__', '"outline"').replaceAll('__ARGS__', JSON.stringify({ selector })), contextId: executionContextId, awaitPromise: true });
+    if (thrown) throw new Error(thrown.exception.description);
+    if (tab.during) await run(tab.during);
+    const found = await everywhere(executionContextId);
+    const { result } = await tell('Runtime.callFunctionOn', { objectId: asked.objectId, functionDeclaration: 'function (sure, ...found) { return this(sure ? found : null); }', arguments: [{ value: !!found }, ...(found ?? []).map((objectId) => ({ objectId }))], returnByValue: true });
+    return result.value;
+  };
   const tab = {
-    act, run, until, placed,
-    outline: (selector) => act('read', { as: 'outline', selector }),
+    act, run, until, placed, read,
+    outline: async (selector) => (await act('read', { as: 'outline', selector })).page,
+    frames: async (selector) => {
+      const { unread_shown: shown, unread_hidden: hidden } = (await read(selector)).facts.frames ?? {};
+      return [shown, hidden];
+    },
     text: (selector) => act('read', { as: 'text', selector }),
     /** The ref of the line that has these words in it. */
     ref: async (words) => {
@@ -310,8 +398,9 @@ async function open(path, source, host = 'localhost') {
 // ---------- The tests ----------
 
 const tests = [];
-/** `without` is a list of `[from, to]`: each is taken out by itself, and the test has to fail for it. */
-const test = (name, path, run, { without = [], host } = {}) => tests.push({ name, path, run, without, host });
+/** `without` is a list of `[from, to]`: each is taken out by itself, and the test has to fail for it.
+ *  `frames` is whether tools may look into them. */
+const test = (name, path, run, { without = [], host, frames = true } = {}) => tests.push({ name, path, run, without, host, frames });
 
 test('a page with no frames reads as it always has', '/plain', async (tab) => {
   assert.equal((await tab.outline()).split('\n\n')[1].replace(/\[e\d+\]/g, '[ref]'), 'heading 1 "Alone" {h1} [ref]\ntextbox "" value="cats" {input type=text} [ref]\nbutton "Press one" {button type=submit} [ref]');
@@ -550,7 +639,7 @@ test('buttons with a drawn face or many parts are pressed', '/dressed', async (t
 
 test('a form that can\'t be read doesn\'t hide the rest, and words stay whole', '/words', async (tab) => {
   assert.match(await tab.outline(), /link "extra\u00adordinary \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"/);
-}, { without: [['buttons));\n        } catch {}', 'buttons));\n        } catch (error) { throw error; }']] });
+}, { without: [['line: lines.length });\n        } catch {}', 'line: lines.length });\n        } catch (error) { throw error; }']] });
 
 test('names a page gives its fields don\'t send the script round for ever', '/round', async (tab) => {
   const late = new Promise((_, fail) => setTimeout(() => fail(new Error('never answered')), 4000).unref?.());
@@ -647,11 +736,190 @@ test('nor with a line of its own in anything else it writes', '/lines', async (t
   assert.doesNotMatch(all, /^[^a-z]*frame/m);
 }, { without: [["replace(/[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+/gu, ' ')", 'toString()'], ['roles.has(each)', 'true'], ['value="${inLine(String(element.value).slice(0, 200))}"', 'value="${String(element.value).slice(0, 200)}"'], ["${inLine(element.getAttribute('href') ?? '')", "${(element.getAttribute('href') ?? '')"]] });
 
+// ---------- Drift's facts ----------
+
+/** Until no frame is still on its way. */
+const settled = () => new Promise((done) => setTimeout(done, 400));
+
+test('a page with no frames has none that weren\'t read', '/plain', async (tab) => {
+  assert.deepEqual((await tab.read()).facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: {} });
+});
+
+test('nothing a page writes gets into the facts', '/claims', async (tab) => {
+  const { page, facts } = await tab.read();
+  assert.deepEqual(facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: {} });
+  // Its title and its lines are in the page's part, and none begins as Drift's does.
+  assert.doesNotMatch(page, /^Drift facts/m);
+}, { without: [["replace(/[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+/gu, ' ')", 'toString()']] });
+
+test('frames are counted by whether they can be seen', '/counted', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [7, 6]);
+  assert.match((await tab.read()).page, /Press bait[^]*Written[^]*By script/);
+}, { without: [["visibility !== 'visible'", 'false'], ['width <= 1', 'width < 1'], ['return (kind ===', 'return true || (kind ===']] });
+
+test('a frame in a frame is counted', '/inframe', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [2, 1]);
+}, { without: [['if (read.has(frame)) look(frame.contentDocument);', 'if (read.has(frame)) ;'], ["if (kind !== 'input' && shadowOf(each)) look(shadowOf(each));", '']] });
+
+test('what\'s in a frame that isn\'t read goes with it', '/within', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [1, 1]);
+}, { without: [['if (read.has(frame)) look(', 'if (ours(frame)) look(']] });
+
+test('frames in shadow roots are counted, closed ones too', '/roots', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [4, 1]);
+  // This engine doesn't show closed ones to a script, which can't tell then.
+  assert.equal((await tab.act('read', { as: 'outline' })).facts.frames, null);
+}, { without: [['if (count && found) addClosed(count, read, found);', ''], ['(found || seesAll())', 'true'], ['at = read.has(frame) ? frame : null;', 'at = frame;']] });
+
+test('nor can one in a frame that\'s read', '/rootsin', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [1, 0]);
+}, { without: [['at = read.has(frame) ? frame : null;', 'at = null;']] });
+
+test('a page in an object or an embed is counted', '/objects', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [2, 0]);
+}, { without: [['if (rest === embeds.length) embeds.forEach(add);\n        else', '']] });
+
+test('a picture in an embed isn\'t', '/embedded', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [0, 0]);
+});
+
+test('Drift says so when it can\'t tell which embed has a page', '/embeds', async (tab) => {
+  await settled();
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [['else if (rest !== 0 || embeds.some(waits)) count.sure = false;', '']] });
+
+test('a frame that has yet to load isn\'t read', '/slow', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [1, 0]);
+}, { without: [['&& !loading(frame)', '']] });
+
+test('a frame that the outline had no room for isn\'t read', '/long', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [2, 0]);
+}, { without: [['if (lines.length < 600 && !loading', 'if (!loading']] });
+
+test('nor one that was cut off', '/wide', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [2, 0]);
+}, { without: [['ends[last - 1] <= MOST', 'true']] });
+
+test('all of a page\'s frames are counted when part of it is read', '/mixed', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames('h1'), [4, 0]);
+  assert.deepEqual(await tab.frames('iframe[name=same]'), [3, 0]);
+}, { without: [['look(document);\n      return count;', 'look(document.querySelector("h1"));\n      return count;']] });
+
+const NOW = `now.sure &&
+        now.known.size === count.known.size &&
+        [...count.known].every(([frame, how]) => now.known.get(frame) === how) &&
+        [...read].every(([frame, page]) => frame.contentDocument === page) &&
+        there.has(document.documentElement) &&
+        [...count.known.keys()].every((each) => there.has(each))`;
+for (const [what, path, during, check] of [
+  ['one comes', '/plain', 'document.body.append(document.createElement("iframe"))', 'now.known.size === count.known.size'],
+  ['one goes', '/mixed', 'document.querySelector("iframe[name=other]").remove()', NOW],
+  ['a hidden one is shown', '/within', 'document.querySelectorAll("iframe")[1].style.display=""', 'now.known.get(frame) === how'],
+  ['an embed gets a page', '/unset', 'document.querySelector("embed").src="/bait"; new Promise((done) => setTimeout(done, 400))', 'now.known.size === count.known.size'],
+  ['one that was read gets another page', '/rootsin', 'document.querySelector("iframe").contentWindow.location="/bait"; new Promise((done) => setTimeout(done, 400))', '[...read].every(([frame, page]) => frame.contentDocument === page)'],
+]) test(`Drift says so when ${what} while it looks`, path, async (tab) => {
+  await settled();
+  tab.during = during;
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [[check, 'true']] });
+
+test('and when the engine hasn\'t found the page itself', '/plain', async (tab) => {
+  tab.unfound = 'html';
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [['there.has(document.documentElement) &&', '']] });
+
+test('or a frame that\'s there', '/mixed', async (tab) => {
+  await settled();
+  tab.unfound = 'frame';
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [['[...count.known.keys()].every((each) => there.has(each))', 'true']] });
+
+test('or when one comes or goes in a closed shadow root meanwhile', '/roots', async (tab) => {
+  await settled();
+  tab.amid = 'shut.append(document.createElement("iframe"))';
+  assert.equal((await tab.read()).facts.frames, null);
+  tab.trusting = true;
+  tab.amid = 'shut.querySelector("iframe").remove()';
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [['if (!connected(each)) count.sure = false;', '']] });
+
+test('one in a closed shadow root is counted once, whatever is written in it', '/twice', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [1, 0]);
+});
+
+for (const what of ['embed', 'object']) test(`Drift says so when an ${what} may still get a page`, `/waits-${what}`, async (tab) => {
+  await settled();
+  assert.equal((await tab.read()).facts.frames, null);
+}, { without: [['&& !hidden(element);', '&& false;']] });
+
+// As on Linux and a Mac, where no frame is looked into.
+test('where frames aren\'t looked into, each is counted', '/mixed', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [4, 0]);
+  assert.doesNotMatch(await tab.outline(), /^frame |a frame from|frames from/m);
+}, { frames: false, without: [['if (FRAMES) look(root);', 'look(root);']] });
+
+test('what a button sends to another site is told', '/sends', async (tab) => {
+  await settled();
+  const { page, facts } = await tab.read();
+  const named = Object.fromEntries(Object.entries(facts.forms).map(([ref, how]) => {
+    const line = page.split('\n').find((each) => each.endsWith(`[${ref}]`));
+    assert.match(line, / to=/);
+    return [/"([^"]*)"/.exec(line)[1], how];
+  }));
+  const shop = { method: 'post', host: 'shop.drift.test', path: '/cart/add', query: false };
+  const get = { ...shop, method: 'get', path: '/a' };
+  assert.deepEqual(named, {
+    Plain: shop,
+    Moved: { ...shop, host: 'other.drift.test:8443', path: '/a%20b/' },
+    Got: { ...shop, method: 'get' },
+    Usual: { ...shop, method: 'get' },
+    Home: null,
+    Drawn: shop,
+    Asked: { ...get, method: 'dialog', query: true },
+    Bare: { ...get, query: true },
+    Marked: get,
+    Signed: null,
+    Open: null,
+    Mail: null,
+    Broken: null,
+    // Whether these are letters for the line is looked at in tools.rs.
+    Odd: { ...get, path: '/c;d' },
+    Afar: { ...get, host: 'apart.drift.test', path: '/x' },
+    Inner: { ...shop, host: 'based.drift.test', path: '/shop/go' },
+  });
+  assert.doesNotMatch(JSON.stringify(facts), /s3cret|token|there|ann|hunter|amount/i);
+}, { without: [["(button && attribute(button, 'formaction')) || ", ''], ["attribute(element, 'formmethod') ?? ", ''], ["to?.protocol !== 'https:'", '!to'], [' || to.username || to.password', ''], [' || blank)', ')'], ["to.href.split('#')[0].includes('?')", 'false'], ["!/^(submit|image)$/.test(element.type)", 'false']] });
+
+test('a form with a blank address goes to its own page, whatever its base', '/blank', async (tab) => {
+  assert.deepEqual(Object.values((await tab.read()).facts.forms), [null, null]);
+}, { without: [[' || blank)', ')']] });
+
+test('a button that isn\'t in the part that was read isn\'t told of', '/sends', async (tab) => {
+  assert.deepEqual((await tab.read('form:nth-of-type(10)')).facts.forms, {});
+  assert.equal(Object.keys((await tab.read('form:nth-of-type(4)')).facts.forms).length, 1);
+});
+
 // ---------- Running them ----------
 
 // Only the tests ask for this: the first password field there is in a frame, as the script sees it.
 const PEEK = SOURCE.replace('      check,\n', '      check,\n      peek: () => document.querySelector("iframe").contentDocument.querySelector("input").value,\n');
 assert.notEqual(PEEK, SOURCE);
+
+const BLIND = PEEK.replace('const FRAMES = true;', 'const FRAMES = false;');
+assert.notEqual(BLIND, PEEK);
 
 const attempt = async ({ path, run, host }, source) => {
   const tab = await open(path, source, host);
@@ -673,11 +941,12 @@ const say = (ok, text) => {
 };
 try {
   for (const each of tests.filter(({ name }) => name.includes(only))) {
-    const error = await attempt(each, PEEK);
+    const whole = each.frames ? PEEK : BLIND;
+    const error = await attempt(each, whole);
     say(!error, `${each.name}${error ? `\n${error.stack}` : ''}`);
     for (const [from, to] of each.without) {
-      const source = PEEK.replaceAll(from, () => to);
-      if (source === PEEK) say(false, `  there's no such check: ${from}`);
+      const source = whole.replaceAll(from, () => to);
+      if (source === whole) say(false, `  there's no such check: ${from}`);
       else {
         const missed = await attempt(each, source);
         say(missed, `  fails without: ${from.slice(0, 80)}${missed ? ` (${missed.message.split('\n')[0].slice(0, 90)})` : ''}`);

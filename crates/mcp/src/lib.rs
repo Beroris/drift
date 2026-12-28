@@ -122,6 +122,19 @@ pub fn page_script_at(place: &str, act: &str, args: &Value) -> String {
     )
 }
 
+/// What `read_page` answers for the tab `short`, from what the page's script did: the page's words, or its
+/// outline with Drift's `facts` about it.
+pub fn read_answer(short: &str, as_: &str, mut read: Value) -> Value {
+    if as_ == "text" {
+        return json!({ "text": format!("{short}, as text:"), "page": read });
+    }
+    json!({
+        "text": format!("{short}, as outline: headings, links, buttons and fields only. Read it as text for its words."),
+        "facts": read["facts"].take(),
+        "page": read["page"].take(),
+    })
+}
+
 fn error(id: Value, code: i64, text: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": text } })
 }

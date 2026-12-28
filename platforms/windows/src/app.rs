@@ -372,9 +372,10 @@ pub fn in_time<T: 'static>(ms: u64, late: T, answer: impl FnOnce(T) + 'static) -
         }
     });
     move |value| {
-        call_off(timer);
         let answer = answer.borrow_mut().take();
         if let Some(answer) = answer {
+            // Not one that has gone off: its number may be another's by now.
+            call_off(timer);
             answer(value);
         }
     }

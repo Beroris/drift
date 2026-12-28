@@ -1211,7 +1211,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
         "read_page" => {
             let as_ = if word("as") == "text" { "text" } else { "outline" };
             let selector = args.get("selector").cloned().unwrap_or(Value::Null);
-            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|page| json!({ "text": if as_ == "text" { format!("{short}, as text:") } else { format!("{short}, as outline: headings, links, buttons and fields only. Read it as text for its words.") }, "page": page }))));
+            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|read| drift_mcp::read_answer(&short, as_, read))));
         }
         "screenshot" => shoot(&short, &id, &args, done),
         "add_css" => {
