@@ -7,12 +7,12 @@
 
 use crate::app::{after, app, emit};
 use crate::util::{self, ns};
-use crate::{log, pages, web};
+use crate::{fetch, log, pages, web};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, Message};
-use objc2_foundation::{NSArray, NSData, NSProgressReporting, NSURL};
+use objc2_foundation::{NSArray, NSData, NSProgressReporting, NSURL, NSURLResponse};
 use objc2_web_kit::{WKDownload, WKWebView};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -100,13 +100,18 @@ fn tick() {
     after(EVERY, tick);
 }
 
-/// WebKit has begun to download something for a page.
-pub fn started(web: &WKWebView, download: &WKDownload) {
+/// WebKit has begun to download something for a page. `asked` is whether the owner picked that from the
+/// page's right-click menu.
+pub fn started(web: &WKWebView, download: &WKDownload, asked: bool) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*pages::delegate(mtm)))) };
     let tab = app(|app| app.id_of(web)).unwrap_or_default();
-    // An AI tool's tab downloads nothing: it would land in the owner's folder unasked.
+    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
     if crate::agents::owns(&tab) {
+        return fetch::started(&tab, download);
+    }
+    if !asked && crate::agents::fresh(&tab) {
+        crate::agents::withheld(&tab);
         return unsafe { download.cancel(None) };
     }
     let url = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
@@ -120,7 +125,10 @@ pub fn started(web: &WKWebView, download: &WKDownload) {
 }
 
 /// Where a download's file goes: the chosen folder, under a name nothing there has.
-pub fn destination(download: &WKDownload, suggested: &str) -> Option<PathBuf> {
+pub fn destination(download: &WKDownload, response: &NSURLResponse, suggested: &str) -> Option<PathBuf> {
+    if fetch::has(download) {
+        return fetch::destination(response, suggested);
+    }
     // One that carries on keeps its file.
     if let Some(path) = going(|going| going.iter().find(|each| same(each, download)).and_then(|each| each.path.clone())) {
         return Some(path);
@@ -155,6 +163,9 @@ pub fn folder() -> Option<PathBuf> {
 
 /// A download has come to its end: all there, or with an error and perhaps the means to carry on.
 pub fn ended(download: &WKDownload, error: Option<isize>, rest: Option<&NSData>) {
+    if fetch::has(download) {
+        return fetch::over(error);
+    }
     let progress = download.progress();
     let (got, total) = (progress.completedUnitCount(), progress.totalUnitCount());
     let found = going(|going| {
@@ -252,6 +263,7 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value)) {
     let word = |name: &str| message.get(name).and_then(Value::as_str).unwrap_or("").to_string();
     match what {
         "dl.pause" => answer(json!(stop(&word("name"), true))),
+        "dl.cancel" if word("name").starts_with(fetch::MARK) => answer(json!(fetch::stop(&word("name")))),
         "dl.cancel" => answer(json!(stop(&word("name"), false))),
         "dl.resume" => answer(json!(resume(&word("name")))),
         // Which of these files are still where they were put.
@@ -259,11 +271,15 @@ pub fn command(what: &str, message: &Value, answer: impl FnOnce(Value)) {
         "dl.open" | "dl.show" => {
             let path = word("path");
             let there = Path::new(&path).is_absolute() && Path::new(&path).exists();
+            // A program that an AI tool fetched is shown, and never started from here.
+            let shown = message.get("ai").and_then(Value::as_bool).unwrap_or(false) && drift_mcp::downloads::program(&path);
+            let open = what == "dl.open" && !shown;
+            log!("a file is to be {}", if open { "opened" } else { "shown" });
             // A test run doesn't bring other apps to the front.
             if there && !util::quiet() {
                 let url = NSURL::fileURLWithPath(&ns(&path));
                 let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
-                if what == "dl.open" {
+                if open {
                     workspace.openURL(&url);
                 } else {
                     workspace.activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&[url]));

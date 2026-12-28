@@ -68,8 +68,25 @@ define_class!(
             if self.ivars().ui {
                 app(|app| app.pressed = Some(event.retain()));
             }
+            self.pressed();
             unsafe {
                 let _: () = msg_send![super(self), mouseDown: event];
+            }
+        }
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.pressed();
+            unsafe {
+                let _: () = msg_send![super(self), rightMouseDown: event];
+            }
+        }
+
+        #[unsafe(method(otherMouseDown:))]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            self.pressed();
+            unsafe {
+                let _: () = msg_send![super(self), otherMouseDown: event];
             }
         }
 
@@ -236,6 +253,13 @@ define_class!(
 );
 
 impl WebView {
+    /// The mouse has gone down in it.
+    fn pressed(&self) {
+        if let Some(id) = app(|app| app.id_of((self as *const WebView).cast())) {
+            crate::agents::touched(&id);
+        }
+    }
+
     /// Says how much smaller it's drawn than it is, or that it isn't.
     pub fn draw_at(&self, by: Option<(f64, f64)>) {
         let by = by.filter(|(across, down)| *across > 0.0 && *down > 0.0);
@@ -334,6 +358,8 @@ pub fn data_store(mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
     } else {
         unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }
     };
+    #[cfg(feature = "trial")]
+    crate::trial::furnish(&store);
     STORE.with(|kept| *kept.borrow_mut() = Some(store.clone()));
     store
 }
@@ -660,6 +686,7 @@ fn set_feature(preferences: &WKPreferences, name: &str, on: bool) {
 /// configuration for a page a website opened: the page that opened it stays its opener.
 pub fn create_page(id: &str, address: Option<&str>, given: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let mtm = MainThreadMarker::new()?;
+    crate::agents::back(id);
     // An extension's own page has to be in a web view the extension set up.
     let extension = if given.is_none() { address.and_then(crate::ext::config_for) } else { None };
     let config = page_config(id, given.or(extension.as_deref()), mtm);
@@ -886,6 +913,7 @@ pub fn post_to_page(id: &str, message: &Value) {
 /// Closes a page and frees its part of the browser.
 pub fn close(id: &str) {
     crate::rest::forget(id);
+    crate::agents::shut(id);
     let view = app(|app| {
         app.volumes.remove(id);
         app.muted.remove(id);
@@ -937,6 +965,7 @@ pub fn retire(web: &WebView) {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    crate::fetch::ending();
     crate::mini::close_all();
     let (views, ui) = app(|app| {
         app.ui_ready = false;

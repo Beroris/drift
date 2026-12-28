@@ -133,9 +133,18 @@ fn answer_to(from: &Target, message: &Value) -> impl FnOnce(Value) + 'static + u
 /// What a page of Drift's own, in a tab, may ask for. The interface may ask for anything.
 const FOR_PAGES: &[&str] = &["ext.list", "ext.install", "ext.enable", "ext.remove", "store.get", "ui", "about", "default.open", "theme.get", "data.clear", "folder.pick", "perm.list", "perm.reset",
     "lock.state", "language.list", "language.files", "language.forget", "secure.allow", "secure.back", "update.state", "update.check", "news.allowed", "news.settings",
-    "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop"];
+    "sync.state", "sync.connect", "sync.now", "sync.off", "ai.state", "ai.forget", "ai.stop", "ai.downloads", "ai.from"];
 /// The files a page of Drift's own may read.
 const PAGE_STORES: &[&str] = &["settings"];
+/// What only the Settings page may ask for: which sites AI tools may download from.
+const FOR_SETTINGS: &[&str] = &["ai.downloads", "ai.from"];
+
+/// Whether the page of Drift's own at `from` may ask for this. Each other page is only a wrong turn
+/// away from one that isn't Drift's, so what lets a tool do more is left to Settings.
+pub fn may(from: &str, message: &Value) -> bool {
+    let page = from.split(['?', '#']).next().unwrap_or("");
+    !FOR_SETTINGS.contains(&word(message, "c")) || page.strip_prefix(web::SITE) == Some("pages/settings.html")
+}
 
 /// What people often search for that starts with what's typed, from the search engine at `address`.
 /// Every engine Drift knows answers `[typed, [ideas]]`.
@@ -339,9 +348,15 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => web::navigate(&id, word(&message, "url")),
+        "view.nav" => {
+            crate::agents::touched(&id);
+            web::navigate(&id, word(&message, "url"));
+        }
         "view.back" if crate::secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" => {
+            if name != "view.stop" {
+                crate::agents::touched(&id);
+            }
             if let Some(web) = web::web(&id) {
                 // After a crash the page loads again from where it was.
                 app(|app| {
@@ -545,7 +560,10 @@ pub fn command(from: &Target, message: Value) {
         "ai.stop" => crate::agents::stop(count(&message, "client")),
         "ai.unshare" => crate::agents::unshare(&id),
         "ai.forget" => crate::agents::forget(word(&message, "key")),
-        "ai.gone" => crate::agents::closed(&id),
+        "ai.gone" => crate::agents::closed(&id, flag(&message, "kept", false)),
+        // Only from the Settings page: see [`may`]. The interface passes on what other pages say.
+        "ai.downloads" if *from != Target::Ui => answer(crate::fetch::change(&message).err().map_or(Value::Null, Value::from)),
+        "ai.from" => crate::fetch::answer(word(&message, "site"), word(&message, "from"), flag(&message, "yes", false)),
         "keys.watch" => crate::host::watch_ctrl(),
         "store.set" => save(word(&message, "key"), message.get("value").unwrap_or(&Value::Null)),
         "store.drop" => discard(word(&message, "key")),

@@ -103,7 +103,7 @@ impl<L: Link> Server<L> {
 /// Whether tools may look into a page's frames: see [`page_script`].
 pub(crate) const FRAMES: bool = cfg!(windows);
 /// Whether tools may download files here, from the sites the owner lists.
-pub(crate) const DOWNLOADS: bool = cfg!(any(windows, target_os = "linux"));
+pub(crate) const DOWNLOADS: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
 /// The script that does `act` in a page, with `args`, for the browser to run in a script world
 /// of its own: see `page/tools.js` for what each act does and answers.

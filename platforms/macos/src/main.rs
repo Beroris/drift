@@ -9,6 +9,7 @@ mod agents;
 mod app;
 #[cfg(target_os = "macos")]
 mod banners;
+#[cfg(target_os = "macos")]
 mod bridge;
 #[cfg(target_os = "macos")]
 mod crx;
@@ -18,6 +19,8 @@ mod door;
 mod downloads;
 #[cfg(target_os = "macos")]
 mod ext;
+#[cfg(target_os = "macos")]
+mod fetch;
 #[cfg(target_os = "macos")]
 mod host;
 #[cfg(target_os = "macos")]
@@ -30,6 +33,8 @@ mod keys;
 mod layout;
 #[cfg(target_os = "macos")]
 mod leave;
+#[cfg(target_os = "macos")]
+mod line;
 #[cfg(target_os = "macos")]
 mod links;
 #[cfg(target_os = "macos")]
@@ -62,6 +67,8 @@ mod rest;
 mod secure;
 #[cfg(target_os = "macos")]
 mod sync;
+#[cfg(all(target_os = "macos", feature = "trial"))]
+mod trial;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "macos")]
@@ -70,6 +77,7 @@ mod util;
 mod web;
 #[cfg(target_os = "macos")]
 mod window;
+mod wire;
 
 #[cfg(target_os = "macos")]
 fn main() {

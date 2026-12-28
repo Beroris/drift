@@ -9,8 +9,8 @@
 //! - A tool sees its own tabs and the ones shared with it, by names of its own (`t1`), and nothing
 //!   of the rest: not even how many there are, nor whether a request matched any of them.
 //! - Its tabs only go to web pages: anything else they set off for, redirects included, is
-//!   stopped. They don't download, ask for permissions, save passwords or fill in forms by
-//!   themselves.
+//!   stopped. They don't ask for permissions, save passwords or fill in forms by themselves, nor
+//!   download but for the one way the owner can allow: see fetch.rs.
 //! - A shared tab is shared on the site it was on. Once it goes to another, whoever took it there,
 //!   it's no longer shared: the owner is asked again.
 //! - A password field is never read or typed in.
@@ -59,7 +59,7 @@ const LOADS: [&str; 8] = ["http", "https", "file", "about", "data", "blob", "jav
 const KEPT_MESSAGES: usize = 300;
 
 type Reply = Box<dyn FnOnce(Value)>;
-type Done = Box<dyn FnOnce(Result<Value, String>)>;
+pub type Done = Box<dyn FnOnce(Result<Value, String>)>;
 
 #[derive(Default)]
 struct State {
@@ -70,6 +70,17 @@ struct State {
     /// Requests for one of the owner's tabs that the owner hasn't answered, by number.
     asks: HashMap<u64, Ask>,
     asked: u64,
+    /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
+    leaving: HashSet<String>,
+    /// The tools' own tabs whose page has closed, and those the owner kept whose page closed untouched: see
+    /// [`back`].
+    past: HashSet<String>,
+    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
+    /// the tool did may still be behind a file one of them starts.
+    fresh: HashMap<String, Fresh>,
+    /// Where the frames in those have set off for, before the owner pressed something and until the page
+    /// goes: that WebKit is still fetching one, it doesn't say.
+    inside: HashMap<String, HashSet<String>>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -81,6 +92,22 @@ struct State {
     /// When a tool last clicked or pressed a key in each tab.
     acted: HashMap<String, Instant>,
     made: u64,
+}
+
+/// How it stands with a tab that was a tool's.
+#[derive(Default)]
+struct Fresh {
+    /// The owner has pressed something in it, but it was on its way somewhere by then and hasn't got there.
+    pressed: bool,
+    /// How many times it has set off for somewhere, so that the end of one going isn't taken for the end of
+    /// the next.
+    turn: u32,
+    /// When it was last let go somewhere that it hasn't set off for yet, as far as WebKit has said, and
+    /// whether that was before they pressed.
+    let_go: Option<Instant>,
+    before: bool,
+    /// When what it was on its way to last came to nothing. That may be because it's a file.
+    broke: Option<Instant>,
 }
 
 struct Client {
@@ -174,7 +201,7 @@ pub fn glimpse(id: &str) -> bool {
 
 /// Whether a tab is one of a tool's own, or is to be held to the same.
 pub fn owns(id: &str) -> bool {
-    glimpse(id) || state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
+    glimpse(id) || state(|state| state.leaving.contains(id) || state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())))
 }
 
 /// A tool has connected and said who it is.
@@ -215,15 +242,159 @@ pub fn gone(connection: u64) {
             waiter(json!({ "error": "The tool went before the owner answered." }));
         }
     }
+    crate::fetch::gone(connection);
     for tab in client.tabs {
         let id = tab.id.clone();
         let own = tab.shared.is_none();
         let_go(tab);
         if own {
-            emit(json!({ "e": "ai.close", "id": id }));
+            leave(&id);
         }
     }
     tell();
+}
+
+/// Whether a tab was a tool's own and is only waiting to be closed.
+pub fn leaving(id: &str) -> bool {
+    state(|state| state.leaving.contains(id))
+}
+
+/// A page has closed: nothing more can come from it. Its tab may still be there, and have it again: see
+/// [`back`].
+pub fn shut(id: &str) {
+    let not_theirs = !glimpse(id) && (owns(id) || fresh(id));
+    state(|state| {
+        if not_theirs {
+            state.past.insert(id.to_string());
+        }
+        state.leaving.remove(id);
+        state.fresh.remove(id);
+        state.inside.remove(id);
+        state.arrived.remove(id);
+    });
+}
+
+/// A tab whose page was put away, or that's pinned and was closed, has its page again. If a tool had a hand
+/// in it, that page is one a tool chose, and it's as [`fresh`] as if the owner had only now kept it.
+pub fn back(id: &str) {
+    let again = state(|state| state.past.remove(id));
+    if again && !owns(id) {
+        state(|state| state.fresh.insert(id.to_string(), Fresh::default()));
+    }
+}
+
+/// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
+pub fn fresh(id: &str) -> bool {
+    state(|state| state.fresh.contains_key(id))
+}
+
+/// Whether a file that has come in a frame of a tab set off before the owner had pressed anything there.
+pub fn inside(id: &str, address: &str) -> bool {
+    state(|state| state.inside.get_mut(id).is_some_and(|inside| inside.remove(address)))
+}
+
+/// The owner pressed something in a page, or took it somewhere.
+pub fn touched(id: &str) {
+    // A tool's click comes the same way as the owner's does.
+    if !fresh(id) || acting(id) {
+        return;
+    }
+    // Where the page was going already may be a file, and that isn't what they pressed.
+    // It may also have just ended because it's a file, which is only said next.
+    let recent = |at: Option<Instant>| at.is_some_and(|at| at.elapsed() < Duration::from_secs(1));
+    let loading = is_loading(id);
+    let wait = state(|state| {
+        let Some(fresh) = state.fresh.get_mut(id) else { return false };
+        fresh.before |= recent(fresh.let_go);
+        fresh.pressed = loading || fresh.before || recent(fresh.broke);
+        if !fresh.pressed {
+            state.fresh.remove(id);
+        }
+        !loading && state.fresh.contains_key(id)
+    });
+    // If it has set off again since, that is what has to come to an end.
+    if wait {
+        cleared_soon(id);
+    }
+}
+
+fn is_loading(id: &str) -> bool {
+    web::web(id).is_some_and(|page| unsafe { page.isLoading() })
+}
+
+/// Where a tab was going when the owner first pressed something in it has come to an end, or they have
+/// sent it elsewhere.
+fn cleared(id: &str) {
+    state(|state| {
+        if state.fresh.get(id).is_some_and(|fresh| fresh.pressed) {
+            state.fresh.remove(id);
+        }
+    });
+}
+
+/// The same in a moment, unless it has set off for somewhere else by then.
+fn cleared_soon(id: &str) {
+    let turn = |id: &str| state(|state| state.fresh.get(id).map(|fresh| fresh.turn));
+    let (page, before) = (id.to_string(), turn(id));
+    after(1_000, move || {
+        if turn(&page) == before && !is_loading(&page) {
+            cleared(&page);
+        }
+    });
+}
+
+/// A tab, or a frame in it, is let go to `address`. `on` is whether another address sent it on there.
+pub fn sending(id: &str, main: bool, on: bool, address: &str) {
+    state(|state| {
+        let fresh = state.fresh.get_mut(id);
+        if main {
+            if let Some(fresh) = fresh.filter(|_| !on) {
+                fresh.let_go = Some(Instant::now());
+            }
+            return;
+        }
+        let known = state.inside.get(id).is_some_and(|inside| !inside.is_empty());
+        if fresh.is_some() || on && known {
+            state.inside.entry(id.to_string()).or_default().insert(address.to_string());
+        } else if known && let Some(inside) = state.inside.get_mut(id) {
+            // The owner is behind this one.
+            inside.remove(address);
+        }
+    });
+}
+
+/// A tab has set off for somewhere new, so that where it was going before comes to nothing.
+pub fn sent(id: &str) {
+    let theirs = state(|state| {
+        let Some(fresh) = state.fresh.get_mut(id) else { return false };
+        fresh.turn += 1;
+        fresh.let_go = None;
+        // Unless it had been let go there before they pressed.
+        !std::mem::take(&mut fresh.before)
+    });
+    if theirs {
+        cleared(id);
+    }
+}
+
+/// A page has opened another, which is no more the owner's doing than the first was.
+pub fn opened(id: &str, opener: &str) {
+    if fresh(opener) {
+        state(|state| state.fresh.insert(id.to_string(), Fresh::default()));
+    }
+}
+
+/// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
+pub fn withheld(id: &str) {
+    emit(json!({ "e": "ai.withheld", "id": id }));
+}
+
+/// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
+/// held to what a tool may do.
+fn leave(id: &str) {
+    state(|state| state.leaving.insert(id.to_string()));
+    crate::fetch::closed(id);
+    emit(json!({ "e": "ai.close", "id": id }));
 }
 
 /// Stops listening to a tab, and takes off what the tool changed about one that was the owner's.
@@ -272,7 +443,7 @@ pub fn told() {
 }
 
 /// Tells the interface who's connected and which tabs each has, for the sidebar and Settings.
-fn tell() {
+pub fn tell() {
     let (on, clients, asks) = state(|state| {
         let mut clients: Vec<(u64, Value)> = state
             .clients
@@ -297,7 +468,7 @@ fn tell() {
     // Settings lists them too.
     // For Settings to say how a tool is pointed at this copy of Drift.
     let exe = std::env::current_exe().map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
-    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe }));
+    bridge::tell_all(json!({ "e": "ai", "on": on, "clients": clients, "asks": asks, "known": known, "exe": exe, "downloads": crate::fetch::shown() }));
 }
 
 /// The tools the owner has said yes to, on this Mac.
@@ -311,7 +482,7 @@ fn keep_allowed(list: Vec<Value>) {
 
 /// Lets the owner know something is waiting for them, without taking them away from what they're
 /// doing: Drift's icon in the Dock jumps once if another app is in front.
-fn nudge() {
+pub fn nudge() {
     if crate::util::quiet() {
         return;
     }
@@ -393,9 +564,17 @@ pub fn unshare(id: &str) {
 }
 
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
-pub fn closed(id: &str) {
+pub fn closed(id: &str, kept: bool) {
+    crate::fetch::closed(id);
     let mut naps = Vec::new();
     let had = state(|state| {
+        if kept {
+            state.leaving.remove(id);
+            state.fresh.insert(id.to_string(), Fresh::default());
+        } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
+            // Its page is still there for a moment.
+            state.leaving.insert(id.to_string());
+        }
         state.loads.remove(id);
         state.going.remove(id);
         state.arrived.remove(id);
@@ -419,7 +598,7 @@ pub fn closed(id: &str) {
         call_off(nap);
     }
     // One that's still there is the owner's now, and goes by the owner's settings.
-    if let Some(page) = web::web(id).filter(|_| had) {
+    if let Some(page) = web::web(id).filter(|_| (had || kept) && !leaving(id)) {
         undress(id);
         reach(&page, true);
         hush(id);
@@ -548,6 +727,18 @@ pub fn committed(id: &str, address: &str) {
     if left {
         unshare(id);
     }
+    // What the frames of the page before were fetching went with it.
+    state(|state| state.inside.remove(id));
+}
+
+/// A file started in a tool's own tab without [`crate::fetch`] having caught it, and was stopped.
+/// If no tool is at work there it may have been the owner who pressed it: the interface says why
+/// nothing came.
+pub fn stopped(id: &str) {
+    heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
+    if state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.calls == 0))) {
+        emit(json!({ "e": "ai.blocked", "id": id }));
+    }
 }
 
 /// Whether what a page does now may come of a tool's click or key in it.
@@ -582,6 +773,25 @@ fn act_in(id: &str) {
 
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
+    if fresh(id) && !is_loading(id) {
+        if ok {
+            cleared(id);
+        } else {
+            // It may have ended because it's a file, which is only said next.
+            state(|state| state.fresh.get_mut(id).map(|fresh| fresh.broke = Some(Instant::now())));
+            cleared_soon(id);
+        }
+    }
+    ended_up(id, ok);
+}
+
+/// A page went to another part of itself: whoever waits for it to get there needn't, though it may still be
+/// on its way somewhere else.
+pub fn stayed(id: &str) {
+    ended_up(id, true);
+}
+
+fn ended_up(id: &str, ok: bool) {
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (Instant::now(), ok));
         state.loads.remove(id)
@@ -932,7 +1142,7 @@ fn ask(connection: u64, args: &Value, done: Done) {
 }
 
 /// Notes that a call on a tab has begun, so the tab stays awake while it runs.
-fn began(connection: u64, id: &str) {
+pub fn began(connection: u64, id: &str) {
     let nap = state(|state| {
         let tab = state.clients.get_mut(&connection)?.tabs.iter_mut().find(|tab| tab.id == id)?;
         tab.calls += 1;
@@ -946,7 +1156,7 @@ fn began(connection: u64, id: &str) {
 
 /// Notes that a call on a tab has ended. A tab of the tool's own that then has none for a while is
 /// put to sleep. One of the owner's follows the owner's own setting, like their other tabs.
-fn ended(connection: u64, id: &str) {
+pub fn ended(connection: u64, id: &str) {
     let idle = state(|state| {
         let Some(tab) = state.clients.get_mut(&connection).and_then(|client| client.tabs.iter_mut().find(|tab| tab.id == id)) else { return false };
         tab.calls = tab.calls.saturating_sub(1);
@@ -1119,7 +1329,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             let own = tab.shared.is_none();
             let_go(tab);
             if own {
-                emit(json!({ "e": "ai.close", "id": id }));
+                leave(&id);
             }
             tell();
             done(Ok(json!({ "text": if own { format!("Closed {short}.") } else { format!("Gave {short} back to the owner.") } })));
@@ -1204,7 +1414,14 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             // What the page has just said may be waiting to be passed on.
             web::ask_frame(&page, None, World::Drift, "globalThis.__driftHeard?.now() ?? null", move |_| done(()));
         }
-        "click" => click(&short, &id, &word("selector"), done),
+        "download" => {
+            let Some((by, own)) = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short).map(|tab| (client.name.clone(), tab.shared.is_none())))) else { return done(Err(format!("You have no tab called {short}."))) };
+            if !own {
+                return done(Err(format!("{short} is the owner's, and files are only downloaded in tabs of your own. Open the page with open_tab first.")));
+            }
+            crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
+        }
+        "click" => click(&short, &id, &word("selector"), None, done),
         "type" => typing(&short, &id, &args, done),
         "fill" => {
             let fields = args["fields"].clone();
@@ -1372,7 +1589,8 @@ fn settle_size(id: String, size: (f64, f64), tries: u32, then: impl FnOnce(Optio
     });
 }
 
-fn click(short: &str, id: &str, selector: &str, done: Done) {
+/// Clicks what `selector` finds. `file` is the number of the file the click is for, if it's for one.
+pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
     let (tab, page) = (short.to_string(), id.to_string());
     peek::hold(id);
     let release = page.clone();
@@ -1395,6 +1613,9 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
             // One that can't be watched could open a menu over the owner's screen.
             if !matches!(armed.first(), Some(Ok(_))) {
                 return done(Err("The page took too long to answer.".into()));
+            }
+            if file.is_some_and(|number| !crate::fetch::pressing(number)) {
+                return done(Err(format!("{what} wasn't clicked.")));
             }
             press(&view, x, y);
             arrive(&page.clone(), before, move |went| {

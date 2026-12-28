@@ -274,6 +274,15 @@ impl Lines {
         Ok(Lines { stream, have: Vec::new() })
     }
 
+    /// Whether the other side has gone, even if it left something unread.
+    fn left(&self) -> bool {
+        // macOS only says so to who asks for it.
+        let mut look = libc::pollfd { fd: self.stream.as_raw_fd(), events: libc::POLLHUP, revents: 0 };
+        // SAFETY: there's one of them, and it outlives the call.
+        let found = unsafe { libc::poll(&mut look, 1, 0) };
+        found > 0 && look.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    }
+
     /// The next line, without its end. Too long a line is as good as the other side going.
     fn next(&mut self, cut: Option<RawFd>, limit: Option<Duration>, most: usize) -> Result<String, Stopped> {
         let until = limit.map(|limit| Instant::now() + limit);
@@ -363,6 +372,9 @@ fn still(number: u64, stream: &UnixStream) -> bool {
     }
 }
 
+/// How often a tool that waits for a long call is looked at, to see that it's still there.
+const GONE_CHECK: Duration = Duration::from_secs(2);
+
 /// Answers calls one at a time until the tool goes or the connection is cut.
 fn talk(number: u64, cut: &UnixStream, lines: &mut Lines) {
     let stop = cut.as_raw_fd();
@@ -397,7 +409,18 @@ fn talk(number: u64, cut: &UnixStream, lines: &mut Lines) {
                 }),
             )
         });
-        let mut answer = match ready(rung.as_raw_fd(), libc::POLLIN, Some(stop), Some(CALL_LIMIT)) {
+        let until = Instant::now() + CALL_LIMIT;
+        let came = loop {
+            let came = ready(rung.as_raw_fd(), libc::POLLIN, Some(stop), Some(GONE_CHECK));
+            if came != Err(Stopped::Late) || Instant::now() >= until {
+                break came;
+            }
+            // Nobody is left to hear the answer to one that takes long, such as a file.
+            if lines.left() {
+                return;
+            }
+        };
+        let mut answer = match came {
             Err(Stopped::Cut) => {
                 let _ = send(&lines.stream, None, &json!({ "call": call, "error": "Drift stopped this tool: AI tools were turned off, or the owner stopped it." }));
                 return;
@@ -642,6 +665,17 @@ mod tests {
         assert!(socket.starts_with(&folder) && socket.as_os_str().len() < 104);
         assert_eq!(key(Path::new("/nowhere/a")), key(Path::new("/nowhere/a/")));
         assert_ne!(key(Path::new("/nowhere/a")), key(Path::new("/nowhere/b")));
+    }
+
+    #[test]
+    fn who_has_gone_is_noticed() {
+        let (one, mut other) = UnixStream::pair().unwrap();
+        let lines = Lines::new(one).unwrap();
+        assert!(!lines.left());
+        other.write_all(b"unread").unwrap();
+        assert!(!lines.left());
+        drop(other);
+        assert!(lines.left());
     }
 
     #[test]

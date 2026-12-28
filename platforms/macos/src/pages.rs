@@ -5,7 +5,8 @@ use crate::app::{app, emit, later};
 use crate::layout::Target;
 use crate::util::{self, ns};
 use crate::web::{self, SCHEME, SITE, WebView};
-use crate::{bridge, downloads, links, log, mini, page, secure};
+use crate::fetch::{self, Caught};
+use crate::{agents, bridge, downloads, links, log, mini, page, secure};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObjectProtocol, ProtocolObject};
@@ -86,10 +87,10 @@ define_class!(
             let attachment = http.as_ref().and_then(|http| http.valueForHTTPHeaderField(&ns("Content-Disposition"))).is_some_and(|value| value.to_string().to_ascii_lowercase().starts_with("attachment"));
             let error = http.as_ref().is_some_and(|http| http.statusCode() >= 400);
             let main = unsafe { response.isForMainFrame() };
-            let ai = page_id(web).is_some_and(|id| crate::agents::owns(&id));
+            let id = page_id(web).unwrap_or_default();
+            let from = util::url_text(unsafe { response.response() }.URL().as_deref());
             let policy = if (unsafe { !response.canShowMIMEType() } && !error) || (attachment && main) {
-                // An AI tool's tab downloads nothing.
-                if ai { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
+                if kept_back(&id, main, &from) { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
             } else {
                 WKNavigationResponsePolicy::Allow
             };
@@ -99,6 +100,7 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
             let Some(id) = page_id(web) else { return };
+            agents::sent(&id);
             let pending = address_of(web);
             emit(json!({ "e": "view", "id": id, "loading": true, "pending": pending }));
         }
@@ -117,7 +119,7 @@ define_class!(
             });
             secure::answered(&id);
             links::forget(&id);
-            crate::agents::committed(&id, &address);
+            agents::committed(&id, &address);
             let ours = app(|app| app.views.get(&id).map(|view| view.web.clone()));
             if let Some(ours) = ours.filter(|_| !id.starts_with('~')) {
                 page::arrived(&id, &ours, &address);
@@ -130,7 +132,7 @@ define_class!(
             match who(web) {
                 Some(Target::Page(id)) => {
                     let error = app(|app| app.views.get(&id).and_then(|view| view.error.clone()));
-                    crate::agents::loaded(&id, error.is_none());
+                    agents::loaded(&id, error.is_none());
                     let (address, title) = (address_of(web), unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default());
                     emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": error.is_none(), "error": error.map_or(0, |(_, code)| code), "url": address, "title": title }));
                     report_history(web, &id);
@@ -162,12 +164,12 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_download(&self, web: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
-            downloads::started(web, download);
+            downloads::started(web, download, false);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_download(&self, web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
-            downloads::started(web, download);
+            downloads::started(web, download, false);
         }
     }
 
@@ -248,8 +250,8 @@ define_class!(
 
     unsafe impl WKDownloadDelegate for Pages {
         #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
-        fn destination(&self, download: &WKDownload, _response: &NSURLResponse, suggested: &NSString, done: &block2::DynBlock<dyn Fn(*mut NSURL)>) {
-            let path = downloads::destination(download, &suggested.to_string());
+        fn destination(&self, download: &WKDownload, response: &NSURLResponse, suggested: &NSString, done: &block2::DynBlock<dyn Fn(*mut NSURL)>) {
+            let path = downloads::destination(download, response, &suggested.to_string());
             match path {
                 Some(path) => {
                     let url = NSURL::fileURLWithPath(&ns(&path.to_string_lossy()));
@@ -297,14 +299,14 @@ define_class!(
         fn stayed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, kind: isize) {
             // An anchor, or a step in the history; not the page writing its own history.
             if let Some(id) = page_id(web).filter(|_| kind == 0 || kind == 3) {
-                crate::agents::loaded(&id, true);
+                agents::stayed(&id);
             }
         }
 
         /// A download started from WebKit's own right-click menu ("Download Linked File").
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_download(&self, web: &WKWebView, download: &WKDownload) {
-            downloads::started(web, download);
+            downloads::started(web, download, true);
         }
     }
 );
@@ -353,15 +355,47 @@ define_class!(
 
 // ---------- Navigation ----------
 
+/// Whether a file that a tab has started is to be kept from the owner's folder: an AI tool's tab downloads
+/// nothing by itself, nor does one that was a tool's before the owner has pressed something in it. `main` is
+/// whether it's the page itself that would have been the file.
+fn kept_back(id: &str, main: bool, address: &str) -> bool {
+    if agents::owns(id) {
+        // One in a frame can be an advertisement's, and says nothing about what a tool clicked.
+        if main || !fetch::expects(id) {
+            fetch::missed(id);
+        }
+        return true;
+    }
+    let kept = agents::fresh(id) || !main && agents::inside(id, address);
+    if kept {
+        agents::withheld(id);
+    }
+    kept
+}
+
 /// Whether a load may go ahead, and tells an AI tool that waits for it if it mayn't.
 fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
+    let target = unsafe { action.targetFrame() };
+    let main = target.as_ref().is_some_and(|frame| unsafe { frame.isMainFrame() });
+    let id = page_id(web);
+    let address = util::url_text(unsafe { action.request() }.URL().as_deref());
+    // An AI tool may have clicked for a file: that's what this may be.
+    if let Some(id) = &id {
+        match fetch::caught(id, web, action, &address, target.is_none()) {
+            Caught::No => {}
+            Caught::Yes => return WKNavigationActionPolicy::Cancel,
+            Caught::Made => return WKNavigationActionPolicy::Download,
+        }
+    }
     let moved = std::cell::Cell::new(false);
     let policy = judge(web, action, &moved);
-    let main = unsafe { action.targetFrame() }.is_some_and(|frame| unsafe { frame.isMainFrame() });
+    if let Some(id) = id.as_ref().filter(|_| policy == WKNavigationActionPolicy::Allow && target.is_some()) {
+        agents::sending(id, main, fetch::sent_on(action), &address);
+    }
     if policy != WKNavigationActionPolicy::Allow && main && !moved.get()
-        && let Some(id) = page_id(web)
+        && let Some(id) = id
     {
-        later(move || crate::agents::loaded(&id, false));
+        later(move || agents::loaded(&id, false));
     }
     policy
 }
@@ -382,12 +416,12 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
         _ => None,
     };
     if let Some(id) = page.as_ref().filter(|_| main)
-        && crate::agents::starting(id, &address)
+        && agents::starting(id, &address)
     {
         return WKNavigationActionPolicy::Cancel;
     }
     // An AI tool's own tab is a tab and nothing more: no glances, no downloads, no other apps.
-    let ai = page.as_ref().is_some_and(|id| crate::agents::owns(id));
+    let ai = page.as_ref().is_some_and(|id| agents::owns(id));
     let fresh = kind == WKNavigationType::LinkActivated || kind == WKNavigationType::Other;
     if let Some(id) = page.as_ref().filter(|_| main && fresh && !ai)
         && !app(|app| app.views.get(id).is_some_and(|view| view.ours || view.mini))
@@ -396,7 +430,9 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
         return WKNavigationActionPolicy::Cancel;
     }
     if unsafe { action.shouldPerformDownload() } {
-        return if ai { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Download };
+        let whole = source.as_ref().is_some_and(|frame| unsafe { frame.isMainFrame() });
+        let kept = page.as_ref().is_some_and(|id| kept_back(id, whole, &address));
+        return if kept { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Download };
     }
     let Some(Target::Page(id)) = target else {
         // The interface stays on its own page: anything else it's asked to load is a tab.
@@ -414,7 +450,7 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
     };
     // Trusting a certificate, and going to another app, are the owner's to do, and not a tool's in
     // a tab it was given.
-    let acting = crate::agents::acting(&id);
+    let acting = agents::acting(&id);
     // The link on Drift's page for a certificate that wasn't trusted.
     if ai || acting {
         if address.starts_with("drift://proceed/") {
@@ -495,13 +531,14 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
 /// `config`, WebKit's configuration for it, which keeps the page that opened it as its opener.
 pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let id = app(|app| app.fresh_id());
+    agents::opened(&id, opener);
     // What an AI tool's tab opens is another of its tabs, behind the owner's.
-    let ai = crate::agents::adopt(&id, opener);
+    let ai = agents::adopt(&id, opener);
     let behind = behind || ai.is_some();
     // It belongs to the workspace of the page it came from, sign-ins and all.
     let jar = app(|app| app.jars.get(opener).cloned()).unwrap_or_default();
     crate::jars::put(&id, &jar);
-    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai }));
+    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai, "fresh": agents::fresh(&id) }));
     // A page WebKit is waiting for loads by itself, once it has its view.
     let web = web::create_page(&id, if config.is_some() { None } else { Some(address) }, config);
     later(crate::window::arrange);
@@ -526,10 +563,10 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
     if web::keys_asked(&opener, &address) {
         return None;
     }
-    if crate::agents::glimpse(&opener) {
+    if agents::glimpse(&opener) || agents::leaving(&opener) || !matches!(fetch::caught(&opener, web, action, &address, true), Caught::No) {
         return None;
     }
-    if crate::agents::owns(&opener) {
+    if agents::owns(&opener) {
         // One without an address is blank, for the page to fill in itself.
         let goes = address.is_empty() || drift_mcp::address::web(&address);
         let made = if goes { open_tab(&opener, &address, false, true, Some(config)) } else { None };
@@ -558,6 +595,7 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
     if let Some(shape) = shape {
         let mtm = MainThreadMarker::new()?;
         let id = app(|app| app.fresh_id());
+        agents::opened(&id, &opener);
         let jar = app(|app| app.jars.get(&opener).cloned()).unwrap_or_default();
         crate::jars::put(&id, &jar);
         mini::open(&id, &opener, &shape, mtm);
@@ -594,7 +632,7 @@ fn failed(web: &WKWebView, error: &NSError) {
     if quiet || is_drift(&address) {
         // One that gave way to another isn't the end of it.
         if unsafe { !web.isLoading() } {
-            crate::agents::loaded(&id, false);
+            agents::loaded(&id, false);
         }
         emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "url": address_of(web) }));
         return;
@@ -642,6 +680,12 @@ fn error_page(address: &str, description: &str, proceed: Option<&str>) -> String
     )
 }
 
+/// Whether the owner has let a certificate past for the host in `address`, whichever it was.
+pub fn let_past(address: &str) -> bool {
+    let host = drift_mcp::address::host(address);
+    TRUSTED.with(|trusted| trusted.borrow().iter().any(|each| each.trim_end_matches('.').eq_ignore_ascii_case(host.trim_end_matches('.'))))
+}
+
 /// Asks for a name and password, or decides about a certificate.
 fn authenticate(web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: RcBlock<dyn Fn(NSURLSessionAuthChallengeDisposition, *mut NSURLCredential)>) {
     // WebKit hands over a stand-in that passes messages on, which objc2's checks don't know:
@@ -652,6 +696,8 @@ fn authenticate(web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answe
     let host = space.host().to_string();
     if method == "NSURLAuthenticationMethodServerTrust" {
         let trusted = TRUSTED.with(|trusted| trusted.borrow().contains(&host));
+        #[cfg(feature = "trial")]
+        let trusted = trusted || crate::trial::vouched(unsafe { msg_send![&*space, serverTrust] }, &host);
         if trusted {
             let trust: *mut c_void = unsafe { msg_send![&*space, serverTrust] };
             if !trust.is_null() {
@@ -670,7 +716,7 @@ fn authenticate(web: &WKWebView, challenge: &NSURLAuthenticationChallenge, answe
         answer.call((NSURLSessionAuthChallengeDisposition::PerformDefaultHandling, std::ptr::null_mut()));
         return;
     };
-    if !shown || page_id(web).is_some_and(|id| crate::agents::owns(&id)) {
+    if !shown || page_id(web).is_some_and(|id| agents::owns(&id)) {
         answer.call((NSURLSessionAuthChallengeDisposition::CancelAuthenticationChallenge, std::ptr::null_mut()));
         return;
     }
@@ -726,7 +772,7 @@ fn process_ended(web: &WKWebView) {
     match who(web) {
         Some(Target::Ui) => {
             log!("interface process ended; loading it again");
-            crate::agents::interface_gone();
+            agents::interface_gone();
             app(|app| app.ui_ready = false);
             unsafe { web.reload() };
         }
@@ -828,7 +874,7 @@ fn heard(message: &WKScriptMessage) {
                     let size = |name: &str| said.get(name).and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 4000.0);
                     emit(json!({ "e": "popup", "id": id, "w": size("w"), "h": size("h") }));
                 }
-                "con" => crate::agents::console(&id, &said),
+                "con" => agents::console(&id, &said),
                 "hover" => {
                     let url = word("url");
                     let shown = app(|app| app.views.get(&id).is_some_and(|view| view.shown));
@@ -850,8 +896,11 @@ fn heard(message: &WKScriptMessage) {
                 }
                 // One of Drift's own pages asking for something: only from Drift's own page, in
                 // the tab's main frame.
-                "up" if main && from_drift && frame_address.starts_with(SITE) && app(|app| app.views.get(&id).is_some_and(|view| view.landed.starts_with(SITE))) => {
-                    if let Ok(asked) = serde_json::from_str::<Value>(&word("m")) {
+                "up" if main && from_drift && frame_address.starts_with(SITE) => {
+                    let landed = app(|app| app.views.get(&id).map(|view| view.landed.clone())).filter(|landed| landed.starts_with(SITE));
+                    if let (Some(landed), Ok(asked)) = (landed, serde_json::from_str::<Value>(&word("m")))
+                        && bridge::may(&landed, &asked)
+                    {
                         later(move || bridge::command(&Target::Page(id), asked));
                     }
                 }
@@ -912,8 +961,8 @@ enum Ask {
 /// A page's alert, confirm or prompt, as a sheet on the window. A page out of sight is answered
 /// at once, as if dismissed, so a tab in the background can't hold the window.
 fn dialog(web: &WKWebView, frame: &WKFrameInfo, message: &str, ask: Ask, done: Box<dyn Fn(Option<String>)>) {
-    if let Some(id) = page_id(web).filter(|id| crate::agents::owns(id)) {
-        crate::agents::dialog(&id, message, !matches!(ask, Ask::Alert));
+    if let Some(id) = page_id(web).filter(|id| agents::owns(id)) {
+        agents::dialog(&id, message, !matches!(ask, Ask::Alert));
         return done(None);
     }
     let shown = match who(web) {
@@ -961,7 +1010,7 @@ fn dialog(web: &WKWebView, frame: &WKFrameInfo, message: &str, ask: Ask, done: B
 /// A file picker for a page's `<input type=file>`, as a sheet.
 fn choose_files(web: &WKWebView, many: bool, folders: bool, done: RcBlock<dyn Fn(*mut NSArray<NSURL>)>) {
     // Which files a page gets is the owner's to say, and not a tool's.
-    if page_id(web).is_some_and(|id| crate::agents::owns(&id) || crate::agents::acting(&id)) {
+    if page_id(web).is_some_and(|id| agents::owns(&id) || agents::acting(&id)) {
         return done.call((std::ptr::null_mut(),));
     }
     let (window, mtm) = (window_for(web), MainThreadMarker::new());
@@ -1024,7 +1073,7 @@ impl Permission {
     }
 }
 
-fn origin_text(origin: &WKSecurityOrigin) -> String {
+pub fn origin_text(origin: &WKSecurityOrigin) -> String {
     let (protocol, host, port) = unsafe { (origin.protocol().to_string(), origin.host().to_string(), origin.port()) };
     if port > 0 { format!("{protocol}://{host}:{port}") } else { format!("{protocol}://{host}") }
 }
@@ -1037,7 +1086,7 @@ pub fn decided() -> Vec<Value> {
 /// Asks whether a website may use something, unless it was decided before; remembers the answer.
 fn ask_permission(web: &WKWebView, origin: &str, kind: Permission, decide: Box<dyn Fn(bool)>) {
     // An AI tool's tab asks for nothing, whatever the site has been allowed.
-    if page_id(web).is_some_and(|id| crate::agents::owns(&id)) {
+    if page_id(web).is_some_and(|id| agents::owns(&id)) {
         return decide(false);
     }
     let known = decided().into_iter().find(|entry| entry.get("origin").and_then(Value::as_str) == Some(origin) && entry.get("kind").and_then(Value::as_i64) == Some(kind.number()));

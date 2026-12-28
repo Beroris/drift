@@ -9,6 +9,10 @@ description = "Drift for macOS: an AppKit window around WKWebView."
 name = "drift"
 path = "src/main.rs"
 
+[features]
+# Makes up an internet for tests/downloads.py: see src/trial.rs. Never in a package.
+trial = []
+
 [target.'cfg(target_os = "macos")'.dependencies]
 drift-mcp = { path = "../../crates/mcp" }
 drift-sync = { path = "../../crates/sync" }
@@ -22,6 +26,7 @@ objc2-app-kit = "0.3"
 objc2-web-kit = "0.3"
 objc2-core-foundation = "0.3"
 objc2-security = "0.3"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }

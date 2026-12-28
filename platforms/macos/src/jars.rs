@@ -41,6 +41,11 @@ pub fn put(id: &str, jar: &str) {
     app(|app| if valid(jar) { app.jars.insert(id.to_string(), jar.to_string()) } else { app.jars.remove(id) });
 }
 
+/// Which jar a tab belongs to, or nothing for the one everybody shares.
+pub fn of(id: &str) -> String {
+    app(|app| app.jars.get(id).cloned()).unwrap_or_default()
+}
+
 /// Where the pages of a jar keep things. The one everybody shares for none.
 pub fn store(jar: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
     if !valid(jar) {
@@ -59,14 +64,15 @@ pub fn store(jar: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
         }
         unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&uuid(jar), mtm) }
     };
+    #[cfg(feature = "trial")]
+    crate::trial::furnish(&store);
     STORES.with(|stores| stores.borrow_mut().insert(jar.to_string(), store.clone()));
     store
 }
 
 /// The store a tab's page uses.
 pub fn store_of(id: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
-    let jar = app(|app| app.jars.get(id).cloned()).unwrap_or_default();
-    store(&jar, mtm)
+    store(&of(id), mtm)
 }
 
 /// Every jar's store.
