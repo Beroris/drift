@@ -608,7 +608,7 @@ try {
         }
         stopped_by_the_owner = {
             $going = $tool.Start('download', (At (Page $tool slow)))
-            Until 'the file on its way' { Arriving }
+            Until 'the file on its way' { (Arriving) -and (Interface "import('drift://app/chrome/downloads.js').then(files => !!files.active().at(-1)?.by)") -eq 'true' }
             if ((Interface "import('drift://app/chrome/downloads.js').then(files => files.pause(files.active().at(-1)))") -ne 'false') { 'could be paused' }
             Interface "import('drift://app/chrome/downloads.js').then(files => files.cancel(files.active().at(-1)))" | Out-Null
             if (-not $going.Wait(5000) -or $going.Result -notmatch 'owner stopped') { "said: $(if ($going.IsCompleted) { $going.Result })" }
