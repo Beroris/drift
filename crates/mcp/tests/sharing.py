@@ -23,7 +23,7 @@ data.mkdir(parents=True)
 
 # ---------- Two sites ----------
 
-turned = set()
+turned, leave = set(), threading.Event()
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -35,7 +35,11 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.send_response(302); self.send_header('Location', f'{THERE}/elsewhere'); self.send_header('Content-Length', '0'); self.end_headers()
             return
         turned.add(self.path)
-        body = f'<!doctype html><title>Page {self.path}</title>{self.path}'.encode()
+        body = f'<!doctype html><title>Page {self.path}</title>{self.path}'
+        # One that goes to the other site by itself, once it's told to.
+        if self.path == '/leaves': body += f"<script>setInterval(async () => {{ if (await (await fetch('/told')).text() === 'go') location = '{THERE}/moved'; }}, 200)</script>"
+        if self.path == '/told': body = 'go' if leave.is_set() else 'wait'
+        body = body.encode()
         self.send_response(200)
         for name, value in {'Content-Type': 'text/html', 'Content-Length': len(body), 'Cache-Control': 'no-store'}.items(): self.send_header(name, str(value))
         self.end_headers(); self.wfile.write(body)
@@ -70,6 +74,10 @@ def stop_all():
         if each.poll() is None: each.kill()
 
 
+class Late(ValueError):
+    pass
+
+
 def until(what, test, seconds=15):
     end = time.time() + seconds
     while time.time() < end:
@@ -78,7 +86,7 @@ def until(what, test, seconds=15):
             if got: return got
         except (KeyError, IndexError, OSError, ValueError, StopIteration): pass
         time.sleep(0.05)
-    raise Exception(f'never came: {what}')
+    raise Late(f'never came: {what}')
 
 
 # Each system has a way of its own to run something in the interface.
@@ -208,9 +216,13 @@ def press(what):
             ctypes.windll.user32.GetWindowRect(window(), box)
             left, top = box[0], box[1]
         interface("(window.mouse = null, addEventListener('mousemove', (event) => { window.mouse = [event.clientX, event.clientY, devicePixelRatio]; }), 1)")
-        for step in 0, 3: move(left + 120 + step, top + 600); time.sleep(0.2)
-        at = until('the mouse being over the sidebar', lambda: interface('window.mouse'))
-        corner = left + 123 - at[0] * at[2], top + 600 - at[1] * at[2], at[2]
+        # Where the window is on the screen isn't known everywhere, so a few places are tried.
+        for down, across in ((down, across) for down in (450, 300, 600) for across in (120, 60, 200, 300, 400)):
+            for step in 0, 3: move(left + across + step, top + down); time.sleep(0.15)
+            at = interface('window.mouse')
+            if at: break
+        else: raise Exception('the mouse never came over the sidebar')
+        corner = left + across + 3 - at[0] * at[2], top + down - at[1] * at[2], at[2]
     for step in 3, 0: move(corner[0] + x * corner[2] + step, corner[1] + y * corner[2]); time.sleep(0.15)
     if WINDOWS:
         ctypes.windll.user32.mouse_event(2, 0, 0, 0, 0); time.sleep(0.06); ctypes.windll.user32.mouse_event(4, 0, 0, 0, 0)
@@ -242,8 +254,8 @@ close = lambda *ids: [interface(f"(drift.model.closeTab('{id}'), 1)") for id in 
 row = lambda id: f'#ai-card [data-tab="{id}"]'
 
 
-def tab(path):
-    id = interface(f"drift.model.newTab('{HERE}{path}').id")
+def tab(path, site=HERE):
+    id = interface(f"drift.model.newTab('{site}{path}').id")
     # The first page can wait for the lists of advertisements.
     until(path, lambda: interface(f"(tab => tab.loaded && !tab.loading && tab.title === 'Page {path}')(drift.S.tabs.get('{id}'))"), 90)
     return id
@@ -254,8 +266,14 @@ def at_once(kind):
     interface(f"""(window.pressed = '', window.waits = new MutationObserver(() => {{
         if (!document.getElementById('ai-card').dataset.key.startsWith('{kind}:')) return;
         window.waits.disconnect();
-        setTimeout(() => {{ const yes = document.querySelector('{YES}'); window.pressed = yes.disabled ? 'disabled' : 'pressed'; yes.click(); }}, 100);
+        const since = performance.now();
+        setTimeout(() => {{ const yes = document.querySelector('{YES}'); window.pressed = yes.disabled ? 'disabled' : performance.now() - since < 400 ? 'pressed' : 'too late to tell'; yes.click(); }}, 100);
     }}), window.waits.observe(document.getElementById('ai-card'), {{ attributeFilter: ['data-key'] }}), 1)""")
+
+
+def pressed_at_once():
+    said = until('the press', lambda: interface('window.pressed'))
+    if said != 'pressed': raise Exception(f'the press was {said}')
 
 
 def asked():
@@ -280,7 +298,7 @@ def lets_a_tool_in():
     at_once('hello')
     tool = Tool('tester')
     first = tool.start('list_tabs')
-    until('the press', lambda: interface('window.pressed') == 'pressed')
+    pressed_at_once()
     time.sleep(0.6)
     if not card().startswith('hello:'): yield 'a press that came at once let the tool in'
     press(YES)
@@ -292,7 +310,7 @@ def shares_a_tab():
     one, other = tab('/one'), tab('/other')
     at_once('ask')
     asking = tool.start('ask_for_tab', reason='to try it')
-    until('the press', lambda: interface('window.pressed') == 'pressed')
+    pressed_at_once()
     time.sleep(0.6)
     if asks() != 1: yield 'a press that came at once shared a tab'
     mine = one if picked() == other else other
@@ -308,11 +326,11 @@ def picks_nothing_for_them():
     """The tab they've picked goes to another site, or closes. No other takes its place, and nothing is shared."""
     keep = tab('/keep')
     for how in 'moved', 'closed':
-        goes = tab('/goes')
+        goes = tab('/leaves' if how == 'moved' else '/goes')
         asking = asked()
         press(row(goes))
         until('it being picked', lambda: picked() == goes)
-        interface(f"(drift.model.navigate('{goes}', '{THERE}/moved'), 1)") if how == 'moved' else close(goes)
+        leave.set() if how == 'moved' else close(goes)
         try: until('it not being picked', lambda: picked() != goes)
         except Exception: yield f'{how}: it is still picked'
         if picked(): yield f'{how}: another was picked for them'
@@ -341,6 +359,49 @@ def same_site_is_the_same():
     close(goes)
 
 
+def wakes_to_be_shared():
+    """A tab whose page was let go is loaded again, and shared if it's still at its site."""
+    sleeps, front = tab('/sleeps'), tab('/front')
+    asking = asks_for_sleeping(sleeps)
+    press(YES)
+    said = tool.answer(asking)
+    if 'shared a tab with you' not in said or '/sleeps' not in said: yield f'said: {said}'
+    close(sleeps, front)
+
+
+def asks_for_sleeping(id):
+    interface(f"(drift.model.unload('{id}'), 1)")
+    until('its page going', lambda: not interface(f"drift.S.tabs.get('{id}').loaded"))
+    asking = asked()
+    press(row(id))
+    until('it being picked', lambda: picked() == id)
+    return asking
+
+
+def files_too():
+    """A file can be shared, with a space in its name as well. Another file is another site."""
+    for name in 'a file', 'another': (OUT / f'{name}.html').write_text(f'<!doctype html><title>{name}</title>{name}')
+    at = lambda name: (OUT / f'{name}.html').as_uri().replace('%20', ' ')
+    for how in 'stays', 'goes':
+        id = interface(f"drift.model.newTab({json.dumps(at('a file'))}).id")
+        until('the file', lambda: interface(f"(tab => !tab.loading && tab.title === 'a file')(drift.S.tabs.get('{id}'))"))
+        asking = asked()
+        press(row(id))
+        until('it being picked', lambda: picked() == id)
+        if how == 'stays':
+            press(YES)
+            said = tool.answer(asking)
+            if 'shared a tab with you' not in said: yield f'said: {said}'
+        else:
+            interface(f"(drift.model.navigate('{id}', {json.dumps(at('another'))}), 1)")
+            try: until('it not being picked', lambda: picked() != id)
+            except Exception: yield 'another file is still picked'
+            time.sleep(0.7)
+            press(NO)
+            yield from refused(asking, how)
+        close(id)
+
+
 def gone_by_the_time():
     """A tab that's at another site when the answer arrives, or once it has been loaded again, isn't shared."""
     goes = tab('/goes')
@@ -349,13 +410,10 @@ def gone_by_the_time():
     yield from refused(asking, 'on its way')
     close(goes)
     sleeps, front = tab('/turns'), tab('/front')
-    interface(f"(drift.model.unload('{sleeps}'), 1)")
-    until('its page going', lambda: not interface(f"drift.S.tabs.get('{sleeps}').loaded"))
-    asking = asked()
-    press(row(sleeps))
-    until('it being picked', lambda: picked() == sleeps)
+    asking = asks_for_sleeping(sleeps)
     press(YES)
     yield from refused(asking, 'woken')
+    if 'another site' not in interface("document.getElementById('toast')?.textContent ?? ''"): yield "they aren't told why"
     if not address(sleeps).startswith(THERE): yield f'it never went to the other site, but is at {address(sleeps)}'
     close(sleeps, front)
 
@@ -382,7 +440,7 @@ try:
     until('the interface', lambda: interface('typeof window.drift') == 'object', 60)
     if MAC: door('resize', w=1300, h=850)
     interface('(drift.closeBar?.(), 1)')
-    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, gone_by_the_time:
+    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, wakes_to_be_shared, files_too, gone_by_the_time:
         try: wrong = list(test())
         except Exception as error: wrong = [f'{error} (line {traceback.extract_tb(error.__traceback__)[-1].lineno})']
         count += 1; wrongs += bool(wrong)
