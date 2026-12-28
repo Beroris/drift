@@ -648,7 +648,11 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "url": there }));
         }
         LoadEvent::Finished => {
-            let going = with(id, |view| view.going.take()).flatten().unwrap_or_default();
+            let going = with(id, |view| view.going.take()).flatten();
+            // The engine says it once more of the page that's still there, when what it was leaving for came to
+            // nothing. That's no arrival: it may have been a file, which is only said next.
+            let came = going.is_some();
+            let going = going.unwrap_or_default();
             // It says nothing of a port that isn't for web pages, and goes to a blank one instead.
             if there == "about:blank" && going.starts_with("http") {
                 return show_failure(id, &going, None, "ERR_UNSAFE_PORT", json!({}));
@@ -668,7 +672,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             }
             let status = sheet.main_resource().and_then(|page| page.response()).map_or(0, |response| response.status_code());
             if status < 400 {
-                return arrived(id, sheet, status);
+                return arrived(id, sheet, status, came);
             }
             // An error with a page of its own shows that. One with nothing to show has Drift's.
             let id = id.to_string();
@@ -677,22 +681,24 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
                 if asked.uri().unwrap_or_default() != there || asked.is_loading() {
                     return;
                 }
-                if empty == Value::Bool(true) { show_failure(&id, &there, None, "", json!({ "status": status })) } else { arrived(&id, &asked, status) }
+                if empty == Value::Bool(true) { show_failure(&id, &there, None, "", json!({ "status": status })) } else { arrived(&id, &asked, status, came) }
             });
         }
         _ => {}
     }
 }
 
-/// A page has loaded.
-fn arrived(id: &str, sheet: &Sheet, status: u32) {
+/// A page has loaded, or is the one that's still there if it only stayed: `came` tells them apart.
+fn arrived(id: &str, sheet: &Sheet, status: u32, came: bool) {
     let (there, title) = (sheet.uri().unwrap_or_default(), sheet.title().unwrap_or_default());
     emit(json!({
         "e": "view", "id": id, "loading": false, "done": true, "ok": true, "error": 0, "status": status, "zoom": sheet.zoom_level(),
         "url": there.as_str(), "title": title.as_str(),
     }));
     tell_icon(id, sheet);
-    crate::agents::loaded(id, true);
+    if came {
+        crate::agents::loaded(id, true);
+    }
 }
 
 /// A page has closed itself, or is one nobody should see.
@@ -1002,7 +1008,7 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
     log!("page {id}: {address}: {error} ({})", error.domain().as_str());
     if stopped {
         // One that was stopped for another to load hasn't ended for whoever waits on that one.
-        let other = with(id, |view| view.going.take()).flatten().is_some_and(|going| going != address);
+        let other = with(id, |view| view.going.take_if(|going| going.as_str() == address).is_none() && view.going.is_some()) == Some(true);
         if !secure::ended(id, true) && !other {
             crate::agents::loaded(id, false);
         }
