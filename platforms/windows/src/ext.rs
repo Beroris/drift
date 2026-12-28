@@ -35,7 +35,7 @@ pub const HELPER: &str = "megkdkdokhhlocmaohoecaodnjhomkdk";
 /// uBlock Origin Lite, whose list of cookie banners Drift has a setting for.
 const BLOCKER: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
 /// How long the first pages wait at most for extensions to be loaded again, in ms.
-const HOLD_LIMIT: u64 = 5_000;
+pub const HOLD_LIMIT: u64 = 5_000;
 /// The view the helper's page runs in.
 pub const BRIDGE: &str = "~bridge";
 /// The largest package Drift will fetch, and the most it will unpack to.
@@ -661,6 +661,14 @@ fn notes() -> Map<String, Value> {
     std::fs::read(loaded_path()).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
 }
 
+/// Written beside and then put in place, so that there's never half a file.
+fn note(noted: Map<String, Value>) {
+    let beside = loaded_path().with_extension("new");
+    if std::fs::write(&beside, Value::Object(noted).to_string()).is_ok() {
+        let _ = std::fs::rename(beside, loaded_path());
+    }
+}
+
 /// Of the extensions there are, those that `noted` doesn't say were loaded in a jar as they are now.
 fn stale(noted: &Map<String, Value>, jar: &str, there: Vec<(String, String)>) -> Vec<String> {
     there.into_iter().filter(|(id, now)| noted.get(jar).and_then(|jar| jar.get(id)).and_then(Value::as_str) != Some(now)).map(|(id, _)| id).collect()
@@ -685,7 +693,7 @@ pub fn loaded_as(jar: &str, id: &str, stamp: Option<String>) {
         *jar = json!({});
     }
     jar[id] = json!(stamp);
-    let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
+    note(noted);
 }
 
 /// While an extension is loaded again, which turns it on: whether it's to be off after. Kept with the
@@ -702,7 +710,7 @@ fn want_off(id: &str, off: Option<bool>) {
         None => all.remove(id),
     };
     noted.insert("off".into(), Value::Object(all));
-    let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
+    note(noted);
 }
 
 /// Writes down, where the blocker's own script looks, whether cookie banners are to be hidden.

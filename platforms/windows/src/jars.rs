@@ -10,7 +10,7 @@
 //! ad blocker is there from the start. With its last page closed, a jar's helper page goes too and
 //! the engine lets the profile go.
 
-use crate::app::{Target, app, later};
+use crate::app::{self, Target, app, later};
 use crate::util::{self, wide};
 use crate::view::{self, flag, text};
 use crate::{ext, log};
@@ -184,14 +184,21 @@ pub fn bound(id: &str, address: String) -> Going {
 }
 
 pub fn depart(id: &str, jar: &str, webview: &ICoreWebView2, going: Going) {
+    if state(|state| state.held.is_some()) {
+        let (id, jar, page) = (id.to_string(), jar.to_string(), webview.clone());
+        let then = move || {
+            // One closed meanwhile goes nowhere, and doesn't see to a jar either.
+            if still(&id, &going) {
+                depart(&id, &jar, &page, going);
+            }
+        };
+        return state(|state| state.held.get_or_insert_default().push(Box::new(then)));
+    }
     let (id, page) = (id.to_string(), webview.clone());
     enter(jar, webview, move || {
-        state(|state| {
-            // The name may be another page's by now.
-            if state.going.get(&id).is_some_and(|now| Rc::ptr_eq(now, &going)) {
-                state.going.remove(&id);
-            }
-        });
+        if still(&id, &going) {
+            state(|state| state.going.remove(&id));
+        }
         let address = going.take();
         unsafe {
             let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
@@ -199,14 +206,15 @@ pub fn depart(id: &str, jar: &str, webview: &ICoreWebView2, going: Going) {
     });
 }
 
+/// Whether a page is still the one that was to go there: it may be closed, and its name another's.
+fn still(id: &str, going: &Going) -> bool {
+    state(|state| state.going.get(id).is_some_and(|now| Rc::ptr_eq(now, going)))
+}
+
 /// Sees to a jar the first time one of its pages is made: its settings, and its extensions. `then`
 /// runs once the page may go somewhere, which is at once for the shared jar and for one that has
-/// been seen to, unless the shared jar's extensions are being loaded again.
-pub fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
-    if state(|state| state.held.is_some()) {
-        let (jar, webview) = (jar.to_string(), webview.clone());
-        return state(|state| state.held.get_or_insert_default().push(Box::new(move || enter(&jar, &webview, then))));
-    }
+/// been seen to.
+fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
     if jar.is_empty() || state(|state| state.ready.contains(jar)) {
         return then();
     }
@@ -222,16 +230,36 @@ pub fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) 
     view::apply_profile_to(&profile);
     let jar = jar.to_string();
     let started = std::time::Instant::now();
+    // Its pages aren't kept waiting for long, whatever becomes of the extensions.
+    let (late, over) = (jar.clone(), Rc::new(Cell::new(false)));
+    let passed = over.clone();
+    let limit = app::after(ext::HOLD_LIMIT, move || {
+        passed.set(true);
+        log!("jar {late}: not ready after {} ms, its pages go on without", ext::HOLD_LIMIT);
+        ready(&late);
+    });
     stock(&jar.clone(), &profile, ext::outdated(&jar), move || {
         log!("jar {jar}: ready after {} ms", started.elapsed().as_millis());
-        let waiting = state(|state| {
-            state.ready.insert(jar.clone());
-            state.waiting.remove(&jar)
-        });
-        for then in waiting.into_iter().flatten() {
-            then();
+        // Once it has run, its number may be another timer's.
+        if !over.get() {
+            app::call_off(limit);
         }
+        ready(&jar);
     });
+}
+
+/// Lets a jar's pages go.
+fn ready(jar: &str) {
+    let waiting = state(|state| {
+        // With its last page closed meanwhile, it's seen to again the next time it opens.
+        if state.of.values().any(|other| other == jar) {
+            state.ready.insert(jar.to_string());
+        }
+        state.waiting.remove(jar)
+    });
+    for then in waiting.into_iter().flatten() {
+        then();
+    }
 }
 
 /// Runs `then` once a jar's helper page is up. Extensions ask that page which page is in front,
