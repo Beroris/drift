@@ -150,6 +150,9 @@ again is in `~/.cache/drift`.
 - **Extensions.** Open an extension's page on the Chrome Web Store or Edge Add-ons and Drift
   offers to add it. One button in the address box lists them. Password managers and ad blockers
   work, pop-ups and all, and the pages they open are tabs like any other.
+- **Find on a page.** `Ctrl+F` opens a small bar over the page, with the number of matches, and
+  choices for whole words and capitals on Windows. `Enter` goes to the next one and `Shift+Enter`
+  back.
 - **A volume for each tab.** The same button has a slider for how loud the page in front plays,
   beside mute. Drift keeps it with the tab.
 - **Pause from the sidebar.** Move the mouse to the sidebar and the picture of each tab that's
@@ -381,8 +384,8 @@ Settings, Shortcuts, where you can change them.
 - Folders of pinned tabs brought over from Zen are laid out flat.
 - A tab that was unloaded, or restored after a restart, starts a new back and forward history.
 - An extension shows its icon but not the badge or icon changes it makes while running.
-- A tab's volume turns down audio and video on the page. Sound a page makes another way, as some
-  games do, only mutes.
+- A tab's volume doesn't turn down text a page has the system read aloud. On Linux, a frame inside
+  the page follows the slider only once it loads again.
 - An extension in a workspace with its own sign-ins is set up and signed in apart from the same
   one elsewhere.
 - A site's skip buttons can be missing the first time it plays, until it moves to its next track.
