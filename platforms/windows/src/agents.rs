@@ -272,6 +272,9 @@ pub fn touched(id: &str) {
     let ended = state(|state| state.arrived.get(id).is_some_and(|(at, ok)| !ok && at.elapsed().as_millis() < 1_000));
     if ended || crate::view::loading(id) {
         state(|state| state.fresh.insert(id.to_string(), true));
+        if ended {
+            cleared_soon(id);
+        }
     } else {
         state(|state| state.fresh.remove(id));
     }
@@ -338,6 +341,17 @@ fn cleared(id: &str) {
     state(|state| {
         if state.fresh.get(id) == Some(&true) {
             state.fresh.remove(id);
+        }
+    });
+}
+
+/// The same in a moment, unless it has set off for somewhere else by then.
+fn cleared_soon(id: &str) {
+    let turn = |id: &str| state(|state| state.turns.get(id).copied());
+    let (page, before) = (id.to_string(), turn(id));
+    after(1_000, move || {
+        if turn(&page) == before {
+            cleared(&page);
         }
     });
 }
@@ -697,13 +711,7 @@ pub fn loaded(id: &str, ok: bool, last: bool) {
         cleared(id);
     } else if last && fresh(id) {
         // It may have ended because it's a file, which is only said next.
-        let turn = |id: &str| state(|state| state.turns.get(id).copied());
-        let (page, before) = (id.to_string(), turn(id));
-        after(1_000, move || {
-            if turn(&page) == before {
-                cleared(&page);
-            }
-        });
+        cleared_soon(id);
     }
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (std::time::Instant::now(), ok));

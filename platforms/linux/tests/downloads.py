@@ -300,11 +300,12 @@ pages.update(opens_one=button("window.open('/page')"))
 pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('https://example.net/model.stl'), own_popup=QUIET + button("window.open('/model.stl')"),
              opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"),
              opens_led=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/to?at=https://evil.example.org/openers.stl',30),1500)"))
+PRESSED = """<script>addEventListener('mousedown',event=>event.isTrusted&&event.clientX>200&&fetch('/pressed'),true)</script>"""
 pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
-             beside="<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>",
+             hurries=PRESSED + goes('https://cdn.example.net/wait'), beside=PRESSED + "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>",
              owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
 
 # ---------- Drift, and a tool in it ----------
@@ -802,7 +803,7 @@ def kept_by_the_owner():
 @test()
 def pressed_too_soon():
     """The owner presses something else in the tab while the tool's file is still on its way."""
-    yield from too_soon('hasty', 'waits')
+    yield from too_soon('hasty', 'hurries')
 
 
 def too_soon(name, page):
@@ -818,6 +819,8 @@ def too_soon(name, page):
     press()
     until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
     time.sleep(4)
+    if not any('/pressed' in each for each in asked): yield 'the press never got to the page'
+    if not any('/after' in each for each in asked): yield "the tool's file never came to anything"
     if loose() or files(): yield f'it came all the same: {loose()} {files()}'
     interface(f'drift.model.closeTab({theirs}.id) ?? 1')
 

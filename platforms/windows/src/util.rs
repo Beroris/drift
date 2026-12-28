@@ -18,14 +18,24 @@ pub fn wide(text: &str) -> Vec<u16> {
 }
 
 /// Whether a key that can press something in a page has gone down since this was last asked, by itself:
-/// with Ctrl, Alt or the Windows key it's a shortcut. Pages in this app get their keys from another
+/// with Ctrl, Alt or the Windows key it's a shortcut. One that was down already doesn't count. Pages in this app get their keys from another
 /// process, which only tells of some of them.
 pub fn key_pressed() -> bool {
     // Every one is asked about: that's what has them forgotten.
-    let gone_down = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) } != 0;
-    let shortcut = [VK_CONTROL.0, VK_MENU.0, VK_LWIN.0, VK_RWIN.0].into_iter().filter(|key| gone_down(*key)).count() > 0;
+    let look = |key: u16| unsafe { GetAsyncKeyState(i32::from(key)) };
+    let gone_down = |key: u16| {
+        let now = look(key);
+        let before = HELD.with(|held| if now < 0 { !held.borrow_mut().insert(key) } else { held.borrow_mut().remove(&key) });
+        now != 0 && !before
+    };
+    let shortcut = [VK_CONTROL.0, VK_MENU.0, VK_LWIN.0, VK_RWIN.0].into_iter().filter(|key| look(*key) != 0).count() > 0;
     let keys = [VK_RETURN.0, VK_SPACE.0].into_iter().chain(u16::from(b'0')..=u16::from(b'9')).chain(u16::from(b'A')..=u16::from(b'Z'));
     keys.filter(|key| gone_down(*key)).count() > 0 && !shortcut
+}
+
+thread_local! {
+    /// The keys that were down when [`key_pressed`] last looked.
+    static HELD: std::cell::RefCell<std::collections::HashSet<u16>> = std::cell::RefCell::default();
 }
 
 pub fn key_held(key: VIRTUAL_KEY) -> bool {

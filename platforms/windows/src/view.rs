@@ -823,6 +823,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         let ours = std::rc::Rc::new(Ours::default());
         let files = ours.clone();
+        // Where the page set off for last, so that the end of one that was overtaken isn't taken for its end.
+        let latest = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let ended = latest.clone();
         webview.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
@@ -847,6 +850,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 crate::rest::going(&name, number);
+                latest.set(number);
                 files.coming.set(address.starts_with(bridge::SITE).then_some(number));
                 if let Some(webview) = webview.as_ref() {
                     crate::page::going(&name, webview, &address);
@@ -926,7 +930,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 // One that was overtaken says nothing about where the page is going now.
-                let last = crate::rest::arrived(&name, number);
+                crate::rest::arrived(&name, number);
+                let last = ended.get() == number;
                 if last {
                     set_loading(&name, false);
                 }
