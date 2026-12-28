@@ -299,6 +299,14 @@ fn touch(id: &str) {
     }
 }
 
+/// Has a page drawn to be looked at. One that was out of sight is told so.
+fn draw(id: &str) {
+    if !peek::drawn(id) {
+        touch(id);
+    }
+    peek::hold(id);
+}
+
 /// A tool has one of the owner's tabs loaded again, which has had no page for a while. What the page does as it
 /// loads is the tool's doing.
 fn touch_unloaded(id: &str) {
@@ -1270,8 +1278,7 @@ fn mark_changed(connection: u64, short: &str) {
 
 fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
     let word = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    // Drawn to be looked at, a page that was out of sight is told so.
-    if drift_mcp::tools::touches(tool, &args) || matches!(tool, "screenshot" | "wait_for") && !peek::drawn(&id) {
+    if drift_mcp::tools::touches(tool, &args) {
         touch(&id);
     }
     // Drift's own screen is there, with buttons that are the owner's to press.
@@ -1391,7 +1398,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             let gone = args.get("gone").and_then(Value::as_bool).unwrap_or(false);
             let parts = json!({ "selector": args.get("selector"), "text": args.get("text"), "gone": gone, "timeout": timeout });
             // A page out of sight runs its timers slowly: it's drawn while it's waited on.
-            peek::hold(&id);
+            draw(&id);
             let page = id.clone();
             script(&id, "wait", parts, timeout + 2_000, move |result| {
                 peek::release(&page);
@@ -1454,7 +1461,7 @@ fn shoot(short: &str, id: &str, args: &Value, done: Done) {
         said.push('.');
         // A large picture is sent as a JPEG, which is far smaller.
         let jpeg = across * down > 4_000_000.0;
-        peek::hold(&page);
+        draw(&page);
         let held = page.clone();
         let done = in_time(SHOT_WAIT, None, move |picture: Option<Vec<u8>>| {
             peek::release(&held);

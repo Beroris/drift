@@ -1187,8 +1187,10 @@ def shared_and_woken():
     interface("drift.model.newTab('https://models.example.com/page?aside') && 1")
     interface(f"drift.model.unload('{id}') ?? 1")
     until('its page going', lambda: interface(f"!drift.S.tabs.get('{id}').loaded"))
+    asked.clear()
     tool.call('read_page', tab=tab)
-    time.sleep(3)
+    until('the file being asked for', lambda: any('/model.stl' in each for each in asked))
+    time.sleep(2)
     if loose() or files(): yield f'it came: {loose()} {files()}'
     if had(id) != 'lent': yield f"it isn't marked: {had(id)}"
     for each in loose(): (downloads / each).unlink()

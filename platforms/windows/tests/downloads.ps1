@@ -811,8 +811,10 @@ try {
             Interface "drift.model.newTab('https://models.example.com/page?aside') && 1" | Out-Null
             Interface "drift.model.unload($id) ?? 1" | Out-Null
             Until 'its page going' { (Interface "!drift.S.tabs.get($id).loaded") -eq 'true' }
+            [Web]::Asked.Clear()
             $tool.Call('read_page', "{`"tab`":`"$tab`"}") | Out-Null
-            Start-Sleep 3
+            Until 'the file being asked for' { [Web]::Asked.ToArray() -match '/model\.stl' }
+            Start-Sleep 2
             if ((Loose) -or (Files)) { "it came: $(Loose) $(Files)" }
             if ((Had $id) -ne '"lent"') { "it isn't marked: $(Had $id)" }
             if (Loose) { Clear-Loose }

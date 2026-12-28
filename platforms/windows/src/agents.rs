@@ -298,6 +298,14 @@ fn touch(id: &str) {
     }
 }
 
+/// Has a page drawn to be looked at. One that was out of sight is told so.
+fn draw(id: &str) {
+    if !peek::drawn(id) {
+        touch(id);
+    }
+    peek::hold(id);
+}
+
 /// A tool has one of the owner's tabs loaded again, which has had no page for a while. What the page does as it
 /// loads is the tool's doing.
 fn touch_unloaded(id: &str) {
@@ -935,6 +943,8 @@ fn run(connection: u64, tool: &str, args: Value, done: Done) {
                 }
                 let done = kept(connection, &id, &short, done);
                 if rest::wake(&id) {
+                    // What it was about to do when it fell asleep happens now.
+                    touch(&id);
                     after(WAKE_WAIT, move || act(&tool, connection, short, id, args, done));
                 } else {
                     act(&tool, connection, short, id, args, done);
@@ -1230,8 +1240,7 @@ fn mark_changed(connection: u64, short: &str) {
 
 fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
     let word = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    // Drawn to be looked at, a page that was out of sight is told so.
-    if drift_mcp::tools::touches(tool, &args) || matches!(tool, "screenshot" | "wait_for") && !peek::drawn(&id) {
+    if drift_mcp::tools::touches(tool, &args) {
         touch(&id);
     }
     match tool {
@@ -1344,7 +1353,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             let gone = args.get("gone").and_then(Value::as_bool).unwrap_or(false);
             let parts = json!({ "selector": args.get("selector"), "text": args.get("text"), "gone": gone, "timeout": timeout });
             // A page out of sight runs its timers slowly: it's drawn while it's waited on.
-            peek::hold(&id);
+            draw(&id);
             let page = id.clone();
             script(&id, "wait", parts, timeout + 2_000, move |result| {
                 peek::release(&page);
@@ -1408,7 +1417,7 @@ fn shoot(short: &str, id: &str, args: &Value, done: Done) {
         // A large picture is sent as a JPEG, which is far smaller.
         let jpeg = across * down > 4_000_000.0;
         let parameters = json!({ "format": if jpeg { "jpeg" } else { "png" }, "quality": 80, "captureBeyondViewport": beyond, "clip": { "x": part.x, "y": part.y, "width": w, "height": h, "scale": scale } });
-        peek::hold(&page);
+        draw(&page);
         let held = page.clone();
         engine(&page, "Page.captureScreenshot", parameters, SHOT_WAIT, move |result| {
             peek::release(&held);
