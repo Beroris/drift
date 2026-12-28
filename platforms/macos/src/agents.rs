@@ -430,10 +430,11 @@ pub fn closed(id: &str) {
     }
 }
 
-/// The owner's answer to a request for a tab: the tab they picked, or nothing for no.
-pub fn answer(number: u64, id: Option<&str>) {
+/// The owner's answer to a request for a tab: the tab they picked, or nothing for no. `at` is
+/// where it was when they picked it.
+pub fn answer(number: u64, id: Option<&str>, at: &str) {
     let Some(ask) = state(|state| state.asks.remove(&number)) else { return };
-    let given = id.and_then(|id| share(ask.client, id));
+    let given = id.and_then(|id| share(ask.client, id, at));
     state(|state| {
         if let Some(client) = state.clients.get_mut(&ask.client) {
             client.ask = None;
@@ -455,15 +456,16 @@ pub fn answer(number: u64, id: Option<&str>) {
 }
 
 /// Shares one of the owner's tabs with a tool, if it may be shared: a tab with a page in it, not
-/// a tool's own and not one of Drift's own pages or an extension's. Gives its short name.
-fn share(connection: u64, id: &str) -> Option<String> {
+/// a tool's own and not one of Drift's own pages or an extension's. Nor one that has gone to
+/// another site since it was picked `at` an address: that's not the page the owner meant. Gives its short name.
+fn share(connection: u64, id: &str, at: &str) -> Option<String> {
     let page = web::web(id)?;
     if app(|app| app.views.get(id).is_some_and(|view| view.mini)) || owns(id) || id.starts_with('~') {
         return None;
     }
     let address = util::url_text(unsafe { page.URL() }.as_deref());
     let scheme = address::scheme(&address).unwrap_or_default();
-    if !matches!(scheme.as_str(), "http" | "https" | "file") {
+    if !matches!(scheme.as_str(), "http" | "https" | "file") || address::site(&address) != address::site(at) {
         return None;
     }
     let short = state(|state| {
