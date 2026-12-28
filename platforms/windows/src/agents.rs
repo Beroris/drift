@@ -78,8 +78,9 @@ struct State {
     going: HashMap<String, std::time::Instant>,
     /// When each page last finished loading, and whether it loaded.
     arrived: HashMap<String, (std::time::Instant, bool)>,
-    /// When a tool last pressed something in a tab.
-    acted: HashMap<String, std::time::Instant>,
+    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet. What
+    /// the tool did may still be behind a file one of them starts.
+    fresh: HashSet<String>,
     made: u64,
 }
 
@@ -242,13 +243,33 @@ pub fn leaving(id: &str) -> bool {
 
 /// A page has closed: nothing more can come from it.
 pub fn shut(id: &str) {
-    state(|state| state.leaving.remove(id));
-    crate::fetch::unlinked(id);
+    state(|state| {
+        state.leaving.remove(id);
+        state.fresh.remove(id);
+    });
 }
 
-/// A tool is about to press something in a tab.
-fn acted(id: &str) {
-    state(|state| state.acted.insert(id.to_string(), std::time::Instant::now()));
+/// Whether a tab was a tool's and the owner hasn't pressed anything in it since: a file it starts isn't
+/// their doing.
+pub fn fresh(id: &str) -> bool {
+    state(|state| state.fresh.contains(id))
+}
+
+/// The owner pressed something in a page, or took it somewhere.
+pub fn touched(id: &str) {
+    state(|state| state.fresh.remove(id));
+}
+
+/// A page has opened another, which is no more the owner's doing than the first was.
+pub fn opened(id: &str, opener: &str) {
+    if fresh(opener) {
+        state(|state| state.fresh.insert(id.to_string()));
+    }
+}
+
+/// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
+pub fn withheld(id: &str) {
+    emit(json!({ "e": "ai.withheld", "id": id }));
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -416,18 +437,11 @@ pub fn unshare(id: &str) {
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
-    // What a tool just pressed may be a file that's still on its way. It doesn't become the owner's.
-    let recent = state(|state| state.acted.remove(id)).is_some_and(|when| when.elapsed() < std::time::Duration::from_millis(crate::fetch::PERMIT));
-    if kept
-        && recent
-        && let Some(webview) = crate::view::webview(id)
-    {
-        let _ = unsafe { webview.Stop() };
-    }
     let mut naps = Vec::new();
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);
+            state.fresh.insert(id.to_string());
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -1214,14 +1228,8 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             }
             crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
         }
-        "click" => {
-            acted(&id);
-            click(&short, &id, &word("selector"), None, done);
-        }
-        "type" => {
-            acted(&id);
-            typing(&short, &id, &args, done);
-        }
+        "click" => click(&short, &id, &word("selector"), None, done),
+        "type" => typing(&short, &id, &args, done),
         "fill" => {
             let fields = args["fields"].clone();
             script(&id, "fill", json!({ "fields": fields }), SCRIPT_WAIT, move |result| done(result.map(|count| json!({ "text": format!("Filled in {count} field{} in {short}.", if count == 1 { "" } else { "s" }) }))));

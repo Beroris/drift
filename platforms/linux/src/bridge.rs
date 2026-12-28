@@ -348,9 +348,15 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => view::navigate(&id, word(&message, "url")),
+        "view.nav" => {
+            crate::agents::touched(&id);
+            view::navigate(&id, word(&message, "url"));
+        }
         "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
+            if matches!(name.as_str(), "view.back" | "view.forward" | "view.reload") {
+                crate::agents::touched(&id);
+            }
             if let Some(sheet) = app::sheet(&id) {
                 match name.as_str() {
                     "view.back" => view::back(&id),

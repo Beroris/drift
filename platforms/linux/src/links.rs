@@ -179,6 +179,12 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             app(|app| app.mouse = at);
         }
         gdk::EventType::LeaveNotify => app(|app| app.mouse = None),
+        gdk::EventType::TouchBegin => {
+            let on = if app(|app| app.window.as_ref() == Some(window)) { app::place(window, event).map(|(x, y)| app(|app| app.at(x, y))) } else { crate::mini::page_in(window).map(Target::Page) };
+            if let Some(Target::Page(id)) = on {
+                crate::agents::touched(&id);
+            }
+        }
         _ => {}
     }
     match on {
@@ -192,9 +198,13 @@ pub fn saw(window: &gtk::Window, event: &gdk::Event) -> glib::Propagation {
             crate::grab::let_go();
             // What has a window of its own is never under anything.
             if app(|app| app.window.as_ref() != Some(window)) {
+                if let Some(id) = crate::mini::page_in(window) {
+                    crate::agents::touched(&id);
+                }
                 return glib::Propagation::Proceed;
             }
             let Target::Page(id) = app(|app| app.at(x, y)) else { return glib::Propagation::Proceed };
+            crate::agents::touched(&id);
             if matches!(button, 8 | 9) {
                 let command = json!({ "c": if button == 8 { "view.back" } else { "view.forward" }, "id": id });
                 later(move || bridge::command(&Target::Ui, command));

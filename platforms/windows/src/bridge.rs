@@ -694,11 +694,13 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(free));
         }
         "view.nav" => {
+            crate::agents::touched(&id);
             let (page, address) = (id.clone(), word(&message, "url").to_string());
             view::ready(&id, move || view::navigate(&page, &address));
         }
         "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" => {
+            crate::agents::touched(&id);
             if let Some(webview) = view::webview(&id) {
                 view::ready(&id, move || unsafe {
                     let _ = match name.as_str() {

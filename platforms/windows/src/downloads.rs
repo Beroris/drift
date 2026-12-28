@@ -92,6 +92,10 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
         if crate::agents::owns(&from) {
             return crate::fetch::started(&from, &arguments);
         }
+        if crate::agents::fresh(&from) {
+            crate::agents::withheld(&from);
+            return unsafe { arguments.SetCancel(true) };
+        }
         let download = unsafe { arguments.DownloadOperation()? };
         let (name, turn) = take(&download);
         let mut token = 0i64;

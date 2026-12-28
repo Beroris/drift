@@ -1071,7 +1071,12 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                         arguments.SetHandled(true)?;
                     }
                     emit(json!({ "e": "key", "key": shortcut, "id": name }));
-                } else if bridge::freed(key as u16, ctrl, shift, alt)
+                    return Ok(());
+                }
+                if ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(key as u16)) {
+                    crate::agents::touched(&name);
+                }
+                if bridge::freed(key as u16, ctrl, shift, alt)
                     && let Ok(arguments) = arguments.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>()
                 {
                     arguments.SetIsBrowserAcceleratorKeyEnabled(false)?;
@@ -1590,7 +1595,7 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
                     format!("h{now:x}{}", app.next_id)
                 });
-                crate::fetch::linked(&id, &opener);
+                crate::agents::opened(&id, &opener);
                 // What an AI tool's tab opens is another of its tabs, behind the owner's.
                 let ai = crate::agents::adopt(&id, &opener);
                 // Ctrl held: a tab behind, unless Shift is held with it.

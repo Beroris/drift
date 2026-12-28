@@ -117,6 +117,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif plain == '/link': self.say(FILE, text('text/plain'))
         elif plain == '/page': self.say('<!doctype html><title>A page</title>A page', text('text/html'))
         elif plain == '/moves': self.say(f"<!doctype html><script>onmessage=()=>location='{FILE}?from=advert'</script>", text('text/html'))
+        elif plain == '/pops': self.say(f"<!doctype html><script>let go=onmessage=()=>{{open('{FILE}?from=advert');parent.postMessage('opened','*')}};if(location.search)go()</script>", text('text/html'))
         elif plain == '/quiet': self.say('<!doctype html>quiet', text('text/html'))
         elif plain == '/shown.obj': self.say('v 0 0 0\n', text('text/plain'))
         elif plain == '/inline': self.say('v 0 0 0\n', {**text('text/plain'), 'Content-Disposition': 'inline; filename="part.obj"'})
@@ -237,15 +238,20 @@ case('inline', goes('https://cdn.example.net/inline'), 'is saved', 'part.obj')
 case('only_one', button(f"for (let i of [1,2]) {{ let a=document.createElement('a');a.href='{FILE}?'+i;a.download='';document.body.append(a);a.click() }}"), 'is saved', 'model.stl')
 
 # A page with a frame from another site in it, as advertisements are.
-case('beside_link', QUIET + goes(FILE), r'is saved(?!.*which part)', 'model.stl')
-case('beside_script', QUIET + button(f"location='{FILE}'"), r'is saved(?!.*which part)', 'model.stl')
-case('beside_late', QUIET + button(f"setTimeout(()=>location='{FILE}',1500)"), r'is saved(?!.*which part)', 'model.stl')
-case('beside_frame', QUIET + button(f"let f=document.createElement('iframe');f.src='{FILE}';document.body.append(f)"), r'is saved(?!.*which part)', 'model.stl')
-case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*which part', 'model.stl')
+case('beside_link', QUIET + goes(FILE), r'is saved(?!.*what started)', 'model.stl')
+case('beside_script', QUIET + button(f"location='{FILE}'"), r'is saved(?!.*what started)', 'model.stl')
+case('beside_late', QUIET + button(f"setTimeout(()=>location='{FILE}',1500)"), r'is saved(?!.*what started)', 'model.stl')
+case('beside_frame', QUIET + button(f"let f=document.createElement('iframe');f.src='{FILE}';document.body.append(f)"), r'is saved(?!.*what started)', 'model.stl')
+case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*what started', 'model.stl')
 case('beside_popup_elsewhere', QUIET + button("window.open('https://evil.example.org/model.stl')"), 'No file set off')
 case('advert', "<iframe src='https://widgets.example.org/moves'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
-
-case('beside_made_link', QUIET + button(f"let a=document.createElement('a');a.href='{FILE}';a.download='';document.body.append(a);a.click()"), r'is saved(?!.*which part)', 'model.stl')
+# One that opens a window and is taken away again, there before the click or put in out of sight after it.
+GOES = "<script>onmessage=()=>(window.frame??document.querySelector('iframe')).remove()</script>"
+case('advert_window', GOES + "<iframe src='https://widgets.example.org/pops'></iframe>" + button("frames[0].postMessage('go','*')"), 'is saved.*what started', 'model.stl', off='whose')
+case('advert_window_hidden', GOES + "<div id=d></div>" + button("frame=document.createElement('iframe');frame.src='https://widgets.example.org/pops?now';d.attachShadow({mode:'closed'}).append(frame)"), 'is saved.*what started', 'model.stl', off='strangers')
+# A frame of the page's own site isn't the page: where it goes isn't put to the owner.
+case('own_frame_elsewhere', "<iframe srcdoc=\"<script>go=()=>location='https://evil.example.org/model.stl'</script>\"></iframe>" + button('frames[0].go()'), 'which part|No file set off', never='HOME')
+case('beside_made_link', QUIET + button(f"let a=document.createElement('a');a.href='{FILE}';a.download='';document.body.append(a);a.click()"), r'is saved(?!.*what started)', 'model.stl')
 
 case('elsewhere', goes('https://evil.example.org/model.stl'), 'another address.*(asking them now|said no|different one)', off='step')
 case('led_elsewhere', leads('https://cdn.example.net/to?at=https://evil.example.org/model.stl'), 'another address', off='step')
@@ -596,7 +602,7 @@ def sent_by_its_opener():
     time.sleep(1.6)
     for _ in range(3):
         said = tool.call('download', **at(opened))
-        if 'openers.stl' in said or any('openers' in name for name in files()): yield f'took it for the page\'s own: {said}'
+        if 'openers.stl' in said and 'what started' not in said: yield f'took it for the page\'s own: {said}'
         if 'asking them now' in said: yield f'put it to the owner: {said}'
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
 
@@ -745,19 +751,47 @@ def tool_gone_after_the_click():
     if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
 
 
+def press():
+    """The owner presses where the page is. The first press only brings the window forward."""
+    way = 'xdotool mousemove 120 650 click 1; sleep 0.5; xdotool mousemove 700 400; sleep 0.3; xdotool mousemove 720 420; sleep 0.3; xdotool click 1'
+    subprocess.run(['sh', '-c', way], env=environment)
+
+
 @test('late')
 def kept_by_the_owner():
-    """The tool goes while a file it clicked for is on its way, and the owner is looking at the tab."""
-    other = let_in('keeper')
-    tab = other.page('waits')
-    interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/waits')).id) ?? 1")
-    asked.clear()
-    other.start('click', **at(tab))
-    until('the click', lambda: any('/wait' in each for each in asked))
+    """The tool goes while a file it clicked for is on its way, or hasn't been thought of yet, and the
+    owner is looking at the tab. What they go to there themselves does come."""
+    for page in ('waits', 'thinks'):
+        other = let_in(f'{page} keeper')
+        tab = other.page(page)
+        interface(f"drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/{page}')).id) ?? 1")
+        asked.clear()
+        other.start('click', **at(tab))
+        until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
+        other.go()
+        theirs = f"[...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/{page}'))"
+        until('the tab being theirs', lambda: interface(f'!!{theirs}'))
+        time.sleep(5)
+        if loose() or files(): yield f'{page}: it came all the same: {loose()} {files()}'
+        interface(f"drift.send('view.nav', {{ id: {theirs}.id, url: '{FILE}' }}) ?? 1")
+        until("the owner's own file", loose)
+        for each in loose(): (downloads / each).unlink()
+        interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test()
+def pressed_once_kept():
+    """A tab the owner has kept is theirs to press a file in."""
+    other = let_in('presser')
+    other.page('owners')
+    interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
     other.go()
-    until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/waits'))"))
-    time.sleep(5)
-    if loose() or files(): yield f"it came all the same: {loose()} {files()}"
+    until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
+    time.sleep(1)
+    press()
+    until('the file', loose)
+    for each in loose(): (downloads / each).unlink()
+    interface("drift.model.closeTab([...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
 
 
 @test('shared')
@@ -801,9 +835,7 @@ def owner_presses():
     tool.page('owners')
     interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
     time.sleep(1)
-    # The first press only brings the window forward.
-    press = 'xdotool mousemove 120 650 click 1; sleep 0.5; xdotool mousemove 700 400; sleep 0.3; xdotool mousemove 720 420; sleep 0.3; xdotool click 1'
-    subprocess.run(['sh', '-c', press], env=environment)
+    press()
     until('word of why nothing came', lambda: 'Open in my tabs' in (interface("document.getElementById('ai-card').textContent") or ''))
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
     until("the owner's own tab", lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))

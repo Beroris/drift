@@ -66,6 +66,9 @@ struct State {
     asked: u64,
     /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
     leaving: HashSet<String>,
+    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet. What
+    /// the tool did may still be behind a file one of them starts.
+    fresh: HashSet<String>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -232,8 +235,33 @@ pub fn leaving(id: &str) -> bool {
 
 /// A page has closed: nothing more can come from it.
 pub fn shut(id: &str) {
-    state(|state| state.leaving.remove(id));
-    crate::fetch::unlinked(id);
+    state(|state| {
+        state.leaving.remove(id);
+        state.fresh.remove(id);
+    });
+}
+
+/// Whether a tab was a tool's and the owner hasn't pressed anything in it since: a file it starts isn't
+/// their doing.
+pub fn fresh(id: &str) -> bool {
+    state(|state| state.fresh.contains(id))
+}
+
+/// The owner pressed something in a page, or took it somewhere.
+pub fn touched(id: &str) {
+    state(|state| state.fresh.remove(id));
+}
+
+/// A page has opened another, which is no more the owner's doing than the first was.
+pub fn opened(id: &str, opener: &str) {
+    if fresh(opener) {
+        state(|state| state.fresh.insert(id.to_string()));
+    }
+}
+
+/// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
+pub fn withheld(id: &str) {
+    emit(json!({ "e": "ai.withheld", "id": id }));
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -410,16 +438,10 @@ pub fn unshare(id: &str) {
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
-    // What a tool just clicked may be a file that's still on its way. It doesn't become the owner's.
-    if kept
-        && state(|state| state.acted.get(id).is_some_and(|when| when.elapsed() < Duration::from_millis(crate::fetch::PERMIT)))
-        && let Some(sheet) = app::sheet(id).filter(|sheet| sheet.is_loading())
-    {
-        sheet.stop_loading();
-    }
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);
+            state.fresh.insert(id.to_string());
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -638,7 +660,7 @@ pub fn stopped(id: &str) {
 }
 
 /// Asks tools_guard.js which part of a page, just clicked for a file, is going to `url`, or opening a
-/// `window` for it: "page" for the page itself or a frame of its own, "other", "unsure" or "early".
+/// `window` for it, in the words of its `whose`.
 pub fn set_off(id: &str, url: &str, window: bool, then: impl FnOnce(Result<String, String>) + 'static) {
     in_page(id, &format!("return guard.whose({}, {window});", json!(url)), SCRIPT_WAIT, move |whose| then(whose.map(|whose| whose.as_str().unwrap_or("").to_string())));
 }

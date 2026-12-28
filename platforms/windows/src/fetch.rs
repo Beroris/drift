@@ -28,15 +28,15 @@ use drift_mcp::address;
 use drift_mcp::downloads::{Asked, MOST, Rules, SHORTCUT, Step, beside, on, public, turned_down};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     BasicAuthenticationRequestedEventHandler, BytesReceivedChangedEventHandler, DevToolsProtocolEventReceivedEventHandler, DownloadStartingEventHandler, LaunchingExternalUriSchemeEventHandler, NewWindowRequestedEventHandler, StateChangedEventHandler,
 };
-use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+use windows::Win32::Storage::FileSystem::{FILE_SHARE_READ, MOVE_FILE_FLAGS, MoveFileExW};
 use windows::core::{Interface, PCWSTR};
 
 /// The file the owner's rules are kept in.
@@ -90,7 +90,7 @@ const WAIT: u64 = 55_000;
 /// How long the page may take to be ready for the click.
 const READY: u64 = 30_000;
 /// How long after the click a file has to set off.
-pub const PERMIT: u64 = 30_000;
+const PERMIT: u64 = 30_000;
 /// How long the engine has to say who really answered, once there's an answer.
 const REAL_WAIT: Duration = Duration::from_secs(5);
 /// How long a file may go with hardly any of it coming before it's given up.
@@ -566,12 +566,11 @@ fn paused(number: u64, about: Value) {
         catch(number, &url, &verb, &from, sure);
     };
     if frame == main {
-        // A page that opened this one, or was opened by it, can send it elsewhere from outside. The engine
-        // writes down which site asked, unless that site won't have it said: then it may be the page
-        // itself if nobody else has hold of the tab.
+        // An advertisement in the page can send all of it elsewhere, and so can a page that opened this one
+        // or was opened by it. The engine writes down which site asked, unless that site won't have it
+        // said: then it may be any of them.
         let page = job(|job| job.page.clone()).unwrap_or_default();
-        let ours = if by.is_empty() { !LINKED.with(|linked| linked.borrow().contains(&tab)) } else { address::site(&by) == address::site(&page) };
-        if ours {
+        if !by.is_empty() && address::site(&by) == address::site(&page) {
             return take(&tab, &request, true);
         }
         let allowed = by.is_empty() && job(|job| job.site.clone()).is_some_and(|site| step(&site, &word(&about["request"]["url"])) == Step::Go);
@@ -679,21 +678,6 @@ fn watch_over(number: u64) {
         return finish(Err("The file stopped coming, or came too slowly, so Drift gave up on it.".into()));
     }
     after(left.as_millis() as u64 + 100, move || watch_over(number));
-}
-
-thread_local! {
-    /// The pages that opened another, or were opened by one. Either can send the other elsewhere.
-    static LINKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-}
-
-/// A page has opened another.
-pub fn linked(id: &str, opener: &str) {
-    LINKED.with(|linked| linked.borrow_mut().extend([id.to_string(), opener.to_string()]));
-}
-
-/// A page has closed.
-pub fn unlinked(id: &str) {
-    LINKED.with(|linked| linked.borrow_mut().remove(id));
 }
 
 /// The page asked for a new window. Says whether that was the file, which then needs none.
@@ -965,7 +949,7 @@ fn reply(number: u64, request: Value, status: u64, headers: &Value) {
     let ready = drift_mcp::downloads::name(&drift_mcp::downloads::called(&given, &url, &kind)).map_err(str::to_string).and_then(|name| {
         job(|job| {
             let part = part(&job.folder);
-            let file = std::fs::create_dir_all(job.folder.join(ARRIVING)).and_then(|()| std::fs::File::create_new(&part)).map_err(|_| "Drift couldn't write the file in the owner's download folder.")?;
+            let file = std::fs::create_dir_all(job.folder.join(ARRIVING)).and_then(|()| std::fs::OpenOptions::new().write(true).create_new(true).share_mode(FILE_SHARE_READ.0).open(&part)).map_err(|_| "Drift couldn't write the file in the owner's download folder.")?;
             (job.stage, job.name, job.kind, job.part, job.file) = (Stage::Coming, name, kind, part, Some(file));
             (job.total, job.moved) = (length.unwrap_or(0) as i64, Instant::now());
             tell(job, "going", &job.folder.join(&job.name));
@@ -1068,8 +1052,9 @@ fn folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Clears away files of Drift's own that never became whole. The engine may still have hold of
-/// one it has just been told to stop: that goes the next time.
+/// Clears away files of Drift's own that never became whole. One that another Drift is still taking in
+/// can't be taken from it, and the engine may have hold of one it has just been told to stop: that goes
+/// the next time.
 fn sweep(folder: &Path) {
     for each in std::fs::read_dir(folder.join(ARRIVING)).into_iter().flatten().flatten() {
         if each.file_name().to_string_lossy().starts_with("drift-") {
@@ -1205,7 +1190,7 @@ fn arrived(number: u64) {
         job.got = size as i64;
         // The engine only says that there's no more, which is also what it says when it broke off.
         let cut = if !job.url.is_empty() && job.total == 0 && size > 0 { " The site didn't say how large it is, so Drift couldn't check that all of it came." } else { "" };
-        let unsure = if job.unsure { " Another page can send this tab to a file as well, and Drift couldn't tell which of them started this one: check that it's the one you meant." } else { "" };
+        let unsure = if job.unsure { " The page didn't say that it started this file, and an advertisement in it or another page could have: check that it's the one you meant." } else { "" };
         tell(job, "done", &path);
         // The page made a `blob:` itself. Otherwise the last address on the way is where it was.
         let from = if job.url.is_empty() { format!("{}, made by the page itself", address::site(&job.page)) } else { address::site(&job.url) };

@@ -63,6 +63,9 @@ Case plain (& $goes $file) 'is saved' 'model.stl'
 [Web]::Pages['opened'] = & $script "setTimeout(()=>location='$file',1500)"
 [Web]::Pages['opens'] = & $script "let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"
 [Web]::Pages['opens_unsaid'] = '<meta name=referrer content=no-referrer>' + [Web]::Pages['opens']
+# A page that keeps to itself where its links were pressed: its files come with a word on that, and only from where it may.
+Case unsaid ('<meta name=referrer content=no-referrer>' + (& $goes $file)) "is saved.*didn't say that it started" 'model.stl' 'EVIL|HOME' 'linked'
+Case unsaid_elsewhere ('<meta name=referrer content=no-referrer>' + (& $goes 'https://evil.example.org/model.stl')) 'which part' '' 'HOME' 'linked'
 Case attribute "<a id=b download href='$file'>x</a>" 'is saved' 'model.stl'
 Case new_tab "<a id=b target=_blank href='$file'>x</a>" 'is saved' 'model.stl'
 Case led (& $leads "https://cdn.example.net/to?at=$file") 'is saved' 'model.stl'
@@ -165,6 +168,16 @@ function Let-Past {
     $script:past = $true
 }
 # Files in the owner's own folder, where nothing an AI tool fetched may land.
+Add-Type -Name Mouse -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr to, uint what, IntPtr held, IntPtr place);'
+# A tool of another name, which the owner lets in.
+function Let-In($name) {
+    $other = [Tool]::new($Exe, $name)
+    $list = $other.Start('list_tabs', '{}')
+    Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match $name }
+    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    $list.Wait(5000) | Out-Null
+    $other
+}
 function Loose { @(Get-ChildItem $given -File -Force | ForEach-Object Name) }
 # A fresh one each time: one left behind is put to sleep.
 function Open-Settings {
@@ -400,30 +413,49 @@ try {
                 Start-Sleep -Milliseconds 1600
                 foreach ($turn in 1..3) {
                     $said = $tool.Call('download', (At $script:opened))
-                    if ($said -match 'openers\.stl' -and $said -notmatch 'which of them') { "${page}: took it for the page's own: $said" }
+                    if ($said -match 'openers\.stl' -and $said -notmatch "didn't say that it started") { "${page}: took it for the page's own: $said" }
                     if ($said -match 'asking them now') { "${page}: put it to the owner: $said" }
                 }
                 if ($page -eq 'opens' -and (Files) -match 'openers') { "saved: $(Files)" }
                 foreach ($each in $tab, $script:opened) { $tool.Call('close_tab', (@{ tab = $each } | ConvertTo-Json)) | Out-Null }
             }
         }
-        # The tool goes while a file it clicked for is on its way, and the owner is looking at the tab.
+        # The tool goes while a file it clicked for is on its way, or hasn't been thought of yet, and the owner
+        # is looking at the tab. What they go to there themselves does come.
         kept_by_the_owner = {
-            $other = [Tool]::new($Exe, 'keeper')
-            $list = $other.Start('list_tabs', '{}')
-            Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'keeper' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
-            $list.Wait(5000) | Out-Null
-            $tab = Page $other waits
-            Interface "drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/waits')).id) ?? 1" | Out-Null
-            [Web]::Asked.Clear()
-            $other.Start('click', (At $tab)) | Out-Null
-            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
+            foreach ($page in 'waits', 'thinks') {
+                $other = Let-In "$page keeper"
+                $tab = Page $other $page
+                Interface "drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/$page')).id) ?? 1" | Out-Null
+                [Web]::Asked.Clear()
+                $other.Start('click', (At $tab)) | Out-Null
+                Until 'the click' { [Web]::Asked.ToArray() -match '/wait|/clicked' }
+                $other.Dispose()
+                $theirs = "[...drift.S.tabs.values()].find(tab => !tab.ai && tab.url.endsWith('/case/$page'))"
+                Until 'the tab being theirs' { (Interface "!!$theirs") -eq 'true' }
+                Start-Sleep 5
+                if (Loose) { "${page}: in the owner's folder: $(Loose)" }
+                if (Files) { "${page}: saved: $(Files)" }
+                Interface "drift.send('view.nav', { id: $theirs.id, url: '$file' }) ?? 1" | Out-Null
+                Until "the owner's own file" { Loose }
+                Get-ChildItem $given -File -Force | Remove-Item -Force
+                Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+            }
+        }
+        # A tab the owner has kept is theirs to press a file in.
+        pressed_once_kept = {
+            $other = Let-In 'presser'
+            Page $other owners | Out-Null
+            $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/owners'))"
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
             $other.Dispose()
-            Until 'the tab being theirs' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/waits'))") -eq 'true' }
-            Start-Sleep 5
-            if (Loose) { "in the owner's folder: $(Loose)" }
-            if (Files) { "saved: $(Files)" }
+            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+            Start-Sleep 1
+            $place = 700 -bor (400 -shl 16)
+            foreach ($each in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [Mouse]::PostMessageW($drift.MainWindowHandle, $each[0], $each[1], $place) | Out-Null }
+            Until 'the file' { Loose }
+            Get-ChildItem $given -File -Force | Remove-Item -Force
+            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
@@ -505,7 +537,7 @@ try {
             if ($left) { "views left: $($left -join ', ')" }
         }
     }
-    [Web]::Pages['owners'] = & $goes $file
+    [Web]::Pages['owners'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a>"
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
     [Web]::Pages['waits'] = & $goes 'https://cdn.example.net/wait'

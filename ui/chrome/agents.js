@@ -10,7 +10,7 @@
 
 import { send, on } from './host.js';
 import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab } from './model.js';
-import { $, face, makeRow, updateRow, report } from './view.js';
+import { $, face, makeRow, updateRow, report, toast } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 
@@ -56,6 +56,11 @@ on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
   blocked = message.id;
   changed();
+});
+
+// A tab that was a tool's has started a file that the owner didn't press for.
+on('ai.withheld', (message) => {
+  if (showing().includes(message.id)) toast('Drift stopped a file this tab started by itself. If you want it, press its button.', 5000, 'agent');
 });
 
 // The tool has gone. A tab of its that the owner is looking at becomes the owner's.

@@ -673,6 +673,9 @@ fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
             SetCapture(hwnd);
         }
         if down && part == Part::Page {
+            if let Some(id) = with(hwnd, |mini| mini.id.clone()) {
+                crate::agents::touched(&id);
+            }
             focus(hwnd);
         }
         let Some((comp, origin)) = view_of(hwnd, part) else { return };

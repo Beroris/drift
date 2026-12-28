@@ -97,6 +97,10 @@ pub fn begun(download: &webkit::Download) {
         match kind {
             Some(Some(to)) => download.set_destination(&to.to_string_lossy()),
             Some(None) => ask(download, suggested),
+            None if crate::agents::fresh(&tab(download)) => {
+                crate::agents::withheld(&tab(download));
+                download.cancel();
+            }
             None => settle(download, suggested),
         }
         true

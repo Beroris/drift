@@ -868,7 +868,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     }
     let from = app::sheet(opener)?;
     let id = new_id();
-    crate::fetch::linked(&id, opener);
+    crate::agents::opened(&id, opener);
     // What an AI tool's tab opens is another of its tabs, behind the owner's.
     let ai = crate::agents::adopt(&id, opener);
     jars::put(&id, &jars::of(opener));

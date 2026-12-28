@@ -195,8 +195,9 @@
 
   // ---------- A click for a file ----------
 
-  /** Since the last click made for a file: the link it was on, and where the page and the frames it can
-   *  see into have gone, as the engine says inside each. */
+  /** Since the last click made for a file: the link it was on, whether another site had a frame in the
+   *  page then, and where the page (`went`) and the frames it can see into (`inner`) have gone, as the
+   *  engine says inside each. */
   let clicked = null;
   const eared = new WeakSet();
   const bare = (url) => String(url).split('#')[0];
@@ -223,18 +224,19 @@
     for (const win of windows().seen) {
       if (!win.navigation?.addEventListener || eared.has(win.navigation)) continue;
       eared.add(win.navigation);
-      win.navigation.addEventListener('navigate', (event) => clicked?.went.push(bare(event.destination.url)));
+      const note = (url) => clicked?.[win === window ? 'went' : 'inner'].push(bare(url));
+      win.navigation.addEventListener('navigate', (event) => note(event.destination.url));
       // A link that downloads goes nowhere, so that isn't said. Pages often make one and click it.
       win.addEventListener('click', (event) => {
         const link = event.composedPath()[0]?.closest?.('a[href], area[href]');
-        if (link) clicked?.went.push(bare(link.href));
+        if (link) note(link.href);
       }, true);
     }
   };
   /** Which part of the page is behind what's going to `url`, or opening a window for it if it `opens`:
-   *  the page itself or a frame of its own ('page'), a frame the page put there ('frame'), an
-   *  advertisement or the like ('other'), or 'unsure'. 'nothing' if nothing says so, but nobody else is
-   *  in the page either. 'early' if it wasn't clicked yet.
+   *  the page itself ('page'), a frame of its own ('frame'), an advertisement or the like ('other'),
+   *  or 'unsure'. A window that nothing speaks for is the page's too if no other site has been in it
+   *  since the click ('alone', as far as can be seen from here). 'early' if it wasn't clicked yet.
    *
    *  It takes something that says so. A page that opened this one, or was opened by it, can send it
    *  elsewhere from outside, and then nothing in here says anything: 'navigate' is only told of what
@@ -244,10 +246,9 @@
     url = bare(url);
     const { seen, others } = windows();
     if (clicked.link === url || clicked.went.includes(url)) return 'page';
-    if (seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'frame';
-    if (opens) return others ? 'unsure' : 'page';
-    if (!others) return 'nothing';
-    return window.navigation?.addEventListener ? 'other' : 'unsure';
+    if (clicked.inner.includes(url) || seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'frame';
+    if (opens) return others || clicked.others ? 'unsure' : 'alone';
+    return others && window.navigation?.addEventListener ? 'other' : 'unsure';
   };
 
   const click = ({ x: left, y: top }, file = false) => {
@@ -260,7 +261,7 @@
     if (kind) throw new Error(`${name(at)} opens a menu or a picker on the owner\u2019s screen, so it wasn\u2019t clicked. Set it with fill.`);
     if (file) {
       hearGoing();
-      clicked = { link: bare(at.closest('a[href], area[href]')?.href ?? ''), went: [] };
+      clicked = { link: bare(at.closest('a[href], area[href]')?.href ?? ''), others: windows().others, went: [], inner: [] };
     }
     const win = at.ownerDocument.defaultView;
     const point = { bubbles: true, cancelable: true, composed: true, view: win, clientX: x, clientY: y, screenX: x, screenY: y };

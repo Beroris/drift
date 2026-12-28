@@ -27,7 +27,6 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 use soup::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
@@ -89,7 +88,7 @@ pub fn answer(site: &str, from: &str, yes: bool) {
 /// How long a tool's call waits before it's told how far the file is.
 const WAIT: u64 = 55_000;
 /// How long after the click a file has to set off.
-pub const PERMIT: u64 = 30_000;
+const PERMIT: u64 = 30_000;
 /// How long a file may go with hardly any of it coming before it's given up.
 const STUCK: Duration = Duration::from_secs(90);
 /// Less than this many bytes in that time counts as hardly any.
@@ -141,6 +140,8 @@ struct Job {
     held: bool,
     /// Nothing says which part of the page wanted this file.
     unsure: bool,
+    /// Something has gone to another site since the click: a frame of that site's may have been here.
+    strangers: bool,
     /// Where it's being asked for now, how many there have been, and what the site calls it.
     url: String,
     hops: u32,
@@ -258,6 +259,7 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
         stage: Stage::Ready,
         held: true,
         unsure: false,
+        strangers: false,
         url: String::new(),
         hops: 0,
         kind: String::new(),
@@ -453,6 +455,8 @@ pub fn caught(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyD
     let Some(number) = waiting_in(id) else { return false };
     let Some(request) = action.request() else { return false };
     let url = request.uri().unwrap_or_default().to_string();
+    let window = kind == webkit::PolicyDecisionType::NewWindowAction;
+    job(|job| job.strangers |= !window && address::site(&url) != address::site(&job.page));
     // Where something is sent on to began before this.
     if !address::web(&url) || url.starts_with("about:") || action.is_redirect() {
         return false;
@@ -460,7 +464,6 @@ pub fn caught(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyD
     let verb = request.http_method().map_or_else(|| "GET".to_string(), |verb| verb.to_string());
     // The engine may have written which page it was, as far as the page lets that be known.
     let from = request.http_headers().and_then(|headers| headers.one("Referer")).map(|from| from.to_string()).unwrap_or_default();
-    let window = kind == webkit::PolicyDecisionType::NewWindowAction;
     let (id, decision) = (id.to_string(), decision.clone());
     let held = app::Parcel::new(decision);
     whose(number, &id.clone(), &url.clone(), window, move |whose| {
@@ -487,34 +490,19 @@ pub fn caught(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyD
 /// it is, false if nothing says so, and nothing if it isn't, or if it can't be told and `url` isn't one
 /// the owner has allowed. A page can make up any address, and an advertisement's isn't put to the owner.
 fn whose(number: u64, id: &str, url: &str, window: bool, then: impl FnOnce(Option<bool>) + 'static) {
-    let (tab, address) = (id.to_string(), url.to_string());
+    let address = url.to_string();
     agents::set_off(id, url, window, move |whose| {
-        let allowed = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| job.site.clone())).flatten().is_some_and(|site| step(&site, &address) == Step::Go);
+        let (site, strangers) = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| (job.site.clone(), job.strangers))).flatten().unwrap_or_default();
+        let allowed = step(&site, &address) == Step::Go;
         then(match whose.as_deref() {
             Ok("page") => Some(true),
-            // Only the page can have done it, unless another one has hold of the tab.
-            Ok("nothing") if !LINKED.with(|linked| linked.borrow().contains(&tab)) => Some(true),
+            Ok("alone") if !strangers => Some(true),
             // A page can fill a frame with anything as it's clicked, an advertisement too.
             Ok("frame") if allowed => Some(true),
-            Ok("unsure") if allowed => Some(false),
+            Ok("alone" | "unsure") if allowed => Some(false),
             _ => None,
         });
     });
-}
-
-thread_local! {
-    /// The pages that opened another, or were opened by one. Either can send the other elsewhere.
-    static LINKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-}
-
-/// A page has opened another.
-pub fn linked(id: &str, opener: &str) {
-    LINKED.with(|linked| linked.borrow_mut().extend([id.to_string(), opener.to_string()]));
-}
-
-/// A page has closed.
-pub fn unlinked(id: &str) {
-    LINKED.with(|linked| linked.borrow_mut().remove(id));
 }
 
 /// The page asked for a new window. Says whether that's to do with the file, which then needs none.
@@ -1107,7 +1095,7 @@ fn arrived(number: u64, whole: bool) {
     let answer = job(|job| {
         job.got = size as i64;
         let cut = if !whole && size > 0 { " The site didn't say how large it is, so Drift couldn't check that all of it came." } else { "" };
-        let unsure = if job.unsure { " The page has parts from other sites in it, and Drift couldn't tell which part started this file: check that it's the one you meant." } else { "" };
+        let unsure = if job.unsure { " Drift couldn't tell what started this file, and an advertisement in the page or another page could have: check that it's the one you meant." } else { "" };
         tell(job, "done", &path);
         // The page made a `blob:` itself. Otherwise the last address on the way is where it was.
         let from = if job.url.is_empty() { format!("{origin}, made by the page itself") } else { origin };
