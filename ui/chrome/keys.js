@@ -2,7 +2,7 @@
 // stands for before `shortcut` in app.js looks at it, so the rest of the interface goes on
 // knowing each action by the key it began with. See shared/actions.js for the list.
 
-import { S, watch } from './model.js';
+import { S, INTERNAL, watch } from './model.js';
 import { send, on } from './host.js';
 import { ACTIONS, keysOf, owners, sayKey, nameKey } from '../shared/actions.js';
 
@@ -49,11 +49,13 @@ const ALWAYS = new Set(['ctrl+t', 'ctrl+w', 'ctrl+shift+w', 'ctrl+shift+t', 'ctr
 /**
  * Whether the site in `tab` is asked before Drift does anything with a key: other browsers work
  * so, and sites count on it, for a search on Ctrl+K or bold on Ctrl+B. It's asked about a letter
- * with Ctrl or Alt, unless the key is one of ALWAYS, or one the owner gave Drift themselves.
+ * with Ctrl or Alt, or F3, unless the key is one of ALWAYS, or one the owner gave Drift themselves.
  */
 export function sitesFirst(combo, tab) {
-  if (S.settings.siteKeys === false || !tab || !/^https?:/.test(tab.url)) return false;
-  if (!/^(ctrl\+)?(alt\+)?(shift\+)?[a-z]$/.test(combo) || ALWAYS.has(combo)) return false;
+  if (!tab) return false;
+  // Drift's own pages have a use for one key: Settings finds a setting with it.
+  if (combo === 'ctrl+f' ? S.settings.siteKeys === false && !tab.url.startsWith(INTERNAL) : S.settings.siteKeys === false || !/^https?:/.test(tab.url)) return false;
+  if (!/^((ctrl\+)?(alt\+)?(shift\+)?[a-z]|(shift\+)?f3)$/.test(combo) || ALWAYS.has(combo)) return false;
   const [action] = owners(combo, S.settings);
   return !(action && changedKeys(action) && !action.keys?.includes(combo));
 }

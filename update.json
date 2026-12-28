@@ -1,27 +1,27 @@
 {
-  "version": "1.13.0",
-  "notes": "https://github.com/Beroris/drift/releases/tag/v1.13.0",
+  "version": "1.14.0",
+  "notes": "https://github.com/Beroris/drift/releases/tag/v1.14.0",
   "setup": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.13.0/Drift-1.13.0-Setup.exe",
-    "sha256": "6e3a3aa18b066480fe108dc16ce92d8edd0d9515f21f96d3f9fd6bb863b4bfce"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.14.0/Drift-1.14.0-Setup.exe",
+    "sha256": "a0d73db141a632ddeba91a30eb645114d76befb69f65f552e334d26c087c5300"
   },
   "portable": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.13.0/Drift-1.13.0-Portable.exe",
-    "sha256": "4ad05eed23f3f5a0e3fed92c90f3d51aa7b3f2c679341bc46cd44de3708b92a1"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.14.0/Drift-1.14.0-Portable.exe",
+    "sha256": "88903a44c8a2b42b008c70cd5fdba36391344a0783d7b987011e115ae656a60a"
   },
-  "signature": "d/gKZr7KQgigYeOdYGx67cfTOWf5h1lbyXbHsilj5fGvuDQch/5UIbI7Y0KRkg70EF/Vyx6ylXaqIBkiehjLkQ==",
+  "signature": "kP/O9bUHH9V6G4/JSfLb4kMwYxLjwNm2D0DjPfmgBQgYHaHwTuI+9XtOIMZ0PgmvWUuQCNLGHu912e25ejYWeQ==",
   "linux-x86_64": {
-    "version": "1.13.0",
-    "notes": "https://github.com/Beroris/drift/releases/tag/v1.13.0",
+    "version": "1.14.0",
+    "notes": "https://github.com/Beroris/drift/releases/tag/v1.14.0",
     "deb": {
-      "url": "https://github.com/Beroris/drift/releases/download/v1.13.0/drift_1.13.0_amd64.deb",
-      "sha256": "cb0b440f2ae438d0546a963e8c447cd481f8e9fdb8d37f9333ec66bf08b5ed20"
+      "url": "https://github.com/Beroris/drift/releases/download/v1.14.0/drift_1.14.0_amd64.deb",
+      "sha256": "2af1103dd44e35a1e0068bc3ed10d73ff8fd0493b888b85fb8abcc0f4d2ea6a2"
     },
     "tar": {
-      "url": "https://github.com/Beroris/drift/releases/download/v1.13.0/Drift-1.13.0-linux-x86_64.tar.gz",
-      "sha256": "a64cf64368f449a9cd2553539d820532465032bd0a90297c2fdda2edcebef8fa"
+      "url": "https://github.com/Beroris/drift/releases/download/v1.14.0/Drift-1.14.0-linux-x86_64.tar.gz",
+      "sha256": "b924ca7faf0837be1407f06d3c4c15a945bf5f69875acc779dac9474c31a924e"
     },
-    "signature": "RltwUtRoQ1cakTPFY1fyx0MFFS3luvH1yx4CBGU+qcpwQtbuq6p7VG2ceJpy67zwljV25UjPihK/xX43fzLUfg=="
+    "signature": "JT/jDpXAYTT0sb9jN1jWC5/nnng1cJ/GTAw4kE2z9IZ8qVVYXS0X2svK4M2FBvA1OuEzrg8endUig1n29ln19w=="
   },
   "macos": {
     "version": "1.13.0",

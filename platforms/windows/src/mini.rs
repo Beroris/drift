@@ -269,7 +269,7 @@ fn framed(id: &str, comp: ICoreWebView2CompositionController) -> windows::core::
         let controller: ICoreWebView2Controller = comp.cast()?;
         let webview = controller.CoreWebView2()?;
         let Some((hwnd, root)) = minis(|minis| minis.iter().find(|mini| mini.id == id).map(|mini| (mini.hwnd, mini.root.clone()))) else {
-            let _ = controller.Close();
+            view::shut(controller);
             return Err(E_FAIL.into());
         };
         let (device, page) = app(|app| (app.device.clone(), app.views.get(id).map(|view| view.visual.clone())));
@@ -300,7 +300,7 @@ fn framed(id: &str, comp: ICoreWebView2CompositionController) -> windows::core::
         if let Some(old) = old {
             // The interface started afresh and has opened its frames again.
             let _ = root.RemoveVisual(&old.visual);
-            let _ = old.controller.Close();
+            view::shut(old.controller);
         }
         // Under the page, whichever of the two was made first.
         match &page {
@@ -394,12 +394,17 @@ fn dismantle(id: &str) {
     if let Some(before) = mini.before {
         ext::set_front(before);
     }
-    unsafe {
-        if let Some(frame) = mini.frame {
-            let _ = frame.controller.Close();
-        }
-        let _ = DestroyWindow(mini.hwnd);
+    if let Some(frame) = mini.frame {
+        view::shut(frame.controller);
     }
+    // What's in it is still waiting to be closed, and goes before the window does: see `view::shut`.
+    let hwnd = mini.hwnd;
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+    later(move || unsafe {
+        let _ = DestroyWindow(hwnd);
+    });
 }
 
 /// The page `id` has been closed, and its window goes with it, if it has one.

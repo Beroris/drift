@@ -306,10 +306,8 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     crate::onepassword::made(id);
     crate::agents::made(id);
     crate::rest::made(id, &sheet);
-    // A tab that was turned down before its page was made.
-    if let Some(level) = app(|app| app.volumes.get(id).copied()) {
-        put_script(id, "volume", Some(sound_script(level)));
-    }
+    // Every tab has this, at the level it was turned down to before its page was made, or full.
+    put_script(id, "volume", Some(sound_script(app(|app| app.volumes.get(id).copied()).unwrap_or(1.0))));
     app::arrange();
     Some(sheet)
 }
@@ -1365,13 +1363,11 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
     let was = app(|app| if level < 1.0 { app.volumes.insert(id.to_string(), level) } else { app.volumes.remove(id) }).unwrap_or(1.0);
     let Some(sheet) = app::sheet(id) else { return };
     if was < 1.0 || level < 1.0 {
-        // A document that has the script is told the level; one that hasn't is given the script,
-        // unless the level is back to full, which is how it plays without it.
-        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        run(&sheet, &if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say }, None, |_| {});
+        // Said from Drift's own script world, where the page can't listen in.
+        run(&sheet, &format!("void dispatchEvent(new CustomEvent({}, {{ detail: '{level:.3}' }}))", json!(sound_word())), Some(WORLD), |_| {});
     }
     if settled {
-        put_script(id, "volume", (level < 1.0).then(|| sound_script(level)));
+        put_script(id, "volume", Some(sound_script(level)));
     }
 }
 

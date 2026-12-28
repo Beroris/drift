@@ -5,7 +5,7 @@ use crate::util::{self, key_held, wide};
 use crate::{bridge, ext, jars, links, log, mini, private, secure};
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -378,7 +378,7 @@ fn made(target: &Target, number: u64, comp: ICoreWebView2CompositionController, 
             Target::Page(id) => match app(|app| if app.pending.get(id).is_some_and(|(each, _)| *each == number) { app.pending.remove(id) } else { None }) {
                 Some((_, address)) => address,
                 None => {
-                    let _ = controller.Close();
+                    shut(controller);
                     return Ok(());
                 }
             },
@@ -787,9 +787,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             app(|app| app.vim = Some(binds.clone()));
             give_keys(id, webview, binds);
         }
-        // A tab that was turned down before its page was made.
-        if let Some(level) = app(|app| app.volumes.get(id).copied()) {
-            sound_keep(id, webview, level);
+        // Every tab has this, at the level it was turned down to before its page was made, or full.
+        if !id.starts_with('~') {
+            sound_keep(id, webview, app(|app| app.volumes.get(id).copied()).unwrap_or(1.0));
         }
         if app(|app| app.silent.remove(id))
             && let Ok(webview) = webview.cast::<ICoreWebView2_8>()
@@ -884,6 +884,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |_, arguments| {
+                PAPERS.with(|papers| papers.borrow_mut().remove(&name));
+                emit(json!({ "e": "find", "id": name, "fresh": true }));
                 if let Some(arguments) = arguments.filter(|arguments| !flag(|value| arguments.IsErrorPage(value))) {
                     let mut number = 0u64;
                     let _ = arguments.NavigationId(&mut number);
@@ -928,6 +930,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 set_loading(&name, false);
                 crate::rest::arrived(&name, number);
                 crate::agents::loaded(&name, ok);
+                paper_look(&name, &webview);
                 if ours.coming.get() == Some(number) {
                     ours.coming.set(None);
                 }
@@ -1075,6 +1078,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 if let Some((shortcut, take)) = bridge::shortcut(key as u16, ctrl, shift, alt) {
+                    if paper_key(&name, &shortcut) {
+                        return Ok(());
+                    }
                     if take {
                         arguments.SetHandled(true)?;
                     }
@@ -1265,20 +1271,173 @@ pub fn menu_done(serial: u32, command: Option<i32>) {
     }
 }
 
-/// Opens the engine's find bar on a page, looking for `words` if there are any.
-pub fn find(id: &str, words: &str) {
-    let (webview, environment) = (webview(id), app(|app| app.environment.clone()));
-    let Some((webview, environment)) = webview.and_then(|webview| webview.cast::<ICoreWebView2_28>().ok()).zip(environment.and_then(|environment| environment.cast::<ICoreWebView2Environment15>().ok())) else { return };
+// ---------- Finding words ----------
+
+/// Looking for words on one page.
+struct Finding {
+    find: ICoreWebView2Find,
+    /// The interface's number for the search, which it's told with everything that's said of it.
+    n: i64,
+    /// The engine was given words to look for, and hasn't been stopped since.
+    begun: bool,
+    /// It has said it's done, and the page has its marks.
+    on: bool,
+}
+
+thread_local! {
+    /// By page. Only this program's memory has the words, and the engine's.
+    static FINDING: RefCell<HashMap<String, Finding>> = RefCell::new(HashMap::new());
+}
+
+/// Drift is ending, or the page has closed: nothing of the engine's is held on to.
+pub fn find_forget(id: Option<&str>) {
+    PAPERS.with(|papers| match id {
+        Some(id) => drop(papers.borrow_mut().remove(id)),
+        None => papers.borrow_mut().clear(),
+    });
+    let gone: Vec<Finding> = FINDING.with(|finding| {
+        let mut finding = finding.borrow_mut();
+        match id {
+            Some(id) => finding.remove(id).into_iter().collect(),
+            None => finding.drain().map(|(_, each)| each).collect(),
+        }
+    });
+    drop(gone);
+}
+
+/// Tells the interface how many there are and which of them the page is at.
+fn find_said(id: &str) {
+    let Some((find, n)) = FINDING.with(|finding| finding.borrow().get(id).filter(|each| each.on).map(|each| (each.find.clone(), each.n))) else { return };
+    let (mut count, mut at) = (0, -1);
     unsafe {
-        let Ok((options, find)) = environment.CreateFindOptions().and_then(|options| Ok((options, webview.Find()?))) else { return };
-        let _ = options.SetFindTerm(PCWSTR(wide(words).as_ptr()));
-        let _ = options.SetShouldHighlightAllMatches(true);
-        let _ = find.Start(&options, &FindStartCompletedHandler::create(Box::new(|result| {
-            if let Err(error) = result {
-                log!("find: {error:?}");
-            }
+        let _ = find.MatchCount(&mut count);
+        let _ = find.ActiveMatchIndex(&mut at);
+    }
+    emit(json!({ "e": "find", "id": id, "n": n, "count": count.max(0), "at": at.max(0) }));
+}
+
+/// What the engine looks for words on a page with, listened to from the first time it's asked for.
+fn finder(id: &str) -> Option<ICoreWebView2Find> {
+    if let Some(find) = FINDING.with(|finding| finding.borrow().get(id).map(|each| each.find.clone())) {
+        return Some(find);
+    }
+    let find = unsafe { webview(id)?.cast::<ICoreWebView2_28>().ok()?.Find().ok()? };
+    let mut token = 0;
+    let (counted, moved) = (id.to_string(), id.to_string());
+    unsafe {
+        let _ = find.add_MatchCountChanged(&FindMatchCountChangedEventHandler::create(Box::new(move |_, _| {
+            find_said(&counted);
             Ok(())
-        })));
+        })), &mut token);
+        let _ = find.add_ActiveMatchIndexChanged(&FindActiveMatchIndexChangedEventHandler::create(Box::new(move |_, _| {
+            find_said(&moved);
+            Ok(())
+        })), &mut token);
+    }
+    FINDING.with(|finding| finding.borrow_mut().insert(id.to_string(), Finding { find: find.clone(), n: 0, begun: false, on: false }));
+    Some(find)
+}
+
+/// Looks for `words` on a page and marks them all, with the engine's own bar kept away.
+pub fn find(id: &str, n: i64, words: &str, exact: bool, whole: bool) {
+    if words.is_empty() {
+        return find_stop(id);
+    }
+    let environment = app(|app| app.environment.clone()).and_then(|environment| environment.cast::<ICoreWebView2Environment15>().ok());
+    let Some((environment, find)) = environment.zip(finder(id)) else { return };
+    let was = FINDING.with(|finding| finding.borrow_mut().get_mut(id).is_some_and(|each| {
+        each.n = n;
+        each.on = false;
+        std::mem::replace(&mut each.begun, true)
+    }));
+    let name = id.to_string();
+    let done = FindStartCompletedHandler::create(Box::new(move |result| {
+        if let Err(error) = result {
+            log!("find: {error:?}");
+        }
+        // Another may have been asked for since, whose own answer is on its way.
+        let mine = FINDING.with(|finding| finding.borrow_mut().get_mut(&name).filter(|each| each.n == n).map(|each| each.on = true));
+        if mine.is_some() {
+            find_said(&name);
+        }
+        Ok(())
+    }));
+    unsafe {
+        // Given the same words again, a search under way would only go on from where it is.
+        if was {
+            let _ = find.Stop();
+        }
+        let Ok(options) = environment.CreateFindOptions() else { return };
+        let _ = options.SetFindTerm(PCWSTR(wide(words).as_ptr()));
+        let _ = options.SetIsCaseSensitive(exact);
+        let _ = options.SetShouldMatchWord(whole);
+        let _ = options.SetShouldHighlightAllMatches(true);
+        let _ = options.SetSuppressDefaultFindDialog(true);
+        let _ = find.Start(&options, &done);
+    }
+}
+
+thread_local! {
+    /// The pages that are PDFs. The engine says how many it finds in one, but only its own bar can go
+    /// from one to the next, so that's the bar they have.
+    static PAPERS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// Whether a key is for the engine's own bar, on a page that's a PDF.
+fn paper_key(id: &str, key: &str) -> bool {
+    matches!(key, "ctrl+f" | "f3" | "shift+f3" | "ctrl+g" | "ctrl+shift+g")
+        && PAPERS.with(|papers| papers.borrow().contains(id))
+        && app(|app| !app.recording && !app.taken.iter().any(|each| each == key))
+}
+
+/// A page has arrived: whether it's a PDF is only known from the page itself.
+fn paper_look(id: &str, webview: &ICoreWebView2) {
+    let id = id.to_string();
+    let done = ExecuteScriptCompletedHandler::create(Box::new(move |_, kind| {
+        if kind == "\"application/pdf\"" && app(|app| app.views.contains_key(&id)) {
+            PAPERS.with(|papers| papers.borrow_mut().insert(id.clone()));
+            emit(json!({ "e": "find", "id": id, "paper": true }));
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = webview.ExecuteScript(windows::core::w!("document.contentType"), &done);
+    }
+}
+
+/// Opens the engine's own bar on a page.
+pub fn find_own(id: &str) {
+    let environment = app(|app| app.environment.clone()).and_then(|environment| environment.cast::<ICoreWebView2Environment15>().ok());
+    let Some((environment, find)) = environment.zip(finder(id)) else { return };
+    let done = FindStartCompletedHandler::create(Box::new(|_| Ok(())));
+    unsafe {
+        let Ok(options) = environment.CreateFindOptions() else { return };
+        let _ = options.SetSuppressDefaultFindDialog(false);
+        let _ = find.Start(&options, &done);
+    }
+}
+
+/// Goes to the next one, or the one before.
+pub fn find_step(id: &str, on: bool) {
+    let Some(find) = FINDING.with(|finding| finding.borrow().get(id).filter(|each| each.on).map(|each| each.find.clone())) else { return };
+    unsafe {
+        let _ = if on { find.FindNext() } else { find.FindPrevious() };
+    }
+}
+
+/// Ends the search, and takes its marks off the page.
+pub fn find_stop(id: &str) {
+    let find = FINDING.with(|finding| finding.borrow_mut().get_mut(id).map(|each| {
+        // What's still on its way is of a search nobody waits for.
+        each.n = -1;
+        each.begun = false;
+        each.on = false;
+        each.find.clone()
+    }));
+    if let Some(find) = find {
+        unsafe {
+            let _ = find.Stop();
+        }
     }
 }
 
@@ -1384,8 +1543,7 @@ fn give_keys(id: &str, webview: &ICoreWebView2, binds: String) {
     }
 }
 
-/// The name of the event the volume script is spoken to with, made afresh each run so a page
-/// can't say it.
+/// The word the volume script knows Drift by, made afresh each run so a page can't say it.
 fn sound_word() -> &'static String {
     use std::hash::{BuildHasher, Hasher};
     static WORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1439,16 +1597,18 @@ pub fn set_volume(id: &str, level: f64, settled: bool) {
     });
     let Some((webview, frames)) = found else { return };
     if was < 1.0 || level < 1.0 {
-        // A document that has the script is told the level; one that hasn't is given the script,
-        // unless the level is back to full, which is how it plays without it.
-        let say = format!("dispatchEvent(new CustomEvent({}, {{ cancelable: true, detail: {level:.3} }}))", json!(sound_word()));
-        let said = if level < 1.0 { format!("if ({say}) {{ {} }}", sound_script(level)) } else { say };
-        let live = wide(&said);
+        // Thrown, and not said with any function, since a page can put its own in the place of
+        // every one there is: see volume.js.
+        let thrown = format!("void (async () => {{ throw {} }})()", json!(format!("{}{level:.3}", sound_word())));
+        // The engine tells a frame nothing of what was thrown there from outside, so a frame gets
+        // an event. One that put its own function in the way could learn the word from it, and
+        // with it do no more than play itself louder again.
+        let told = wide(&format!("void dispatchEvent(new CustomEvent({}, {{ detail: '{level:.3}' }}))", json!(sound_word())));
         let done = || ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
-            crate::media::quietly(&webview, &said, |_| {});
+            crate::media::quietly(&webview, &thrown, |_| {});
             for frame in &frames {
-                let _ = frame.ExecuteScript(PCWSTR(live.as_ptr()), &done());
+                let _ = frame.ExecuteScript(PCWSTR(told.as_ptr()), &done());
             }
         }
     }
@@ -1466,15 +1626,12 @@ fn sound_keep(id: &str, webview: &ICoreWebView2, level: f64) {
             let _ = webview.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&old).as_ptr()));
         }
     }
-    if level >= 1.0 {
-        return;
-    }
     let name = id.to_string();
     let page = webview.clone();
     let added = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, script| {
         // Changed again before the engine answered: this one comes straight back out.
         let kept = app(|app| {
-            let still = app.volumes.get(&name).is_some_and(|now| (now - level).abs() < 0.0005);
+            let still = (app.volumes.get(&name).copied().unwrap_or(1.0) - level).abs() < 0.0005;
             match app.views.get_mut(&name) {
                 Some(view) if still && view.sound.is_empty() => {
                     view.sound = script.clone();
@@ -1750,6 +1907,7 @@ pub fn close(id: &str) {
     crate::page::closed(id);
     crate::outlook::closed(id);
     crate::agents::shut(id);
+    find_forget(Some(id));
     secure::forget(id);
     CRASHED.with(|crashed| crashed.borrow_mut().remove(id));
     let (view, pages, device) = app(|app| {
@@ -1784,16 +1942,38 @@ pub fn close(id: &str) {
         if let Some(root) = app(|app| app.root.clone()).filter(|_| view.floating) {
             let _ = root.RemoveVisual(&view.visual);
         }
-        let _ = view.controller.Close();
         if let Some(device) = device {
             let _ = device.Commit();
         }
     }
+    shut(view.controller);
     mini::closed(id);
+}
+
+thread_local! {
+    /// The views that are to be closed once whatever is running now has finished.
+    static SHUTTING: RefCell<Vec<ICoreWebView2Controller>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Closes a view, though not at once: this may have come from the view's own answer to something it was
+/// asked. The engine still has that answer to clear away, and faults if its view has gone meanwhile.
+pub fn shut(controller: ICoreWebView2Controller) {
+    SHUTTING.with(|shutting| shutting.borrow_mut().push(controller));
+    app::later(shut_now);
+}
+
+/// Closes the views that are waiting to be. Never to be called from an answer of the engine's.
+pub fn shut_now() {
+    for controller in SHUTTING.with(|shutting| shutting.take()) {
+        unsafe {
+            let _ = controller.Close();
+        }
+    }
 }
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    shut_now();
     if let Some(context) = app(|app| app.context.take()) {
         unsafe {
             let _ = context.deferral.Complete();
