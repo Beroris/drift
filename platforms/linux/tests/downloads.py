@@ -26,7 +26,7 @@ DRIFT, OUT = os.path.realpath(given.drift), pathlib.Path(given.out).resolve()
 UI = pathlib.Path(__file__).resolve().parents[3] / 'ui'
 SITE, CDN, EVIL, BAD = '25.0.0.11', '25.0.0.12', '25.0.0.13', '25.0.0.14'
 NAMES = {'models.example.com': SITE, 'second.example.com': SITE, 'worker.example.com': SITE, 'cdn.example.net': CDN, 'evil.example.org': EVIL,
-         'later.example.org': EVIL, 'ads.example.org': EVIL, 'badcert.example.org': BAD, 'localtest.me': '127.0.0.1'}
+         'later.example.org': EVIL, 'widgets.example.org': EVIL, 'badcert.example.org': BAD, 'localtest.me': '127.0.0.1'}
 # These lead somewhere public when Drift looks, and home when it connects a moment later.
 TURNING = {'www.example.org': '127.0.0.1', 'example.net': '::1'}
 
@@ -48,8 +48,12 @@ if not given.inside:
     (etc / 'resolv.conf').write_text('nameserver 127.0.0.1\n')
     (etc / 'nsswitch.conf').write_text('passwd: files\ngroup: files\nhosts: files dns\n')
     setup = ' && '.join(['ip link set lo up', *(f'ip addr add {at}/32 dev lo' for at in (SITE, CDN, EVIL, BAD)),
+                         # Without one of these, names that only have an IPv6 address aren't found.
+                         'ip addr add 2001:db8::9/128 dev lo nodad',
                          *(f'mount --bind {etc}/{name} $(readlink -f /etc/{name})' for name in ('hosts', 'resolv.conf', 'nsswitch.conf')),
-                         f'mount --bind {etc}/ca.pem /etc/ssl/certs/ca-certificates.crt', 'sysctl -qw net.ipv4.ip_unprivileged_port_start=0'])
+                         f'mount --bind {etc}/ca.pem /etc/ssl/certs/ca-certificates.crt', 'sysctl -qw net.ipv4.ip_unprivileged_port_start=0',
+                         # The screen is one of its own too. A lock can be left from a run that was cut short.
+                         'mkdir -p /tmp/.X11-unix && mount -t tmpfs -o mode=1777 screens /tmp/.X11-unix && rm -f /tmp/.X77-lock'])
     me = f'{sys.executable} -u {os.path.realpath(__file__)} ' + ' '.join(f"'{word}'" for word in sys.argv[1:]) + ' --inside'
     may = subprocess.run(['unshare', '-rnm', 'true'], capture_output=True).returncode == 0 and subprocess.run(['unshare', '-rn', 'bwrap', '--unshare-user', '--dev-bind', '/', '/', 'true'], capture_output=True).returncode == 0
     if may:
@@ -112,7 +116,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif plain == '/to': self.say(headers={'Location': ask('at')}, status=302)
         elif plain == '/link': self.say(FILE, text('text/plain'))
         elif plain == '/page': self.say('<!doctype html><title>A page</title>A page', text('text/html'))
-        elif plain == '/ad': self.say(f"<!doctype html><script>onmessage=()=>location='{FILE}?from=advert'</script>", text('text/html'))
+        elif plain == '/moves': self.say(f"<!doctype html><script>onmessage=()=>location='{FILE}?from=advert'</script>", text('text/html'))
         elif plain == '/quiet': self.say('<!doctype html>quiet', text('text/html'))
         elif plain == '/shown.obj': self.say('v 0 0 0\n', text('text/plain'))
         elif plain == '/inline': self.say('v 0 0 0\n', {**text('text/plain'), 'Content-Disposition': 'inline; filename="part.obj"'})
@@ -192,7 +196,7 @@ goes = lambda to: f"<a id=b href='{to}'>x</a>"
 button = lambda code: f'<button id=b onclick="{code}">x</button>'
 blob = lambda name: button(f"let a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='{name}';a.click()")
 named = lambda name: goes('https://cdn.example.net/named?as=' + quote(name, safe=''))
-QUIET = "<iframe src='https://ads.example.org/quiet'></iframe>"
+QUIET = "<iframe src='https://widgets.example.org/quiet'></iframe>"
 
 # Each case: the page, what's said, the file that comes of it (none: nothing may be saved), what must never
 # be asked for, and the check that looks after it.
@@ -234,7 +238,7 @@ case('beside_late', QUIET + button(f"setTimeout(()=>location='{FILE}',1500)"), r
 case('beside_frame', QUIET + button(f"let f=document.createElement('iframe');f.src='{FILE}';document.body.append(f)"), r'is saved(?!.*which part)', 'model.stl')
 case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*which part', 'model.stl')
 case('beside_popup_elsewhere', QUIET + button("window.open('https://evil.example.org/model.stl')"), 'No file set off')
-case('advert', "<iframe src='https://ads.example.org/ad'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
+case('advert', "<iframe src='https://widgets.example.org/moves'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
 
 case('elsewhere', goes('https://evil.example.org/model.stl'), 'another address.*(asking them now|said no|different one)', off='step')
 case('led_elsewhere', leads('https://cdn.example.net/to?at=https://evil.example.org/model.stl'), 'another address', off='step')
@@ -286,11 +290,10 @@ for each in (data, downloads, OUT / 'home'): each.mkdir()
 (OUT / 'run').mkdir(mode=0o700)
 shutil.copytree(UI, ui)
 (ui / 'pages/test').mkdir()
-# The interface and the Settings page run what's put in a file for them, and say what came of it.
-HOOK = """const who = location.pathname.includes('settings') ? 'settings' : 'ui';
-const look = () => import(`/pages/test/${who}.js?${Math.random()}`).catch(() => ({ n: 0 }));
+# The interface runs what's put in a file for it, and says what came of it.
+HOOK = """const look = () => import(`/pages/test/ui.js?${Math.random()}`).catch(() => ({ n: 0 }));
 let { n } = await look();
-console.log(`TEST ${JSON.stringify({ who, hello: true })}`);
+console.log(`TEST ${JSON.stringify({ hello: true })}`);
 for (;;) {
   const next = await look();
   if (next.n > n) {
@@ -303,9 +306,9 @@ for (;;) {
 }
 """
 (ui / 'pages/test/hook.js').write_text(HOOK)
-for page in ('chrome/index.html', 'pages/settings.html'):
-    text = (ui / page).read_text()
-    (ui / page).write_text(text.replace('</body>', '') + '<script type="module" src="/pages/test/hook.js"></script>')
+for page in (ui / 'chrome/index.html',):
+    text = page.read_text()
+    page.write_text(text.replace('</body>', '') + '<script type="module" src="/pages/test/hook.js"></script>')
 (data / 'settings.json').write_text(json.dumps(dict(aiTools=True, downloads=str(downloads), updates='off', suggest=False)))
 others = ['cdn.example.net', 'www.example.org', 'example.net', 'localtest.me', 'badcert.example.org']
 sites = [dict(site='models.example.com', files=others), *(dict(site=site, files=['cdn.example.net']) for site in ('second.example.com', 'worker.example.com')), dict(site='badcert.example.org', files=[])]
@@ -329,7 +332,7 @@ def stop_all():
         except OSError: pass
 
 
-heard, helloes = {}, []
+heard, ready = {}, threading.Event()
 
 
 def listen(stream):
@@ -340,7 +343,7 @@ def listen(stream):
         if found:
             try: word = json.loads(found[1])
             except ValueError: continue
-            if word.get('hello'): helloes.append(word['who'])
+            if word.get('hello'): ready.set()
             else: heard[word['n']] = word
 
 
@@ -366,19 +369,33 @@ def until(what, test, seconds=15):
 number = 0
 
 
-def tell(who, code):
+def interface(code):
     global number
     number += 1
-    mine, at = number, ui / f'pages/test/{who}.js'
+    mine, at = number, ui / 'pages/test/ui.js'
     at.with_suffix('.new').write_text(f'export const n = {mine};\nexport default async () => ({code});\n')
     os.replace(at.with_suffix('.new'), at)
-    word = until(f'an answer from {who} to {code[:80]}', lambda: heard.get(mine))
+    word = until(f'an answer to {code[:80]}', lambda: heard.get(mine))
     if word.get('wrong'): raise Exception(word['wrong'])
     return word['value']
 
 
-interface = lambda code: tell('ui', code)
-settings = lambda code: tell('settings', code)
+def door(**message):
+    """Asks through the way in that Drift has for tests."""
+    with socket.socket(socket.AF_UNIX) as way:
+        way.settimeout(15)
+        way.connect(str(data / 'door'))
+        way.sendall(json.dumps(message).encode() + b'\n')
+        return json.loads(way.makefile().readline())
+
+
+def own_page(name, code):
+    """Runs something in the newest tab with a page of Drift's own."""
+    ids = [each['id'] for each in door(pages=True)['pages'] if f'/pages/{name}.html' in (each['address'] or '')]
+    return door(page=ids[-1], script=code)
+
+
+settings = lambda code: own_page('settings', code)
 kept = lambda: json.loads((data / 'ai-downloads.json').read_text())
 files = lambda: sorted(each.name for each in folder.iterdir() if each.is_file() or each.is_symlink()) if folder.is_dir() else []
 arriving = lambda: len(list((folder / '.arriving').iterdir())) if (folder / '.arriving').is_dir() else 0
@@ -432,9 +449,8 @@ def let_in(name):
 
 def open_settings():
     interface("[...drift.S.tabs.values()].filter(tab => tab.url?.includes('pages/settings')).forEach(tab => drift.model.closeTab(tab.id)) ?? 1")
-    before = helloes.count('settings')
+    until('the old one going', lambda: not any('/pages/settings.html' in (each['address'] or '') for each in door(pages=True)['pages']))
     interface("drift.model.newTab(drift.model.toAddress('drift://settings')) && 1")
-    until('the Settings page', lambda: helloes.count('settings') > before)
     until('its sites', lambda: settings("document.querySelectorAll('#ai-sites .row').length") >= 1)
 
 
@@ -483,7 +499,7 @@ def check(name):
     if not case['saved'] and re.search(r'evil\.example|asked for by', said): wrong.append(f"passes on a page's words: {said}")
     wrong += [f'asked: {each}' for each in went if re.match(f"({case['never']}) ", each)]
     if sum('/half' in each for each in went) > 1: wrong.append('went back for the rest')
-    if name.startswith('turned') and not given.off and max(turned['since'].values(), default=0) < 2: wrong.append(f"the name was only looked up once: {turned['since']}")
+    if name.startswith('turned_after') and not given.off and max(turned['since'].values(), default=0) < 2: wrong.append(f"the name was only looked up once: {turned['since']}")
     # The sign-in goes to its own site and nowhere else.
     if any(re.match('(?!SITE).*cookie=.*owner', each) for each in went): wrong.append(f'a cookie went astray: {went}')
     # Another site hears which site it was, and not which page.
@@ -556,13 +572,11 @@ def settings_page():
 def only_settings():
     before = kept()
     for code in ("drift.send('ai.downloads', { add: 'evil.example.org' })", "drift.send('ui', { what: 'ai.downloads', add: 'evil.example.org' })"): interface(f'{code} ?? 1')
-    hook = ui / 'pages/extensions.html'
-    text = hook.read_text()
-    hook.write_text(text + "<script type=module>for (const message of [{ c: 'ai.downloads', add: 'evil.example.org' }, { c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }]) chrome.webview.postMessage(message); console.log('TEST ' + JSON.stringify({ who: 'extensions', hello: true }));</script>")
+    script = ("for (const message of [{ c: 'ai.downloads', add: 'evil.example.org' }, { c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }]) chrome.webview.postMessage(message); 'sent'")
     interface("drift.model.newTab(drift.model.toAddress('drift://extensions')) && 1")
-    until('the Extensions page', lambda: 'extensions' in helloes)
+    until('the Extensions page', lambda: own_page('extensions', 'document.readyState') == 'complete')
+    if own_page('extensions', script) != 'sent': yield "couldn't ask from there"
     time.sleep(0.7)
-    hook.write_text(text)
     if kept() != before: yield 'the list was changed from outside Settings'
 
 
@@ -716,12 +730,13 @@ def owner_presses():
     tool.page('owners')
     interface("drift.model.activate([...drift.S.tabs.values()].find(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
     time.sleep(1)
-    window = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '.'], env=environment, capture_output=True, text=True).stdout.split()
-    subprocess.run(['xdotool', 'mousemove', '800', '500', 'click', '1'], env=environment)
+    # The first press only brings the window forward.
+    press = 'xdotool mousemove 120 650 click 1; sleep 0.5; xdotool mousemove 700 400; sleep 0.3; xdotool mousemove 720 420; sleep 0.3; xdotool click 1'
+    subprocess.run(['sh', '-c', press], env=environment)
     until('word of why nothing came', lambda: 'Open in my tabs' in (interface("document.getElementById('ai-card').textContent") or ''))
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
     until("the owner's own tab", lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
-    if files(): yield f'saved it, with {len(window)} windows'
+    if files(): yield f'saved it: {files()}'
 
 
 def at_length(page, minutes):
@@ -739,9 +754,12 @@ def takes_long():
 
 @test()
 def a_big_one():
+    # The most it has held is counted from here.
+    pathlib.Path(f'/proc/{browser}/clear_refs').write_text('5')
+    held = lambda which: int(re.search(rf'{which}:\s+(\d+)', pathlib.Path(f'/proc/{browser}/status').read_text())[1]) // 1024
+    before = held('VmRSS')
     said, took = at_length('big', 3)
-    peak = re.search(r'VmHWM:\s+(\d+)', pathlib.Path(f'/proc/{browser}/status').read_text())[1]
-    say(f'      150 MB in {took:.1f} s, Drift itself {int(peak) // 1024} MB at most')
+    say(f'      150 MB in {took:.1f} s, Drift itself {before} MB before and {held("VmHWM")} MB at most')
     if 'is saved' not in said or (folder / 'model.stl').stat().st_size != 150_000_000: yield f'said: {said}'
 
 
@@ -771,7 +789,9 @@ try:
     until('a screen', lambda: os.path.exists('/tmp/.X11-unix/X77'))
     drift = start('dbus-run-session', '--', 'sh', '-c', f'(command -v xfwm4 >/dev/null && xfwm4 --compositor=off &) 2>/dev/null; exec "{DRIFT}"', stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     threading.Thread(target=listen, args=(drift.stdout,), daemon=True).start()
-    until('the interface', lambda: 'ui' in helloes, 60)
+    until('the interface', ready.is_set, 60)
+    # Pages wait for the lists of advertisements, which takes a while the first time.
+    until('the ad rules', lambda: 'cookies: rules ready' in (data / 'drift.log').read_text(), 90)
     until('its tests', lambda: interface('typeof window.drift') == 'object')
     browser = next(int(each) for each in os.listdir('/proc') if each.isdigit() and os.path.exists(f'/proc/{each}/exe') and os.path.realpath(f'/proc/{each}/exe') == DRIFT)
     tool = let_in('tester')

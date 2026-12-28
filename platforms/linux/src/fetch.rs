@@ -614,7 +614,7 @@ struct Head {
     disposition: String,
     /// How large it is, if the site says so.
     length: Option<u64>,
-    /// Whether one that breaks off can be told from one that's whole.
+    /// Whether one that breaks off can be told from one that's whole: by its length, or by its end.
     whole: bool,
 }
 
@@ -738,14 +738,15 @@ fn go(number: u64, asking: Asking, stop: gio::Cancellable) {
         kind: header("Content-Type").unwrap_or_default().split(';').next().unwrap_or("").trim().to_lowercase(),
         disposition: header("Content-Disposition").unwrap_or_default(),
         length: said.as_ref().filter(|_| plain && how == Some(soup::Encoding::ContentLength)).and_then(|said| u64::try_from(said.content_length()).ok()),
-        whole: matches!(how, Some(soup::Encoding::ContentLength | soup::Encoding::Chunked)) || message.http_version() == soup::HTTPVersion::Http20,
+        whole: how == Some(soup::Encoding::Chunked) || message.http_version() == soup::HTTPVersion::Http20,
     };
+    let length = head.length;
     let (give, given): (Sender<std::fs::File>, Receiver<std::fs::File>) = channel();
-    let whole = head.whole;
+    let whole = head.whole || length.is_some();
     from_worker(move || answered(number, head, give));
     // Dropped unanswered if it isn't to be had.
     let Ok(file) = given.recv() else { return };
-    match pour(number, stream, file, &stop) {
+    match pour(number, stream, file, length, &stop) {
         Ok(()) => from_worker(move || arrived(number, whole)),
         Err(why) => over(why),
     }
@@ -834,8 +835,8 @@ fn ip(address: &gio::SocketAddress) -> Option<IpAddr> {
     Some(IpAddr::from(address.downcast_ref::<gio::InetSocketAddress>()?.address()))
 }
 
-/// Takes the file in, piece by piece.
-fn pour(number: u64, stream: gio::InputStream, mut file: std::fs::File, stop: &gio::Cancellable) -> Result<(), String> {
+/// Takes the file in, piece by piece. `length` is how long it has to be, if the site said so.
+fn pour(number: u64, stream: gio::InputStream, mut file: std::fs::File, length: Option<u64>, stop: &gio::Cancellable) -> Result<(), String> {
     let mut piece = vec![0u8; 256 * 1024];
     let (mut got, mut said) = (0u64, Instant::now());
     loop {
@@ -855,6 +856,10 @@ fn pour(number: u64, stream: gio::InputStream, mut file: std::fs::File, stop: &g
             said = Instant::now();
             from_worker(move || came(number, got as i64));
         }
+    }
+    // The library takes a connection that just ends for the end of the file.
+    if length.is_some_and(|length| length != got) {
+        return Err(BROKE_OFF.into());
     }
     file.flush().map_err(|_| NO_ROOM)?;
     from_worker(move || came(number, got as i64));
