@@ -224,6 +224,8 @@
     for (const win of windows().seen) {
       if (!win.navigation?.addEventListener || eared.has(win.navigation)) continue;
       eared.add(win.navigation);
+      // From tools_links.js, about a link that's in no document.
+      if (win === window) addEventListener('drift-link', (event) => clicked?.went.push(bare(event.detail)));
       const note = (url) => clicked?.[win === window ? 'went' : 'inner'].push(bare(url));
       win.navigation.addEventListener('navigate', (event) => note(event.destination.url));
       // A link that downloads goes nowhere, so that isn't said. Pages often make one and click it.

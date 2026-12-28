@@ -606,6 +606,9 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; view.going = Some(there.clone()); false }) != Some(false) {
                 return;
             }
+            if event == LoadEvent::Started {
+                crate::agents::sent(id);
+            }
             if crate::agents::starting(id, &there) {
                 let sheet = sheet.clone();
                 return later(move || sheet.stop_loading());
@@ -891,7 +894,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
         if small && mini::open(&id, &opener, place.filter(|_| sized)) {
             emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
         } else {
-            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai }));
+            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::fresh(&id) }));
         }
     };
     let ready = tell.clone();

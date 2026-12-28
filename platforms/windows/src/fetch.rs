@@ -143,7 +143,6 @@ struct Job {
     main: String,
     listening: Vec<Listening>,
     /// Addresses the page's own frames went to that weren't caught, as another site's are.
-    seen: Vec<String>,
     /// Nothing says whether the page itself wanted this file.
     unsure: bool,
     /// The page is drawn, and kept awake, until the file has set off.
@@ -278,7 +277,6 @@ pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str,
         stage: Stage::Ready,
         main: String::new(),
         listening: Vec::new(),
-        seen: Vec::new(),
         unsure: false,
         held: peek::hold(id),
         busy: true,
@@ -587,9 +585,6 @@ fn paused(number: u64, about: Value) {
         if ours && allowed {
             return take(&here, &request, true);
         }
-        if ours {
-            job(|job| job.seen.push(url));
-        }
         go_on(&here, &request);
     });
 }
@@ -617,11 +612,13 @@ fn step(site: &str, address: &str) -> Step {
 
 /// What to do about an address, once the owner's rules have been asked: nothing if it may be gone
 /// to, or why the file can't be had. One the owner could allow is put to them. A page can make up
-/// any address, so the tool isn't told which it was in Drift's own words.
-fn refused(site: &str, address: &str) -> Option<String> {
+/// any address, so the tool isn't told which it was in Drift's own words. Nor is the owner asked about one
+/// unless the page itself is behind it, and not an advertisement, so far as Drift can tell: `sure`.
+fn refused(site: &str, address: &str, sure: bool) -> Option<String> {
     match step(site, address) {
         Step::Go => None,
         Step::Never(why) => Some(format!("Drift didn't fetch the file. {why}")),
+        Step::Ask(_) if !sure => Some(format!("{site} sends this file from another address, which the owner hasn't allowed. Drift couldn't tell that the page itself asked for it, so it hasn't asked them. They can download it by hand.")),
         Step::Ask(from) => Some(match rules(|rules| rules.ask(site, &from)) {
             Asked::Asking => {
                 keep();
@@ -641,7 +638,7 @@ fn catch(number: u64, url: &str, verb: &str, from: &str, sure: bool) {
     if verb != "GET" {
         return finish(Err("The button sends a form, which Drift doesn't do for a file. Ask the person you're working for to download it.".into()));
     }
-    if let Some(why) = refused(&site, url) {
+    if let Some(why) = refused(&site, url, sure) {
         return finish(Err(why));
     }
     let Some(tab) = job(|job| {
@@ -709,7 +706,7 @@ fn begun(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> window
     if CAUGHT.with(|caught| caught.borrow_mut().take_if(|(tab, at)| tab == id && *at == url)).is_some() {
         return unsafe { arguments.SetCancel(true) };
     }
-    let Some((number, page, site, seen)) = job(|job| (job.tab == id && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone(), job.site.clone(), job.seen.contains(&url)))).flatten() else {
+    let Some((number, page)) = job(|job| (job.tab == id && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone()))).flatten() else {
         unsafe { arguments.SetCancel(true)? };
         agents::stopped(id);
         return Ok(());
@@ -724,8 +721,6 @@ fn begun(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> window
     unsafe { arguments.SetCancel(true)? };
     let why = if url.starts_with("data:") || url.starts_with("blob:") {
         "The page made the file itself in a way Drift can't check. Ask the person you're working for to download it.".to_string()
-    } else if seen {
-        refused(&site, &url).unwrap_or_else(|| "Drift couldn't follow the file to where it came from.".into())
     } else {
         "Drift couldn't tell which part of the page started that file, so it was stopped.".to_string()
     };
@@ -845,7 +840,7 @@ fn hop(number: u64, about: Value) {
     } else if secure::let_past(&url) {
         Some("Drift didn't fetch the file: the connection can't be trusted. The owner only let that past to look at the site.".to_string())
     } else {
-        refused(&site, &url)
+        refused(&site, &url, job(|job| !job.unsure) == Some(true))
     };
     if let Some(why) = why {
         fail(number, &request);
@@ -921,7 +916,7 @@ fn reply(number: u64, request: Value, status: u64, headers: &Value) {
         // far: it would be handed to whatever program on this PC takes it.
         let to: String = to.chars().filter(|each| !each.is_whitespace() && !each.is_control()).collect();
         let odd = address::scheme(&to).is_some_and(|scheme| scheme != "https");
-        if let Some(why) = odd.then(|| job(|job| job.site.clone())).flatten().and_then(|site| refused(&site, &to)) {
+        if let Some(why) = odd.then(|| job(|job| job.site.clone())).flatten().and_then(|site| refused(&site, &to, job(|job| !job.unsure) == Some(true))) {
             fail(number, &request);
             return finish(Err(why));
         }

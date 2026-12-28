@@ -66,9 +66,10 @@ struct State {
     asked: u64,
     /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
     leaving: HashSet<String>,
-    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet. What
-    /// the tool did may still be behind a file one of them starts.
-    fresh: HashSet<String>,
+    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
+    /// the tool did may still be behind a file one of them starts. True for one they have pressed something
+    /// in, but that was on its way somewhere by then and hasn't got there.
+    fresh: HashMap<String, bool>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -241,27 +242,50 @@ pub fn shut(id: &str) {
     });
 }
 
-/// Whether a tab was a tool's and the owner hasn't pressed anything in it since: a file it starts isn't
-/// their doing.
+/// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
 pub fn fresh(id: &str) -> bool {
-    state(|state| state.fresh.contains(id))
+    state(|state| state.fresh.contains_key(id))
 }
 
 /// The owner pressed something in a page, or took it somewhere.
 pub fn touched(id: &str) {
-    state(|state| state.fresh.remove(id));
+    if !fresh(id) {
+        return;
+    }
+    // Where the page was going already may be a file, and that isn't what they pressed.
+    if app::sheet(id).is_some_and(|sheet| sheet.is_loading()) {
+        state(|state| state.fresh.insert(id.to_string(), true));
+    } else {
+        state(|state| state.fresh.remove(id));
+    }
+}
+
+/// Where a tab was going when the owner first pressed something in it has come to an end, or they have
+/// sent it elsewhere.
+fn cleared(id: &str) {
+    state(|state| {
+        if state.fresh.get(id) == Some(&true) {
+            state.fresh.remove(id);
+        }
+    });
+}
+
+/// A tab has set off for somewhere new, so that where it was going before comes to nothing.
+pub fn sent(id: &str) {
+    cleared(id);
 }
 
 /// A page has opened another, which is no more the owner's doing than the first was.
 pub fn opened(id: &str, opener: &str) {
     if fresh(opener) {
-        state(|state| state.fresh.insert(id.to_string()));
+        state(|state| state.fresh.insert(id.to_string(), false));
     }
 }
 
 /// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
 pub fn withheld(id: &str) {
     emit(json!({ "e": "ai.withheld", "id": id }));
+    cleared(id);
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -441,7 +465,7 @@ pub fn closed(id: &str, kept: bool) {
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);
-            state.fresh.insert(id.to_string());
+            state.fresh.insert(id.to_string(), false);
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -576,6 +600,7 @@ fn dress_all(on: bool) {
 }
 
 const GUARD: &str = include_str!("tools_guard.js");
+const LINKS: &str = include_str!("tools_links.js");
 
 /// Whether a request to go to `address`, by the page or a frame in it, is to be turned down: the
 /// engine doesn't say which of them it is. What only a frame may have is let by, and is stopped by
@@ -713,6 +738,13 @@ fn act_in(id: &str) {
 
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
+    if ok {
+        cleared(id);
+    } else {
+        // It may have ended because it's a file, which is only said next.
+        let page = id.to_string();
+        after(1_000, move || cleared(&page));
+    }
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (Instant::now(), ok));
         state.loads.remove(id)
@@ -1463,6 +1495,12 @@ const SCRIPTED: &str = "It was done by a script, which a page can tell from a re
 
 /// Clicks what `selector` finds. `file` is the number of the file the click is for, if it's for one.
 pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
+    let Some(sheet) = file.and_then(|_| app::sheet(id)) else { return press(short, id, selector, file, done) };
+    let (short, id, selector) = (short.to_string(), id.to_string(), selector.to_string());
+    view::run(&sheet, LINKS, None, in_time(SCRIPT_WAIT, Value::Null, move |_| press(&short, &id, &selector, file, done)));
+}
+
+fn press(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
     let (tab, page, what) = (short.to_string(), id.to_string(), selector.to_string());
     let aim = drift_mcp::page_script("aim", &json!({ "selector": selector }));
     let place = match file.map(crate::fetch::pressing) {

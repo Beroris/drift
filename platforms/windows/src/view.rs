@@ -306,6 +306,11 @@ pub fn standings() -> Vec<Value> {
 }
 
 /// The page has begun to load, or has finished.
+/// Whether a page is on its way somewhere.
+pub fn loading(id: &str) -> bool {
+    app(|app| app.views.get(id).is_some_and(|view| view.loading))
+}
+
 fn set_loading(id: &str, loading: bool) {
     app(|app| {
         if let Some(view) = app.views.get_mut(id) {
@@ -850,6 +855,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
                 }
+                if !flag(|value| arguments.IsRedirected(value)) {
+                    crate::agents::sent(&name);
+                }
                 set_loading(&name, true);
                 emit(json!({ "e": "view", "id": name, "loading": true, "pending": address, "crashed": false }));
                 Ok(())
@@ -1063,6 +1071,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     if let Some(shortcut) = mini::shortcut(key as u16, ctrl, shift, alt) {
                         arguments.SetHandled(true)?;
                         emit(json!({ "e": "mini", "id": name, "key": shortcut }));
+                    } else {
+                        crate::agents::touched(&name);
                     }
                     return Ok(());
                 }
@@ -1610,7 +1620,7 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 if shape.is_some_and(|shape| mini::open(&id, &opener, &shape).is_ok()) {
                     emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
                 } else {
-                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai }));
+                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::fresh(&id) }));
                 }
                 let arguments = arguments.clone();
                 let from = opener.clone();

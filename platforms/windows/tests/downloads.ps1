@@ -62,10 +62,13 @@ function Case($name, $page, $says, $saved, $never = 'EVIL|HOME', $off = '', $sit
 Case plain (& $goes $file) 'is saved' 'model.stl'
 [Web]::Pages['opened'] = & $script "setTimeout(()=>location='$file',1500)"
 [Web]::Pages['opens'] = & $script "let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"
+[Web]::Pages['opens_led'] = '<meta name=referrer content=no-referrer>' + [Web]::Pages['opens'].Replace('named?as=', 'to?at=https://evil.example.org/')
 [Web]::Pages['opens_unsaid'] = '<meta name=referrer content=no-referrer>' + [Web]::Pages['opens']
 # A page that keeps to itself where its links were pressed: its files come with a word on that, and only from where it may.
 Case unsaid ('<meta name=referrer content=no-referrer>' + (& $goes $file)) "is saved.*didn't say that it started" 'model.stl' 'EVIL|HOME' 'linked'
 Case unsaid_elsewhere ('<meta name=referrer content=no-referrer>' + (& $goes 'https://evil.example.org/model.stl')) 'which part' '' 'HOME' 'linked'
+# A frame the page puts in as it's clicked may be anybody's: where it goes isn't put to the owner.
+Case frame_elsewhere (& $script "let f=document.createElement('iframe');f.src='https://evil.example.org/model.stl';document.body.append(f)") 'which part|No file set off' '' 'HOME'
 Case attribute "<a id=b download href='$file'>x</a>" 'is saved' 'model.stl'
 Case new_tab "<a id=b target=_blank href='$file'>x</a>" 'is saved' 'model.stl'
 Case led (& $leads "https://cdn.example.net/to?at=$file") 'is saved' 'model.stl'
@@ -168,7 +171,7 @@ function Let-Past {
     $script:past = $true
 }
 # Files in the owner's own folder, where nothing an AI tool fetched may land.
-Add-Type -Name Mouse -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr to, uint what, IntPtr held, IntPtr place);'
+Add-Type -Name Mouse -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr to, uint what, IntPtr held, IntPtr place); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window); [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, UIntPtr more);'
 # A tool of another name, which the owner lets in.
 function Let-In($name) {
     $other = [Tool]::new($Exe, $name)
@@ -177,6 +180,24 @@ function Let-In($name) {
     Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
     $list.Wait(5000) | Out-Null
     $other
+}
+function Press-Mouse {
+    $place = 700 -bor (400 -shl 16)
+    foreach ($each in 0x200, 0x201, 0x202) { [Mouse]::PostMessageW($drift.MainWindowHandle, $each, [int]($each -eq 0x201), $place) | Out-Null }
+}
+# A tool goes from the tab the owner is at, and they press what's in it.
+function Press-Kept($name, $press) {
+    $other = Let-In $name
+    Page $other owners | Out-Null
+    $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/owners'))"
+    Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+    $other.Dispose()
+    Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+    Start-Sleep 1
+    & $press
+    Until 'the file' { Loose }
+    Get-ChildItem $given -File -Force | Remove-Item -Force
+    Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
 }
 function Loose { @(Get-ChildItem $given -File -Force | ForEach-Object Name) }
 # A fresh one each time: one left behind is put to sleep.
@@ -404,7 +425,7 @@ try {
         }
         # Another site has opened the page, and sends it to a file of its own over and over, saying who it is or not.
         sent_by_its_opener = {
-            foreach ($page in 'opens', 'opens_unsaid') {
+            foreach ($page in 'opens', 'opens_unsaid', 'opens_led') {
                 Remove-Item $folder -Recurse -Force -ErrorAction Ignore
                 $tab = Page $tool $page 'evil.example.org'
                 $tool.Call('click', (At $tab)) | Out-Null
@@ -442,21 +463,32 @@ try {
                 Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
             }
         }
-        # A tab the owner has kept is theirs to press a file in.
-        pressed_once_kept = {
-            $other = Let-In 'presser'
-            Page $other owners | Out-Null
-            $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/owners'))"
+        # The owner presses something else in the tab while the tool's file is still on its way.
+        pressed_too_soon = {
+            $other = Let-In 'hasty'
+            $tab = Page $other waits
+            $theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/waits'))"
             Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Start-Sleep 1
+            [Web]::Asked.Clear()
+            $other.Start('click', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
             $other.Dispose()
             Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
-            Start-Sleep 1
-            $place = 700 -bor (400 -shl 16)
-            foreach ($each in @(0x200, 0), @(0x201, 1), @(0x202, 0)) { [Mouse]::PostMessageW($drift.MainWindowHandle, $each[0], $each[1], $place) | Out-Null }
-            Until 'the file' { Loose }
-            Get-ChildItem $given -File -Force | Remove-Item -Force
+            Press-Mouse
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
+        # A tab the owner has kept is theirs to press a file in, with the mouse or a key.
+        pressed_once_kept = { Press-Kept 'presser' { Press-Mouse } }
+        key_once_kept = { Press-Kept 'typist' {
+            [Mouse]::SetForegroundWindow($drift.MainWindowHandle) | Out-Null
+            Interface "drift.send('view.focus', { id: $theirs.id }) ?? 1" | Out-Null
+            Start-Sleep -Milliseconds 500
+            [Inside]::Run('/case/owners', 'document.getElementById("b").focus()') | Out-Null
+            [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0)
+        } }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
             Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }

@@ -245,6 +245,13 @@ case('beside_frame', QUIET + button(f"let f=document.createElement('iframe');f.s
 case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*what started', 'model.stl')
 case('beside_popup_elsewhere', QUIET + button("window.open('https://evil.example.org/model.stl')"), 'No file set off')
 case('advert', "<iframe src='https://widgets.example.org/moves'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
+# A link that's in no document, which many pages make.
+made = lambda to, press='a.click()': button(f"let a=document.createElement('a');a.href='{to}';a.download='';{press}")
+case('loose_link', made(FILE), r'is saved(?!.*what started)', 'model.stl')
+case('beside_loose_link', QUIET + made(FILE), r'is saved(?!.*what started)', 'model.stl')
+case('loose_link_said', QUIET + made(FILE, "a.dispatchEvent(new MouseEvent('click'))"), r'is saved(?!.*what started)', 'model.stl')
+case('loose_link_elsewhere', made('https://evil.example.org/model.stl'), 'another address.*(asking them now|said no|different one)', off='step')
+
 # One that opens a window and is taken away again, there before the click or put in out of sight after it.
 GOES = "<script>onmessage=()=>(window.frame??document.querySelector('iframe')).remove()</script>"
 case('advert_window', GOES + "<iframe src='https://widgets.example.org/pops'></iframe>" + button("frames[0].postMessage('go','*')"), 'is saved.*what started', 'model.stl', off='whose')
@@ -291,8 +298,10 @@ case('worker_own', worked('/model.stl'), 'is saved', 'model.stl', site='worker.e
 case('frame_first', button(f"let f=document.createElement('iframe');f.src='https://evil.example.org/quiet';document.body.append(f);setTimeout(()=>location='{FILE}',300)"), 'is saved', 'model.stl', never='HOME')
 pages.update(opens_one=button("window.open('/page')"))
 pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('https://example.net/model.stl'), own_popup=QUIET + button("window.open('/model.stl')"),
-             opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"))
+             opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"),
+             opens_led=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/to?at=https://evil.example.org/openers.stl',30),1500)"))
 pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
+             begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
              owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
@@ -596,7 +605,17 @@ def turned_after_lookup():
 @test('whose')
 def sent_by_its_opener():
     """Another site has opened the page, and sends it to a file of its own over and over."""
-    tab = tool.page('opens', 'evil.example.org')
+    yield from by_opener('opens')
+
+
+@test('whose')
+def sent_on_by_its_opener():
+    """The same, by way of an address the owner allows: where that leads isn't put to them."""
+    yield from by_opener('opens_led')
+
+
+def by_opener(page):
+    tab = tool.page(page, 'evil.example.org')
     tool.call('click', **at(tab))
     opened = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models', tool.call('list_tabs')))[1]
     time.sleep(1.6)
@@ -777,6 +796,43 @@ def kept_by_the_owner():
         until("the owner's own file", loose)
         for each in loose(): (downloads / each).unlink()
         interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test()
+def pressed_too_soon():
+    """The owner presses something else in the tab while the tool's file is still on its way."""
+    other = let_in('hasty')
+    tab = other.page('waits')
+    theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/waits'))"
+    interface(f'drift.model.activate({theirs}.id) ?? 1')
+    time.sleep(1)
+    asked.clear()
+    other.start('click', **at(tab))
+    until('the click', lambda: any('/wait' in each for each in asked))
+    other.go()
+    press()
+    until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
+    time.sleep(4)
+    if loose() or files(): yield f'it came all the same: {loose()} {files()}'
+    interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test()
+def closed_once_kept():
+    """A kept tab that's fetching a file for the tool is closed before the site has answered."""
+    other = let_in('closer')
+    tab = other.page('begins')
+    theirs = "[...drift.S.tabs.values()].find(tab => tab.url.endsWith('/case/begins'))"
+    interface(f'drift.model.activate({theirs}.id) ?? 1')
+    asked.clear()
+    other.start('click', **at(tab))
+    until('the click', lambda: any('/clicked' in each for each in asked))
+    other.go()
+    until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
+    until('the file being asked for', lambda: any('/wait' in each for each in asked))
+    interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+    time.sleep(4)
+    if loose() or files(): yield f'it came all the same: {loose()} {files()}'
 
 
 @test()

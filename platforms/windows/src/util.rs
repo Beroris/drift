@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VIRTUAL_KEY, VK_RETURN, VK_SPACE};
 
 /// How long this run has been going. The first call starts the count: see `main`.
 pub fn running_for() -> std::time::Duration {
@@ -15,6 +15,14 @@ pub fn running_for() -> std::time::Duration {
 /// A string as Windows takes it: UTF-16 with a zero on the end.
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Whether a key that can press something in a page has gone down since this was last asked. Pages in this
+/// app get their keys from another process, which only tells of some of them.
+pub fn key_pressed() -> bool {
+    // Every one is asked about: that's what has them forgotten.
+    let keys = [VK_RETURN.0, VK_SPACE.0].into_iter().chain(u16::from(b'0')..=u16::from(b'9')).chain(u16::from(b'A')..=u16::from(b'Z'));
+    keys.filter(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } != 0).count() > 0
 }
 
 pub fn key_held(key: VIRTUAL_KEY) -> bool {

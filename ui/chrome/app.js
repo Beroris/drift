@@ -167,6 +167,8 @@ on('opened', (message) => {
     // The host's page has the opener's sign-ins, so the link is opened afresh with its own.
     send('view.close', { id: message.id });
     const sent = model.newTab(message.url, { into: route, behind });
+    // What a tool may still be behind stays so, though the tab is another.
+    if (message.fresh) send('ai.gone', { id: sent.id, kept: true });
     if (behind) toast(`Opened in ${route.name}`, 2200, 'globe');
     else sent.from = opener;
     return;

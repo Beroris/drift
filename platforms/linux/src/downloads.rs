@@ -87,7 +87,9 @@ pub fn begun(download: &webkit::Download) {
     if crate::agents::owns(&from) {
         return crate::fetch::started(&from, download);
     }
-    download.connect_decide_destination(|download, suggested| {
+    // As it sets off: the tab may have closed by the time the site answers.
+    let fresh = crate::agents::fresh(&from);
+    download.connect_decide_destination(move |download, suggested| {
         let kind = KINDS.with(|kinds| {
             kinds.borrow().iter().find(|(each, _)| each == download).map(|(_, kind)| match kind {
                 Kind::Ask => None,
@@ -97,8 +99,8 @@ pub fn begun(download: &webkit::Download) {
         match kind {
             Some(Some(to)) => download.set_destination(&to.to_string_lossy()),
             Some(None) => ask(download, suggested),
-            None if crate::agents::fresh(&tab(download)) => {
-                crate::agents::withheld(&tab(download));
+            None if fresh => {
+                crate::agents::withheld(&from);
                 download.cancel();
             }
             None => settle(download, suggested),

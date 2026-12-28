@@ -32,7 +32,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{DevToolsProtocolEventReceivedEventHandler, PermissionRequestedEventHandler, ScriptDialogOpeningEventHandler};
-use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::{Interface, PCWSTR};
 
 /// The script world tools' scripts run in, apart from the page's and from Drift's own.
@@ -78,9 +78,10 @@ struct State {
     going: HashMap<String, std::time::Instant>,
     /// When each page last finished loading, and whether it loaded.
     arrived: HashMap<String, (std::time::Instant, bool)>,
-    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet. What
-    /// the tool did may still be behind a file one of them starts.
-    fresh: HashSet<String>,
+    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
+    /// the tool did may still be behind a file one of them starts. True for one they have pressed something
+    /// in, but that was on its way somewhere by then and hasn't got there.
+    fresh: HashMap<String, bool>,
     made: u64,
 }
 
@@ -249,27 +250,71 @@ pub fn shut(id: &str) {
     });
 }
 
-/// Whether a tab was a tool's and the owner hasn't pressed anything in it since: a file it starts isn't
-/// their doing.
+/// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
 pub fn fresh(id: &str) -> bool {
-    state(|state| state.fresh.contains(id))
+    state(|state| state.fresh.contains_key(id))
 }
 
 /// The owner pressed something in a page, or took it somewhere.
 pub fn touched(id: &str) {
-    state(|state| state.fresh.remove(id));
+    if !fresh(id) {
+        return;
+    }
+    // Where the page was going already may be a file, and that isn't what they pressed.
+    if crate::view::loading(id) {
+        state(|state| state.fresh.insert(id.to_string(), true));
+    } else {
+        state(|state| state.fresh.remove(id));
+    }
+}
+
+/// Whether the owner has just pressed a key in a page. The engine keeps Enter, Space and letters to
+/// itself, so this goes by the keyboard as it stands: a key pressed since this was last asked, moments
+/// ago, and with that page being what they're at.
+fn by_key(id: &str) -> bool {
+    let mut whose = 0u32;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut whose)) };
+    let at_it = whose == std::process::id() && (crate::mini::has(id) || app(|app| app.focus == crate::app::Target::Page(id.to_string())));
+    crate::util::key_pressed() && at_it && crate::lock::idle() < 2_000
+}
+
+/// Whether a file that a tab starts is to be kept from the owner's folder.
+pub fn withholds(id: &str) -> bool {
+    if fresh(id) && by_key(id) {
+        touched(id);
+    }
+    fresh(id)
+}
+
+/// Where a tab was going when the owner first pressed something in it has come to an end, or they have
+/// sent it elsewhere.
+fn cleared(id: &str) {
+    state(|state| {
+        if state.fresh.get(id) == Some(&true) {
+            state.fresh.remove(id);
+        }
+    });
+}
+
+/// A tab has set off for somewhere new, so that where it was going before comes to nothing.
+pub fn sent(id: &str) {
+    cleared(id);
+    if fresh(id) && by_key(id) {
+        state(|state| state.fresh.remove(id));
+    }
 }
 
 /// A page has opened another, which is no more the owner's doing than the first was.
 pub fn opened(id: &str, opener: &str) {
     if fresh(opener) {
-        state(|state| state.fresh.insert(id.to_string()));
+        state(|state| state.fresh.insert(id.to_string(), false));
     }
 }
 
 /// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
 pub fn withheld(id: &str) {
     emit(json!({ "e": "ai.withheld", "id": id }));
+    cleared(id);
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -441,7 +486,9 @@ pub fn closed(id: &str, kept: bool) {
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);
-            state.fresh.insert(id.to_string());
+            state.fresh.insert(id.to_string(), false);
+            // Forgets the keys pressed so far.
+            crate::util::key_pressed();
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -593,6 +640,13 @@ pub fn starting(id: &str, address: &str) -> bool {
 
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
+    if ok {
+        cleared(id);
+    } else {
+        // It may have ended because it's a file, which is only said next.
+        let page = id.to_string();
+        after(1_000, move || cleared(&page));
+    }
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (std::time::Instant::now(), ok));
         state.loads.remove(id)

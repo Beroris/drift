@@ -526,11 +526,13 @@ fn step(site: &str, address: &str) -> Step {
 
 /// What to do about an address, once the owner's rules have been asked: nothing if it may be gone
 /// to, or why the file can't be had. One the owner could allow is put to them. A page can make up
-/// any address, so the tool isn't told which it was in Drift's own words.
-fn refused(site: &str, address: &str) -> Option<String> {
+/// any address, so the tool isn't told which it was in Drift's own words. Nor is the owner asked about one
+/// unless the page itself is behind it, and not an advertisement, so far as Drift can tell: `sure`.
+fn refused(site: &str, address: &str, sure: bool) -> Option<String> {
     match step(site, address) {
         Step::Go => None,
         Step::Never(why) => Some(format!("Drift didn't fetch the file. {why}")),
+        Step::Ask(_) if !sure => Some(format!("{site} sends this file from another address, which the owner hasn't allowed. Drift couldn't tell that the page itself asked for it, so it hasn't asked them. They can download it by hand.")),
         Step::Ask(from) => Some(match rules(|rules| rules.ask(site, &from)) {
             Asked::Asking => {
                 keep();
@@ -654,7 +656,7 @@ fn hop(number: u64, url: String) {
     } else if secure::let_past(&url) {
         Some("Drift didn't fetch the file: the connection can't be trusted. The owner only let that past to look at the site.".to_string())
     } else {
-        refused(&site, &url)
+        refused(&site, &url, job(|job| !job.unsure) == Some(true))
     };
     if let Some(why) = why {
         return finish(Err(why));
