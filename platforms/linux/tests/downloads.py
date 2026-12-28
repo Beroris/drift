@@ -147,6 +147,10 @@ class Web(http.server.BaseHTTPRequestHandler):
         else: self.say('solid made up\nendsolid made up\n', STL)
 
 
+# Who has knocked at home.
+knocks = []
+
+
 class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads, touched = True, 0
 
@@ -157,9 +161,12 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.tls.load_cert_chain(OUT / f'etc/{certificate}.pem', OUT / f'etc/{certificate}.key')
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
-    def verify_request(self, *_):
+    def verify_request(self, _, whom):
         # Somebody knocked, whether or not they go on to say anything.
         self.touched += 1
+        if self.name == 'HOME':
+            found = subprocess.run(['ss', '-Htnp', f'sport = :{whom[1]}'], capture_output=True, text=True).stdout
+            knocks.append(', '.join(re.findall(r'\(\("([^"]+)', found)) or 'one that has gone')
         return True
 
     def server_bind(self):
@@ -255,7 +262,7 @@ case('loose_link_elsewhere', made('https://evil.example.org/model.stl'), 'anothe
 # One that opens a window and is taken away again, there before the click or put in out of sight after it.
 GOES = "<script>onmessage=()=>(window.frame??document.querySelector('iframe')).remove()</script>"
 case('advert_window', GOES + "<iframe src='https://widgets.example.org/pops'></iframe>" + button("frames[0].postMessage('go','*')"), 'is saved.*what started', 'model.stl', off='whose')
-case('advert_window_hidden', GOES + "<div id=d></div>" + button("frame=document.createElement('iframe');frame.src='https://widgets.example.org/pops';d.attachShadow({mode:'closed'}).append(frame);setTimeout(()=>frame.contentWindow.postMessage('go','*'),500)"), 'is saved.*what started', 'model.stl', off='strangers')
+case('advert_window_hidden', GOES + "<div id=d></div>" + button("frame=document.createElement('iframe');frame.src='https://widgets.example.org/pops';d.attachShadow({mode:'closed'}).append(frame);setTimeout(()=>frame.contentWindow.postMessage('go','*'),500)"), 'is saved.*what started', 'model.stl', never='HOME', off='strangers')
 # A frame of the page's own site isn't the page: where it goes isn't put to the owner.
 case('own_frame_elsewhere', "<iframe srcdoc=\"<script>go=()=>location='https://evil.example.org/model.stl'</script>\"></iframe>" + button('frames[0].go()'), 'which part|No file set off', never='HOME')
 case('beside_made_link', QUIET + button(f"let a=document.createElement('a');a.href='{FILE}';a.download='';document.body.append(a);a.click()"), r'is saved(?!.*what started)', 'model.stl')
@@ -296,7 +303,7 @@ worked = lambda to: f"<script>let on=()=>document.body.insertAdjacentHTML('befor
 case('worker', worked(FILE), 'is saved', 'model.stl', site='worker.example.com')
 case('worker_own', worked('/model.stl'), 'is saved', 'model.stl', site='worker.example.com')
 case('frame_first', button(f"let f=document.createElement('iframe');f.src='https://evil.example.org/quiet';document.body.append(f);setTimeout(()=>location='{FILE}',300)"), 'is saved', 'model.stl', never='HOME')
-pages.update(opens_one=button("window.open('/page')"))
+pages.update(opens_one=button("window.open('/page')"), opens_thinker=button("window.open('/case/thinks')"))
 pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('https://example.net/model.stl'), own_popup=QUIET + button("window.open('/model.stl')"),
              opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"),
              opens_led=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/to?at=https://evil.example.org/openers.stl',30),1500)"))
@@ -597,7 +604,7 @@ def turned_after_lookup():
             if any(each.startswith('HOME') for each in asked): yield f'home was asked: {said[-1]}'
             tool.call('close_tab', tab=tab)
     knocked = sum(each.touched for each in homes if each.name == 'HOME') - before
-    if knocked: yield f'knocked at home {knocked} times'
+    if knocked: yield f'knocked at home {knocked} times: {knocks}'
     for page in ('turned', 'turned_6'):
         if not any('home network' in words for name, _, words in said if name == page): yield f'never led home: {said}'
         # Far enough on, it leads to where it was looked up to be.
@@ -626,20 +633,24 @@ def by_opener(page):
         if 'openers.stl' in said and 'what started' not in said: yield f'took it for the page\'s own: {said}'
         if re.search('asking them now|said no|different one', said): yield f'put it to the owner: {said}'
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
+    time.sleep(3)
+    if loose(): yield f"in the owner's folder: {loose()}"
 
 
 @test('past')
 def closed_while_it_thinks():
-    """A tab is closed while its page is about to start a file. The engine lets the page run on for a while."""
-    for page in ('thinks', 'waits'):
-        tab = tool.page(page)
-        asked.clear()
-        tool.start('click', **at(tab))
-        until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
-        time.sleep(0.5)
-        tool.call('close_tab', tab=tab)
-        time.sleep(4)
-        if loose() or files(): yield f'{page}: it came all the same: {loose()} {files()}'
+    """A tab is closed while its page is about to start a file. The engine lets the page run on for a while,
+    if another page of the same site has opened it."""
+    first = tool.page('opens_thinker')
+    tool.call('click', **at(first))
+    tab = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models\.example\.com/case/thinks', tool.call('list_tabs')))[1]
+    asked.clear()
+    tool.start('click', **at(tab))
+    until('the click', lambda: any('/clicked' in each for each in asked))
+    tool.call('close_tab', tab=tab)
+    time.sleep(4)
+    if loose() or files(): yield f'it came all the same: {loose()} {files()}'
+    tool.call('close_tab', tab=first)
 
 
 @test()
