@@ -370,7 +370,7 @@ fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff
             Target::Page(id) => match app(|app| app.pending.remove(id)) {
                 Some(address) => address,
                 None => {
-                    let _ = controller.Close();
+                    shut(controller);
                     return Ok(());
                 }
             },
@@ -1929,16 +1929,38 @@ pub fn close(id: &str) {
         if let Some(root) = app(|app| app.root.clone()).filter(|_| view.floating) {
             let _ = root.RemoveVisual(&view.visual);
         }
-        let _ = view.controller.Close();
         if let Some(device) = device {
             let _ = device.Commit();
         }
     }
+    shut(view.controller);
     mini::closed(id);
+}
+
+thread_local! {
+    /// The views that are to be closed once whatever is running now has finished.
+    static SHUTTING: RefCell<Vec<ICoreWebView2Controller>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Closes a view, though not at once: this may have come from the view's own answer to something it was
+/// asked. The engine still has that answer to clear away, and faults if its view has gone meanwhile.
+pub fn shut(controller: ICoreWebView2Controller) {
+    SHUTTING.with(|shutting| shutting.borrow_mut().push(controller));
+    app::later(shut_now);
+}
+
+/// Closes the views that are waiting to be. Never to be called from an answer of the engine's.
+pub fn shut_now() {
+    for controller in SHUTTING.with(|shutting| shutting.take()) {
+        unsafe {
+            let _ = controller.Close();
+        }
+    }
 }
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    shut_now();
     if let Some(context) = app(|app| app.context.take()) {
         unsafe {
             let _ = context.deferral.Complete();
