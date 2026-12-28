@@ -191,7 +191,12 @@ function drawCard() {
   if (now.kind === 'ask') drawPicker(now);
   // Under the card that's out already, if there is one.
   const above = [$('offer'), $('update')].filter((other) => !other.hidden).map((other) => other.getBoundingClientRect().bottom);
-  card.style.top = above.length ? `${Math.max(...above) + 8}px` : '';
+  // In whole pixels, so that it reads back as it was put.
+  const top = above.length ? `${Math.round(Math.max(...above) + 8)}px` : '';
+  if (card.style.top !== top) {
+    card.style.top = top;
+    drawn = performance.now();
+  }
   stay(card);
   card.hidden = false;
   report();

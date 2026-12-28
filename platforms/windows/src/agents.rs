@@ -535,6 +535,15 @@ pub fn starting(id: &str, address: &str) -> bool {
     false
 }
 
+/// A page has arrived at `address`. If a tab was shared on another site it isn't shared now: this
+/// is where it's certain, should it have set off before it was shared.
+pub fn committed(id: &str, address: &str) {
+    let left = state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).any(|tab| tab.id == id && tab.shared.as_ref().is_some_and(|site| address::site(address) != *site)));
+    if left {
+        unshare(id);
+    }
+}
+
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
     let waiting = state(|state| {

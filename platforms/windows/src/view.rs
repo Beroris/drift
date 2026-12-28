@@ -865,6 +865,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     links::swapped(&name, &webview);
                 }
                 let address = text(|value| webview.Source(value));
+                crate::agents::committed(&name, &address);
                 crate::page::arrived(&name, &webview, &address);
                 emit(json!({ "e": "view", "id": name, "url": address }));
                 Ok(())
