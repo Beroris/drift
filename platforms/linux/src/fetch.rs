@@ -88,7 +88,7 @@ pub fn answer(site: &str, from: &str, yes: bool) {
 /// How long a tool's call waits before it's told how far the file is.
 const WAIT: u64 = 55_000;
 /// How long after the click a file has to set off.
-const PERMIT: u64 = 30_000;
+pub const PERMIT: u64 = 30_000;
 /// How long a file may go with hardly any of it coming before it's given up.
 const STUCK: Duration = Duration::from_secs(90);
 /// Less than this many bytes in that time counts as hardly any.
@@ -469,6 +469,8 @@ pub fn caught(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyD
                 decision.ignore();
                 catch(number, &url, &verb, &from, sure);
             }
+            // The tab isn't the tool's any more: what the click began doesn't go on as the owner's.
+            None if !agents::owns(&id) || agents::leaving(&id) => decision.ignore(),
             // As it would have gone without the click.
             None => {
                 if !view::decided(&id, &decision, kind) {
@@ -489,6 +491,8 @@ fn whose(number: u64, id: &str, url: &str, window: bool, then: impl FnOnce(Optio
         let allowed = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| job.site.clone())).flatten().is_some_and(|site| step(&site, &address) == Step::Go);
         then(match whose.as_deref() {
             Ok("page") => Some(true),
+            // A page can fill a frame with anything as it's clicked, an advertisement too.
+            Ok("frame") if allowed => Some(true),
             Ok("unsure") if allowed => Some(false),
             _ => None,
         });
@@ -501,10 +505,10 @@ pub fn window(opener: &str, address: &str) -> bool {
     if !address::web(address) || address.starts_with("about:") {
         return false;
     }
-    let (url, from) = (address.to_string(), format!("{}/", address::site(&place_of(opener))));
+    let (url, page) = (address.to_string(), format!("{}/", address::site(&place_of(opener))));
     whose(number, opener, address, true, move |whose| {
         if let Some(sure) = whose.filter(|_| still(number)) {
-            catch(number, &url, "GET", &from, sure);
+            catch(number, &url, "GET", if sure { &page } else { "" }, sure);
         }
     });
     true
@@ -543,8 +547,10 @@ fn catch(number: u64, url: &str, verb: &str, from: &str, sure: bool) {
     }
     let Some(tab) = job(|job| {
         (job.stage, job.moved, job.unsure) = (Stage::Asking, Instant::now(), !sure);
+        // Some sign-ins only go along for the page itself, and this may not be its doing.
+        job.alike = sure;
         // The site is enough where the page wasn't written.
-        job.from = if from.is_empty() { format!("{}/", address::site(&job.page)) } else { from.split('#').next().unwrap_or("").to_string() };
+        job.from = if from.is_empty() && !sure { String::new() } else if from.is_empty() { format!("{}/", address::site(&job.page)) } else { from.split('#').next().unwrap_or("").to_string() };
         loose(job)
     }) else {
         return;
@@ -650,7 +656,7 @@ fn hop(number: u64, url: String) {
     let Some((jar, alike, from, stop)) = job(|job| {
         job.alike &= related(&job.page, &url);
         // Another site is told which site it was, and not which page.
-        let from = if address::site(&job.from) == address::site(&url) { job.from.clone() } else { format!("{}/", address::site(&job.from)) };
+        let from = if job.from.is_empty() || address::site(&job.from) == address::site(&url) { job.from.clone() } else { format!("{}/", address::site(&job.from)) };
         // Once it has been elsewhere, the page isn't said again.
         job.from = from.clone();
         (job.jar.clone(), job.alike, from, job.stop.clone())
@@ -738,7 +744,7 @@ fn go(number: u64, asking: Asking, stop: gio::Cancellable) {
         kind: header("Content-Type").unwrap_or_default().split(';').next().unwrap_or("").trim().to_lowercase(),
         disposition: header("Content-Disposition").unwrap_or_default(),
         length: said.as_ref().filter(|_| plain && how == Some(soup::Encoding::ContentLength)).and_then(|said| u64::try_from(said.content_length()).ok()),
-        whole: how == Some(soup::Encoding::Chunked) || message.http_version() == soup::HTTPVersion::Http20,
+        whole: how == Some(soup::Encoding::Chunked) && tells_ends(),
     };
     let length = head.length;
     let (give, given): (Sender<std::fs::File>, Receiver<std::fs::File>) = channel();
@@ -750,6 +756,12 @@ fn go(number: u64, asking: Asking, stop: gio::Cancellable) {
         Ok(()) => from_worker(move || arrived(number, whole)),
         Err(why) => over(why),
     }
+}
+
+/// Whether the library notices that a file sent in pieces ended before its last one. It does from 3.6.5.
+fn tells_ends() -> bool {
+    // SAFETY: they take nothing, and only say which version it is.
+    unsafe { (soup::ffi::soup_get_major_version(), soup::ffi::soup_get_minor_version(), soup::ffi::soup_get_micro_version()) >= (3, 6, 5) }
 }
 
 /// What the connection has shown so far.
@@ -773,11 +785,15 @@ fn asked(asking: &Asking, stop: &gio::Cancellable) -> Result<(soup::Message, gio
     }
     let message = soup::Message::new("GET", &asking.url).map_err(|_| unreached("its address can't be read"))?;
     message.set_flags(soup::MessageFlags::NO_REDIRECT | soup::MessageFlags::DO_NOT_USE_AUTH_CACHE | soup::MessageFlags::NEW_CONNECTION);
+    // The library can go round for ever when an HTTP/2 connection is closed halfway through a file.
+    message.set_force_http1(true);
     if let Some(headers) = message.request_headers() {
         headers.replace("Accept", "*/*");
         // So that how much there is can be checked.
         headers.replace("Accept-Encoding", "identity");
-        headers.replace("Referer", &asking.from);
+        if !asking.from.is_empty() {
+            headers.replace("Referer", &asking.from);
+        }
         if !asking.cookies.is_empty() {
             headers.replace("Cookie", &asking.cookies);
         }
@@ -799,17 +815,26 @@ fn asked(asking: &Asking, stop: &gio::Cancellable) -> Result<(soup::Message, gio
             if found != AWAY {
                 off.cancel();
             }
+            found == AWAY
         }
     };
     let early = judge.clone();
     message.connect_network_event(move |_, event, stream| {
         // As it's about to be connected to, and once it is. What comes later is about what's sent over it.
         if matches!(event, gio::SocketClientEvent::Connecting | gio::SocketClientEvent::Connected) {
-            early(stream.downcast_ref::<gio::SocketConnection>().and_then(|connection| connection.remote_address().ok()).as_ref().and_then(ip));
+            let connection = stream.downcast_ref::<gio::SocketConnection>();
+            if !early(connection.and_then(|connection| connection.remote_address().ok()).as_ref().and_then(ip))
+                && let Some(connection) = connection
+            {
+                // Calling it off doesn't keep the system from knocking. This does.
+                let _ = connection.socket().close();
+            }
         }
     });
     // The last word: the connection this very request goes over.
-    message.connect_starting(move |message| judge(message.remote_address().as_ref().and_then(ip)));
+    message.connect_starting(move |message| {
+        judge(message.remote_address().as_ref().and_then(ip));
+    });
     let session = soup::Session::builder().user_agent(crate::net::AGENT).timeout(PATIENCE).build();
     session.set_proxy_resolver(None::<&gio::ProxyResolver>);
     let sent = session.send(&message, Some(&off));
@@ -941,10 +966,14 @@ fn folder() -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Clears away files of Drift's own that never became whole.
+/// Clears away files of Drift's own that never became whole. A private window is a Drift by itself, and
+/// what another one is still taking in is left alone.
 fn sweep(folder: &Path) {
     for each in std::fs::read_dir(folder.join(ARRIVING)).into_iter().flatten().flatten() {
-        if each.file_name().to_string_lossy().starts_with("drift-") {
+        let name = each.file_name().to_string_lossy().into_owned();
+        let Some(whose) = name.strip_prefix("drift-") else { continue };
+        let whose = whose.split('-').next().and_then(|number| number.parse::<u32>().ok());
+        if whose.is_none_or(|whose| whose == std::process::id() || !Path::new("/proc").join(whose.to_string()).exists()) {
             let _ = std::fs::remove_file(each.path());
         }
     }
@@ -958,7 +987,7 @@ fn part(folder: &Path) -> Result<PathBuf, String> {
     if !std::fs::symlink_metadata(&there).is_ok_and(|about| about.is_dir()) {
         return Err(NO_FOLDER.into());
     }
-    Ok(there.join(format!("drift-{}.part", util::word())))
+    Ok(there.join(format!("drift-{}-{}.part", std::process::id(), util::word())))
 }
 
 /// What a file goes by between Drift and its list of downloads.

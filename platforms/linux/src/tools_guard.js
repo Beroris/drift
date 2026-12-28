@@ -226,16 +226,21 @@
       win.navigation.addEventListener('navigate', (event) => clicked?.went.push(bare(event.destination.url)));
     }
   };
-  /** Which part of the page is behind what's going to `url`, or opening a `opens` window for it: the
-   *  page itself or a frame of its own ('page'), an advertisement or the like ('other'), or 'unsure'.
-   *  'early' if it wasn't clicked yet. */
+  /** Which part of the page is behind what's going to `url`, or opening a window for it if it `opens`:
+   *  the page itself or a frame of its own ('page'), a frame the page put there ('frame'), an
+   *  advertisement or the like ('other'), or 'unsure'. 'early' if it wasn't clicked yet.
+   *
+   *  It takes something that says so. A page that opened this one, or was opened by it, can send it
+   *  elsewhere from outside, and then nothing in here says anything: 'navigate' is only told of what
+   *  the site itself began. A window is only ever asked for from in here. */
   const whose = (url, opens) => {
     if (!clicked) return 'early';
     url = bare(url);
     const { seen, others } = windows();
-    if (!others || clicked.link === url || clicked.went.includes(url)) return 'page';
-    if (seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'page';
-    return !opens && window.navigation?.addEventListener ? 'other' : 'unsure';
+    if (clicked.link === url || clicked.went.includes(url)) return 'page';
+    if (seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'frame';
+    if (opens) return others ? 'unsure' : 'page';
+    return window.navigation?.addEventListener ? 'other' : 'unsure';
   };
 
   const click = ({ x: left, y: top }, file = false) => {

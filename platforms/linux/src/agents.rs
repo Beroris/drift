@@ -409,6 +409,13 @@ pub fn unshare(id: &str) {
 /// A tab has closed for good in the interface, or the owner has kept it: no tool has it any more.
 pub fn closed(id: &str, kept: bool) {
     crate::fetch::closed(id);
+    // What a tool just clicked may be a file that's still on its way. It doesn't become the owner's.
+    if kept
+        && state(|state| state.acted.get(id).is_some_and(|when| when.elapsed() < Duration::from_millis(crate::fetch::PERMIT)))
+        && let Some(sheet) = app::sheet(id).filter(|sheet| sheet.is_loading())
+    {
+        sheet.stop_loading();
+    }
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);

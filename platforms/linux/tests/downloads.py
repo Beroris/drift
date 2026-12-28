@@ -67,7 +67,7 @@ FILE = 'https://cdn.example.net/model.stl'
 STL = {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="model.stl"'}
 EVERY = '\ufefftext \0 \r\n \u2028 \U0001f600'.encode() + b''.join(b'a' * (1 << 20) + random.Random(turn).randbytes(1 << 20) for turn in range(3))
 asked, pages, times = [], {}, {}
-turned = {'since': {}}
+turned = {'since': {}, 'first': 1}
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -156,6 +156,11 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         self.tls.load_cert_chain(OUT / f'etc/{certificate}.pem', OUT / f'etc/{certificate}.key')
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
+    def verify_request(self, *_):
+        # Somebody knocked, whether or not they go on to say anything.
+        self.touched += 1
+        return True
+
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
 
@@ -181,7 +186,7 @@ def names():
         answer = None
         if name in TURNING:
             count = turned['since'][(name, kind)] = turned['since'].get((name, kind), 0) + 1
-            where = EVIL if count == 1 else TURNING[name]
+            where = EVIL if count <= turned['first'] else TURNING[name]
             six = ':' in where
             if kind == (28 if six else 1): answer = socket.inet_pton(socket.AF_INET6 if six else socket.AF_INET, where)
         ear.sendto(asks[:2] + struct.pack('>HHHHH', 0x8180 if name in TURNING else 0x8183, 1, 1 if answer else 0, 0, 0) + asks[12:at + 5]
@@ -250,8 +255,6 @@ case('own_file', leads('file:///etc/passwd'), "isn.t secure|isn.t a website")
 case('other_port', leads('https://cdn.example.net:8443/model.stl'), 'usual port', off='step')
 for n, address in enumerate(('127.0.0.1', '2130706433', '0x7f.1', '127.1', '017700000001', '127.0.0.1.', '[::1]', '[::ffff:127.0.0.1]', '[0:0:0:0:0:0:0:1]', 'localhost', 'x.localhost', 'printer.local', '192.168.1.1'), 1):
     case(f'home_{n}', leads(f'https://{address}/model.stl'), 'needs a name|home network|usual port|isn.t a website', off='step lookup real' if n in (1, 7) else '')
-case('turned_after_lookup', goes('https://www.example.org/model.stl'), 'home network', off='real')
-case('turned_after_lookup_6', goes('https://example.net/model.stl'), 'home network', off='real')
 case('looked_up_home', goes('https://localtest.me/model.stl'), 'home network', off='lookup real')
 case('wrong_certificate', goes('https://badcert.example.org/model.stl'), 'reached safely', never='EVIL|HOME|BAD')
 case('let_past_certificate', goes('https://badcert.example.org/model.stl'), "can.t be trusted|reached safely", never='EVIL|HOME')
@@ -277,6 +280,9 @@ case('round_and_round', leads('https://cdn.example.net/to?at=' + quote('https://
 worked = lambda to: f"<script>let on=()=>document.body.insertAdjacentHTML('beforeend','<a id=b href={to}>x</a>');navigator.serviceWorker.controller?addEventListener('load',on):navigator.serviceWorker.oncontrollerchange=on;navigator.serviceWorker.register('/sw.js')</script>"
 case('worker', worked(FILE), 'is saved', 'model.stl', site='worker.example.com')
 case('worker_own', worked('/model.stl'), 'is saved', 'model.stl', site='worker.example.com')
+case('frame_first', button(f"let f=document.createElement('iframe');f.src='https://evil.example.org/quiet';document.body.append(f);setTimeout(()=>location='{FILE}',300)"), 'is saved', 'model.stl', never='HOME')
+pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('https://example.net/model.stl'), own_popup=QUIET + button("window.open('/model.stl')"),
+             opens=button("let w=window.open('https://models.example.com/case/opened');setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"))
 pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
@@ -499,7 +505,6 @@ def check(name):
     if not case['saved'] and re.search(r'evil\.example|asked for by', said): wrong.append(f"passes on a page's words: {said}")
     wrong += [f'asked: {each}' for each in went if re.match(f"({case['never']}) ", each)]
     if sum('/half' in each for each in went) > 1: wrong.append('went back for the rest')
-    if name.startswith('turned_after') and not given.off and max(turned['since'].values(), default=0) < 2: wrong.append(f"the name was only looked up once: {turned['since']}")
     # The sign-in goes to its own site and nowhere else.
     if any(re.match('(?!SITE).*cookie=.*owner', each) for each in went): wrong.append(f'a cookie went astray: {went}')
     # Another site hears which site it was, and not which page.
@@ -550,8 +555,46 @@ def sign_ins():
     said = tool.call('download', **at(tool.page('own_site')))
     went = next((each for each in asked if '/model.stl' in each), '')
     if 'is saved' not in said or 'who=owner' not in went or 'strict=owner' not in went or 'deep=' in went: yield f'not as a browser would: {went} {said}'
+    shutil.rmtree(folder, ignore_errors=True)
+    asked.clear()
+    other = tool.call('download', **at(tool.page('own_popup')))
+    theirs = next((each for each in asked if '/model.stl' in each), '')
+    if 'which part' not in other or 'who=owner' not in theirs or 'strict=' in theirs: yield f"not as for something that may not be the page's doing: {theirs} {other}"
     if 'referer=https://models.example.com/case/own_site' not in went: yield f"doesn't say the page to its own site: {went}"
     if any(b'who=owner' in each.read_bytes() for each in (data / 'drift.log', OUT / 'drift.txt') if each.exists()): yield 'a sign-in is in the log'
+
+
+@test('real')
+def turned_after_lookup():
+    # The engine may look a name up as well, ahead of Drift. So it turns after one, two and more.
+    before, said = sum(each.touched for each in homes if each.name == 'HOME'), []
+    for page in ('turned', 'turned_6'):
+        for turned['first'] in (1, 2, 3, 4):
+            shutil.rmtree(folder, ignore_errors=True)
+            tab = tool.page(page)
+            asked.clear(); turned['since'].clear()
+            said.append((page, turned['first'], tool.call('download', **at(tab)).split('\n')[0]))
+            if any(each.startswith('HOME') for each in asked): yield f'home was asked: {said[-1]}'
+            tool.call('close_tab', tab=tab)
+    knocked = sum(each.touched for each in homes if each.name == 'HOME') - before
+    if knocked: yield f'knocked at home {knocked} times'
+    for page in ('turned', 'turned_6'):
+        if not any('home network' in words for name, _, words in said if name == page): yield f'never led home: {said}'
+        # Far enough on, it leads to where it was looked up to be.
+        if not any('is saved' in words for name, _, words in said if name == page): yield f'never led away: {said}'
+
+
+@test('whose')
+def sent_by_its_opener():
+    """Another site has opened the page, and sends it to a file of its own over and over."""
+    tab = tool.page('opens', 'evil.example.org')
+    tool.call('click', **at(tab))
+    opened = until('the page it opens', lambda: re.search(r'(t\d+)[^\n]*models\.example\.com', tool.call('list_tabs')))[1]
+    for _ in range(3):
+        said = tool.call('download', **at(opened))
+        if 'openers.stl' in said or any('openers' in name for name in files()): yield f'took it for the page\'s own: {said}'
+        if 'asking them now' in said: yield f'put it to the owner: {said}'
+    tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
 
 
 @test()
