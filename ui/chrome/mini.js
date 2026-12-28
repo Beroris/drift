@@ -65,6 +65,8 @@ async function keep(mini) {
   const opener = S.tabs.has(mini.opener) ? mini.opener : null;
   const had = model.marked(id);
   if (!(await ask('mini.keep', { id }))) return (mini.going = false);
+  minis.delete(id);
+  model.hadMinis.delete(id);
   const tab = model.newTab(url, { id, opener, loaded: true, had });
   Object.assign(tab, { title, icon, loading: !!loading, back: !!back, forward: !!forward, muted: !!muted, audible: !!audible });
   model.changed();

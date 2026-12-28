@@ -585,7 +585,7 @@ sidebar.addEventListener('click', (event) => {
     if (action === 'stop') return send('ai.stop', { client: Number(item.dataset.client) });
     if (action === 'home') {
       // With Ctrl, the page it had got to is kept, in a tab behind.
-      if (event.ctrlKey) model.newTab(S.tabs.get(item.dataset.id).url, { behind: true });
+      if (event.ctrlKey) model.newTab(S.tabs.get(item.dataset.id).url, { behind: true, had: model.marked(item.dataset.id) });
       return model.goHome(item.dataset.id);
     }
     if (findFolder(item.dataset.id)) return openFolder(item.dataset.id);

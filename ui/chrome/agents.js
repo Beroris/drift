@@ -189,7 +189,8 @@ function front() {
     const tab = S.tabs.get(id);
     // A tab that a page has opened is kept out of sight at first: see app.js.
     if (tab?.held) continue;
-    if ((!tab && !miniAt(id)) || addressOf(id) !== at) stopped.delete(id);
+    // Gone, or somewhere else, or at the same place afresh.
+    if ((!tab && !miniAt(id)) || addressOf(id) !== at || !marked(id)) stopped.delete(id);
     else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url };
   }
   return null;
