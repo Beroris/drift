@@ -313,7 +313,7 @@ pub fn pressing(number: u64) -> Option<String> {
     }
     after(PERMIT, move || {
         if job(|job| job.number == number && job.stage == Stage::Pressed).unwrap_or(false) {
-            end(number, Err(format!("No file set off within {} seconds of the click. The site may want something first, such as a sign-in or a choice.", PERMIT / 1000)));
+            end(number, Err(format!("No file set off within {} seconds of the click. Read the page again: it may have opened something to choose from. A sign-in, a payment or terms to agree to are for the person you're working for.", PERMIT / 1000)));
         }
     });
     Some(address::site(&at))
