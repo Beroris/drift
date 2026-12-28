@@ -374,7 +374,10 @@ fn let_go(tab: Tab) {
     if tab.shared.is_some() {
         if tab.changed {
             undress(&tab.id);
-            script(&tab.id, "removeCss", json!({}), SCRIPT_WAIT, |_| {});
+            // It's no tool's by now, so this is asked of whatever page is there.
+            if let Some(page) = web::web(&tab.id) {
+                web::ask_frame(&page, None, World::Tools, &drift_mcp::page_script("removeCss", &json!({})), |_| {});
+            }
         }
         if tab.listening && !listening(&tab.id) {
             web::listen(&tab.id, false);
@@ -954,7 +957,7 @@ fn run(connection: u64, tool: &str, args: Value, done: Done) {
                 let Some(page) = web::web(&id) else { return done(Err(format!("{short} has no page."))) };
                 let slept = rest::sleeping(&page);
                 rest::awake(&page, move || {
-                    let go = move || act(&tool, connection, short, id, args, done);
+                    let go = move || act_now(&tool, connection, short, id, args, done);
                     if slept { after(WAKE_WAIT, go) } else { go() }
                 });
             });
@@ -1152,16 +1155,54 @@ fn nap(connection: u64, id: &str) {
     }
 }
 
+/// Whether a tool has a tab, its own or shared with it.
+fn holds(connection: u64, id: &str) -> bool {
+    state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)))
+}
+
+/// Does what a tool asked for, if the tab is still its to use: waiting for the page may have changed that.
+fn act_now(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
+    if !holds(connection, &id) || !still(&id) {
+        return done(Err(GONE.into()));
+    }
+    act(tool, connection, short, id, args, done);
+}
+
 /// For a tab that's taken back, or closed, while a call on it runs: what the call found isn't said.
 fn kept(connection: u64, id: &str, short: &str, done: Done) -> Done {
     let (id, short) = (id.to_string(), short.to_string());
     began(connection, &id);
     Box::new(move |result| {
         ended(connection, &id);
-        let has = state(|state| state.clients.get(&connection).is_some_and(|client| client.tabs.iter().any(|tab| tab.id == id)));
-        done(if has { result } else { Err(format!("{short} was taken back or closed while the call ran.")) })
+        let has = holds(connection, &id);
+        done(if has { result } else { Err(format!("{short} was taken back or closed, or went to another site, while the call ran.")) })
     })
 }
+
+/// Whether a tab is still one a tool may use, just before something is done in it: getting to it
+/// can take a while, and it may have been taken back, or have gone to another site than the one it was shared on.
+fn still(id: &str) -> bool {
+    match place(id) {
+        None => false,
+        Some(None) => true,
+        Some(Some(site)) => {
+            let there = [describe(id).0, page_of(id)].iter().all(|there| there.is_empty() || address::site(there) == site);
+            if !there {
+                unshare(id);
+            }
+            there
+        }
+    }
+}
+
+/// Where tools may use a tab: anywhere for one of their own, or on the site it was shared on. None
+/// if it's no tool's.
+fn place(id: &str) -> Option<Option<String>> {
+    state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).find(|tab| tab.id == id).map(|tab| tab.shared.clone()))
+}
+
+/// What a tool is told of a tab that isn't [`still`] its to use.
+const GONE: &str = "The tab was taken back or closed, or has gone to another site.";
 
 /// Finds the tab a call is about, wakes its page if it was unloaded, and hands it to `act`.
 fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, String, Done) + 'static) {
@@ -1218,7 +1259,12 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
 fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
     let Some(page) = web::web(id) else { return then(Err("The tab has no page.".into())) };
-    web::ask_frame(&page, None, World::Tools, &drift_mcp::page_script(act, &args), move |answer| {
+    let code = match place(id) {
+        None => return then(Err(GONE.into())),
+        Some(None) => drift_mcp::page_script(act, &args),
+        Some(Some(site)) => drift_mcp::page_script_at(&site, act, &args),
+    };
+    web::ask_frame(&page, None, World::Tools, &code, move |answer| {
         // The message, without where in Drift's own script it was raised.
         then(answer.map_err(|why| why.lines().next().unwrap_or("").trim_start_matches("Error: ").to_string()));
     });
@@ -1523,8 +1569,14 @@ fn set_view(connection: u64, short: &str, id: &str, args: &Value, done: Done) {
     }
     let page = id.to_string();
     script(id, "size", json!({}), SCRIPT_WAIT, move |size| {
-        let size = size.unwrap_or_default();
+        let size = match size {
+            Ok(size) => size,
+            Err(why) => return done(Err(why)),
+        };
         let (w, h) = (width.unwrap_or(num(&size["vw"]) as u64), height.unwrap_or(num(&size["vh"]) as u64));
+        if !still(&page) {
+            return done(Err(GONE.into()));
+        }
         crate::window::set_size(&page, Some((w as f64, h as f64)));
         settle_size(page, (w as f64, h as f64), 20, move |at| {
             done(match at {
@@ -1572,6 +1624,10 @@ pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Don
             // One that can't be watched could open a menu over the owner's screen.
             if !matches!(armed.first(), Some(Ok(_))) {
                 return done(Err("The page took too long to answer.".into()));
+            }
+            if !still(&page) {
+                guards(&page, ".disarm()", |_| {});
+                return done(Err(GONE.into()));
             }
             if file.is_some_and(|number| !crate::fetch::pressing(number)) {
                 return done(Err(format!("{what} wasn't clicked.")));
@@ -1734,6 +1790,9 @@ fn typing(short: &str, id: &str, args: &Value, done: Done) {
             if let Err(why) = may {
                 return done(Err(why));
             }
+            if !still(&page) {
+                return done(Err(GONE.into()));
+            }
             let before = Instant::now();
             act_in(&page);
             if !words.is_empty() {
@@ -1757,6 +1816,9 @@ fn typing(short: &str, id: &str, args: &Value, done: Done) {
                 let command = command_of(&key);
                 let typing = page.clone();
                 guards(&page.clone(), ".listen()", move |_| {
+                if !still(&page) {
+                    return done(Err(GONE.into()));
+                }
                 strike(&view, code, typed);
                 // Enter sends most forms, and only it is waited on.
                 if !entered {
@@ -1764,7 +1826,7 @@ fn typing(short: &str, id: &str, args: &Value, done: Done) {
                         guards(&page, ".heard()", move |idle| {
                             // A page that isn't in front gets the key, but not what macOS would
                             // make of it in a field: that's asked for by name.
-                            if let Some(command) = command.filter(|_| idle.contains(&Ok(json!(true)))) {
+                            if let Some(command) = command.filter(|_| idle.contains(&Ok(json!(true))) && still(&typing)) {
                                 edit(&view, command);
                             }
                             script(&typing, "size", json!({}), SCRIPT_WAIT, move |_| done(Ok(json!({ "text": format!("{said}.") }))));

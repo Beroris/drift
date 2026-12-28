@@ -114,6 +114,17 @@ pub fn page_script(act: &str, args: &Value) -> String {
     include_str!("page/tools.js").replace("__FRAMES__", if FRAMES { "true" } else { "false" }).replace("__ACT__", &json!(act).to_string()).replace("__ARGS__", &args.to_string())
 }
 
+/// The same for a tab the owner has shared, which a tool may use on the site `place` alone. The page
+/// says first that it's there, since only in it can nothing come in between. What Windows' engine shows for a
+/// page that didn't load is at no site.
+pub fn page_script_at(place: &str, act: &str, args: &Value) -> String {
+    format!(
+        "(() => {{ if (location.protocol === 'chrome-error:') throw new Error('The page didn\\u2019t load, so there\\u2019s nothing there to use. Try navigate, with an address or to reload.'); const there = /^https?:$/.test(location.protocol) ? `${{location.protocol}}//${{location.host.toLowerCase()}}` : location.href.split(/[?#]/)[0]; if (there !== {}) throw new Error('The tab has gone to a page this tool may not use.'); return (\n{}\n); }})()",
+        json!(place),
+        page_script(act, args).trim_end()
+    )
+}
+
 fn error(id: Value, code: i64, text: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": text } })
 }

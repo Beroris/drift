@@ -23,19 +23,31 @@ data.mkdir(parents=True)
 
 # ---------- Two sites ----------
 
-turned, leave = set(), threading.Event()
+turned, leave, called, done = set(), threading.Event(), threading.Event(), threading.Event()
+# What a tool has done, by the site it was done on.
+did = []
 
 
 class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
 
     def do_GET(self):
+        # One that takes its time, so the tab stays on its way here.
+        if self.path == '/slow': called.set(); done.wait(60)
         # One that's a page the first time, and leads to the other site from then on.
-        if self.path == '/turns' and self.path in turned:
-            self.send_response(302); self.send_header('Location', f'{THERE}/elsewhere'); self.send_header('Content-Length', '0'); self.end_headers()
+        if self.path.startswith('/turns') and self.path in turned:
+            self.send_response(302); self.send_header('Location', f'{THERE}/elsewhere?{self.path[1:]}'); self.send_header('Content-Length', '0'); self.end_headers()
             return
         turned.add(self.path)
+        if self.path.startswith('/did') or 'sent=1' in self.path: did.append(f"http://{self.headers['Host']} {self.path}")
         body = f'<!doctype html><title>Page {self.path}</title>{self.path}'
+        # Every page says what's done in it, and the other site's has the same things in it.
+        body += '''<button id=b onclick="fetch('/did?click')">b</button><input id=i oninput="fetch('/did?input')">'''
+        if self.path == '/fled': body = body.replace('<input', '<input autofocus')
+        # One that goes to the other site once it wakes, which it knows by how long its clock stood still.
+        if self.path == '/naps': body += f"<script>const go = () => {{ location = '{THERE}/moved'; }}; let last = Date.now(); document.addEventListener('resume', go); setInterval(() => {{ if (Date.now() - last > 2500) go(); last = Date.now(); }}, 100)</script>"
+        # One that goes to the other site as soon as something in it has the keyboard.
+        if self.path == '/flees': body += f"<script>document.getElementById('i').addEventListener('focus', () => {{ location = '{THERE}/fled'; }})</script>"
         # One that goes to the other site by itself, once it's told to.
         if self.path == '/leaves': body += f"<script>setInterval(async () => {{ if (await (await fetch('/told')).text() === 'go') location = '{THERE}/moved'; }}, 200)</script>"
         if self.path == '/told': body = 'go' if leave.is_set() else 'wait'
@@ -58,6 +70,8 @@ HERE, THERE = site(), site()
 (data / 'settings.json').write_text(json.dumps(dict(aiTools=True, updates='off', suggest=False)))
 environment = {name: value for name, value in os.environ.items() if not name.startswith('DRIFT_')}
 environment['DRIFT_DATA_DIR'] = str(data)
+# A page is put to sleep after two seconds' look at it, not two minutes'.
+environment.update(DRIFT_WATCH='2', DRIFT_REST_WATCH='2')
 # On Windows a quiet Drift steps back behind other windows when it's pressed.
 if not (WINDOWS and given.mouse): environment['DRIFT_TEST'] = '1'
 started = []
@@ -418,6 +432,120 @@ def gone_by_the_time():
     close(sleeps, front)
 
 
+def going_isnt_being_there():
+    """A tab that's on its way to the site they picked still has another site's page in it, so it isn't shared."""
+    goes = tab('/still', THERE)
+    asking = asked()
+    interface(f"(drift.model.navigate('{goes}', '{HERE}/slow'), 1)")
+    if not called.wait(15): raise Exception('it never set off')
+    interface(f"(drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{goes}', at: '{HERE}/slow' }}), 1)")
+    yield from refused(asking, 'on its way there')
+    done.set()
+    # Once it's there, the same tab can be.
+    until('the slow page', lambda: interface(f"(tab => !tab.loading && tab.title === 'Page /slow')(drift.S.tabs.get('{goes}'))"))
+    asking = asked()
+    press(row(goes))
+    until('it being picked', lambda: picked() == goes)
+    press(YES)
+    said = tool.answer(asking)
+    if 'shared a tab with you' not in said or '/slow' not in said: yield f'said: {said}'
+    close(goes)
+
+
+def share(id):
+    """Shares a tab with the tool, and gives the name the tool has for it."""
+    asking = asked()
+    press(row(id))
+    until('it being picked', lambda: picked() == id)
+    press(YES)
+    said = tool.answer(asking)
+    if 'shared a tab with you' not in said: raise Exception(f'it was not shared: {said}')
+    return re.search(r'\bt\d+\b', said)[0]
+
+
+def use(name, short, meant=False, **more):
+    """Has the tool do something in a tab, that's `meant` to work or not. Gives what it was told, and what the sites heard of it."""
+    before = len(did)
+    said = tool.answer(tool.start(name, tab=short, **more), 45)
+    if meant:
+        try: until('word of it', lambda: did[before:], 5)
+        except Late: pass
+    else: time.sleep(0.7)
+    return said, did[before:]
+
+
+ACTS = dict(click=dict(selector='#b'), type=dict(selector='#i', text='x'), fill=dict(fields=[dict(selector='#i', value='x')]))
+
+
+def works_where_its_shared():
+    """A tool can use a tab on its own site: one that's there, one that's loaded again for it, and a file."""
+    front = tab('/front')
+    for how in 'there', 'loaded again':
+        for name, parts in ACTS.items():
+            id = tab(f'/works?{name}')
+            short = share(id)
+            interface(f"(drift.model.activate('{front}'), 1)")
+            if how != 'there':
+                interface(f"(drift.model.unload('{id}'), 1)")
+                until('its page going', lambda: not interface(f"drift.S.tabs.get('{id}').loaded"))
+            said, heard = use(name, short, True, **parts)
+            if not any(each.startswith(f'{HERE} /did') for each in heard): yield f'{how}, {name}: nothing came of it: {said}'
+            close(id)
+    (OUT / 'a page.html').write_text('<!doctype html><title>a page</title><p>words of the file</p>')
+    id = interface(f"drift.model.newTab({json.dumps((OUT / 'a page.html').as_uri().replace('%20', ' '))}).id")
+    until('the file', lambda: interface(f"(tab => !tab.loading && tab.title === 'a page')(drift.S.tabs.get('{id}'))"))
+    said, _ = use('read_page', share(id), **{'as': 'text'})
+    if 'words of the file' not in said: yield f"a file can't be read: {said}"
+    close(id, front)
+
+
+def does_nothing_elsewhere():
+    """A shared tab that's loaded again for a call and comes out at another site: the call does nothing there."""
+    front = tab('/front')
+    for name, parts in (ACTS | dict(navigate=dict(url=f'{THERE}/sent?sent=1'))).items():
+        id = tab(f'/turns?{name}')
+        short = share(id)
+        interface(f"(drift.model.activate('{front}'), 1)")
+        interface(f"(drift.model.unload('{id}'), 1)")
+        until('its page going', lambda: not interface(f"drift.S.tabs.get('{id}').loaded"))
+        said, heard = use(name, short, **parts)
+        if any('/did' in each or 'sent=1' in each for each in heard): yield f'{name}: was done at the other site: {heard}'
+        if not re.search('taken back or closed|another site', said): yield f'{name}: said: {said}'
+        if not address(id).startswith(f'{THERE}/elsewhere'): yield f'{name}: it never went to the other site, but is at {address(id)}'
+        close(id)
+    close(front)
+
+
+def does_nothing_once_it_leaves():
+    """One that leaves for another site while the tool is typing in it. Nothing is typed there."""
+    for _ in range(3):
+        id = tab('/flees')
+        said, heard = use('type', share(id), selector='#i', text='x')
+        until('the other site', lambda: address(id).startswith(f'{THERE}/fled'))
+        if any(each.startswith(THERE) and '/did' in each for each in heard): yield f'it was typed at the other site: {said}'
+        close(id)
+
+
+def does_nothing_as_it_wakes():
+    """One that's asleep, and leaves for another site as it wakes for a call."""
+    # Linux puts no page to sleep.
+    if not WINDOWS and not MAC: return
+    id = tab('/naps')
+    short = share(id)
+    # The first call on a tab wakes it in passing, so that one comes before.
+    use('read_page', short)
+    front = tab('/front')
+    time.sleep(1)
+    interface(f"(drift.send('view.sleep', {{ id: '{id}' }}), 1)")
+    until('it falling asleep', lambda: interface(f"drift.S.tabs.get('{id}').rest") == 'asleep', 30)
+    time.sleep(3)
+    if address(id) != f'{HERE}/naps': raise Exception('it left before the call')
+    said, heard = use('click', short, selector='#b')
+    until('the other site', lambda: address(id).startswith(f'{THERE}/moved'))
+    if any(each.startswith(THERE) and '/did' in each for each in heard): yield f'it was clicked at the other site: {said}'
+    close(id, front)
+
+
 results = open(OUT / 'results.txt', 'a', encoding='utf-8')
 
 
@@ -440,7 +568,7 @@ try:
     until('the interface', lambda: interface('typeof window.drift') == 'object', 60)
     if MAC: door('resize', w=1300, h=850)
     interface('(drift.closeBar?.(), 1)')
-    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, wakes_to_be_shared, files_too, gone_by_the_time:
+    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, wakes_to_be_shared, files_too, gone_by_the_time, going_isnt_being_there, works_where_its_shared, does_nothing_elsewhere, does_nothing_once_it_leaves, does_nothing_as_it_wakes:
         try: wrong = list(test())
         except Exception as error: wrong = [f'{error} (line {traceback.extract_tb(error.__traceback__)[-1].lineno})']
         count += 1; wrongs += bool(wrong)
