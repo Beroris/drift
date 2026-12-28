@@ -457,7 +457,8 @@ pub fn answer(number: u64, id: Option<&str>, at: &str) {
 
 /// Shares one of the owner's tabs with a tool, if it may be shared: a tab with a page in it, not
 /// a tool's own and not one of Drift's own pages or an extension's. Nor one that has gone to
-/// another site since it was picked `at` an address: that's not the page the owner meant. Gives its short name.
+/// another site since it was picked `at` an address: that's not the page the owner meant. While a page loads,
+/// WebKit says where it's going, so the one that's in the tab has to be there as well. Gives its short name.
 fn share(connection: u64, id: &str, at: &str) -> Option<String> {
     let page = web::web(id)?;
     if app(|app| app.views.get(id).is_some_and(|view| view.mini)) || owns(id) || id.starts_with('~') {
@@ -465,7 +466,7 @@ fn share(connection: u64, id: &str, at: &str) -> Option<String> {
     }
     let address = util::url_text(unsafe { page.URL() }.as_deref());
     let scheme = address::scheme(&address).unwrap_or_default();
-    if !matches!(scheme.as_str(), "http" | "https" | "file") || address::site(&address) != address::site(at) {
+    if !matches!(scheme.as_str(), "http" | "https" | "file") || [&address, &page_of(id)].iter().any(|there| address::site(there) != address::site(at)) {
         return None;
     }
     let short = state(|state| {
@@ -497,6 +498,11 @@ fn given_answer(connection: u64, given: Option<String>) -> Value {
 
 fn tab_id(connection: u64, short: &str) -> Option<String> {
     state(|state| state.clients.get(&connection)?.tabs.iter().find(|tab| tab.short == short).map(|tab| tab.id.clone()))
+}
+
+/// The page that's in a tab, which isn't the one it may be on its way to.
+fn page_of(id: &str) -> String {
+    app(|app| app.views.get(id).map(|view| view.landed.clone())).unwrap_or_default()
 }
 
 fn describe(id: &str) -> (String, String) {
@@ -1020,8 +1026,8 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
         }));
     };
     if let Some(site) = &shared {
-        let (address, _) = describe(&id);
-        if !address.is_empty() && address::site(&address) != *site {
+        // Where it's going, by WebKit's word, and the page that's in it until then.
+        if [describe(&id).0, page_of(&id)].iter().any(|there| !there.is_empty() && address::site(there) != *site) {
             unshare(&id);
             return done(Err(format!("{short} went to another site, so it's no longer shared with you. Ask again with ask_for_tab if you still need it.")));
         }

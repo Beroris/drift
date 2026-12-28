@@ -23,13 +23,15 @@ data.mkdir(parents=True)
 
 # ---------- Two sites ----------
 
-turned, leave = set(), threading.Event()
+turned, leave, called, done = set(), threading.Event(), threading.Event(), threading.Event()
 
 
 class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_): pass
 
     def do_GET(self):
+        # One that takes its time, so the tab stays on its way here.
+        if self.path == '/slow': called.set(); done.wait(60)
         # One that's a page the first time, and leads to the other site from then on.
         if self.path == '/turns' and self.path in turned:
             self.send_response(302); self.send_header('Location', f'{THERE}/elsewhere'); self.send_header('Content-Length', '0'); self.end_headers()
@@ -418,6 +420,26 @@ def gone_by_the_time():
     close(sleeps, front)
 
 
+def going_isnt_being_there():
+    """A tab that's on its way to the site they picked still has another site's page in it, so it isn't shared."""
+    goes = tab('/still', THERE)
+    asking = asked()
+    interface(f"(drift.model.navigate('{goes}', '{HERE}/slow'), 1)")
+    if not called.wait(15): raise Exception('it never set off')
+    interface(f"(drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{goes}', at: '{HERE}/slow' }}), 1)")
+    yield from refused(asking, 'on its way there')
+    done.set()
+    # Once it's there, the same tab can be.
+    until('the slow page', lambda: interface(f"(tab => !tab.loading && tab.title === 'Page /slow')(drift.S.tabs.get('{goes}'))"))
+    asking = asked()
+    press(row(goes))
+    until('it being picked', lambda: picked() == goes)
+    press(YES)
+    said = tool.answer(asking)
+    if 'shared a tab with you' not in said or '/slow' not in said: yield f'said: {said}'
+    close(goes)
+
+
 results = open(OUT / 'results.txt', 'a', encoding='utf-8')
 
 
@@ -440,7 +462,7 @@ try:
     until('the interface', lambda: interface('typeof window.drift') == 'object', 60)
     if MAC: door('resize', w=1300, h=850)
     interface('(drift.closeBar?.(), 1)')
-    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, wakes_to_be_shared, files_too, gone_by_the_time:
+    for test in lets_a_tool_in, shares_a_tab, picks_nothing_for_them, same_site_is_the_same, wakes_to_be_shared, files_too, gone_by_the_time, going_isnt_being_there:
         try: wrong = list(test())
         except Exception as error: wrong = [f'{error} (line {traceback.extract_tb(error.__traceback__)[-1].lineno})']
         count += 1; wrongs += bool(wrong)
