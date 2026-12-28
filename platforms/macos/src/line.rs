@@ -126,6 +126,9 @@ fn no_proxy_by(script: &NSURL, url: &NSURL) -> bool {
             (*said.cast::<Said>()).set(Some(straight));
         }
     }
+    // One script at a time: the framework isn't said to run several at once safely.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|broken| broken.into_inner());
     let said = Said::new(None);
     let context = Context { version: 0, info: (&raw const said).cast_mut().cast(), retain: std::ptr::null(), release: std::ptr::null(), describe: std::ptr::null() };
     // A mode of its own, so that nothing else is run meanwhile.
