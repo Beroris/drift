@@ -26,7 +26,7 @@ let waiting = [];
 /** What the owner has just answered, by its card's key, until the host says it's settled. */
 const answered = new Set();
 const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : each.kind === 'withheld' ? `withheld:${each.tab} ${each.url} ${each.file}` : `ask:${each.request}`);
-/** The tab picked on the card that's out, by request. */
+/** The tab picked on the card that's out, by request, and where it was then: { id, at }, or null for none. */
 const chosen = new Map();
 /** Pages that a file was kept back in and are a tool's own, by id: where each was then, and what to open for it. */
 const blocked = new Map();
@@ -41,7 +41,7 @@ const MOST = 5;
  *  there just before doesn't count, be it another card or the page under it. */
 let drawn = 0;
 const SURE = 500;
-/** Tabs being woken to be shared: id to request number. */
+/** Tabs being woken to be shared, by id: { request, at }, with where each was when it was picked. */
 const waking = new Map();
 
 on('ai', (message) => {
@@ -183,10 +183,10 @@ on('ai.had', ({ id }) => {
 
 // A tab woken to be shared has its page now, once it has got to its address.
 on('view', (message) => {
-  const request = waking.get(message.id);
+  const { request, at } = waking.get(message.id) ?? {};
   if (request === undefined || !message.done) return;
   waking.delete(message.id);
-  send('ai.answer', { request, tab: message.id });
+  send('ai.answer', { request, tab: message.id, at });
 });
 
 /** Makes a tool's tab the owner's: it joins the workspace's tabs, and the tool no longer has it. */
@@ -256,6 +256,16 @@ function shareable() {
     .sort((a, b) => (on.includes(b.id) - on.includes(a.id)) || (b.used ?? 0) - (a.used ?? 0));
 }
 
+const picking = (tab) => (tab ? { id: tab.id, at: tab.url } : null);
+
+/** What a tab is shared for: it ends when it goes to another. */
+function siteOf(url) {
+  try {
+    const { origin, href } = new URL(url);
+    return origin === 'null' ? href.split(/[?#]/)[0] : origin;
+  } catch { return ''; }
+}
+
 /** The tab a request most likely means: one on the site it named, or with its words in the
  *  title, or else the one in front. Only ever said here, to the owner. */
 function likely(tabs, { site, words }) {
@@ -267,7 +277,7 @@ function likely(tabs, { site, words }) {
     return (wanted && (where === wanted || where.endsWith(`.${wanted}`)) ? 4 : 0) + said.filter((word) => title.includes(word) || tab.url.toLowerCase().includes(word)).length;
   };
   const best = tabs.reduce((top, tab) => (score(tab) > score(top) ? tab : top), tabs[0]);
-  return best?.id ?? null;
+  return picking(best);
 }
 
 /** What the card is about now. Word of a stopped download comes last, and goes with its page. */
@@ -349,12 +359,16 @@ const askCard = () => `<div class="top"><span class="glyph">${icons.agent}</span
 function drawPicker(now) {
   const tabs = shareable();
   const pick = card.querySelector('.pick');
-  const listed = () => [...pick.children].map((row) => row.dataset.tab).join();
+  const listed = () => [...pick.children].map((row) => `${row.dataset.tab} ${row.dataset.site}`).join();
   const were = listed();
   const fresh = !chosen.has(now.request);
   if (fresh) chosen.set(now.request, likely(tabs, now));
-  // The one that was picked can't be shared any more. The owner picks another: it's never done for them.
-  else if (!tabs.some((tab) => tab.id === chosen.get(now.request))) chosen.set(now.request, null);
+  // The one that was picked can't be shared any more, or has gone to another site, which isn't the page they
+  // meant. They pick again: it's never done for them.
+  else {
+    const picked = chosen.get(now.request);
+    if (picked && !tabs.some((tab) => tab.id === picked.id && siteOf(tab.url) === siteOf(picked.at))) chosen.set(now.request, null);
+  }
   const rows = new Map([...pick.children].map((row) => [row.dataset.tab, row]));
   for (const tab of tabs) {
     let row = rows.get(tab.id);
@@ -372,7 +386,8 @@ function drawPicker(now) {
     const label = row.querySelector('.label');
     if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
     row.title = tab.url;
-    row.setAttribute('aria-selected', String(chosen.get(now.request) === tab.id));
+    row.dataset.site = siteOf(tab.url);
+    row.setAttribute('aria-selected', String(chosen.get(now.request)?.id === tab.id));
   }
   for (const row of rows.values()) row.remove();
   if (!tabs.length && !pick.querySelector('.none')) pick.innerHTML = '<p class="none">No tab can be shared: it needs a web page, and locked workspaces are left out.</p>';
@@ -385,11 +400,14 @@ function drawPicker(now) {
 
 card.addEventListener('click', (event) => {
   const now = front();
-  // Only what the card says now, and said long enough before the press to be read.
-  if (!now || card.dataset.key !== keyOf(now) || event.timeStamp - drawn < SURE) return;
+  // Only what the card says now, and said long enough before the press to be read. When the press was made goes by
+  // the engine's word, for one that has had to wait, unless that's by some other clock.
+  const by = performance.now();
+  const made = event.timeStamp <= by && event.timeStamp > by - 10000 ? event.timeStamp : by;
+  if (!now || card.dataset.key !== keyOf(now) || made - drawn < SURE) return;
   const row = event.target.closest('[data-tab]');
   if (row) {
-    chosen.set(now.request, row.dataset.tab);
+    chosen.set(now.request, picking(S.tabs.get(row.dataset.tab)));
     return changed();
   }
   const what = event.target.closest('[data-ai]')?.dataset.ai;
@@ -412,13 +430,13 @@ card.addEventListener('click', (event) => {
   if (now.kind === 'hello') send('ai.allow', { client: now.client, yes: what === 'yes', remember: what === 'yes' });
   else if (now.kind === 'from') send('ai.from', { site: now.site, from: now.from, yes: what === 'yes' });
   else {
-    const id = what === 'yes' ? chosen.get(now.request) : null;
+    const { id, at } = (what === 'yes' && chosen.get(now.request)) || {};
     const tab = id && S.tabs.get(id);
     // A tab whose page was let go is loaded again first, out of sight.
     if (tab && !tab.loaded) {
-      waking.set(id, now.request);
+      waking.set(id, { request: now.request, at });
       wake(id);
-    } else send('ai.answer', { request: now.request, tab: id || null });
+    } else send('ai.answer', { request: now.request, tab: id || null, at });
   }
   changed();
 });

@@ -292,7 +292,7 @@ function Share-Tab($id) {
     Until 'the owner''s page' { There $id }
     $asking = $tool.Start('ask_for_tab', "{`"reason`":`"to see it`"}")
     Until 'the card' { (Interface 'drift.S.ai.asks.length') -eq '1' }
-    Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0].request, tab: $id }) ?? 1" | Out-Null
+    Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0].request, tab: $id, at: drift.S.tabs.get($id).url }) ?? 1" | Out-Null
     if (-not $asking.Wait(8000) -or $asking.Result -notmatch 'with you: (t\d+)') { throw "$id wasn't shared" }
     $Matches[1]
 }
@@ -814,7 +814,7 @@ try {
             Shut-Tab $id
         }
         # The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
-        # picked goes, and no other is picked for them. Nothing is shared either time.
+        # picked goes to another site, and then away, and no other is picked for them. Nothing is shared any time.
         shared_with_care = {
             $keep, $goes = 'owners', 'plain' | ForEach-Object { Interface "drift.model.newTab('https://models.example.com/case/$_').id" }
             Until 'their pages' { (There $keep) -and (There $goes) }
@@ -826,16 +826,21 @@ try {
             Start-Sleep 1
             if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'a press that came at once shared a tab' }
             $row = "[...document.querySelectorAll('#ai-card [data-tab]')].find(row => row.dataset.tab === $goes)"
-            Interface "$row.click()" | Out-Null
-            Until 'it being picked' { (Interface "$row.getAttribute('aria-selected')") -eq '"true"' }
-            Shut-Tab $goes
-            Until 'its row going' { (Interface "!$row") -eq 'true' }
-            if ((Interface '!!document.querySelector("#ai-card [aria-selected=true]")') -eq 'true') { 'another was picked for them' }
-            Answer-Card yes
-            Start-Sleep 1
-            if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'a tab was shared that they never picked' }
-            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1" | Out-Null
-            if (-not $asking.Wait(8000)) { 'the tool got no answer' }
+            $selected = 'document.querySelector("#ai-card [aria-selected=true]")?.dataset.tab ?? ""'
+            foreach ($how in 'moved', 'closed') {
+                Start-Sleep -Milliseconds 700
+                Interface "$row.click()" | Out-Null
+                Until 'it being picked' { (Interface $selected) -eq $goes }
+                if ($how -eq 'moved') { [Inside]::Run('/case/plain', "location = 'https://second.example.com/page'") | Out-Null } else { Shut-Tab $goes }
+                try { Until 'it not being picked' { (Interface $selected) -ne $goes } } catch { "${how}: it is still picked" }
+                if ((Interface $selected) -ne '""') { "${how}: another was picked for them" }
+                Answer-Card yes
+                Start-Sleep 1
+                if ((Interface 'drift.S.ai.asks.length') -ne '1') { "${how}: a tab was shared that they never picked" }
+            }
+            # Gone to another site as the answer is on its way, or while it was being woken.
+            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: $keep, at: 'https://second.example.com/page' }) ?? 1" | Out-Null
+            if (-not $asking.Wait(8000) -or $asking.Result -notmatch "didn't share") { "shared at another site: $($asking.Result)" }
             Shut-Tab $keep
         }
         # The tool asks for a tab just as the owner presses Download. The card that has come in its place isn't answered.

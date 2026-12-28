@@ -942,7 +942,7 @@ pub fn command(from: &Target, message: Value) {
         // AI tools: what the owner says about them, and what the interface knows of tabs.
         "ai.state" => crate::agents::told(),
         "ai.allow" => crate::agents::allow(number(&message, "client") as u64, message.get("yes").and_then(Value::as_bool).unwrap_or(false), message.get("remember").and_then(Value::as_bool).unwrap_or(false)),
-        "ai.answer" => crate::agents::answer(number(&message, "request") as u64, message.get("tab").and_then(Value::as_str)),
+        "ai.answer" => crate::agents::answer(number(&message, "request") as u64, message.get("tab").and_then(Value::as_str), message.get("at").and_then(Value::as_str).unwrap_or_default()),
         "ai.stop" => crate::agents::stop(number(&message, "client") as u64),
         "ai.unshare" => crate::agents::unshare(&id),
         "ai.forget" => crate::agents::forget(word(&message, "key")),

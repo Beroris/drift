@@ -1135,7 +1135,7 @@ def share(id):
     until("the owner's page", lambda: there(id))
     asking = tool.start('ask_for_tab', reason=f'to see {id}')
     until('the card', lambda: interface('drift.S.ai.asks.length') == 1)
-    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{id}' }}) ?? 1")
+    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{id}', at: drift.S.tabs.get('{id}').url }}) ?? 1")
     found = re.search(r'with you: (t\d+)', tool.answer(asking, 8))
     if not found: raise Exception(f"{id} wasn't shared")
     return found[1]
@@ -1268,7 +1268,7 @@ def presses_at_once():
 @test()
 def shared_with_care():
     """The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
-    picked goes, and no other is picked for them. Nothing is shared either time."""
+    picked goes to another site, and then away, and no other is picked for them. Nothing is shared any time."""
     keep, goes = (interface(f"drift.model.newTab('https://models.example.com/case/{page}').id") for page in ('owners', 'plain'))
     until('their pages', lambda: there(keep) and there(goes))
     until('no card', lambda: interface("document.getElementById('ai-card').hidden"))
@@ -1278,16 +1278,26 @@ def shared_with_care():
     if interface('window.pressed') != 'pressed': yield 'there was nothing to press'
     time.sleep(1)
     if interface('drift.S.ai.asks.length') != 1: yield 'a press that came at once shared a tab'
-    interface(f"document.querySelector('#ai-card [data-tab=\"{goes}\"]').click()")
-    until('it being picked', lambda: interface("document.querySelector('#ai-card [aria-selected=true]')?.dataset.tab") == goes)
-    interface(f"drift.model.closeTab('{goes}') ?? 1")
-    until('its row going', lambda: not interface(f"!!document.querySelector('#ai-card [data-tab=\"{goes}\"]')"))
-    if interface("!!document.querySelector('#ai-card [aria-selected=true]')"): yield 'another was picked for them'
-    answers('yes')
-    time.sleep(1)
-    if interface('drift.S.ai.asks.length') != 1: yield 'a tab was shared that they never picked'
-    interface("drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1")
-    if tool.answer(asking, 8) == 'NO ANSWER': yield 'the tool got no answer'
+    selected = "document.querySelector('#ai-card [aria-selected=true]')?.dataset.tab ?? ''"
+
+    def picks():
+        time.sleep(0.7)
+        interface(f"document.querySelector('#ai-card [data-tab=\"{goes}\"]').click()")
+        until('it being picked', lambda: interface(selected) == goes)
+
+    for how, act in (('moved', lambda: in_page(goes, "location = 'https://second.example.com/page'")), ('closed', lambda: interface(f"drift.model.closeTab('{goes}') ?? 1"))):
+        picks()
+        act()
+        try: until('it not being picked', lambda: interface(selected) != goes)
+        except Exception: yield f'{how}: it is still picked'
+        if interface(selected): yield f'{how}: another was picked for them'
+        answers('yes')
+        time.sleep(1)
+        if interface('drift.S.ai.asks.length') != 1: yield f'{how}: a tab was shared that they never picked'
+    # Gone to another site as the answer is on its way, or while it was being woken.
+    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0]?.request, tab: '{keep}', at: 'https://second.example.com/page' }}) ?? 1")
+    said = tool.answer(asking, 8)
+    if "didn't share" not in said: yield f'shared at another site: {said}'
     theirs_again(keep)
 
 
