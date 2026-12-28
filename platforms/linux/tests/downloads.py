@@ -1052,6 +1052,7 @@ def links_from_a_tools_page():
     for how, code in opens.items():
         interface(code)
         until(f'the card for {how}', lambda: interface("!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')"))
+        time.sleep(1)
         if loose() or files(): yield f'{how}: it came: {loose()} {files()}'
         interface("document.querySelector('#ai-card [data-ai=no]').click()")
         interface(f"(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !{json.dumps(sorted(before))}.includes(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate('{theirs}')) ?? 1")
@@ -1230,14 +1231,17 @@ def shared_and_made_there():
 @test()
 def shared_and_swapped():
     """The page starts another file while the card asks about the owner's, and it looks much the same. The card stays
-    with the first, and Download brings that. Then it asks about the other, and a second press at once doesn't count."""
+    with the first, wherever the page says it has gone, and Download brings that. Then it asks about the other, and a
+    press that comes just after doesn't count."""
     id = held_back('owners')
+    in_page(id, "history.pushState(0, '', '/case/moved')")
+    time.sleep(1)
     in_page(id, "location = 'https://cdn.example.net/named?as=other.stl'")
     time.sleep(3)
     if loose(): yield f'it came: {loose()}'
     says = "document.querySelector('#ai-card .rest')?.textContent"
     if interface(says) != '/model.stl': yield f'the card says {interface(says)}'
-    interface("[1, 2].forEach(() => document.querySelector('#ai-card [data-ai=yes]').click()) ?? 1")
+    interface("[0, 100].forEach(after => setTimeout(() => document.querySelector('#ai-card [data-ai=yes]').click(), after)) ?? 1")
     until('the file', loose)
     if interface(says) != '/named?as=other.stl': yield f'the card then says {interface(says)}'
     time.sleep(2)
@@ -1247,6 +1251,23 @@ def shared_and_swapped():
     until('the other', loose)
     if loose() != ['other.stl']: yield f'it then brought {loose()}'
     yield from comes('from the card again')
+    theirs_again(id)
+
+
+@test()
+def shared_and_asked():
+    """The tool asks for a tab just as the owner presses Download. The card that has come in its place isn't answered."""
+    id = held_back('owners')
+    time.sleep(1)
+    interface("""(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1""")
+    asking = tool.start('ask_for_tab', reason='to have the press')
+    until('the press', lambda: interface('!!window.pressed'))
+    time.sleep(1)
+    if interface('drift.S.ai.asks.length') != 1: yield 'the press answered it'
+    interface("drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1")
+    tool.answer(asking, 8)
+    until('the file being asked about again', lambda: interface("document.querySelector('#ai-card .rest')?.textContent") == '/model.stl')
+    if loose(): yield f'it came: {loose()}'
     theirs_again(id)
 
 
@@ -1276,7 +1297,7 @@ def shared_and_far_off():
     time.sleep(1)
     interface("document.querySelector('#ai-card [data-ai=no]').click()")
     until('the next', lambda: interface("document.querySelector('#ai-card .site')?.textContent") == far)
-    if not interface("(() => { const card = document.getElementById('ai-card').getBoundingClientRect(), site = document.querySelector('#ai-card .site').getBoundingClientRect(); return site.bottom < card.bottom && card.bottom <= innerHeight && document.querySelector('#ai-card .site').scrollWidth <= Math.ceil(site.width); })()"): yield "the site's name is cut"
+    if not interface("(() => { const card = document.getElementById('ai-card').getBoundingClientRect(), site = document.querySelector('#ai-card .site').getBoundingClientRect(); const file = document.querySelector('#ai-card .file'); return site.bottom < card.bottom && card.bottom <= innerHeight && file.scrollHeight <= file.clientHeight + 1 && file.scrollWidth <= file.clientWidth + 1; })()"): yield "the site's name is cut"
     if not interface("document.querySelector('#ai-card .rest').textContent.endsWith('.stl')"): yield 'the end of the file is cut'
     time.sleep(1)
     interface("document.querySelector('#ai-card [data-ai=page]').click()")

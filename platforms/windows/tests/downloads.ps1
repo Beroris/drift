@@ -710,6 +710,7 @@ try {
             foreach ($how in $opens.Keys) {
                 Interface $opens[$how] | Out-Null
                 Until "the card for $how" { (Interface "!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')") -eq 'true' }
+                Start-Sleep 1
                 if ((Loose) -or (Files)) { "${how}: it came: $(Loose) $(Files)" }
                 Interface "document.querySelector('#ai-card [data-ai=no]').click()" | Out-Null
                 Interface "(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !window.before.has(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate($theirs)) ?? 1" | Out-Null
@@ -782,16 +783,19 @@ try {
             Comes 'from the fresh page'
             Shut-Tab $new
         }
-        # The page starts another file while the card asks about the owner's. The card stays with the first, and
-        # Download brings that. Then it asks about the other, and a second press at once doesn't count.
+        # The page starts another file while the card asks about the owner's. The card stays with the first,
+        # wherever the page says it has gone, and Download brings that. Then it asks about the other, and a press that
+        # comes just after doesn't count.
         shared_and_swapped = {
             $id = Hold-Back owners
-            [Inside]::Run('/case/owners', "location = 'https://cdn.example.net/named?as=other.stl'") | Out-Null
+            [Inside]::Run('/case/owners', "history.pushState(0, '', '/case/moved')") | Out-Null
+            Start-Sleep 1
+            [Inside]::Run('/case/moved', "location = 'https://cdn.example.net/named?as=other.stl'") | Out-Null
             Start-Sleep 3
             if (Loose) { "it came: $(Loose)" }
             $says = 'document.querySelector("#ai-card .rest")?.textContent'
             if ((Interface $says) -ne '"/model.stl"') { "the card says $(Interface $says)" }
-            Interface '[1, 2].forEach(() => document.querySelector("#ai-card [data-ai=yes]").click()) ?? 1' | Out-Null
+            Interface '[0, 100].forEach(after => setTimeout(() => document.querySelector("#ai-card [data-ai=yes]").click(), after)) ?? 1' | Out-Null
             Until 'the file' { Loose }
             if ((Interface $says) -ne '"/named?as=other.stl"') { "the card then says $(Interface $says)" }
             Start-Sleep 2
@@ -800,6 +804,20 @@ try {
             Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
             try { Until 'the other' { "$(Loose)" -eq 'other.stl' } } catch { "it then brought $(Loose)" }
             Comes 'from the card again'
+            Shut-Tab $id
+        }
+        # The tool asks for a tab just as the owner presses Download. The card that has come in its place isn't answered.
+        shared_and_asked = {
+            $id = Hold-Back owners
+            Interface "(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1" | Out-Null
+            $asking = $tool.Start('ask_for_tab', '{"reason":"to have the press"}')
+            Until 'the press' { (Interface '!!window.pressed') -eq 'true' }
+            Start-Sleep 1
+            if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'the press answered it' }
+            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1" | Out-Null
+            if (-not $asking.Wait(8000)) { 'the tool got no answer' }
+            Until 'the file being asked about again' { (Interface 'document.querySelector("#ai-card .rest")?.textContent') -eq '"/model.stl"' }
+            if (Loose) { "it came: $(Loose)" }
             Shut-Tab $id
         }
         # The owner goes somewhere else in the tab the file is coming in. The tab stays when the file is done.

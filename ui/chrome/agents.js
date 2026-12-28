@@ -28,9 +28,12 @@ const answered = new Set();
 const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : each.kind === 'withheld' ? `withheld:${each.tab} ${each.url} ${each.file}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
-/** Pages that a file was kept back in, which are a tool's or were one, by id: where each was then, the page to
- *  open for the file, and the files, by their own addresses, or '' for one that can't be fetched by that. The
- *  card is out while the owner is looking at one, and asks about the oldest file first. */
+/** Pages that a file was kept back in and are a tool's own, by id: where each was then, and what to open for it. */
+const blocked = new Map();
+/** Files kept back in the owner's pages that a tool had, by the page's id, oldest first: { url, file }, the page
+ *  to open for each and its own address, or '' if it can't be fetched by that. The card is out while the owner is
+ *  looking at such a page, and asks about one after another. They're kept wherever the page goes: if it could
+ *  end the question by going on, it could have another file in the card just as the owner presses. */
 const stopped = new Map();
 /** How many files a page can have the card ask about. */
 const MOST = 5;
@@ -63,7 +66,7 @@ on('ai.wake', (message) => wake(message.id));
 on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
   const at = whereabouts(message);
-  stopped.set(message.id, { at, files: [''], url: at[0] });
+  blocked.set(message.id, { at, url: at[0] });
   changed();
 });
 
@@ -83,33 +86,37 @@ const isWeb = (url) => /^https?:/i.test(url ?? '');
 export function withheld({ id, url, page }) {
   // They have gone somewhere else in it since.
   if (!marked(id)) return;
-  const at = whereabouts({ id, page });
   const file = isWeb(url) ? url : '';
-  // The file that's asked about stays until it's answered, so that a page can't put another in its place. The
-  // newest is kept too, since that's what the owner has just pressed.
-  const before = stopped.get(id);
-  const files = before && at.some((each) => before.at.includes(each)) ? before.files : [];
-  if (!files.includes(file)) {
+  // The one that's asked about stays until it's answered. So does the newest, which the owner may just have pressed.
+  const files = stopped.get(id) ?? [];
+  if (!files.some((each) => each.file === file)) {
     if (files.length >= MOST) files.splice(1, 1);
-    files.push(file);
+    // One that only opened for the file is at no page of its own. There's the page before.
+    const at = whereabouts({ id, page });
+    files.push({ file, url: [...at, addressOf(S.tabs.get(id)?.from)].find((each) => isWeb(each) && each !== file) ?? at[0] });
   }
-  // One that only opened for the file is at no page of its own. There's the page before.
-  stopped.set(id, { at, files, url: [...at, addressOf(S.tabs.get(id)?.from)].find((each) => isWeb(each) && !files.includes(each)) ?? at[0] });
+  stopped.set(id, files);
   changed();
 }
+
+/** Where a tab goes that has to do with a page, and whose sign-ins it has: a glance has those of the page under
+ *  it, and a mini window those of the tab that opened it. */
+function beside(id) {
+  const home = under(isMini(id) ? miniFrom(id) : id);
+  const whose = S.tabs.get(id) ?? S.tabs.get(home);
+  return whose ? { into: spaceOf(home), jar: jarOf(whose) } : {};
+}
+
+/** Whether a tab has nothing in it. An engine can call such a one by its address. */
+const empty = (tab) => !tab.title || tab.title === 'about:blank' || (tab.title.includes('/') && tab.url.includes(tab.title));
 
 /** Fetches a file the owner has said is theirs, by its address and as a link of their own would: with that page's
  *  sign-ins, and with nothing of the page itself, which a tool may have changed. */
 function fetchFor(id, file) {
   let tab = S.tabs.get(id);
   // One that only opened for the file, and never had a page, has nothing in it to keep.
-  if (tab && !glanceOf(id) && (tab.popup || (tab.url === file && !tab.title))) navigate(id, file);
-  else {
-    // A glance has the sign-ins of the page under it, and a mini window those of the tab that opened it.
-    const home = under(isMini(id) ? miniFrom(id) : id);
-    const whose = tab ?? S.tabs.get(home);
-    tab = newTab(file, { behind: true, ...(whose && { into: spaceOf(home), jar: jarOf(whose) }) });
-  }
+  if (tab && !glanceOf(id) && (tab.popup || (tab.url === file && empty(tab)))) navigate(id, file);
+  else tab = newTab(file, { behind: true, ...beside(id) });
   // The tab is left empty by the file, and goes with it. This is how the file stands, once there's word.
   tab.fetching = '';
   tab.fetchedFor = id;
@@ -125,7 +132,7 @@ on('download', ({ tab: id, state }) => {
     if (S.tabs.get(id) !== tab || tab.fetching !== state) return;
     delete tab.fetching;
     // A page has come as well, and the owner is looking at it.
-    if (!tab.title || !showing().includes(id)) closeTab(id, { forget: true, quiet: true });
+    if (empty(tab) || !showing().includes(id)) closeTab(id, { forget: true, quiet: true });
   }, state === 'failed' ? 15000 : 0);
 });
 
@@ -137,7 +144,7 @@ on('view', (message) => {
   setTimeout(() => {
     if (S.tabs.get(message.id) !== tab || tab.fetching !== '') return;
     delete tab.fetching;
-    if (seen(tab.fetchedFor) && !veiled(tab.id)) activate(tab.id);
+    if ((showing().includes(tab.fetchedFor) || S.glance?.id === tab.fetchedFor) && !veiled(tab.id)) activate(tab.id);
   }, 1000);
 });
 
@@ -164,8 +171,8 @@ on('ai.shared', (message) => {
   changed();
 });
 
-// A tool has done something in a tab that was shared with it, or in one that tab's page can reach. Its files are kept back from now on, until the
-// owner has the page afresh, and so are those of what it leads to.
+// A tool has done something in a tab that was shared with it, or in one that tab's page can reach. Its files
+// are kept back from now on, until the owner has the page afresh, and so are those of what it leads to.
 on('ai.had', ({ id }) => {
   const tab = S.tabs.get(id);
   if (tab) tab.had ||= 'lent';
@@ -265,13 +272,19 @@ function likely(tabs, { site, words }) {
 /** What the card is about now. Word of a stopped download comes last, and goes with its page. */
 function front() {
   if (S.ai.on && waiting[0]) return waiting[0];
-  for (const [id, { at, url, files }] of stopped) {
+  for (const [id, { at, url }] of blocked) {
+    const tab = S.tabs.get(id);
+    // Gone, the owner's now, or somewhere else.
+    if (!tab?.ai || !at.includes(tab.url)) blocked.delete(id);
+    else if (seen(id)) return { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' };
+  }
+  for (const [id, files] of stopped) {
     const tab = S.tabs.get(id);
     // A tab that a page has opened is kept out of sight at first: see app.js.
     if (tab?.held) continue;
-    // Gone, or somewhere else, or at the same place afresh.
-    if ((!tab && !miniAt(id)) || !at.includes(addressOf(id)) || !marked(id)) stopped.delete(id);
-    else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url, file: files[0] };
+    // Gone, or a page of the owner's own by now.
+    if ((!tab && !miniAt(id)) || !marked(id)) stopped.delete(id);
+    else if (seen(id)) return { kind: 'withheld', tab: id, ...files[0] };
   }
   return null;
 }
@@ -283,7 +296,8 @@ function drawCard() {
     return card.hidden || leave(card, { done: () => { card.hidden = true; report(); } });
   }
   const key = keyOf(now);
-  if (card.hidden || card.dataset.key !== key) drawn = performance.now();
+  // One that asks for something else comes under the pointer only if another was out.
+  if (card.hidden || card.dataset.key !== key) drawn = card.hidden && now.kind !== 'withheld' ? -SURE : performance.now();
   if (card.dataset.key !== key) {
     card.dataset.key = key;
     card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard, blocked: blockedCard, withheld: withheldCard }[now.kind](now);
@@ -369,14 +383,19 @@ card.addEventListener('click', (event) => {
   }
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
-  if (now.kind === 'blocked' || now.kind === 'withheld') {
-    // Only what the card says now, and has said long enough to be read.
-    if (now.kind === 'withheld' && (card.dataset.key !== keyOf(now) || performance.now() - drawn < SURE)) return;
-    const { files } = stopped.get(now.tab);
+  // Only what the card says now, and has said long enough to be read.
+  if (card.dataset.key !== keyOf(now) || performance.now() - drawn < SURE) return;
+  if (now.kind === 'blocked') {
+    blocked.delete(now.tab);
+    if (what === 'yes') newTab(now.url);
+    return changed();
+  }
+  if (now.kind === 'withheld') {
+    const files = stopped.get(now.tab);
     files.shift();
     if (!files.length || what === 'page') stopped.delete(now.tab);
     if (what === 'yes' && now.file) fetchFor(now.tab, now.file);
-    else if (what !== 'no') newTab(now.url);
+    else if (what !== 'no') newTab(now.url, beside(now.tab));
     return changed();
   }
   waiting.shift();
