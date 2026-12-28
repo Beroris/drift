@@ -66,6 +66,9 @@ struct State {
     asked: u64,
     /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
     leaving: HashSet<String>,
+    /// The tools' own tabs that have closed, and those the owner kept and closed untouched. The engine
+    /// may let a page run on for some seconds, and a file it starts then is still not the owner's doing.
+    past: HashSet<String>,
     /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
     /// the tool did may still be behind a file one of them starts. True for one they have pressed something
     /// in, but that was on its way somewhere by then and hasn't got there.
@@ -237,14 +240,24 @@ pub fn leaving(id: &str) -> bool {
     state(|state| state.leaving.contains(id))
 }
 
-/// A page has closed: nothing more can come from it.
+/// A page has closed. What it still starts is nobody's: see [`past`].
 pub fn shut(id: &str) {
+    let not_theirs = owns(id) || fresh(id);
     state(|state| {
+        if not_theirs {
+            state.past.insert(id.to_string());
+        }
         state.leaving.remove(id);
         state.fresh.remove(id);
         state.turns.remove(id);
         state.arrived.remove(id);
     });
+}
+
+/// Whether a tab that has closed was a tool's, or never became the owner's. One that can't be named any
+/// more may have been.
+pub fn past(id: &str) -> bool {
+    state(|state| state.past.contains(id) || id.is_empty() && !state.past.is_empty())
 }
 
 /// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.

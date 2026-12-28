@@ -117,7 +117,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         elif plain == '/link': self.say(FILE, text('text/plain'))
         elif plain == '/page': self.say('<!doctype html><title>A page</title>A page', text('text/html'))
         elif plain == '/moves': self.say(f"<!doctype html><script>onmessage=()=>location='{FILE}?from=advert'</script>", text('text/html'))
-        elif plain == '/pops': self.say(f"<!doctype html><script>let go=onmessage=()=>{{open('{FILE}?from=advert');parent.postMessage('opened','*')}};if(location.search)go()</script>", text('text/html'))
+        elif plain == '/pops': self.say(f"<!doctype html><script>onmessage=()=>{{open('{FILE}?from=advert');parent.postMessage('opened','*')}}</script>", text('text/html'))
         elif plain == '/quiet': self.say('<!doctype html>quiet', text('text/html'))
         elif plain == '/shown.obj': self.say('v 0 0 0\n', text('text/plain'))
         elif plain == '/inline': self.say('v 0 0 0\n', {**text('text/plain'), 'Content-Disposition': 'inline; filename="part.obj"'})
@@ -255,7 +255,7 @@ case('loose_link_elsewhere', made('https://evil.example.org/model.stl'), 'anothe
 # One that opens a window and is taken away again, there before the click or put in out of sight after it.
 GOES = "<script>onmessage=()=>(window.frame??document.querySelector('iframe')).remove()</script>"
 case('advert_window', GOES + "<iframe src='https://widgets.example.org/pops'></iframe>" + button("frames[0].postMessage('go','*')"), 'is saved.*what started', 'model.stl', off='whose')
-case('advert_window_hidden', GOES + "<div id=d></div>" + button("frame=document.createElement('iframe');frame.src='https://widgets.example.org/pops?now';d.attachShadow({mode:'closed'}).append(frame)"), 'is saved.*what started', 'model.stl', off='strangers')
+case('advert_window_hidden', GOES + "<div id=d></div>" + button("frame=document.createElement('iframe');frame.src='https://widgets.example.org/pops';d.attachShadow({mode:'closed'}).append(frame);setTimeout(()=>frame.contentWindow.postMessage('go','*'),500)"), 'is saved.*what started', 'model.stl', off='strangers')
 # A frame of the page's own site isn't the page: where it goes isn't put to the owner.
 case('own_frame_elsewhere', "<iframe srcdoc=\"<script>go=()=>location='https://evil.example.org/model.stl'</script>\"></iframe>" + button('frames[0].go()'), 'which part|No file set off', never='HOME')
 case('beside_made_link', QUIET + button(f"let a=document.createElement('a');a.href='{FILE}';a.download='';document.body.append(a);a.click()"), r'is saved(?!.*what started)', 'model.stl')
@@ -579,7 +579,7 @@ def sign_ins():
     asked.clear()
     other = tool.call('download', **at(tool.page('own_popup')))
     theirs = next((each for each in asked if '/model.stl' in each), '')
-    if 'which part' not in other or 'who=owner' not in theirs or 'strict=' in theirs: yield f"not as for something that may not be the page's doing: {theirs} {other}"
+    if 'what started' not in other or 'who=owner' not in theirs or 'strict=' in theirs: yield f"not as for something that may not be the page's doing: {theirs} {other}"
     if 'referer=https://models.example.com/case/own_site' not in went: yield f"doesn't say the page to its own site: {went}"
     if any(b'who=owner' in each.read_bytes() for each in (data / 'drift.log', OUT / 'drift.txt') if each.exists()): yield 'a sign-in is in the log'
 
@@ -628,13 +628,27 @@ def by_opener(page):
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
 
 
+@test('past')
+def closed_while_it_thinks():
+    """A tab is closed while its page is about to start a file. The engine lets the page run on for a while."""
+    for page in ('thinks', 'waits'):
+        tab = tool.page(page)
+        asked.clear()
+        tool.start('click', **at(tab))
+        until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
+        time.sleep(0.5)
+        tool.call('close_tab', tab=tab)
+        time.sleep(4)
+        if loose() or files(): yield f'{page}: it came all the same: {loose()} {files()}'
+
+
 @test()
 def window_of_its_own():
     """A page of a tool's opens a window, which becomes another tab of the tool's."""
     tab = tool.page('opens_one')
     tool.call('click', **at(tab))
     until('its page', lambda: re.search(r'"url": "https://models\.example\.com/page"', tool.call('list_tabs')))
-    if files() or loose(): yield 'something was saved'
+    if files() or loose(): yield f'something was saved: {files()} {loose()}'
 
 
 @test()
@@ -800,7 +814,7 @@ def kept_by_the_owner():
         interface(f'drift.model.closeTab({theirs}.id) ?? 1')
 
 
-@test()
+@test('late')
 def pressed_too_soon():
     """The owner presses something else in the tab while the tool's file is still on its way."""
     yield from too_soon('hasty', 'hurries')
@@ -859,7 +873,8 @@ def pressed_once_kept():
     until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
     time.sleep(1)
     press()
-    until('the file', loose)
+    try: until('the file', loose)
+    except Exception: yield f"the press brought nothing: {interface('[...drift.S.tabs.values()].map(tab => [tab.url, !!tab.ai])')}"
     for each in loose(): (downloads / each).unlink()
     interface("drift.model.closeTab([...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
 

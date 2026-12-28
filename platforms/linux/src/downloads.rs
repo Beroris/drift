@@ -88,7 +88,7 @@ pub fn begun(download: &webkit::Download) {
         return crate::fetch::started(&from, download);
     }
     // As it sets off: the tab may have closed by the time the site answers.
-    let fresh = crate::agents::fresh(&from);
+    let (fresh, past) = (crate::agents::fresh(&from), crate::agents::past(&from));
     download.connect_decide_destination(move |download, suggested| {
         let kind = KINDS.with(|kinds| {
             kinds.borrow().iter().find(|(each, _)| each == download).map(|(_, kind)| match kind {
@@ -103,6 +103,7 @@ pub fn begun(download: &webkit::Download) {
                 crate::agents::withheld(&from);
                 download.cancel();
             }
+            None if past => download.cancel(),
             None => settle(download, suggested),
         }
         true
