@@ -142,7 +142,6 @@ struct Job {
     /// The page's main frame, as the engine calls it.
     main: String,
     listening: Vec<Listening>,
-    /// Addresses the page's own frames went to that weren't caught, as another site's are.
     /// Nothing says whether the page itself wanted this file.
     unsure: bool,
     /// The page is drawn, and kept awake, until the file has set off.
