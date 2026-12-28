@@ -10,9 +10,11 @@
 
 use crate::app::{self, app, later};
 use crate::{bridge, log, view};
+use gtk::glib;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ffi::{CStr, CString};
 use std::net::{IpAddr, ToSocketAddrs};
 use webkit::prelude::*;
 
@@ -51,6 +53,24 @@ fn state<T>(act: impl FnOnce(&mut State) -> T) -> T {
 
 fn wanted() -> bool {
     app(|app| app.settings.get("httpsOnly").and_then(Value::as_bool).unwrap_or(false))
+}
+
+/// The part of a host that somebody registered, from the public suffix list the system keeps.
+pub fn registered(host: &str) -> Option<String> {
+    let host = CString::new(host).ok()?;
+    let mut error = std::ptr::null_mut();
+    // The crate's own function may only be called on the window's thread, and gives back text that's
+    // already gone. The library's has no such rule.
+    // SAFETY: the host ends in a zero, and an error is the caller's to let go of.
+    unsafe {
+        let base = soup::ffi::soup_tld_get_base_domain(host.as_ptr(), &mut error);
+        if !error.is_null() {
+            glib::ffi::g_error_free(error);
+            return None;
+        }
+        // It points into `host`, so it's copied before that goes.
+        (!base.is_null()).then(|| CStr::from_ptr(base).to_string_lossy().into_owned())
+    }
 }
 
 /// The host in a web address, without its port.

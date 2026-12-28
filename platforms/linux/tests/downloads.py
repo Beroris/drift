@@ -30,6 +30,9 @@ NAMES = {'models.example.com': SITE, 'second.example.com': SITE, 'worker.example
 # These lead somewhere public when Drift looks, and home when it connects a moment later.
 TURNING = {'www.example.org': '127.0.0.1', 'example.net': '::1'}
 
+# Whatever is started in there ends with it.
+ALONE = ['--pid', '--fork', '--mount-proc', '--kill-child']
+
 if not given.inside:
     shutil.rmtree(OUT, ignore_errors=True)
     (OUT / 'etc').mkdir(parents=True)
@@ -50,9 +53,9 @@ if not given.inside:
     me = f'{sys.executable} -u {os.path.realpath(__file__)} ' + ' '.join(f"'{word}'" for word in sys.argv[1:]) + ' --inside'
     may = subprocess.run(['unshare', '-rnm', 'true'], capture_output=True).returncode == 0 and subprocess.run(['unshare', '-rn', 'bwrap', '--unshare-user', '--dev-bind', '/', '/', 'true'], capture_output=True).returncode == 0
     if may:
-        sys.exit(subprocess.run(['unshare', '-rnm', 'sh', '-c', f'{setup} && exec {me}']).returncode)
+        sys.exit(subprocess.run(['unshare', '-rnm', *ALONE, 'sh', '-c', f'{setup} && exec {me}']).returncode)
     keep = f'setpriv --reuid={os.getuid()} --regid={os.getgid()} --init-groups env HOME={os.environ["HOME"]}'
-    sys.exit(subprocess.run(['sudo', '-n', 'unshare', '-nm', 'sh', '-c', f'{setup} && exec {keep} {me}']).returncode)
+    sys.exit(subprocess.run(['sudo', '-n', 'unshare', '-nm', *ALONE, 'sh', '-c', f'{setup} && exec {keep} {me}']).returncode)
 
 # ---------- The sites ----------
 
@@ -421,7 +424,7 @@ class Tool:
 def let_in(name):
     tool = Tool(name)
     first = tool.start('list_tabs')
-    until('the card for a new tool', lambda: interface(f"document.querySelector('#ai-card .who')?.textContent.includes('{name}')"))
+    until('the card for a new tool', lambda: interface(f"document.querySelector('#ai-card .who')?.textContent.toLowerCase().includes('{name}')"))
     interface("document.querySelector('#ai-card [data-ai=yes]').click()")
     if tool.answer(first, 10) == 'NO ANSWER': raise Exception('the tool was never let in')
     return tool
@@ -693,7 +696,7 @@ listed = lambda code: interface(f"import('/chrome/downloads.js').then(files => {
 def in_the_list():
     said = tool.call('download', **at(tool.page('plain')))
     last = listed("{ const file = files.all().at(-1); return { by: file.by, state: file.state, said: files.about(file), path: file.path } }")
-    if 'tester' not in last['by'] or last['state'] != 'done' or 'fetched by' not in last['said'] or last['path'] != str(folder / 'model.stl'): yield f'the list says {last}'
+    if 'tester' not in last['by'].lower() or last['state'] != 'done' or 'fetched by' not in last['said'] or last['path'] != str(folder / 'model.stl'): yield f'the list says {last}'
 
 
 @test()
@@ -791,4 +794,5 @@ except Exception as error:
     wrongs += 1
     say(f'BROKE {error}\n{traceback.format_exc()}')
 say(f'FINISHED {count} run, {wrongs} wrong')
+stop_all()
 os._exit(bool(wrongs))

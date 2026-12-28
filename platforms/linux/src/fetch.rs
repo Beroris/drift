@@ -673,7 +673,7 @@ fn hop(number: u64, url: String) {
 fn related(one: &str, other: &str) -> bool {
     let whole = |address: &str| {
         let host = secure::host_of(address)?;
-        Some(soup::tld_get_base_domain(&host).map_or(host.clone(), |base| base.to_string()))
+        Some(secure::registered(&host).unwrap_or(host))
     };
     address::scheme(one) == address::scheme(other) && whole(one).is_some_and(|site| Some(site) == whole(other))
 }

@@ -17,7 +17,7 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -73,19 +73,7 @@ impl Place {
     /// anyone can have a name beside it. It's read from the public suffix list the system keeps.
     /// A machine on the home network, or a bare address, has none.
     fn registered(&self) -> Option<String> {
-        let host = CString::new(self.host.as_str()).ok()?;
-        let mut error = std::ptr::null_mut();
-        // The crate's own function may only be called on the window's thread. The library's has no
-        // such rule.
-        unsafe {
-            let base = soup::ffi::soup_tld_get_base_domain(host.as_ptr(), &mut error);
-            if !error.is_null() {
-                glib::ffi::g_error_free(error);
-                return None;
-            }
-            // It points into `host`, so it's copied before that goes.
-            (!base.is_null()).then(|| CStr::from_ptr(base).to_string_lossy().into_owned())
-        }
+        crate::secure::registered(&self.host)
     }
 }
 
