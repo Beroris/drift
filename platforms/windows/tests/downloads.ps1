@@ -570,6 +570,50 @@ try {
             if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
+        # The tool's page goes for one file, which ends there, and then for another. They press just after that.
+        pressed_when_overtaken = {
+            $other = Let-In 'hurrier'
+            $tab = Page $other overtakes
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/overtakes'))"
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Close-Bar; Press-Mouse
+            [Inside]::Run('/case/overtakes', 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
+            [Web]::Asked.Clear()
+            $other.Start('click', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+            if ([Web]::Asked.ToArray() -match '/wait') { 'the tool went too late' }
+            Until 'the second file being asked for' { [Web]::Asked.ToArray() -match '/wait' }
+            Press-Mouse
+            Start-Sleep 5
+            if ([Inside]::Run('/case/overtakes', 'window.pressed') -ne 'true') { 'the press never got to the page' }
+            if (-not ([Web]::Asked.ToArray() -match '/after')) { 'the second file never came to anything' }
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
+            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+        }
+        # A kept tab's page is put away to save memory, and comes back. It starts nothing by itself, and is the
+        # owner's to press a file in.
+        put_away_once_kept = {
+            $other = Let-In 'sleeper'
+            Page $other again | Out-Null
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/again'))"
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Close-Bar
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+            Interface "drift.model.newTab('https://models.example.com/page?aside') && 1" | Out-Null
+            Interface "drift.model.unload($theirs.id) ?? 1" | Out-Null
+            Until 'its page going' { (Interface "$theirs.loaded") -eq 'false' }
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Until 'its page coming back' { (Interface "$theirs.loaded && !$theirs.loading") -eq 'true' }
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came by itself: $(Loose) $(Files)"; Clear-Loose }
+            Press-Mouse
+            Until 'the file' { Loose }
+            Clear-Loose
+            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+        }
         # They type in the address bar, and are back at the page when it sets off by itself.
         key_elsewhere = {
             $other = Let-In 'bystander'
@@ -682,13 +726,15 @@ try {
     [Web]::Pages['thinks'] = & $script "fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"
     # One file after another, so that some set off just as the tab is closing.
     [Web]::Pages['floods'] = & $script "fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"
+    [Web]::Pages['overtakes'] = & $script "fetch('/clicked');setTimeout(()=>location='$file',3000);setTimeout(()=>location='https://cdn.example.net/wait',3250)"
+    [Web]::Pages['again'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a><script>setTimeout(()=>location='$file',1000)</script>"
     [Web]::Pages['endless'] = & $goes 'https://cdn.example.net/endless'
     [Web]::Pages['drip'] = & $goes 'https://cdn.example.net/drip'
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
-    $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_for_a_slow_one', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_for_a_slow_one', 'key_elsewhere'
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_when_overtaken = 'soon'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

@@ -710,6 +710,11 @@ fn gone(id: &str) {
 
 /// Whether a page may go somewhere, or its answer be shown.
 fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
+    // The page of a tool's tab that has closed may run on for a moment. It goes nowhere, and opens nothing.
+    if crate::agents::past(id) {
+        decision.ignore();
+        return true;
+    }
     // An AI tool may have clicked for a file: that's what this may be.
     let action = decision.downcast_ref::<webkit::NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
     action.is_some_and(|action| crate::fetch::caught(id, decision, kind, &action)) || decided(id, decision, kind)
@@ -862,7 +867,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     if action.frame_name().as_deref() == Some(KEYS) || address.starts_with(&format!("{}:", bridge::SCHEME)) {
         return None;
     }
-    if crate::agents::glimpse(opener) || crate::agents::leaving(opener) || crate::fetch::window(opener, &address) {
+    if crate::agents::glimpse(opener) || crate::agents::leaving(opener) || crate::agents::past(opener) || crate::fetch::window(opener, &address) {
         return None;
     }
     let tools = crate::agents::owns(opener);

@@ -1075,11 +1075,15 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let mut key = 0u32;
                 arguments.VirtualKey(&mut key)?;
                 let (ctrl, shift, alt) = (key_held(VK_CONTROL), key_held(VK_SHIFT), key_held(VK_MENU));
+                // One that was down before the page had the keyboard wasn't pressed in it.
+                let mut how = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+                arguments.PhysicalKeyStatus(&mut how)?;
+                let pressed = !how.WasKeyDown.as_bool();
                 if mini::has(&name) {
                     if let Some(shortcut) = mini::shortcut(key as u16, ctrl, shift, alt) {
                         arguments.SetHandled(true)?;
                         emit(json!({ "e": "mini", "id": name, "key": shortcut }));
-                    } else {
+                    } else if pressed {
                         crate::agents::touched(&name);
                     }
                     return Ok(());
@@ -1091,7 +1095,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     emit(json!({ "e": "key", "key": shortcut, "id": name }));
                     return Ok(());
                 }
-                if ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(key as u16)) {
+                if pressed && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(key as u16)) {
                     crate::agents::touched(&name);
                 }
                 if bridge::freed(key as u16, ctrl, shift, alt)

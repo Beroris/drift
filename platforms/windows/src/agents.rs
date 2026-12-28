@@ -82,6 +82,8 @@ struct State {
     /// the tool did may still be behind a file one of them starts. True for one they have pressed something
     /// in, but that was on its way somewhere by then and hasn't got there.
     fresh: HashMap<String, bool>,
+    /// The tools' own tabs whose page has closed, and those the owner kept whose page closed untouched.
+    past: HashSet<String>,
     /// How many times each of those has set off for somewhere, so that the end of one going isn't taken
     /// for the end of the next.
     turns: HashMap<String, u32>,
@@ -247,14 +249,29 @@ pub fn leaving(id: &str) -> bool {
     state(|state| state.leaving.contains(id))
 }
 
-/// A page has closed: nothing more can come from it.
+/// A page has closed: nothing more can come from it. Its tab may still be there, and have it again: see
+/// [`back`].
 pub fn shut(id: &str) {
+    let not_theirs = !glimpse(id) && (owns(id) || fresh(id));
     state(|state| {
+        if not_theirs {
+            state.past.insert(id.to_string());
+        }
         state.leaving.remove(id);
         state.fresh.remove(id);
         state.turns.remove(id);
         state.arrived.remove(id);
     });
+}
+
+/// A tab whose page was put away, or that's pinned and was closed, has its page again. If a tool had a hand
+/// in it, that page is one a tool chose, and it's as [`fresh`] as if the owner had only now kept it.
+fn back(id: &str) {
+    let again = state(|state| state.past.remove(id));
+    if again && !owns(id) {
+        state(|state| state.fresh.insert(id.to_string(), false));
+        watch_keys();
+    }
 }
 
 /// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
@@ -270,9 +287,11 @@ pub fn touched(id: &str) {
     // Where the page was going already may be a file, and that isn't what they pressed.
     // It may also have just ended because it's a file, which is only said next.
     let ended = state(|state| state.arrived.get(id).is_some_and(|(at, ok)| !ok && at.elapsed().as_millis() < 1_000));
-    if ended || crate::view::loading(id) {
+    let loading = crate::view::loading(id);
+    if ended || loading {
         state(|state| state.fresh.insert(id.to_string(), true));
-        if ended {
+        // If it has set off again since, that is what has to come to an end.
+        if !loading {
             cleared_soon(id);
         }
     } else {
@@ -739,6 +758,7 @@ pub fn adopt(id: &str, opener: &str) -> Option<String> {
 /// Sets up a tool's own tab as its page is made: it saves no passwords, fills in nothing by
 /// itself, asks for no permissions and shows no dialogs.
 pub fn dress(id: &str, webview: &ICoreWebView2) {
+    back(id);
     if !owns(id) {
         return;
     }

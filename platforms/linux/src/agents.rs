@@ -69,6 +69,8 @@ struct State {
     /// The tools' own tabs that have closed, and those the owner kept and closed untouched. The engine
     /// may let a page run on for some seconds, and a file it starts then is still not the owner's doing.
     past: HashSet<String>,
+    /// When the last of those closed.
+    parted: Option<Instant>,
     /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
     /// the tool did may still be behind a file one of them starts. True for one they have pressed something
     /// in, but that was on its way somewhere by then and hasn't got there.
@@ -242,10 +244,11 @@ pub fn leaving(id: &str) -> bool {
 
 /// A page has closed. What it still starts is nobody's: see [`past`].
 pub fn shut(id: &str) {
-    let not_theirs = owns(id) || fresh(id);
+    let not_theirs = !glimpse(id) && (owns(id) || fresh(id));
     state(|state| {
         if not_theirs {
             state.past.insert(id.to_string());
+            state.parted = Some(Instant::now());
         }
         state.leaving.remove(id);
         state.fresh.remove(id);
@@ -255,9 +258,18 @@ pub fn shut(id: &str) {
 }
 
 /// Whether a tab that has closed was a tool's, or never became the owner's. One that can't be named any
-/// more may have been.
+/// more may have been, if such a tab has only just closed.
 pub fn past(id: &str) -> bool {
-    state(|state| state.past.contains(id) || id.is_empty() && !state.past.is_empty())
+    state(|state| state.past.contains(id) || id.is_empty() && state.parted.is_some_and(|at| at.elapsed().as_secs() < 30))
+}
+
+/// A tab whose page was put away, or that's pinned and was closed, has its page again. If a tool had a hand
+/// in it, that page is one a tool chose, and it's as [`fresh`] as if the owner had only now kept it.
+fn back(id: &str) {
+    let again = state(|state| state.past.remove(id));
+    if again && !owns(id) {
+        state(|state| state.fresh.insert(id.to_string(), false));
+    }
 }
 
 /// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
@@ -273,9 +285,11 @@ pub fn touched(id: &str) {
     // Where the page was going already may be a file, and that isn't what they pressed.
     // It may also have just ended because it's a file, which is only said next.
     let ended = state(|state| state.arrived.get(id).is_some_and(|(at, ok)| !ok && at.elapsed().as_millis() < 1_000));
-    if ended || app::sheet(id).is_some_and(|sheet| sheet.is_loading()) {
+    let loading = app::sheet(id).is_some_and(|sheet| sheet.is_loading());
+    if ended || loading {
         state(|state| state.fresh.insert(id.to_string(), true));
-        if ended {
+        // If it has set off again since, that is what has to come to an end.
+        if !loading {
             cleared_soon(id);
         }
     } else {
@@ -620,6 +634,7 @@ fn describe(id: &str) -> (String, String) {
 /// One of a tool's own is held to what its tabs may do, too. Its settings are given to it as it's made:
 /// the engine falls over when they're changed on a window that a page is waiting for.
 pub fn made(id: &str) {
+    back(id);
     if state(|state| state.on) {
         view::put_script(id, "ai-guard", Some(GUARD.to_string()));
     }
