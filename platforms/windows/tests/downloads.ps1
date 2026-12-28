@@ -159,6 +159,13 @@ function Until($what, $test, $seconds = 15) {
     throw "never came: $what $last"
 }
 function Interface($code) { [Inside]::Run('chrome/index.html', $code) }
+# The owner presses a button on the card, once it has been out for long enough to count.
+function Answer-Card($what) {
+    Start-Sleep -Milliseconds 700
+    Interface "document.querySelector('#ai-card [data-ai=$what]').click()" | Out-Null
+}
+# Presses the main button of the card that asks for a tab, a tenth of a second after it's there.
+function Press-AtOnce { Interface "(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { const yes = document.querySelector('#ai-card [data-ai=yes]'); window.pressed = yes.disabled ? 'disabled' : 'pressed'; yes.click(); }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1" | Out-Null }
 function Settings($code) { [Inside]::Run('pages/settings.html', $code) }
 function Kept { Get-Content "$data\ai-downloads.json" -Raw | ConvertFrom-Json }
 function Files { @(Get-ChildItem $folder -File -Force -ErrorAction Ignore | ForEach-Object Name) }
@@ -195,7 +202,7 @@ function Let-In($name) {
     $other = [Tool]::new($Exe, $name)
     $list = $other.Start('list_tabs', '{}')
     Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match $name }
-    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    Answer-Card yes
     $list.Wait(5000) | Out-Null
     $other
 }
@@ -240,7 +247,7 @@ function Get-FromCard($theirs) {
     $count = [int](Interface 'drift.S.tabs.size')
     $said = Interface 'document.querySelector("#ai-card [data-ai=yes]").textContent'
     if ($said -ne '"Download"') { "the card offers: $said" }
-    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    Answer-Card yes
     Comes 'from the card'
     try { Until 'the tab it came in going' { [int](Interface 'drift.S.tabs.size') -le $count -and (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('model.stl'))") -eq 'false' } } catch { 'the tab it came in is still there' }
     Interface "drift.S.tabs.forEach((tab) => !tab.ai && /case|model\.stl/.test(tab.url) && drift.model.closeTab(tab.id)) ?? 1" | Out-Null
@@ -330,7 +337,7 @@ try {
     $tool = [Tool]::new($Exe, 'tester')
     $first = $tool.Start('list_tabs', '{}')
     Until 'the card for a new tool' { (Interface 'document.querySelector("#ai-card [data-ai=yes]") && !document.getElementById("ai-card").hidden') -eq 'true' }
-    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    Answer-Card yes
     if (-not $first.Wait(10000)) { throw 'the tool was never let in' }
 
     if ($Then) { . $Then; return }
@@ -386,14 +393,14 @@ try {
             Until 'the card' { (Interface 'document.querySelector("#ai-card .where")?.textContent') -eq '"evil.example.org"' }
             $busy = $tool.Call('download', (At (Page $tool later)))
             if ($busy -notmatch 'a different one') { "asked two at once: $busy" }
-            Interface 'document.querySelector("#ai-card [data-ai=no]").click()' | Out-Null
+            Answer-Card no
             Until 'the answer being kept' { (Kept).refused.Count -eq 1 }
             $said = $tool.Call('download', (At $tab))
             if ($said -notmatch 'said no') { "asked again after a no: $said" }
             $tab = Page $tool later
             $tool.Call('download', (At $tab)) | Out-Null
             Until 'the second card' { (Interface 'document.querySelector("#ai-card .where")?.textContent') -eq '"later.example.org"' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             Until 'the yes being kept' { ((Kept).sites | Where-Object site -eq 'models.example.com').files -contains 'later.example.org' }
             $said = $tool.Call('download', (At $tab))
             if ($said -notmatch 'is saved') { "didn't fetch once allowed: $said" }
@@ -506,7 +513,7 @@ try {
             $other = [Tool]::new($Exe, 'leaver')
             $list = $other.Start('list_tabs', '{}')
             Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'leaver' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             $list.Wait(5000) | Out-Null
             $other.Start('download', (At (Page $other slow))) | Out-Null
             Until 'the file on its way' { Arriving }
@@ -523,7 +530,7 @@ try {
             $other = [Tool]::new($Exe, 'quitter')
             $list = $other.Start('list_tabs', '{}')
             Until 'the card for it' { (Interface 'document.querySelector("#ai-card .who")?.textContent') -match 'quitter' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             $list.Wait(5000) | Out-Null
             $tab = Page $other floods
             [Web]::Asked.Clear()
@@ -712,7 +719,7 @@ try {
                 Until "the card for $how" { (Interface "!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')") -eq 'true' }
                 Start-Sleep 1
                 if ((Loose) -or (Files)) { "${how}: it came: $(Loose) $(Files)" }
-                Interface "document.querySelector('#ai-card [data-ai=no]').click()" | Out-Null
+                Answer-Card no
                 Interface "(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !window.before.has(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate($theirs)) ?? 1" | Out-Null
                 Until 'the card going' { (Interface "document.getElementById('ai-card').hidden") -eq 'true' }
             }
@@ -759,7 +766,7 @@ try {
                 $id = Hold-Back $page
                 if ((Loose) -or (Files)) { "${page}: it came: $(Loose) $(Files)" }
                 $tabs = Interface 'drift.S.tabs.size'
-                Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+                Answer-Card yes
                 try { Until 'the tab it came in going' { (Loose) -and (Interface 'drift.S.tabs.size') -eq $tabs } 25 } catch { "${page}: $(Loose) came, with $(Interface 'drift.S.tabs.size') tabs where there were $tabs" }
                 if ($size -and (Get-ChildItem $given -File -Force | Select-Object -First 1).Length -ne $size) { "${page}: it was cut short" }
                 if ((Interface "drift.model.showing().includes($id) && !!drift.S.tabs.get($id).had") -ne 'true') { "${page}: their page isn't as it was" }
@@ -772,7 +779,7 @@ try {
             $id = Hold-Back made_by_page
             $said = Interface 'document.querySelector("#ai-card [data-ai=yes]").textContent'
             if ($said -ne '"Open in new tab"') { "the card offers: $said" }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             $fresh = "[...drift.S.tabs.values()].find(tab => tab.id !== $id && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/made_by_page'))"
             Until 'a tab of their own' { (Interface "!!$fresh") -eq 'true' }
             $new = Interface "$fresh.id"
@@ -789,7 +796,7 @@ try {
         shared_and_swapped = {
             $id = Hold-Back owners
             [Inside]::Run('/case/owners', "history.pushState(0, '', '/case/moved')") | Out-Null
-            Start-Sleep 1
+            Until 'word of its going' { (Interface "drift.S.tabs.get($id).url.endsWith('/case/moved')") -eq 'true' }
             [Inside]::Run('/case/moved', "location = 'https://cdn.example.net/named?as=other.stl'") | Out-Null
             Start-Sleep 3
             if (Loose) { "it came: $(Loose)" }
@@ -801,17 +808,43 @@ try {
             Start-Sleep 2
             if ("$(Loose)" -ne 'model.stl') { "it brought $(Loose)" }
             Comes 'from the card'
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             try { Until 'the other' { "$(Loose)" -eq 'other.stl' } } catch { "it then brought $(Loose)" }
             Comes 'from the card again'
             Shut-Tab $id
         }
+        # The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
+        # picked goes, and no other is picked for them. Nothing is shared either time.
+        shared_with_care = {
+            $keep, $goes = 'owners', 'plain' | ForEach-Object { Interface "drift.model.newTab('https://models.example.com/case/$_').id" }
+            Until 'their pages' { (There $keep) -and (There $goes) }
+            Until 'no card' { (Interface 'document.getElementById("ai-card").hidden') -eq 'true' }
+            Press-AtOnce
+            $asking = $tool.Start('ask_for_tab', '{"reason":"to have the press"}')
+            Until 'the press' { (Interface '!!window.pressed') -eq 'true' }
+            if ((Interface 'window.pressed') -ne '"pressed"') { 'there was nothing to press' }
+            Start-Sleep 1
+            if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'a press that came at once shared a tab' }
+            $row = "[...document.querySelectorAll('#ai-card [data-tab]')].find(row => row.dataset.tab === $goes)"
+            Interface "$row.click()" | Out-Null
+            Until 'it being picked' { (Interface "$row.getAttribute('aria-selected')") -eq '"true"' }
+            Shut-Tab $goes
+            Until 'its row going' { (Interface "!$row") -eq 'true' }
+            if ((Interface '!!document.querySelector("#ai-card [aria-selected=true]")') -eq 'true') { 'another was picked for them' }
+            Answer-Card yes
+            Start-Sleep 1
+            if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'a tab was shared that they never picked' }
+            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1" | Out-Null
+            if (-not $asking.Wait(8000)) { 'the tool got no answer' }
+            Shut-Tab $keep
+        }
         # The tool asks for a tab just as the owner presses Download. The card that has come in its place isn't answered.
         shared_and_asked = {
             $id = Hold-Back owners
-            Interface "(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1" | Out-Null
+            Press-AtOnce
             $asking = $tool.Start('ask_for_tab', '{"reason":"to have the press"}')
             Until 'the press' { (Interface '!!window.pressed') -eq 'true' }
+            if ((Interface 'window.pressed') -ne '"pressed"') { 'there was nothing to press' }
             Start-Sleep 1
             if ((Interface 'drift.S.ai.asks.length') -ne '1') { 'the press answered it' }
             Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1" | Out-Null
@@ -823,7 +856,7 @@ try {
         # The owner goes somewhere else in the tab the file is coming in. The tab stays when the file is done.
         shared_and_gone_on = {
             $id = Hold-Back slowly
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             Until 'the file on its way' { Loose }
             $coming = '[...drift.S.tabs.values()].find(tab => tab.fetching)'
             Until 'the tab it comes in' { (Interface "!!$coming") -eq 'true' }
@@ -838,7 +871,7 @@ try {
         # The site gives the file once, and a page to whoever asks again. The owner is shown it.
         shared_and_a_page_instead = {
             $id = Hold-Back once
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             $shown = "[...drift.S.tabs.values()].find(tab => tab.url.includes('cdn.example.net/once') && drift.model.showing().includes(tab.id))"
             Until 'the page' { (Interface "!!$shown") -eq 'true' }
             if ((Interface "!!$shown.had") -eq 'true' -or (Loose)) { "marked, or it came: $(Loose)" }
@@ -962,7 +995,7 @@ try {
             Start-Sleep 1
             [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
             Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'Open in my tabs' }
-            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            Answer-Card yes
             Until 'the owner''s own tab' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))") -eq 'true' }
             if (Files) { 'saved it' }
         }

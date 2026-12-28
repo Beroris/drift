@@ -37,7 +37,8 @@ const blocked = new Map();
 const stopped = new Map();
 /** How many files a page can have the card ask about. */
 const MOST = 5;
-/** When what the card is about last changed. A press meant for what it said just before doesn't count. */
+/** When the card came out, or last changed what it asks or where its buttons are. A press meant for whatever was
+ *  there just before doesn't count, be it another card or the page under it. */
 let drawn = 0;
 const SURE = 500;
 /** Tabs being woken to be shared: id to request number. */
@@ -296,13 +297,13 @@ function drawCard() {
     return card.hidden || leave(card, { done: () => { card.hidden = true; report(); } });
   }
   const key = keyOf(now);
-  // One that asks for something else comes under the pointer only if another was out.
-  if (card.hidden || card.dataset.key !== key) drawn = card.hidden && now.kind !== 'withheld' ? -SURE : performance.now();
+  if (card.hidden || card.dataset.key !== key) drawn = performance.now();
   if (card.dataset.key !== key) {
     card.dataset.key = key;
     card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard, blocked: blockedCard, withheld: withheldCard }[now.kind](now);
     if (now.kind !== 'withheld') card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
     if (now.kind === 'from') card.querySelector('.where').textContent = now.from;
+    if (now.kind === 'withheld') card.querySelector('.used').textContent = isWeb(now.url) ? `a page on ${new URL(now.url).host}` : 'this page';
     if (now.kind === 'withheld' && now.file) {
       card.querySelector('.site').textContent = new URL(now.file).host;
       card.querySelector('.rest').textContent = rest(now.file);
@@ -334,7 +335,7 @@ const blockedCard = () => `<div class="top"><span class="glyph">${icons.agent}</
 
 const withheldCard = ({ file, url }) => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who">Is this download yours?</b></span></div>`
   + (file ? '<p class="file"><span class="site"></span><span class="rest"></span></p>' : '')
-  + `<p class="note">An AI tool has used this page or one linked to it, so it may have started the file. Drift held it back.${file ? '' : ' If you want it, open the page in a new tab and download it there.'}</p>`
+  + `<p class="note">An AI tool has used <span class="used"></span> or one linked to it, so it may have started the file. Drift held it back.${file ? '' : ' If you want it, open the page in a new tab and download it there.'}</p>`
   + `<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button>${file && url !== file ? '<button class="quiet" data-ai="page">Open page</button>' : ''}<button class="primary" data-ai="yes">${file ? 'Download' : 'Open in new tab'}</button></div>`;
 
 const fromCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> sends its files from <b class="who where"></b></span></div>`
@@ -347,8 +348,13 @@ const askCard = () => `<div class="top"><span class="glyph">${icons.agent}</span
 
 function drawPicker(now) {
   const tabs = shareable();
-  if (!chosen.has(now.request) || !tabs.some((tab) => tab.id === chosen.get(now.request))) chosen.set(now.request, likely(tabs, now));
   const pick = card.querySelector('.pick');
+  const listed = () => [...pick.children].map((row) => row.dataset.tab).join();
+  const were = listed();
+  const fresh = !chosen.has(now.request);
+  if (fresh) chosen.set(now.request, likely(tabs, now));
+  // The one that was picked can't be shared any more. The owner picks another: it's never done for them.
+  else if (!tabs.some((tab) => tab.id === chosen.get(now.request))) chosen.set(now.request, null);
   const rows = new Map([...pick.children].map((row) => [row.dataset.tab, row]));
   for (const tab of tabs) {
     let row = rows.get(tab.id);
@@ -359,8 +365,9 @@ function drawPicker(now) {
       row.dataset.tab = tab.id;
       row.setAttribute('role', 'option');
       row.innerHTML = '<span class="face"></span><span class="label"></span>';
+      // Below the others, which keep their places while the card is out.
+      pick.append(row);
     }
-    pick.append(row);
     face(row.querySelector('.face'), { ...tab, loading: false });
     const label = row.querySelector('.label');
     if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
@@ -371,11 +378,15 @@ function drawPicker(now) {
   if (!tabs.length && !pick.querySelector('.none')) pick.innerHTML = '<p class="none">No tab can be shared: it needs a web page, and locked workspaces are left out.</p>';
   if (tabs.length) pick.querySelector('.none')?.remove();
   card.querySelector('[data-ai="yes"]').disabled = !chosen.get(now.request);
+  if (listed() !== were) drawn = performance.now();
+  // What's picked for them is there to be seen.
+  if (fresh) requestAnimationFrame(() => pick.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }));
 }
 
 card.addEventListener('click', (event) => {
   const now = front();
-  if (!now) return;
+  // Only what the card says now, and said long enough before the press to be read.
+  if (!now || card.dataset.key !== keyOf(now) || event.timeStamp - drawn < SURE) return;
   const row = event.target.closest('[data-tab]');
   if (row) {
     chosen.set(now.request, row.dataset.tab);
@@ -383,8 +394,6 @@ card.addEventListener('click', (event) => {
   }
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
-  // Only what the card says now, and has said long enough to be read.
-  if (card.dataset.key !== keyOf(now) || performance.now() - drawn < SURE) return;
   if (now.kind === 'blocked') {
     blocked.delete(now.tab);
     if (what === 'yes') newTab(now.url);

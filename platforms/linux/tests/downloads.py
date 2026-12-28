@@ -490,11 +490,17 @@ class Tool:
         return found[1]
 
 
+def answers(what):
+    """The owner presses a button on the card, once it has been out for long enough to count."""
+    time.sleep(0.7)
+    interface(f"document.querySelector('#ai-card [data-ai={what}]').click()")
+
+
 def let_in(name):
     tool = Tool(name)
     first = tool.start('list_tabs')
     until('the card for a new tool', lambda: interface(f"document.querySelector('#ai-card .who')?.textContent.toLowerCase().includes('{name}')"))
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     if tool.answer(first, 10) == 'NO ANSWER': raise Exception('the tool was never let in')
     return tool
 
@@ -582,14 +588,14 @@ def card():
     until('the card', lambda: where() == 'evil.example.org')
     busy = tool.call('download', **at(tool.page('later')))
     if 'a different one' not in busy: yield f'asked two at once: {busy}'
-    interface("document.querySelector('#ai-card [data-ai=no]').click()")
+    answers('no')
     until('the answer being kept', lambda: len(kept()['refused']) == 1)
     said = tool.call('download', **at(tab))
     if 'said no' not in said: yield f'asked again after a no: {said}'
     tab = tool.page('later')
     tool.call('download', **at(tab))
     until('the second card', lambda: where() == 'later.example.org')
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     until('the yes being kept', lambda: 'later.example.org' in kept()['sites'][0]['files'])
     said = tool.call('download', **at(tab))
     if 'is saved' not in said: yield f"didn't fetch once allowed: {said}"
@@ -859,7 +865,7 @@ def says_yes(tabs):
     """They press Download on the card, with so many tabs open."""
     said = interface("document.querySelector('#ai-card [data-ai=yes]').textContent")
     if said != 'Download': yield f'the card offers: {said}'
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     yield from comes('from the card')
     try: until('the tab it came in going', lambda: interface('drift.S.tabs.size') <= tabs and not interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('model.stl'))"))
     except Exception: yield 'the tab it came in is still there'
@@ -1054,7 +1060,7 @@ def links_from_a_tools_page():
         until(f'the card for {how}', lambda: interface("!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('Is this download yours?')"))
         time.sleep(1)
         if loose() or files(): yield f'{how}: it came: {loose()} {files()}'
-        interface("document.querySelector('#ai-card [data-ai=no]').click()")
+        answers('no')
         interface(f"(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !{json.dumps(sorted(before))}.includes(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate('{theirs}')) ?? 1")
         until('the card going', lambda: interface("document.getElementById('ai-card').hidden"))
 
@@ -1195,7 +1201,7 @@ def shared_then_pressed():
         time.sleep(1)
         if loose() or files(): yield f'{page}: it came: {loose()} {files()}'
         tabs = interface('drift.S.tabs.size')
-        interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+        answers('yes')
         try: until('the tab it came in going', lambda: loose() and interface('drift.S.tabs.size') == tabs, 25)
         except Exception: yield f'{page}: {loose()} came, with {interface("drift.S.tabs.size")} tabs where there were {tabs}'
         if size and [(downloads / each).stat().st_size for each in loose()] != [size]: yield f'{page}: it was cut short'
@@ -1221,7 +1227,7 @@ def shared_and_made_there():
     time.sleep(1)
     said = interface("document.querySelector('#ai-card [data-ai=yes]').textContent")
     if said != 'Open in new tab': yield f'the card offers: {said}'
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     fresh = until('a tab of their own', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/made_by_page'))?.id"))
     in_page(fresh, "document.querySelector('#b').click()")
     yield from comes('from the fresh page')
@@ -1235,7 +1241,7 @@ def shared_and_swapped():
     press that comes just after doesn't count."""
     id = held_back('owners')
     in_page(id, "history.pushState(0, '', '/case/moved')")
-    time.sleep(1)
+    until('word of its going', lambda: interface(f"drift.S.tabs.get('{id}').url.endsWith('/case/moved')"))
     in_page(id, "location = 'https://cdn.example.net/named?as=other.stl'")
     time.sleep(3)
     if loose(): yield f'it came: {loose()}'
@@ -1247,11 +1253,42 @@ def shared_and_swapped():
     time.sleep(2)
     if loose() != ['model.stl']: yield f'it brought {loose()}'
     yield from comes('from the card')
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     until('the other', loose)
     if loose() != ['other.stl']: yield f'it then brought {loose()}'
     yield from comes('from the card again')
     theirs_again(id)
+
+
+def presses_at_once():
+    """Presses the main button of the card that asks for a tab, a tenth of a second after it's there."""
+    interface("""(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { const yes = document.querySelector('#ai-card [data-ai=yes]'); window.pressed = yes.disabled ? 'disabled' : 'pressed'; yes.click(); }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1""")
+
+
+@test()
+def shared_with_care():
+    """The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
+    picked goes, and no other is picked for them. Nothing is shared either time."""
+    keep, goes = (interface(f"drift.model.newTab('https://models.example.com/case/{page}').id") for page in ('owners', 'plain'))
+    until('their pages', lambda: there(keep) and there(goes))
+    until('no card', lambda: interface("document.getElementById('ai-card').hidden"))
+    presses_at_once()
+    asking = tool.start('ask_for_tab', reason='to have the press')
+    until('the press', lambda: interface('window.pressed'))
+    if interface('window.pressed') != 'pressed': yield 'there was nothing to press'
+    time.sleep(1)
+    if interface('drift.S.ai.asks.length') != 1: yield 'a press that came at once shared a tab'
+    interface(f"document.querySelector('#ai-card [data-tab=\"{goes}\"]').click()")
+    until('it being picked', lambda: interface("document.querySelector('#ai-card [aria-selected=true]')?.dataset.tab") == goes)
+    interface(f"drift.model.closeTab('{goes}') ?? 1")
+    until('its row going', lambda: not interface(f"!!document.querySelector('#ai-card [data-tab=\"{goes}\"]')"))
+    if interface("!!document.querySelector('#ai-card [aria-selected=true]')"): yield 'another was picked for them'
+    answers('yes')
+    time.sleep(1)
+    if interface('drift.S.ai.asks.length') != 1: yield 'a tab was shared that they never picked'
+    interface("drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1")
+    if tool.answer(asking, 8) == 'NO ANSWER': yield 'the tool got no answer'
+    theirs_again(keep)
 
 
 @test()
@@ -1259,13 +1296,14 @@ def shared_and_asked():
     """The tool asks for a tab just as the owner presses Download. The card that has come in its place isn't answered."""
     id = held_back('owners')
     time.sleep(1)
-    interface("""(window.pressed = 0, window.swapped = new MutationObserver(() => { if (!document.getElementById('ai-card').textContent.includes('asks for one of your tabs')) return; window.swapped.disconnect(); setTimeout(() => { document.querySelector('#ai-card [data-ai=yes]').click(); window.pressed = 1; }, 100); })).observe(document.getElementById('ai-card'), { childList: true, subtree: true, characterData: true }) ?? 1""")
+    presses_at_once()
     asking = tool.start('ask_for_tab', reason='to have the press')
-    until('the press', lambda: interface('!!window.pressed'))
+    until('the press', lambda: interface('window.pressed'))
+    if interface('window.pressed') != 'pressed': yield 'there was nothing to press'
     time.sleep(1)
     if interface('drift.S.ai.asks.length') != 1: yield 'the press answered it'
     interface("drift.send('ai.answer', { request: drift.S.ai.asks[0]?.request, tab: null }) ?? 1")
-    tool.answer(asking, 8)
+    if tool.answer(asking, 8) == 'NO ANSWER': yield 'the tool got no answer'
     until('the file being asked about again', lambda: interface("document.querySelector('#ai-card .rest')?.textContent") == '/model.stl')
     if loose(): yield f'it came: {loose()}'
     theirs_again(id)
@@ -1276,7 +1314,7 @@ def shared_and_gone_on():
     """The owner goes somewhere else in the tab the file is coming in. The tab stays when the file is done."""
     id = held_back('slowly')
     time.sleep(1)
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     until('the file on its way', loose)
     coming = "[...drift.S.tabs.values()].find(tab => tab.fetching)"
     fresh = until('the tab it comes in', lambda: interface(f"{coming}?.id"))
@@ -1295,12 +1333,12 @@ def shared_and_far_off():
     far = '.'.join(['accounts-example-com'] * 11) + '.example.org'
     interface(f"import('/chrome/agents.js').then(agents => agents.withheld({{ id: '{id}', url: 'https://{far}/' + 'a'.repeat(300) + '.stl' }})) && 1")
     time.sleep(1)
-    interface("document.querySelector('#ai-card [data-ai=no]').click()")
+    answers('no')
     until('the next', lambda: interface("document.querySelector('#ai-card .site')?.textContent") == far)
     if not interface("(() => { const card = document.getElementById('ai-card').getBoundingClientRect(), site = document.querySelector('#ai-card .site').getBoundingClientRect(); const file = document.querySelector('#ai-card .file'); return site.bottom < card.bottom && card.bottom <= innerHeight && file.scrollHeight <= file.clientHeight + 1 && file.scrollWidth <= file.clientWidth + 1; })()"): yield "the site's name is cut"
     if not interface("document.querySelector('#ai-card .rest').textContent.endsWith('.stl')"): yield 'the end of the file is cut'
     time.sleep(1)
-    interface("document.querySelector('#ai-card [data-ai=page]').click()")
+    answers('page')
     fresh = until('the page afresh', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.url.endsWith('/case/owners'))?.id"))
     if loose(): yield f'it came: {loose()}'
     theirs_again(fresh); theirs_again(id)
@@ -1311,7 +1349,7 @@ def shared_and_a_page_instead():
     """The site gives the file once, and a page to whoever asks again. The owner is shown it."""
     id = held_back('once')
     time.sleep(1)
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     shown = until('the page', lambda: interface("[...drift.S.tabs.values()].find(tab => tab.url.includes('cdn.example.net/once') && drift.model.showing().includes(tab.id))?.id"))
     if interface(f"!!drift.S.tabs.get('{shown}').had") or loose(): yield f'marked, or it came: {loose()}'
     theirs_again(shown); theirs_again(id)
@@ -1450,7 +1488,7 @@ def owner_presses():
     time.sleep(1)
     press("[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/owners'))")
     until('word of why nothing came', lambda: 'Open in my tabs' in (interface("document.getElementById('ai-card').textContent") or ''))
-    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    answers('yes')
     until("the owner's own tab", lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
     if files(): yield f'saved it: {files()}'
 
