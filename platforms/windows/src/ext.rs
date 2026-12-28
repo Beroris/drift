@@ -19,6 +19,7 @@ use serde_json::{Map, Value, json};
 use std::ffi::c_void;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -33,6 +34,8 @@ type Result<T> = std::result::Result<T, String>;
 pub const HELPER: &str = "megkdkdokhhlocmaohoecaodnjhomkdk";
 /// uBlock Origin Lite, whose list of cookie banners Drift has a setting for.
 const BLOCKER: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+/// How long the first pages wait at most for extensions to be loaded again, in ms.
+pub const HOLD_LIMIT: u64 = 5_000;
 /// The view the helper's page runs in.
 pub const BRIDGE: &str = "~bridge";
 /// The largest package Drift will fetch, and the most it will unpack to.
@@ -530,13 +533,25 @@ pub fn install(id: String, store: Store, then: impl FnOnce(Value) + 'static) {
             }
             write_record(&id, store);
             tell_blocker();
+            let now = stamp(&id);
             load(&place, move |loaded| {
                 match loaded {
                     Ok(extension) => {
+                        loaded_as("", &id, now);
+                        want_off(&id, None);
                         then(describe(&extension).unwrap_or(Value::Null));
                         jars::restock(vec![id]);
                     }
-                    Err(error) => then(json!({ "error": error })),
+                    Err(error) => {
+                        // What the engine never took isn't kept, or it would be waited for at every start.
+                        each(move |found| {
+                            if !found.is_empty() && !found.iter().any(|extension| id_in(extension) == id) {
+                                let _ = std::fs::remove_file(record_path(&id));
+                                let _ = std::fs::remove_dir_all(folder().join(&id));
+                            }
+                        });
+                        then(json!({ "error": error }));
+                    }
                 }
                 changed();
             });
@@ -552,6 +567,10 @@ pub fn change(id: String, enable: Option<bool>, then: impl FnOnce(Value) + 'stat
         unsafe {
             let _ = match enable {
                 Some(on) => {
+                    // One that's being loaded again is left as this says, not as it was.
+                    if wanted_off(&id).is_some() {
+                        want_off(&id, Some(!on));
+                    }
                     let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
                         if let Some(then) = then.take() {
                             then(json!(result.is_ok()));
@@ -618,26 +637,80 @@ pub fn tidy() {
             let _ = std::fs::write(&path, shim);
         }
     }
+    // No page goes anywhere before those are loaded again, or the new version's scripts would run in it
+    // with the old version's worker behind them.
+    if !outdated("").is_empty() {
+        jars::hold();
+    }
 }
 
-/// Where it's noted which version of Drift's script each jar's extensions were last loaded with.
+/// Where it's noted what each jar's extensions were last loaded as.
 fn loaded_path() -> PathBuf {
     folder().join("loaded.json")
 }
 
-/// The extensions a jar has to load again because Drift's script in them has changed since it did:
-/// the engine goes on running the copy it kept of an extension's worker, whatever the files say.
-/// Noted as done, so this is asked once for each change.
-pub fn outdated(jar: &str) -> Vec<String> {
-    let Some(now) = bridge::asset(&format!("{}helper/shim.js", bridge::SITE), false).and_then(|(_, shim)| sha256(&[&shim[..]])) else { return Vec::new() };
-    let now = now[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let mut noted = std::fs::read(loaded_path()).ok().and_then(|text| serde_json::from_slice::<Map<String, Value>>(&text).ok()).unwrap_or_default();
-    if noted.get(jar).and_then(Value::as_str) == Some(&now) {
-        return Vec::new();
+/// What an extension's files would be loaded as now. It changes with the extension's own version and
+/// with Drift's script in it. None for one that Drift didn't unpack.
+pub fn stamp(id: &str) -> Option<String> {
+    let place = folder().join(id);
+    let (manifest, shim) = (std::fs::read(place.join("manifest.json")).ok()?, std::fs::read(place.join("drift-shim.js")).ok()?);
+    Some(sha256(&[&manifest, &shim])?[..8].iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn notes() -> Map<String, Value> {
+    std::fs::read(loaded_path()).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default()
+}
+
+/// Written beside and then put in place, so that there's never half a file.
+fn note(noted: Map<String, Value>) {
+    let beside = loaded_path().with_extension("new");
+    if std::fs::write(&beside, Value::Object(noted).to_string()).is_ok() {
+        let _ = std::fs::rename(beside, loaded_path());
     }
-    noted.insert(jar.to_string(), json!(now));
-    let _ = std::fs::write(loaded_path(), Value::Object(noted).to_string());
-    std::fs::read_dir(folder()).into_iter().flatten().flatten().filter(|entry| entry.path().join("drift-shim.js").is_file()).map(|entry| entry.file_name().to_string_lossy().to_string()).filter(|id| valid(id)).collect()
+}
+
+/// Of the extensions there are, those that `noted` doesn't say were loaded in a jar as they are now.
+fn stale(noted: &Map<String, Value>, jar: &str, there: Vec<(String, String)>) -> Vec<String> {
+    there.into_iter().filter(|(id, now)| noted.get(jar).and_then(|jar| jar.get(id)).and_then(Value::as_str) != Some(now)).map(|(id, _)| id).collect()
+}
+
+/// The extensions a jar has to load again because their files have changed since it did: an update was
+/// put in place, or Drift's script in them is another. The engine goes on running the copy it kept of
+/// an extension's worker, whatever the files say, with the new version's scripts in the pages.
+pub fn outdated(jar: &str) -> Vec<String> {
+    let there = std::fs::read_dir(folder()).into_iter().flatten().flatten().map(|entry| entry.file_name().to_string_lossy().to_string());
+    stale(&notes(), jar, there.filter(|id| valid(id)).filter_map(|id| stamp(&id).map(|now| (id, now))).collect())
+}
+
+/// Notes that a jar has loaded an extension as `stamp`. Only said once it has, so that one that couldn't
+/// be loaded is tried again the next time.
+pub fn loaded_as(jar: &str, id: &str, stamp: Option<String>) {
+    let Some(stamp) = stamp else { return };
+    let mut noted = notes();
+    let jar = noted.entry(jar.to_string()).or_insert_with(|| json!({}));
+    // Before 1.14.1 there was one note for all of a jar's.
+    if !jar.is_object() {
+        *jar = json!({});
+    }
+    jar[id] = json!(stamp);
+    note(noted);
+}
+
+/// While an extension is loaded again, which turns it on: whether it's to be off after. Kept with the
+/// notes, so that it's still known if Drift stops before that's done.
+fn wanted_off(id: &str) -> Option<bool> {
+    notes().get("off")?.get(id)?.as_bool()
+}
+
+fn want_off(id: &str, off: Option<bool>) {
+    let mut noted = notes();
+    let mut all = noted.get("off").and_then(Value::as_object).cloned().unwrap_or_default();
+    match off {
+        Some(off) => all.insert(id.to_string(), json!(off)),
+        None => all.remove(id),
+    };
+    noted.insert("off".into(), Value::Object(all));
+    note(noted);
 }
 
 /// Writes down, where the blocker's own script looks, whether cookie banners are to be hidden.
@@ -664,9 +737,47 @@ pub fn settled() {
     }
 }
 
+/// Loads an extension of the shared jar again from its files, and leaves it off if it was. What it has
+/// stored stays. `last` is let go of when that's done, however it went.
+fn load_again(extension: &ICoreWebView2BrowserExtension, last: Rc<jars::Last>) {
+    let id = id_in(extension);
+    let off = wanted_off(&id).unwrap_or_else(|| unsafe { !flag(|value| extension.IsEnabled(value)) });
+    want_off(&id, Some(off));
+    let now = stamp(&id);
+    load(&folder().join(&id), move |loaded| {
+        log!("extensions: {id} loaded again, its files are new: {}", loaded.is_ok());
+        let Ok(extension) = loaded else { return };
+        // Asked again, as it may have been turned on or off meanwhile.
+        if !wanted_off(&id).unwrap_or(off) {
+            loaded_as("", &id, now);
+            want_off(&id, None);
+            return changed();
+        }
+        // Loading one turns it on.
+        let done = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
+            let _ = &last;
+            if result.is_ok() {
+                loaded_as("", &id, now.clone());
+                want_off(&id, None);
+            }
+            changed();
+            Ok(())
+        }));
+        unsafe {
+            let _ = extension.Enable(false, &done);
+        }
+    });
+}
+
 /// Once the interface exists: loads Drift's helper extension if it isn't there or has changed,
 /// starts its page, and looks for updates in a while.
 pub fn start() {
+    // Pages aren't kept waiting for long, whatever becomes of the extensions.
+    app::after(HOLD_LIMIT, || {
+        if jars::release() {
+            log!("extensions: still being loaded again after {HOLD_LIMIT} ms, pages go on without");
+        }
+    });
     let place = folder().join("helper");
     let _ = std::fs::create_dir_all(&place);
     let mut stale = false;
@@ -690,15 +801,15 @@ pub fn start() {
             open_bridge();
         }
         let outdated = outdated("");
+        let any = !outdated.is_empty();
+        let last = jars::Last::new(move || {
+            // The other jars didn't wait for it, and may have taken one for on that is off.
+            if !jars::release() && any {
+                jars::restock(Vec::new());
+            }
+        });
         for extension in found.iter().filter(|extension| outdated.contains(&id_in(extension))) {
-            let on = unsafe { flag(|value| extension.IsEnabled(value)) };
-            let id = id_in(extension);
-            load(&folder().join(&id), move |loaded| {
-                log!("extensions: {id} loaded again for Drift's new script: {}", loaded.is_ok());
-                if !on {
-                    change(id, Some(false), |_| {});
-                }
-            });
+            load_again(extension, last.clone());
         }
         let installed: Vec<String> = found.iter().map(id_in).collect();
         std::thread::spawn(move || {
@@ -924,3 +1035,21 @@ pub const POPUP_SCRIPT: &str = r#"(() => {
   window.addEventListener('load', measure);
   for (const wait of [50, 150, 400, 1000, 2500]) setTimeout(measure, wait);
 })();"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extension_whose_files_are_new_is_loaded_again() {
+        let there = || vec![("one".to_string(), "v2".to_string()), ("two".to_string(), "v1".to_string())];
+        let noted = |value: Value| value.as_object().cloned().unwrap();
+        let up_to_date = noted(json!({ "": { "one": "v2", "two": "v1" }, "space-a": { "one": "v1", "two": "v1" } }));
+        assert!(stale(&up_to_date, "", there()).is_empty());
+        // Each jar for itself: another may not have been open since.
+        assert_eq!(stale(&up_to_date, "space-a", there()), ["one"]);
+        assert_eq!(stale(&up_to_date, "space-b", there()), ["one", "two"]);
+        // As it was noted before 1.14.1.
+        assert_eq!(stale(&noted(json!({ "": "0123456789abcdef" })), "", there()), ["one", "two"]);
+    }
+}

@@ -683,16 +683,18 @@ pub fn starting(id: &str, address: &str) -> bool {
         return true;
     }
     // It may be the file a tool has clicked for, which another site can hold: then the page stays where it is.
-    // If it does go, [`landed`] sees to it.
+    // If it does go, [`committed`] sees to it.
     if leaving && !crate::fetch::awaits(id) {
         unshare(id);
     }
     false
 }
 
-/// A page has got to `address`. If it was shared on another site, it isn't any more.
-pub fn landed(id: &str, address: &str) {
-    if state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).any(|tab| tab.id == id && tab.shared.as_ref().is_some_and(|site| address::site(address) != *site))) {
+/// A page has arrived at `address`. If a tab was shared on another site it isn't shared now: this
+/// is where it's certain, should it have set off before it was shared.
+pub fn committed(id: &str, address: &str) {
+    let left = state(|state| state.clients.values().flat_map(|client| client.tabs.iter()).any(|tab| tab.id == id && tab.shared.as_ref().is_some_and(|site| address::site(address) != *site)));
+    if left {
         unshare(id);
     }
 }

@@ -10,7 +10,7 @@
 //! ad blocker is there from the start. With its last page closed, a jar's helper page goes too and
 //! the engine lets the profile go.
 
-use crate::app::{Target, app, later};
+use crate::app::{self, Target, app, later};
 use crate::util::{self, wide};
 use crate::view::{self, flag, text};
 use crate::{ext, log};
@@ -38,9 +38,15 @@ struct State {
     /// The jars whose helper page is up, and what's held back until another's is.
     helped: HashSet<String>,
     asking: HashMap<String, Vec<Task>>,
+    /// While the shared jar's extensions are loaded again: what waits for that.
+    held: Option<Vec<Task>>,
+    /// Where the pages that wait for their extensions are to go.
+    going: HashMap<String, Going>,
 }
 
 type Task = Box<dyn FnOnce()>;
+/// Where a page that hasn't gone anywhere yet is to go.
+pub type Going = Rc<RefCell<String>>;
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
@@ -98,7 +104,11 @@ pub fn options(environment: &ICoreWebView2Environment3, jar: &str) -> Option<(IC
 
 /// A page has been closed. When it was the last of its jar, the jar's helper page goes as well.
 pub fn left(id: &str) {
-    let jar = state(|state| state.of.remove(id)).unwrap_or_default();
+    let jar = state(|state| {
+        state.going.remove(id);
+        state.of.remove(id)
+    })
+    .unwrap_or_default();
     if jar.is_empty() {
         return;
     }
@@ -141,10 +151,70 @@ pub fn open() -> Vec<(String, ICoreWebView2Profile)> {
     found.into_iter().filter_map(|(jar, webview)| Some((jar, profile_of(&webview)?))).collect()
 }
 
+/// Keeps every page from going anywhere until [`release`].
+pub fn hold() {
+    state(|state| {
+        state.held.get_or_insert_default();
+    });
+}
+
+/// The shared jar's extensions are as they should be. False if nothing was held any more.
+pub fn release() -> bool {
+    let Some(held) = state(|state| state.held.take()) else { return false };
+    for then in held {
+        then();
+    }
+    true
+}
+
+/// Sends a page to an address once its jar has its extensions. One that's sent somewhere else while it
+/// waits only goes there.
+pub fn visit(id: &str, jar: &str, webview: &ICoreWebView2, address: String) {
+    match state(|state| state.going.get(id).cloned()) {
+        Some(going) => *going.borrow_mut() = address,
+        None => depart(id, jar, webview, bound(id, address)),
+    }
+}
+
+/// Says where a page will go when it [`depart`]s, unless [`visit`] says otherwise before then.
+pub fn bound(id: &str, address: String) -> Going {
+    let going = Rc::new(RefCell::new(address));
+    state(|state| state.going.insert(id.to_string(), going.clone()));
+    going
+}
+
+pub fn depart(id: &str, jar: &str, webview: &ICoreWebView2, going: Going) {
+    if state(|state| state.held.is_some()) {
+        let (id, jar, page) = (id.to_string(), jar.to_string(), webview.clone());
+        let then = move || {
+            // One closed meanwhile goes nowhere, and doesn't see to a jar either.
+            if still(&id, &going) {
+                depart(&id, &jar, &page, going);
+            }
+        };
+        return state(|state| state.held.get_or_insert_default().push(Box::new(then)));
+    }
+    let (id, page) = (id.to_string(), webview.clone());
+    enter(jar, webview, move || {
+        if still(&id, &going) {
+            state(|state| state.going.remove(&id));
+        }
+        let address = going.take();
+        unsafe {
+            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
+        }
+    });
+}
+
+/// Whether a page is still the one that was to go there: it may be closed, and its name another's.
+fn still(id: &str, going: &Going) -> bool {
+    state(|state| state.going.get(id).is_some_and(|now| Rc::ptr_eq(now, going)))
+}
+
 /// Sees to a jar the first time one of its pages is made: its settings, and its extensions. `then`
 /// runs once the page may go somewhere, which is at once for the shared jar and for one that has
 /// been seen to.
-pub fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
+fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) {
     if jar.is_empty() || state(|state| state.ready.contains(jar)) {
         return then();
     }
@@ -160,16 +230,36 @@ pub fn enter(jar: &str, webview: &ICoreWebView2, then: impl FnOnce() + 'static) 
     view::apply_profile_to(&profile);
     let jar = jar.to_string();
     let started = std::time::Instant::now();
-    stock(&profile, ext::outdated(&jar), move || {
-        log!("jar {jar}: ready after {} ms", started.elapsed().as_millis());
-        let waiting = state(|state| {
-            state.ready.insert(jar.clone());
-            state.waiting.remove(&jar)
-        });
-        for then in waiting.into_iter().flatten() {
-            then();
-        }
+    // Its pages aren't kept waiting for long, whatever becomes of the extensions.
+    let (late, over) = (jar.clone(), Rc::new(Cell::new(false)));
+    let passed = over.clone();
+    let limit = app::after(ext::HOLD_LIMIT, move || {
+        passed.set(true);
+        log!("jar {late}: not ready after {} ms, its pages go on without", ext::HOLD_LIMIT);
+        ready(&late);
     });
+    stock(&jar.clone(), &profile, ext::outdated(&jar), move || {
+        log!("jar {jar}: ready after {} ms", started.elapsed().as_millis());
+        // Once it has run, its number may be another timer's.
+        if !over.get() {
+            app::call_off(limit);
+        }
+        ready(&jar);
+    });
+}
+
+/// Lets a jar's pages go.
+fn ready(jar: &str) {
+    let waiting = state(|state| {
+        // With its last page closed meanwhile, it's seen to again the next time it opens.
+        if state.of.values().any(|other| other == jar) {
+            state.ready.insert(jar.to_string());
+        }
+        state.waiting.remove(jar)
+    });
+    for then in waiting.into_iter().flatten() {
+        then();
+    }
 }
 
 /// Runs `then` once a jar's helper page is up. Extensions ask that page which page is in front,
@@ -221,7 +311,13 @@ pub fn bridges() -> Vec<ICoreWebView2> {
 }
 
 /// Runs `then` once it has been let go of by everything that holds it.
-struct Last(Cell<Option<Box<dyn FnOnce()>>>);
+pub struct Last(Cell<Option<Task>>);
+
+impl Last {
+    pub fn new(then: impl FnOnce() + 'static) -> Rc<Last> {
+        Rc::new(Last(Cell::new(Some(Box::new(then)))))
+    }
+}
 
 impl Drop for Last {
     fn drop(&mut self) {
@@ -233,9 +329,10 @@ impl Drop for Last {
 
 /// Gives a jar the extensions the shared one has: adds what's missing, turns on and off what
 /// differs, takes out what's gone. `again` are those whose files have been replaced.
-fn stock(profile: &ICoreWebView2Profile, again: Vec<String>, then: impl FnOnce() + 'static) {
-    let last = Rc::new(Last(Cell::new(Some(Box::new(then)))));
+fn stock(jar: &str, profile: &ICoreWebView2Profile, again: Vec<String>, then: impl FnOnce() + 'static) {
+    let last = Last::new(then);
     let Ok(profile) = profile.cast::<ICoreWebView2Profile7>() else { return };
+    let jar = jar.to_string();
     ext::each(move |shared| {
         let wanted: Vec<(String, bool)> = shared.iter().map(|each| unsafe { (text(|value| each.Id(value)), flag(|value| each.IsEnabled(value))) }).collect();
         let into = profile.clone();
@@ -271,11 +368,15 @@ fn stock(profile: &ICoreWebView2Profile, again: Vec<String>, then: impl FnOnce()
                 if !folder.is_dir() {
                     continue;
                 }
-                let last = last.clone();
+                let (last, jar, now) = (last.clone(), jar.clone(), ext::stamp(&id));
                 let added = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
                     match extension.filter(|_| result.is_ok()) {
-                        Some(extension) if !on => turn(&extension, false, last.clone()),
-                        Some(_) => {}
+                        Some(extension) => {
+                            ext::loaded_as(&jar, &id, now.clone());
+                            if !on {
+                                turn(&extension, false, last.clone());
+                            }
+                        }
                         None => log!("extensions: couldn't add {id} to a workspace: {result:?}"),
                     }
                     Ok(())
@@ -302,8 +403,8 @@ fn turn(extension: &ICoreWebView2BrowserExtension, on: bool, last: Rc<Last>) {
 
 /// The shared jar's extensions have changed: the ones open now follow. The rest do as they open.
 pub fn restock(again: Vec<String>) {
-    for (_, profile) in open() {
-        stock(&profile, again.clone(), || {});
+    for (jar, profile) in open() {
+        stock(&jar, &profile, again.clone(), || {});
     }
 }
 

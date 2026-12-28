@@ -11,7 +11,7 @@
 import { send, on } from './host.js';
 import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
 import { isMini, miniAt, miniFrom } from './mini.js';
-import { $, face, makeRow, updateRow, report } from './view.js';
+import { $, face, makeRow, updateRow, report, toast } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 
@@ -186,6 +186,7 @@ on('view', (message) => {
   const { request, at } = waking.get(message.id) ?? {};
   if (request === undefined || !message.done) return;
   waking.delete(message.id);
+  if (siteOf(S.tabs.get(message.id)?.url) !== siteOf(at)) toast('That tab went to another site, so it wasn\u2019t shared', 5000, 'close');
   send('ai.answer', { request, tab: message.id, at });
 });
 
@@ -256,13 +257,15 @@ function shareable() {
     .sort((a, b) => (on.includes(b.id) - on.includes(a.id)) || (b.used ?? 0) - (a.used ?? 0));
 }
 
-const picking = (tab) => (tab ? { id: tab.id, at: tab.url } : null);
+/** Its address is put as the engine would put it, for the host to compare. */
+const picking = (tab) => (tab ? { id: tab.id, at: siteOf(tab.url) && new URL(tab.url).href } : null);
 
 /** What a tab is shared for: it ends when it goes to another. */
 function siteOf(url) {
   try {
     const { origin, href } = new URL(url);
-    return origin === 'null' ? href.split(/[?#]/)[0] : origin;
+    // A file is a site of its own.
+    return /^https?:/.test(href) ? origin : href.split(/[?#]/)[0];
   } catch { return ''; }
 }
 
@@ -329,7 +332,12 @@ function drawCard() {
   if (now.kind === 'ask') drawPicker(now);
   // Under the card that's out already, if there is one.
   const above = [$('offer'), $('update')].filter((other) => !other.hidden).map((other) => other.getBoundingClientRect().bottom);
-  card.style.top = above.length ? `${Math.max(...above) + 8}px` : '';
+  // In whole pixels, so that it reads back as it was put.
+  const top = above.length ? `${Math.round(Math.max(...above) + 8)}px` : '';
+  if (card.style.top !== top) {
+    card.style.top = top;
+    drawn = performance.now();
+  }
   stay(card);
   card.hidden = false;
   report();

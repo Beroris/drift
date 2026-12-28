@@ -469,15 +469,14 @@ fn made(target: &Target, number: u64, comp: ICoreWebView2CompositionController, 
                 app::arrange();
                 mini::filled(id);
                 let (page, jar, name) = (webview.clone(), jars::of(id), id.clone());
+                // Sent somewhere else from here on, it goes there instead.
+                let going = address.map(|address| jars::bound(id, address));
                 let go = move || {
                     then.give(&page);
-                    if let Some(address) = address {
-                        crate::media::starting(&name, &page, &address);
+                    if let Some(going) = going {
+                        crate::media::starting(&name, &page, &going.borrow());
                         // In a jar that has only now been opened, once its extensions are there.
-                        let there = page.clone();
-                        jars::enter(&jar, &there, move || {
-                            let _ = page.Navigate(PCWSTR(wide(&address).as_ptr()));
-                        });
+                        jars::depart(&name, &jar, &page, going);
                     }
                 };
                 if id.starts_with('~') {
@@ -874,7 +873,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     links::swapped(&name, &webview);
                 }
                 let address = text(|value| webview.Source(value));
-                crate::agents::landed(&name, &address);
+                crate::agents::committed(&name, &address);
                 crate::page::arrived(&name, &webview, &address);
                 emit(json!({ "e": "view", "id": name, "url": address }));
                 Ok(())
@@ -1892,9 +1891,7 @@ pub fn navigate(id: &str, address: &str) {
         }
     });
     if let Some(webview) = webview {
-        unsafe {
-            let _ = webview.Navigate(PCWSTR(wide(address).as_ptr()));
-        }
+        jars::visit(id, &jars::of(id), &webview, address.to_string());
     }
 }
 
