@@ -472,8 +472,8 @@
     const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
 
     /** Whether an `object` that has no page now may still get one: the engine only begins with it once it's laid
-     *  out. A drawing is a page to it, unlike these pictures. */
-    const waits = (element) => kindOf(element) === 'object' && !/^image\/(png|jpeg|gif|webp|avif)$/i.test(attribute(element, 'type') ?? '') && !hidden(element);
+     *  out, and what comes needn't be what its `type` says. */
+    const waits = (element) => kindOf(element) === 'object' && !hidden(element);
 
     /** Looks at every frame in the whole page, wherever it is: `known` has each with whether it's `read`, `shown`
      *  or `hidden`, and `sure` is whether that can be told of all. What's in a frame that isn't read goes with it. */

@@ -147,7 +147,7 @@ const PAGES = {
     // An empty one could be waiting for its page.
     '<iframe></iframe>',
     // Not frames.
-    '<svg><iframe></iframe></svg><template><iframe></iframe></template><object data="/dot.png" type="image/png"></object><object></object>',
+    '<svg><iframe></iframe></svg><template><iframe></iframe></template>',
   ].join('')}`,
   '/inframe': `<title>In</title><iframe src="/inframein" width=500 height=400></iframe>`,
   '/inframein': `<iframe src="/bait"></iframe>${apart()}${apart('', 'display:none')}<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
@@ -161,6 +161,7 @@ const PAGES = {
   '/closedin': `<div id=h></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
   '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100><embed src="/dot.png" type="image/png" width=60 height=30><embed src="http://127.0.0.1:PORT/full" type="image/svg+xml" width=60 height=30><embed src="/bait" type="text/html" style="display:none">`,
   '/waits': `<title>Waits</title><object data="/none">Something else</object>`,
+  '/waitspicture': `<title>Picture</title><object data="/dot.png" type="image/png"></object>`,
   '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
   '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
   '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
@@ -838,7 +839,7 @@ test('or when one comes or goes in a closed shadow root meanwhile', '/roots', as
   tab.amid = 'shut.append(document.createElement("iframe"))';
   assert.equal((await tab.read()).facts.frames, null);
   // As many as before, and not the same.
-  tab.amid = 'document.querySelector("p").remove(); shut.append(document.createElement("iframe"))';
+  tab.amid = 'shut.querySelector("iframe").replaceWith(document.createElement("iframe"))';
   assert.equal((await tab.read()).facts.frames, null);
   tab.trusting = true;
   tab.amid = 'shut.querySelector("iframe").remove()';
@@ -850,7 +851,7 @@ test('one in a closed shadow root is counted once, whatever is written in it', '
   assert.deepEqual(await tab.frames(), [1, 0]);
 });
 
-test('Drift says so when an object may still get a page', '/waits', async (tab) => {
+for (const path of ['/waits', '/waitspicture']) test(`Drift says so when an object may still get a page: ${path}`, path, async (tab) => {
   await settled();
   assert.equal((await tab.read()).facts.frames, null);
 }, { without: [['&& !hidden(element);', '&& false;']] });
