@@ -313,9 +313,9 @@ pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
-             hurries_straight=PRESSED + goes('https://cdn.example.net/waits_itself'),
+             hurries_straight=PRESSED + button("location='https://cdn.example.net/waits_itself'"),
              hurries=PRESSED + goes('https://cdn.example.net/wait'), beside=PRESSED + "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>",
-             overtakes=PRESSED + button(f"fetch('/clicked');setTimeout(()=>location='{FILE}',3000);setTimeout(()=>location='https://cdn.example.net/wait',3250)"),
+             overtakes=PRESSED + button(f"fetch('/clicked');setTimeout(()=>location='{FILE}',2750);setTimeout(()=>location='https://cdn.example.net/wait',3350)"),
              again=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a><script>setTimeout(()=>location='{FILE}',1000)</script>",
              opens_mailer=button("window.open('/case/mails')"), mails=button("fetch('/clicked');setTimeout(()=>location='mailto:somebody@example.com',900)"),
              owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
@@ -818,6 +818,10 @@ def tool_gone_after_the_click():
     if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
 
 
+# At once, for when the window is in front already.
+PRESS = ['xdotool', 'mousemove', '700', '400', 'mousemove', '720', '420', 'click', '1']
+
+
 def press(tab):
     """The owner presses where a tab's page is. The first press only brings the window forward, and may
     land on another tab in the sidebar."""
@@ -858,14 +862,15 @@ def too_soon(name, page, sent_on=True):
     other = let_in(name)
     tab = other.page(page)
     theirs = f"[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/{page}'))"
-    interface(f'drift.model.activate({theirs}.id) ?? 1')
-    time.sleep(1)
+    press(theirs)
+    until('the press before', lambda: any('/pressed' in each for each in asked))
     asked.clear()
     other.start('click', **at(tab))
     until('the click', lambda: any('/wait' in each for each in asked))
     other.go()
-    press(theirs)
+    # Until then the press is still one in the tool's tab.
     until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
+    subprocess.run(PRESS, env=environment)
     time.sleep(4)
     if not any('/pressed' in each for each in asked): yield 'the press never got to the page'
     if sent_on and not any('/after' in each for each in asked): yield "the tool's file never came to anything"
@@ -900,7 +905,7 @@ def pressed_when_overtaken():
     if any('/wait' in each for each in asked): yield 'the tool went too late'
     asked.clear()
     until('the second file being asked for', lambda: any('/wait' in each for each in asked))
-    subprocess.run(['xdotool', 'mousemove', '700', '400', 'mousemove', '720', '420', 'click', '1'], env=environment)
+    subprocess.run(PRESS, env=environment)
     time.sleep(5)
     if not any('/pressed' in each for each in asked): yield 'the press never got to the page'
     if not any('/after' in each for each in asked): yield 'the second file never came to anything'
