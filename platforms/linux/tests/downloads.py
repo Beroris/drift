@@ -245,6 +245,8 @@ case('beside_popup', QUIET + button(f"window.open('{FILE}')"), 'is saved.*which 
 case('beside_popup_elsewhere', QUIET + button("window.open('https://evil.example.org/model.stl')"), 'No file set off')
 case('advert', "<iframe src='https://widgets.example.org/moves'></iframe><button id=b onclick=\"frames[0].postMessage('go','*')\">x</button>", 'which part|No file set off', never='HOME', off='whose')
 
+case('beside_made_link', QUIET + button(f"let a=document.createElement('a');a.href='{FILE}';a.download='';document.body.append(a);a.click()"), r'is saved(?!.*which part)', 'model.stl')
+
 case('elsewhere', goes('https://evil.example.org/model.stl'), 'another address.*(asking them now|said no|different one)', off='step')
 case('led_elsewhere', leads('https://cdn.example.net/to?at=https://evil.example.org/model.stl'), 'another address', off='step')
 case('attribute_elsewhere', "<a id=b download href='/to?at=https://evil.example.org/model.stl'>x</a>", 'another address', off='step')
@@ -566,10 +568,10 @@ def sign_ins():
 
 @test('real')
 def turned_after_lookup():
-    # The engine may look a name up as well, ahead of Drift. So it turns after one, two and more.
+    # The engine looks a name up as well, ahead of Drift, but only once. So it goes round twice.
     before, said = sum(each.touched for each in homes if each.name == 'HOME'), []
     for page in ('turned', 'turned_6'):
-        for turned['first'] in (1, 2, 3, 4):
+        for turned['first'] in (1, 2, 1, 2):
             shutil.rmtree(folder, ignore_errors=True)
             tab = tool.page(page)
             asked.clear(); turned['since'].clear()
@@ -589,7 +591,7 @@ def sent_by_its_opener():
     """Another site has opened the page, and sends it to a file of its own over and over."""
     tab = tool.page('opens', 'evil.example.org')
     tool.call('click', **at(tab))
-    opened = until('the page it opens', lambda: re.search(r'(t\d+)[^\n]*models\.example\.com', tool.call('list_tabs')))[1]
+    opened = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models', tool.call('list_tabs')))[1]
     for _ in range(3):
         said = tool.call('download', **at(opened))
         if 'openers.stl' in said or any('openers' in name for name in files()): yield f'took it for the page\'s own: {said}'

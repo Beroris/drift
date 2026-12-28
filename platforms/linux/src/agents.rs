@@ -233,6 +233,7 @@ pub fn leaving(id: &str) -> bool {
 /// A page has closed: nothing more can come from it.
 pub fn shut(id: &str) {
     state(|state| state.leaving.remove(id));
+    crate::fetch::unlinked(id);
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still

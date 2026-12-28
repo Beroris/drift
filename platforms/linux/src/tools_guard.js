@@ -224,11 +224,17 @@
       if (!win.navigation?.addEventListener || eared.has(win.navigation)) continue;
       eared.add(win.navigation);
       win.navigation.addEventListener('navigate', (event) => clicked?.went.push(bare(event.destination.url)));
+      // A link that downloads goes nowhere, so that isn't said. Pages often make one and click it.
+      win.addEventListener('click', (event) => {
+        const link = event.composedPath()[0]?.closest?.('a[href], area[href]');
+        if (link) clicked?.went.push(bare(link.href));
+      }, true);
     }
   };
   /** Which part of the page is behind what's going to `url`, or opening a window for it if it `opens`:
    *  the page itself or a frame of its own ('page'), a frame the page put there ('frame'), an
-   *  advertisement or the like ('other'), or 'unsure'. 'early' if it wasn't clicked yet.
+   *  advertisement or the like ('other'), or 'unsure'. 'nothing' if nothing says so, but nobody else is
+   *  in the page either. 'early' if it wasn't clicked yet.
    *
    *  It takes something that says so. A page that opened this one, or was opened by it, can send it
    *  elsewhere from outside, and then nothing in here says anything: 'navigate' is only told of what
@@ -240,6 +246,7 @@
     if (clicked.link === url || clicked.went.includes(url)) return 'page';
     if (seen.some((win) => [...win.document.querySelectorAll('iframe[src], frame[src]')].some((frame) => bare(frame.src) === url && inside(frame)))) return 'frame';
     if (opens) return others ? 'unsure' : 'page';
+    if (!others) return 'nothing';
     return window.navigation?.addEventListener ? 'other' : 'unsure';
   };
 

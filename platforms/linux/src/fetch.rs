@@ -27,6 +27,7 @@ use gtk::{gio, glib};
 use serde_json::{Value, json};
 use soup::prelude::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::{Read, Write};
 use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
@@ -486,17 +487,34 @@ pub fn caught(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyD
 /// it is, false if nothing says so, and nothing if it isn't, or if it can't be told and `url` isn't one
 /// the owner has allowed. A page can make up any address, and an advertisement's isn't put to the owner.
 fn whose(number: u64, id: &str, url: &str, window: bool, then: impl FnOnce(Option<bool>) + 'static) {
-    let address = url.to_string();
+    let (tab, address) = (id.to_string(), url.to_string());
     agents::set_off(id, url, window, move |whose| {
         let allowed = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| job.site.clone())).flatten().is_some_and(|site| step(&site, &address) == Step::Go);
         then(match whose.as_deref() {
             Ok("page") => Some(true),
+            // Only the page can have done it, unless another one has hold of the tab.
+            Ok("nothing") if !LINKED.with(|linked| linked.borrow().contains(&tab)) => Some(true),
             // A page can fill a frame with anything as it's clicked, an advertisement too.
             Ok("frame") if allowed => Some(true),
             Ok("unsure") if allowed => Some(false),
             _ => None,
         });
     });
+}
+
+thread_local! {
+    /// The pages that opened another, or were opened by one. Either can send the other elsewhere.
+    static LINKED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// A page has opened another.
+pub fn linked(id: &str, opener: &str) {
+    LINKED.with(|linked| linked.borrow_mut().extend([id.to_string(), opener.to_string()]));
+}
+
+/// A page has closed.
+pub fn unlinked(id: &str) {
+    LINKED.with(|linked| linked.borrow_mut().remove(id));
 }
 
 /// The page asked for a new window. Says whether that's to do with the file, which then needs none.
