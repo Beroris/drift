@@ -82,10 +82,11 @@ fn report(name: &str, download: &webkit::Download, state: &str) {
 
 /// The engine has started to fetch a file.
 pub fn begun(download: &webkit::Download) {
-    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
+    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked. Nor does one of
+    // the owner's come by the file a tool has clicked for there.
     let from = tab(download);
     let over = download.web_view().and_downcast::<Sheet>().is_some_and(|sheet| sheet.over()) || from.is_empty() && crate::agents::parted();
-    if !over && crate::agents::owns(&from) {
+    if !over && (crate::agents::owns(&from) || crate::fetch::expects(&from)) {
         return crate::fetch::started(&from, download);
     }
     // As it sets off: the tab may have closed by the time the site answers.

@@ -3,7 +3,7 @@
 //! What may be fetched is decided in `drift_mcp::downloads`, the same on every system. The owner's
 //! switch and list are kept in a file of their own, apart from the other settings, on this PC only.
 //!
-//! A tool never gives an address. It clicks something in a tab of its own, and for a short while
+//! A tool never gives an address. It clicks something in a tab it may use, and for a short while
 //! after, the first file that sets off is caught before the page gets it. Drift then goes to the
 //! same address in a view of its own, with the same sign-ins, where every address on the way is
 //! looked at before it's gone to, and where each really led is looked at before a byte is kept.
@@ -229,7 +229,7 @@ pub fn ending() {
     drop(views);
 }
 
-/// A tool's call: clicks `selector` in its own tab and fetches the file that sets off, or waits on
+/// A tool's call: clicks `selector` in a tab it may use and fetches the file that sets off, or waits on
 /// for one it asked for before.
 pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str, done: Done) {
     let same = |other: (u64, &str, &str)| other == (connection, id, selector);
@@ -459,7 +459,10 @@ impl Loose {
             if view::webview(&self.tab).is_some() {
                 page::tool(&self.tab, "Fetch.disable", &json!({}), |_| {});
                 page::tool(&self.tab, "Network.setBypassServiceWorker", &json!({ "bypass": false }), |_| {});
-                page::tool(&self.tab, "Network.disable", &json!({}), |_| {});
+                // One of the owner's may be watched, to see whether it's busy.
+                if !crate::work::watching(&self.tab) {
+                    page::tool(&self.tab, "Network.disable", &json!({}), |_| {});
+                }
             }
             agents::ended(self.connection, &self.tab);
         }
@@ -518,10 +521,18 @@ fn hush() {
 
 /// A tab has closed, or is the owner's now. A file that has set off comes all the same.
 pub fn closed(id: &str) {
+    if job(|job| job.tab == id) == Some(true) {
+        hush();
+    }
+    given_back(id);
+}
+
+/// A tab that was shared is the owner's alone again. Its page goes on with what it was at: nothing it has
+/// begun becomes a download of theirs, since a tool has used it.
+pub fn given_back(id: &str) {
     OVER.with(|over| over.borrow_mut().retain(|over| over.tab != id));
     if job(|job| job.tab == id && matches!(job.stage, Stage::Ready | Stage::Pressed)).unwrap_or(false) {
-        hush();
-        finish(Err("The tab closed before a file set off.".into()));
+        finish(Err("The tab closed, or was taken back, before a file set off.".into()));
     }
 }
 
@@ -676,6 +687,16 @@ fn watch_over(number: u64) {
     after(left.as_millis() as u64 + 100, move || watch_over(number));
 }
 
+/// Whether a tool has clicked for a file in a tab, and it hasn't set off yet.
+pub fn awaits(id: &str) -> bool {
+    job(|job| job.tab == id && job.stage == Stage::Pressed) == Some(true)
+}
+
+/// Whether a file that has started in a tab is to do with the click a tool made for one there.
+pub fn expects(id: &str, url: &str) -> bool {
+    awaits(id) || CAUGHT.with(|caught| caught.borrow().as_ref().is_some_and(|(tab, at)| tab == id && at == url))
+}
+
 /// The page asked for a new window. Says whether that was the file, which then needs none.
 pub fn window(opener: &str, address: &str, arguments: &ICoreWebView2NewWindowRequestedEventArgs) -> bool {
     let Some((number, page)) = job(|job| (job.tab == opener && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone()))).flatten() else { return false };
@@ -692,7 +713,7 @@ pub fn window(opener: &str, address: &str, arguments: &ICoreWebView2NewWindowReq
     true
 }
 
-/// A file has started in one of the tools' own tabs. It's stopped, unless it's one the page made
+/// A file has started in one of the tools' own tabs, or in one where a tool has clicked for it. It's stopped, unless it's one the page made
 /// itself in answer to the click, which no other address has anything to do with.
 pub fn started(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> windows::core::Result<()> {
     begun(id, arguments).or_else(|_| unsafe { arguments.SetCancel(true) })

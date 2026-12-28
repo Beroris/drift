@@ -1047,18 +1047,142 @@ def kept_and_pressed(name, page, then=afresh):
     yield from then(theirs)
 
 
-@test('shared')
-def shared_tab():
-    interface("drift.model.newTab('https://models.example.com/case/plain').id ?? 1")
-    theirs = "[...drift.S.tabs.values()].find(tab => !tab.ai && tab.title === 'Case')"
-    until("the owner's page", lambda: interface(f'!!{theirs}'))
-    asking = tool.start('ask_for_tab', reason='a test')
+in_page = lambda id, code: door('eval', target=id, js=code)
+
+
+def lend(page, site='models.example.com'):
+    """The owner opens a page of their own and shares it with the tool. Gives both names of the tab."""
+    id = interface(f"drift.model.newTab('https://{site}/case/{page}').id")
+    until("the owner's page", lambda: there(id))
+    asking = tool.start('ask_for_tab', reason=f'to see {page}')
     until('the card', lambda: interface('drift.S.ai.asks.length') == 1)
-    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: {theirs}.id }}) ?? 1")
+    interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{id}' }}) ?? 1")
     found = re.search(r'with you: (t\d+)', tool.answer(asking, 8))
-    if not found: yield "wasn't shared"; return
-    said = tool.call('download', **at(found[1]))
-    if 'tabs of your own' not in said or files(): yield f'said: {said}'
+    if not found: raise Exception(f"{page} wasn't shared")
+    return found[1], id
+
+
+there = lambda id: interface(f"(tab => tab.loaded && !tab.loading && tab.title === 'Case')(drift.S.tabs.get('{id}'))")
+had = lambda id: interface(f"drift.S.tabs.get('{id}').had ?? ''")
+theirs_again = lambda id: interface(f"drift.model.closeTab('{id}') ?? 1")
+
+
+def comes(what):
+    """What the owner does next is theirs, and lands in their own folder."""
+    try: until('the file', loose)
+    except Exception: yield f'{what}: nothing came'
+    if files(): yield f'{what}: it went to the AI tools: {files()}'
+    time.sleep(0.5)
+    for each in loose(): (downloads / each).unlink()
+
+
+@test('expects')
+def shared_and_listed():
+    """The download tool works in a tab the owner has shared, on a site they've listed. The tab stays shared."""
+    for page in ('plain', 'new_tab', 'made_by_page', 'frame', 'own_site'):
+        tab, id = lend(page)
+        said = tool.call('download', **at(tab))
+        if 'is saved' not in said or len(files()) != 1: yield f'{page}: saved {files()}, said: {said}'
+        if loose(): yield f"{page}: in the owner's folder: {loose()}"
+        if tab not in tool.call('list_tabs'): yield f"{page}: the tab isn't shared any more"
+        theirs_again(id); shutil.rmtree(folder, ignore_errors=True)
+
+
+@test()
+def shared_not_listed():
+    """On a site they haven't listed, nothing is clicked, so the tab is still as it was."""
+    tab, id = lend('plain', 'widgets.example.org')
+    said = tool.call('download', **at(tab))
+    if "isn't on the owner's list" not in said or files() or loose(): yield f'said: {said}'
+    if had(id): yield 'the tab was marked for nothing'
+    theirs_again(id)
+
+
+@test('shared')
+def shared_and_clicked():
+    """A plain click brings no file, at once, through a frame or later, whether or not the tab is still shared."""
+    for page, taken in (('own_site', False), ('plain', False), ('frame', False), ('made_by_page', False), ('thinks', False), ('thinks', True)):
+        tab, id = lend(page)
+        tool.call('click', **at(tab))
+        if had(id) != 'lent': yield f"{page}: the tab doesn't say a tool used it: {had(id)}"
+        if taken: interface(f"drift.send('ai.unshare', {{ id: '{id}' }}) ?? 1")
+        until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+        time.sleep(1)
+        if loose() or files(): yield f'{page}, taken back {taken}: it came: {loose()} {files()}'
+        for each in loose(): (downloads / each).unlink()
+        theirs_again(id)
+
+
+@test('shared')
+def shared_then_pressed():
+    """The tool has only scrolled there, and has given the tab back. What's pressed may still be its doing, so it's
+    kept back. The page afresh, from the card, brings it."""
+    tab, id = lend('owners')
+    tool.call('scroll', tab=tab, by=10)
+    tool.call('close_tab', tab=tab)
+    in_page(id, "document.querySelector('#b').click()")
+    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    time.sleep(1)
+    if loose() or files(): yield f'it came: {loose()} {files()}'
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    fresh = until('a tab of their own', lambda: interface(f"[...drift.S.tabs.values()].find(tab => tab.id !== '{id}' && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/owners'))?.id"))
+    in_page(fresh, "document.querySelector('#b').click()")
+    yield from comes('from the fresh page')
+    theirs_again(fresh); theirs_again(id)
+
+
+@test()
+def shared_and_read():
+    """Reading a page changes nothing in it: their own downloads there are theirs."""
+    tab, id = lend('owners')
+    for name, more in (('read_page', {}), ('console', {}), ('computed_style', dict(selector='#b')), ('screenshot', {})): tool.call(name, tab=tab, **more)
+    if had(id): yield 'reading it marked it'
+    in_page(id, "document.querySelector('#b').click()")
+    yield from comes('after reading')
+    theirs_again(id)
+
+
+@test('shared')
+def shared_and_taken_back():
+    """The owner takes the tab back while a file is waited for there. It ends, and doesn't come as theirs."""
+    tab, id = lend('thinks')
+    asked.clear()
+    going = tool.start('download', **at(tab))
+    until('the click', lambda: any('/clicked' in each for each in asked))
+    interface(f"drift.send('ai.unshare', {{ id: '{id}' }}) ?? 1")
+    if 'taken back' not in tool.answer(going, 5): yield f'said: {tool.answer(going, 1)}'
+    time.sleep(4)
+    if loose() or files(): yield f'it came all the same: {loose()} {files()}'
+    theirs_again(id)
+
+
+@test()
+def shared_and_sent_elsewhere():
+    """Where the owner sends the tab themselves is a page of theirs, and isn't shared."""
+    tab, id = lend('owners')
+    tool.call('scroll', tab=tab, by=10)
+    interface(f"drift.model.navigate('{id}', '{FILE}') ?? 1")
+    yield from comes('an address of their own')
+    if had(id) or tab in tool.call('list_tabs'): yield f'still marked or shared: {had(id)}'
+    theirs_again(id)
+
+
+@test()
+def shared_and_pinned():
+    """A pinned tab that was only lent is the owner's again once it goes back to its own address. If that
+    address was given to it since, the tool may have chosen it."""
+    tab, id = lend('owners')
+    interface(f"drift.model.arrange(['{id}'], {{ list: 'pinned', index: 0 }}) ?? 1")
+    tool.call('scroll', tab=tab, by=10)
+    until('the mark', lambda: had(id) == 'lent')
+    interface(f"drift.model.goHome('{id}') ?? 1")
+    until('its page afresh', lambda: not had(id) and there(id))
+    in_page(id, "document.querySelector('#b').click()")
+    yield from comes('at its own address')
+    interface(f"(drift.S.tabs.get('{id}').had = 'lent', drift.model.setHome('{id}', 'https://models.example.com/page?set'), drift.model.goHome('{id}'), 1)")
+    if had(id) is not True: yield 'an address set since cleared the mark'
+    interface(f"drift.model.arrange(['{id}'], {{ list: 'tabs', index: 0 }}) ?? 1")
+    theirs_again(id)
 
 
 listed = lambda code: interface(f"import('/chrome/downloads.js').then(files => {code})")

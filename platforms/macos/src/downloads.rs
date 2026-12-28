@@ -105,8 +105,9 @@ pub fn started(web: &WKWebView, download: &WKDownload) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*pages::delegate(mtm)))) };
     let tab = app(|app| app.id_of(web)).unwrap_or_default();
-    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
-    if crate::agents::owns(&tab) {
+    // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked. Nor does one of
+    // the owner's come by the file a tool has clicked for there.
+    if crate::agents::owns(&tab) || fetch::expects(&tab) {
         return fetch::started(&tab, download);
     }
     let url = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();

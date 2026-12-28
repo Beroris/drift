@@ -93,6 +93,15 @@ on('ai.shared', (message) => {
   changed();
 });
 
+// A tool has done something in a tab that was shared with it. Its files are kept back from now on, until the
+// owner has the page afresh, and so are those of what it leads to.
+on('ai.had', ({ id }) => {
+  const tab = S.tabs.get(id);
+  if (!tab) return;
+  tab.had ||= 'lent';
+  changed();
+});
+
 // A tab woken to be shared has its page now, once it has got to its address.
 on('view', (message) => {
   const request = waking.get(message.id);

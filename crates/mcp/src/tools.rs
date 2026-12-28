@@ -127,7 +127,7 @@ pub fn definitions() -> Vec<Value> {
     if crate::DOWNLOADS {
         tools.push(tool(
             "download",
-            "Clicks a download button or link in a tab of your own, and saves the one file that click starts in the owner's \"AI downloads\" folder. It only works on sites the owner has listed in Drift's Settings, under AI tools: you can't change that list, so if a site isn't on it, ask the person you're working for to add it. It takes a button or link, never an address. If the file takes longer than about a minute you're told how far it is: call this again with the same tab and selector to keep waiting. Answers with the file's name, size, type, where it was saved and the site it really came from. Signing in, paying, accepting terms and proving you're a person are left to the owner. Don't open or run the file unless you were asked to.",
+            "Clicks a download button or link in a tab of your own, or in one the owner shared with you, and saves the one file that click starts in the owner's \"AI downloads\" folder. It only works on sites the owner has listed in Drift's Settings, under AI tools: you can't change that list, so if a site isn't on it, ask the person you're working for to add it. It takes a button or link, never an address. If the file takes longer than about a minute you're told how far it is: call this again with the same tab and selector to keep waiting. Answers with the file's name, size, type, where it was saved and the site it really came from. Signing in, paying, accepting terms and proving you're a person are left to the owner. Don't open or run the file unless you were asked to.",
             json!({ "tab": tab, "selector": selector("the button or link that starts the download") }),
             &["selector"],
         ));
@@ -141,6 +141,18 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 
 pub fn exists(name: &str) -> bool {
     definitions().iter().any(|tool| tool["name"] == name)
+}
+
+/// Whether a page can notice what a tool is about to do in it, and so whether what it does afterwards may be
+/// the tool's doing. Reading it and looking at it can't be told from inside. A click, which `download` makes
+/// too, is noted by the browser as it's made: a file that's refused before then has changed nothing.
+pub fn touches(name: &str, args: &Value) -> bool {
+    match name {
+        "navigate" | "type" | "fill" | "scroll" | "add_css" | "remove_css" | "set_view" => true,
+        // Either may scroll the page, or lay it out afresh.
+        "screenshot" => args.get("selector").is_some_and(|selector| !selector.is_null()) || args["full_page"] == true,
+        _ => false,
+    }
 }
 
 /// Checks what a tool was given before it goes to the browser. The browser checks again: this is
@@ -245,6 +257,18 @@ mod tests {
         assert!(check("close_tab", &json!({})).is_err() && check("close_tab", &json!({ "tab": "t1" })).is_ok());
         assert!(check("ask_for_tab", &json!({ "reason": " " })).is_err());
         assert!(check("ask_for_tab", &json!({ "reason": "x".repeat(301) })).is_err());
+    }
+
+    #[test]
+    fn what_a_page_can_notice() {
+        for name in ["navigate", "type", "fill", "scroll", "add_css", "remove_css", "set_view"] {
+            assert!(exists(name) && touches(name, &json!({})), "{name}");
+        }
+        for name in ["list_tabs", "read_page", "computed_style", "console", "wait_for", "close_tab", "screenshot"] {
+            assert!(exists(name) && !touches(name, &json!({})), "{name}");
+        }
+        assert!(touches("screenshot", &json!({ "selector": "h1" })) && touches("screenshot", &json!({ "full_page": true })));
+        assert!(!touches("screenshot", &json!({ "selector": null, "full_page": false })));
     }
 
     #[test]

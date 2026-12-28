@@ -88,12 +88,13 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let mut token = 0i64;
     let starting = DownloadStartingEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
-        // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
-        if crate::agents::owns(&from) {
+        let address = unsafe { arguments.DownloadOperation().map(|download| text(|value| download.Uri(value))) }.unwrap_or_default();
+        // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked. Nor does
+        // one of the owner's come by the file a tool has clicked for there.
+        if crate::agents::owns(&from) || crate::fetch::expects(&from, &address) {
             return crate::fetch::started(&from, &arguments);
         }
         if crate::agents::had(&from) {
-            let address = unsafe { arguments.DownloadOperation().map(|download| text(|value| download.Uri(value))) }.unwrap_or_default();
             crate::agents::withheld(&from, &address);
             return unsafe { arguments.SetCancel(true) };
         }

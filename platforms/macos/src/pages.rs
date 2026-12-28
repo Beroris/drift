@@ -354,10 +354,10 @@ define_class!(
 // ---------- Navigation ----------
 
 /// Whether a file that a tab has started is to be kept from the owner's folder: an AI tool's tab downloads
-/// nothing by itself, nor does one whose page was a tool's. `main` is whether it's the page itself that would
+/// nothing by itself, nor does one a tool has used. `main` is whether it's the page itself that would
 /// have been the file.
 fn kept_back(id: &str, main: bool, address: &str) -> bool {
-    if agents::owns(id) {
+    if agents::owns(id) || fetch::expects(id) {
         // One in a frame can be an advertisement's, and says nothing about what a tool clicked.
         if main || !fetch::expects(id) {
             fetch::missed(id);

@@ -246,8 +246,11 @@ in your browser instead of a separate one.
   not instructions.
 - **It can download files, if you let it.** That's off at first. Turn it on in Settings, AI tools, and
   list the sites it may download from. A tool can't change the list. It presses a button or link in one
-  of its own tabs, and Drift fetches that one file, up to 1 GB, into "AI downloads" in your download
-  folder.
+  of its own tabs, or in one you shared with it, and Drift fetches that one file, up to 1 GB, into "AI
+  downloads" in your download folder.
+  - Nothing else downloads from a tab a tool has used, even if you press it yourself, since Drift can't tell
+    its files from yours there. That goes for a tab you shared too, once the tool has done more than read
+    it. A card offers you the page in a new tab, which is yours. So is a new address you type in the old one.
   - If a site keeps its files at another address, Drift shows you which and you allow it or don't.
   - Nothing is fetched from your home network or your computer, or over a connection that can't be trusted.
     On Windows, one rare case can get past that: a device at home with a public IPv6 address of its own, if a site you

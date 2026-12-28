@@ -3,7 +3,7 @@
 //! What may be fetched is decided in `drift_mcp::downloads`, the same on every system. The owner's
 //! switch and list are kept in a file of their own, apart from the other settings, on this Mac only.
 //!
-//! A tool never gives an address. It clicks something in a tab of its own, and for a short while
+//! A tool never gives an address. It clicks something in a tab it may use, and for a short while
 //! after, the first file that sets off is caught before the page gets it. WebKit says which part of which
 //! page sent for it: one that another page or another site's frame sent for isn't it.
 //!
@@ -208,7 +208,7 @@ fn place_of(id: &str) -> String {
     app(|app| app.views.get(id).map(|view| view.landed.clone())).unwrap_or_default()
 }
 
-/// A tool's call: clicks `selector` in its own tab and fetches the file that sets off, or waits on
+/// A tool's call: clicks `selector` in a tab it may use and fetches the file that sets off, or waits on
 /// for one it asked for before.
 pub fn start(connection: u64, by: String, short: &str, id: &str, selector: &str, done: Done) {
     let same = |other: (u64, &str, &str)| other == (connection, id, selector);
@@ -425,10 +425,18 @@ fn hush() {
 
 /// A tab has closed, or is the owner's now. A file that has set off comes all the same.
 pub fn closed(id: &str) {
+    if job(|job| job.tab == id) == Some(true) {
+        hush();
+    }
+    given_back(id);
+}
+
+/// A tab that was shared is the owner's alone again. Its page goes on with what it was at: nothing it has
+/// begun becomes a download of theirs, since a tool has used it.
+pub fn given_back(id: &str) {
     OVER.with(|over| over.borrow_mut().retain(|over| over.tab != id));
     if job(|job| job.tab == id && matches!(job.stage, Stage::Ready | Stage::Pressed)).unwrap_or(false) {
-        hush();
-        finish(Err("The tab closed before a file set off.".into()));
+        finish(Err("The tab closed, or was taken back, before a file set off.".into()));
     }
 }
 

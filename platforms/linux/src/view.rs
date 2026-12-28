@@ -748,7 +748,7 @@ pub fn decided(id: &str, decision: &webkit::PolicyDecision, kind: webkit::Policy
         let attached = response.response().and_then(|response| response.http_headers()).and_then(|headers| headers.one("Content-Disposition")).is_some_and(|how| how.trim_start().to_ascii_lowercase().starts_with("attachment"));
         if response.is_main_frame_main_resource() && (attached || !response.is_mime_type_supported()) {
             // It would land in the owner's folder unasked.
-            if crate::agents::owns(id) {
+            if crate::agents::owns(id) || crate::fetch::expects(id) {
                 decision.ignore();
                 crate::fetch::missed(id);
                 return true;

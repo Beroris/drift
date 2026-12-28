@@ -13,6 +13,9 @@
 //!   download but for the one way the owner can allow: see fetch.rs.
 //! - A shared tab is shared on the site it was on. Once it goes to another, whoever took it there,
 //!   it's no longer shared: the owner is asked again.
+//! - No file from a page a tool has used lands in the owner's folder, whoever presses what: see [`had`]. That
+//!   goes for a shared tab too, once a tool has done anything there. fetch.rs has the one way a tool can fetch
+//!   a file.
 //! - A password field is never read or typed in.
 //! - Nothing reaches cookies, saved passwords, history or settings: no tool asks for them, and no
 //!   tool runs a script of its own.
@@ -265,9 +268,18 @@ pub fn back(id: &str) {
 /// Whether a tab has a page that was a tool's. What the tool did there may be behind any file it starts, at
 /// once or much later, and nothing on the page can tell that from what the owner presses. So the page keeps
 /// this for as long as it's there, and what comes of it as well. The owner gets a file by opening the page
-/// themselves: a tab they send elsewhere is given a new page, which is theirs.
+/// themselves: a tab they send elsewhere is given a new page, which is theirs. One of the owner's that they
+/// shared is the same once the tool has done anything there: see [`touch`].
 pub fn had(id: &str) -> bool {
     state(|state| state.had.contains(id))
+}
+
+/// A tool is about to do something in a page that the page can notice. In one of the owner's, that makes it a
+/// page a tool [`had`], from here on: a script there can wait for as long as it likes before it acts on it.
+fn touch(id: &str) {
+    if !owns(id) && state(|state| state.had.insert(id.to_string())) {
+        emit(json!({ "e": "ai.had", "id": id }));
+    }
 }
 
 /// The interface is about to have a page made for a tab. Either the owner has sent it somewhere themselves,
@@ -294,8 +306,10 @@ pub fn opened(id: &str, opener: &str) {
     });
 }
 
-/// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it.
+/// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it, and a
+/// tool that may use the tab is told how it can.
 pub fn withheld(id: &str, address: &str) {
+    heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
     emit(json!({ "e": "ai.withheld", "id": id, "url": address }));
 }
 
@@ -320,6 +334,8 @@ fn let_go(tab: Tab) {
         if tab.listening && !listening(&tab.id) {
             web::listen(&tab.id, false);
         }
+        // A file it has clicked for there, and that hasn't set off, isn't to come of what the owner does next.
+        crate::fetch::given_back(&tab.id);
         emit(json!({ "e": "ai.shared", "id": tab.id, "on": false }));
     }
 }
@@ -1204,6 +1220,9 @@ fn mark_changed(connection: u64, short: &str) {
 
 fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
     let word = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    if drift_mcp::tools::touches(tool, &args) {
+        touch(&id);
+    }
     match tool {
         "close_tab" => {
             let tab = state(|state| {
@@ -1304,10 +1323,7 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
             web::ask_frame(&page, None, World::Drift, "globalThis.__driftHeard?.now() ?? null", move |_| done(()));
         }
         "download" => {
-            let Some((by, own)) = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short).map(|tab| (client.name.clone(), tab.shared.is_none())))) else { return done(Err(format!("You have no tab called {short}."))) };
-            if !own {
-                return done(Err(format!("{short} is the owner's, and files are only downloaded in tabs of your own. Open the page with open_tab first.")));
-            }
+            let Some(by) = state(|state| state.clients.get(&connection).and_then(|client| client.tabs.iter().find(|tab| tab.short == short).map(|_| client.name.clone()))) else { return done(Err(format!("You have no tab called {short}."))) };
             crate::fetch::start(connection, by, &short, &id, &word("selector"), done);
         }
         "click" => click(&short, &id, &word("selector"), None, done),
@@ -1480,6 +1496,7 @@ fn settle_size(id: String, size: (f64, f64), tries: u32, then: impl FnOnce(Optio
 
 /// Clicks what `selector` finds. `file` is the number of the file the click is for, if it's for one.
 pub fn click(short: &str, id: &str, selector: &str, file: Option<u64>, done: Done) {
+    touch(id);
     let (tab, page) = (short.to_string(), id.to_string());
     peek::hold(id);
     let release = page.clone();

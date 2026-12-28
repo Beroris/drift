@@ -279,6 +279,25 @@ function Enter-Kept($name, $page) {
         if ([Inside]::Run("/case/$page", 'document.hasFocus()') -ne 'true') { throw "the page hasn't got the keyboard" }
     } { [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0) }
 }
+# The owner opens a page of their own and shares it with the tool. Gives both names of the tab.
+function Lend($page, $site = 'models.example.com') {
+    $id = Interface "drift.model.newTab('https://$site/case/$page').id"
+    Until 'the owner''s page' { There $id }
+    $asking = $tool.Start('ask_for_tab', "{`"reason`":`"to see $page`"}")
+    Until 'the card' { (Interface 'drift.S.ai.asks.length') -eq '1' }
+    Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0].request, tab: $id }) ?? 1" | Out-Null
+    if (-not $asking.Wait(8000) -or $asking.Result -notmatch 'with you: (t\d+)') { throw "$page wasn't shared" }
+    $Matches[1], $id
+}
+function There($id) { (Interface "(tab => tab.loaded && !tab.loading && tab.title === 'Case')(drift.S.tabs.get($id))") -eq 'true' }
+function Had($id) { Interface "drift.S.tabs.get($id).had ?? ''" }
+function Shut-Tab($id) { Interface "drift.model.closeTab($id) ?? 1" | Out-Null }
+# What the owner does next is theirs, and lands in their own folder.
+function Comes($what) {
+    try { Until 'the file' { Loose } } catch { "${what}: nothing came" }
+    if (Files) { "${what}: it went to the AI tools: $(Files)" }
+    if (Loose) { Clear-Loose }
+}
 # Once they have come: a file goes by another name until then.
 function Clear-Loose {
     Until 'the file being whole' { (Loose) -and -not ((Loose) -match 'crdownload|\.tmp$') }
@@ -687,15 +706,107 @@ try {
                 Until 'the card going' { (Interface "document.getElementById('ai-card').hidden") -eq 'true' }
             }
         }
-        shared_tab = {
-            Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
-            Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }
-            $asking = $tool.Start('ask_for_tab', '{"reason":"a test"}')
-            Until 'the card' { (Interface 'drift.S.ai.asks.length') -eq '1' }
-            Interface "drift.send('ai.answer', { request: drift.S.ai.asks[0].request, tab: [...drift.S.tabs.values()].find(tab => !tab.ai && tab.title === 'Case').id })" | Out-Null
-            if (-not $asking.Wait(8000) -or $asking.Result -notmatch 'with you: (t\d+)') { "wasn't shared"; return }
-            $said = $tool.Call('download', (At $Matches[1]))
-            if ($said -notmatch 'tabs of your own' -or (Files)) { "said: $said" }
+        # The download tool works in a tab the owner has shared, on a site they've listed. The tab stays shared.
+        shared_and_listed = {
+            foreach ($page in 'plain', 'new_tab', 'made_by_page', 'frame', 'own_site') {
+                $tab, $id = Lend $page
+                $said = $tool.Call('download', (At $tab))
+                if ($said -notmatch 'is saved' -or (Files).Count -ne 1) { "${page}: saved $(Files), said: $said" }
+                if (Loose) { "${page}: in the owner's folder: $(Loose)" }
+                if ($tool.Call('list_tabs', '{}') -notmatch "\b$tab\b") { "${page}: the tab isn't shared any more" }
+                Shut-Tab $id; Remove-Item $folder -Recurse -Force -ErrorAction Ignore
+            }
+        }
+        # On a site they haven't listed, nothing is clicked, so the tab is still as it was.
+        shared_not_listed = {
+            $tab, $id = Lend plain evil.example.org
+            $said = $tool.Call('download', (At $tab))
+            if ($said -notmatch "isn't on the owner's list" -or (Files) -or (Loose)) { "said: $said" }
+            if ((Had $id) -ne '""') { 'the tab was marked for nothing' }
+            Shut-Tab $id
+        }
+        # A plain click brings no file, at once, through a frame or later, whether or not the tab is still shared.
+        shared_and_clicked = {
+            foreach ($each in @('own_site', $false), @('plain', $false), @('frame', $false), @('made_by_page', $false), @('thinks', $false), @('thinks', $true)) {
+                $page, $taken = $each
+                $tab, $id = Lend $page
+                $tool.Call('click', (At $tab)) | Out-Null
+                if ((Had $id) -ne '"lent"') { "${page}: the tab doesn't say a tool used it: $(Had $id)" }
+                if ($taken) { Interface "drift.send('ai.unshare', { id: $id }) ?? 1" | Out-Null }
+                Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
+                Start-Sleep 1
+                if ((Loose) -or (Files)) { "$page, taken back ${taken}: it came: $(Loose) $(Files)" }
+                if (Loose) { Clear-Loose }
+                Shut-Tab $id
+            }
+        }
+        # The tool has only scrolled there, and has given the tab back. What's pressed may still be its doing, so
+        # it's kept back. The page afresh, from the card, brings it.
+        shared_then_pressed = {
+            $tab, $id = Lend owners
+            $tool.Call('scroll', "{`"tab`":`"$tab`",`"by`":10}") | Out-Null
+            $tool.Call('close_tab', "{`"tab`":`"$tab`"}") | Out-Null
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
+            Start-Sleep 1
+            if ((Loose) -or (Files)) { "it came: $(Loose) $(Files)" }
+            Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+            $fresh = "[...drift.S.tabs.values()].find(tab => tab.id !== $id && !tab.ai && !tab.had && tab.loaded && !tab.loading && tab.url.endsWith('/case/owners'))"
+            Until 'a tab of their own' { (Interface "!!$fresh") -eq 'true' }
+            $new = Interface "$fresh.id"
+            # Both are at the same address: the old one goes, so that it's the new one that's pressed.
+            Shut-Tab $id
+            Until 'the old page going' { @([Inside]::Pages() -match '/case/owners').Count -eq 1 }
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Comes 'from the fresh page'
+            Shut-Tab $new
+        }
+        # Reading a page changes nothing in it: their own downloads there are theirs.
+        shared_and_read = {
+            $tab, $id = Lend owners
+            foreach ($name in 'read_page', 'console', 'screenshot') { $tool.Call($name, "{`"tab`":`"$tab`"}") | Out-Null }
+            $tool.Call('computed_style', (At $tab)) | Out-Null
+            if ((Had $id) -ne '""') { 'reading it marked it' }
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Comes 'after reading'
+            Shut-Tab $id
+        }
+        # The owner takes the tab back while a file is waited for there. It ends, and doesn't come as theirs.
+        shared_and_taken_back = {
+            $tab, $id = Lend thinks
+            [Web]::Asked.Clear()
+            $going = $tool.Start('download', (At $tab))
+            Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+            Interface "drift.send('ai.unshare', { id: $id }) ?? 1" | Out-Null
+            if (-not $going.Wait(5000) -or $going.Result -notmatch 'taken back') { "said: $(if ($going.IsCompleted) { $going.Result })" }
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
+            Shut-Tab $id
+        }
+        # Where the owner sends the tab themselves is a page of theirs, and isn't shared.
+        shared_and_sent_elsewhere = {
+            $tab, $id = Lend owners
+            $tool.Call('scroll', "{`"tab`":`"$tab`",`"by`":10}") | Out-Null
+            Interface "drift.model.navigate($id, '$file') ?? 1" | Out-Null
+            Comes 'an address of their own'
+            if ((Had $id) -ne '""' -or $tool.Call('list_tabs', '{}') -match "\b$tab\b") { "still marked or shared: $(Had $id)" }
+            Shut-Tab $id
+        }
+        # A pinned tab that was only lent is the owner's again once it goes back to its own address. If that address
+        # was given to it since, the tool may have chosen it.
+        shared_and_pinned = {
+            $tab, $id = Lend owners
+            Interface "drift.model.arrange([$id], { list: 'pinned', index: 0 }) ?? 1" | Out-Null
+            $tool.Call('scroll', "{`"tab`":`"$tab`",`"by`":10}") | Out-Null
+            Until 'the mark' { (Had $id) -eq '"lent"' }
+            Interface "drift.model.goHome($id) ?? 1" | Out-Null
+            Until 'its page afresh' { (Had $id) -eq '""' -and (There $id) }
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Comes 'at its own address'
+            Interface "(drift.S.tabs.get($id).had = 'lent', drift.model.setHome($id, 'https://models.example.com/page?set'), drift.model.goHome($id), 1)" | Out-Null
+            if ((Had $id) -ne 'true') { 'an address set since cleared the mark' }
+            Interface "drift.model.arrange([$id], { list: 'tabs', index: 0 }) ?? 1" | Out-Null
+            Shut-Tab $id
         }
         in_the_list = {
             $said = $tool.Call('download', (At (Page $tool plain)))
@@ -772,6 +883,7 @@ try {
     [Web]::Pages['behind'] = & $script "let f=document.createElement('iframe');f.src='https://cdn.example.net/wait';document.body.append(f)"
     [Web]::Pages['opens_thinker'] = & $script "window.open('https://models.example.com/case/thinks')"
     [Web]::Pages['window'] = "<a id=b target=_blank href='$file'>x</a>"
+    [Web]::Pages['own_site'] = & $goes '/model.stl'
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
     [Web]::Pages['waits'] = & $goes 'https://cdn.example.net/wait'
@@ -786,7 +898,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

@@ -756,6 +756,7 @@ export function arrange(ids, { list, index = Infinity, folder = null, before = n
     if (!tab) continue;
     // Put somewhere by hand, a tab is out of its live folder.
     delete tab.live;
+    if (list !== 'tabs' && !tab.home) own(tab);
     tab.home = list === 'tabs' ? undefined : tab.home || tab.url;
   }
   for (const { tab, was, jar } of had) {
@@ -802,11 +803,18 @@ const bare = (url) => (url ?? '').replace(/\/$/, '');
 /** Whether a pinned tab or an essential is somewhere other than the address it was pinned at. */
 export const isAway = (tab) => !!tab.home && bare(tab.url) !== bare(tab.home);
 
+/** A tab an AI tool has used is given an address to go back to, which may be one the tool took it to. */
+function own(tab) {
+  if (tab.had) tab.had = true;
+}
+
 /** Takes a pinned tab back to the address it was pinned at, and goes to it. */
 export function goHome(id) {
   const tab = S.tabs.get(id);
   if (!tab?.home) return;
-  if (tab.loaded) navigate(id, tab.home, false);
+  // It was the owner's choice, if the tab was only ever lent to an AI tool: that page is theirs again.
+  const theirs = tab.had === 'lent';
+  if (tab.loaded || theirs) navigate(id, tab.home, theirs);
   else tab.url = tab.home;
   activate(id);
 }
@@ -816,6 +824,7 @@ export function setHome(id, url) {
   const tab = S.tabs.get(id);
   if (!tab || !url) return;
   tab.home = url;
+  own(tab);
   changed();
 }
 
@@ -1184,7 +1193,7 @@ function takeUp(live) {
     }
     const tab = S.tabs.get(id);
     if (now.url === '' || now.url === 'about:blank') delete now.url;
-    Object.assign(tab, { crashed: false, ...now, title: now.title || tab.title, icon: now.icon || tab.icon, loaded: true, seen: Date.now(), made: 1 });
+    Object.assign(tab, { crashed: false, ...now, ...(now.had && { had: tab.had || true }), title: now.title || tab.title, icon: now.icon || tab.icon, loaded: true, seen: Date.now(), made: 1 });
     // It may have been held silent for the brain view: see hush.js.
     send('view.mute', { id, on: !!tab.muted });
   }
