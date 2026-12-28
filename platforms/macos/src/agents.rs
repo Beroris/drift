@@ -306,11 +306,16 @@ pub fn opened(id: &str, opener: &str) {
     });
 }
 
+/// The page that's in a tab, which isn't the file it may be on its way to.
+fn page_of(id: &str) -> String {
+    app(|app| app.views.get(id).map(|view| view.landed.clone())).unwrap_or_default()
+}
+
 /// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it, and a
 /// tool that may use the tab is told how it can.
 pub fn withheld(id: &str, address: &str) {
     heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
-    emit(json!({ "e": "ai.withheld", "id": id, "url": address }));
+    emit(json!({ "e": "ai.withheld", "id": id, "url": address, "page": page_of(id) }));
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -661,7 +666,7 @@ pub fn committed(id: &str, address: &str) {
 pub fn stopped(id: &str) {
     heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
     if state(|state| state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.calls == 0))) {
-        emit(json!({ "e": "ai.blocked", "id": id }));
+        emit(json!({ "e": "ai.blocked", "id": id, "page": page_of(id) }));
     }
 }
 

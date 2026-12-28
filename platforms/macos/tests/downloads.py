@@ -945,7 +945,7 @@ def old_page_after_a_new_address():
     until('both being theirs', lambda: interface(f"{json.dumps(ids)}.every(id => drift.S.tabs.get(id).had)"))
     asked.clear()
     # As the tool would have: it's what the page does later that counts.
-    door(page=ids[1], script="document.querySelector('#b').click()")
+    door('eval', target=ids[1], js="document.querySelector('#b').click()")
     until('the click', lambda: any('/clicked' in each for each in asked))
     interface(f"drift.model.navigate('{ids[1]}', 'https://models.example.com/page?new') ?? 1")
     time.sleep(4)

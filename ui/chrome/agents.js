@@ -56,9 +56,14 @@ on('ai.wake', (message) => wake(message.id));
 
 on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
-  stopped.set(message.id, { at: addressOf(message.id), url: addressOf(message.id) });
+  const at = whereabouts(message);
+  stopped.set(message.id, { at, url: at[0] });
   changed();
 });
+
+/** The page a file was kept back in, and what its tab says meanwhile. On a Mac that's the address of the file for
+ *  a moment, until WebKit has gone back to the page's, so the host says which page it is. */
+const whereabouts = ({ id, page }) => [page || addressOf(id), addressOf(id)];
 
 const addressOf = (id) => S.tabs.get(id)?.url ?? miniAt(id);
 
@@ -69,12 +74,12 @@ const isWeb = (url) => /^https?:/i.test(url ?? '');
 
 /** A page that a tool had has started a file. Whether that's the owner's doing or still the tool's can't be
  *  told, so it was kept back, and they can have the page afresh. */
-export function withheld({ id, url }) {
+export function withheld({ id, url, page }) {
   // They have gone somewhere else in it since.
   if (!marked(id)) return;
-  const at = addressOf(id);
+  const at = whereabouts({ id, page });
   // One that only opened for the file is at no page of its own. There's the file's address, or the page before.
-  stopped.set(id, { at, url: [at, url, addressOf(S.tabs.get(id)?.from)].find(isWeb) ?? at });
+  stopped.set(id, { at, url: [...at, url, addressOf(S.tabs.get(id)?.from)].find(isWeb) ?? at[0] });
   changed();
 }
 
@@ -199,7 +204,7 @@ function front() {
     // A tab that a page has opened is kept out of sight at first: see app.js.
     if (tab?.held) continue;
     // Gone, or somewhere else, or at the same place afresh.
-    if ((!tab && !miniAt(id)) || addressOf(id) !== at || !marked(id)) stopped.delete(id);
+    if ((!tab && !miniAt(id)) || !at.includes(addressOf(id)) || !marked(id)) stopped.delete(id);
     else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url };
   }
   return null;
