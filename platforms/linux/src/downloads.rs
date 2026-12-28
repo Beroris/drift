@@ -99,15 +99,18 @@ pub fn begun(download: &webkit::Download) {
         });
         match kind {
             Some(Some(to)) => download.set_destination(&to.to_string_lossy()),
-            Some(None) => ask(download, suggested),
-            None if had => {
-                crate::agents::withheld(&from);
+            _ if had => {
+                // Its tab may have another page by now.
+                if !download.web_view().and_downcast::<Sheet>().is_some_and(|sheet| sheet.over()) {
+                    crate::agents::withheld(&from, &download.request().and_then(|request| request.uri()).unwrap_or_default());
+                }
                 download.cancel();
             }
-            None if over => {
+            _ if over => {
                 log!("a file from a tool's tab that has closed was stopped");
                 download.cancel();
             }
+            Some(None) => ask(download, suggested),
             None => settle(download, suggested),
         }
         true

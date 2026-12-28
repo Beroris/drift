@@ -92,6 +92,7 @@ on('context', (message) => {
   const link = /^(https?|file|ftp):/i.test(message.link) ? message.link : '';
   const picture = message.kind === 'image' && /^(https?|file|data|blob):/i.test(message.source) ? message.source : '';
   const open = (url, more = {}) => model.newTab(url, { opener: id, ...more });
+  const had = model.marked(id);
   const items = [];
 
   if (!editable && !selection) {
@@ -106,15 +107,15 @@ on('context', (message) => {
   }
   if (link) {
     items.push(
-      { label: 'Open link in new tab', icon: 'newtab', run: () => open(link) },
-      { label: 'Open link in background', icon: 'behind', run: () => open(link, { behind: true }) },
+      { label: 'Open link in new tab', icon: 'newtab', run: () => open(link, { had }) },
+      { label: 'Open link in background', icon: 'behind', run: () => open(link, { behind: true, had }) },
       { label: 'Open link in split view', icon: 'split', keys: clickFor('split'), run: () => openBeside(link, id) },
-      { label: 'Glance at link', icon: 'expand', keys: clickFor('glance'), run: () => model.openGlance(link, id, { x: message.x / devicePixelRatio - 24, y: message.y / devicePixelRatio - 10, w: 48, h: 20, page: true }) },
+      { label: 'Glance at link', icon: 'expand', keys: clickFor('glance'), run: () => model.openGlance(link, id, { x: message.x / devicePixelRatio - 24, y: message.y / devicePixelRatio - 10, w: 48, h: 20, page: true }, had) },
       !S.private && /^https?:/i.test(link) && { label: 'Open link in private window', icon: 'private', run: () => send('private.open', { urls: [link] }) },
       null,
     );
   }
-  if (picture) items.push({ label: 'Open image in new tab', icon: 'image', run: () => open(picture) }, null);
+  if (picture) items.push({ label: 'Open image in new tab', icon: 'image', run: () => open(picture, { had }) }, null);
 
   const engine = rows(message.items ?? []);
   if (selection.trim()) {

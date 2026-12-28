@@ -455,10 +455,10 @@ function listUnder(home, opener, id) {
 /** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
  *  top of the workspace's list with the row above the tabs, the end with it below or hidden. A site
  *  with a workspace of its own opens there, unless `into` says where. `jar` is whose sign-ins the
- *  page has been made with already. One that comes of a page an AI tool `had` is marked as that was. */
+ *  page has been made with already, and `had` whether it comes of a page that's `marked`. */
 export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null, had = false } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
-  if (had || S.tabs.get(opener)?.had) tab.had = true;
+  if (had) tab.had = true;
   S.tabs.set(tab.id, tab);
   const from = opener ? spaceOf(opener) : shut(space()) ? S.spaces.find((each) => !shut(each)) ?? space() : space();
   const home = into ?? routeFor(tab.url, opener) ?? from;
@@ -487,6 +487,13 @@ export function aiTab(id, url, client, { made = false } = {}) {
   changed();
   return tab;
 }
+
+/** The mini windows whose pages an AI tool had, by id: see mini.js. */
+export const hadMinis = new Set();
+
+/** Whether a page is an AI tool's, or was one. What a link on it leads to is marked as well, whoever presses
+ *  it: the tool may have had a hand in the link. Its files are kept from the owner's folder. */
+export const marked = (id) => !!(S.tabs.get(id)?.ai || S.tabs.get(id)?.had) || hadMinis.has(id);
 
 /** Whether a tab is an AI tool's own. */
 export const isAi = (id) => !!S.tabs.get(id)?.ai;
@@ -651,14 +658,16 @@ export function reopen(last = S.closed.findLast((each) => !shut(S.spaces.find((o
   changed();
 }
 
-export function navigate(id, url) {
+/** Sends a tab to an address. `chosen` is whether that's the owner's own choice, as it is but for a pinned
+ *  tab's own address, which may be one that an AI tool was at. */
+export function navigate(id, url, chosen = true) {
   const tab = S.tabs.get(id);
   if (!tab) return;
   // Sent somewhere else, it isn't the page the glance was opened from.
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   tab.url = url;
   tab.crashed = false;
-  if (tab.had) {
+  if (tab.had && chosen) {
     // What the tool did in the old page can't follow them to a new one.
     if (tab.lent) send('ai.unshare', { id });
     if (tab.loaded) free(id);
@@ -675,7 +684,7 @@ export function navigate(id, url) {
 
 export function duplicate(id) {
   const tab = S.tabs.get(id);
-  if (tab) newTab(tab.url, { opener: keeps(id) ? null : id, into: spaceOf(id), jar: jarOf(tab) });
+  if (tab) newTab(tab.url, { opener: keeps(id) ? null : id, into: spaceOf(id), jar: jarOf(tab), had: marked(id) });
 }
 
 /** How loud a tab plays, from 0 to 1. `settled` is false while a slider is still being dragged:
@@ -797,7 +806,7 @@ export const isAway = (tab) => !!tab.home && bare(tab.url) !== bare(tab.home);
 export function goHome(id) {
   const tab = S.tabs.get(id);
   if (!tab?.home) return;
-  if (tab.loaded) navigate(id, tab.home);
+  if (tab.loaded) navigate(id, tab.home, false);
   else tab.url = tab.home;
   activate(id);
 }
@@ -1076,8 +1085,9 @@ export function front(id) {
 /** Opens a link in a tab beside the page it's on. False if it had to be a tab on its own. */
 export function openBeside(url, from, side = 'right') {
   const parent = under(from);
+  const had = marked(from);
   if (S.glance) closeGlance();
-  const tab = newTab(url, { opener: S.tabs.has(parent) ? parent : null, behind: true });
+  const tab = newTab(url, { opener: S.tabs.has(parent) ? parent : null, behind: true, had });
   if (splitAt(tab.id, S.tabs.has(parent) ? parent : null, side)) return true;
   activate(tab.id);
   return false;
@@ -1097,8 +1107,8 @@ export const under = (id) => glanceOf(id)?.parent ?? id;
 /** Opens a link over the current page, to look at without leaving it. It stays with that tab: it's
  *  out of sight while another is in front, and there again on coming back. `origin` is where in the
  *  window it grows from, `{ x, y, w, h }`, with `page` set if that's on the page itself and so
- *  still there when the glance is closed. */
-export function openGlance(url, from, origin = null) {
+ *  still there when the glance is closed. `had` is whether the link is on a page that's `marked`. */
+export function openGlance(url, from, origin = null, had = false) {
   // One opened from another takes its place, over the same page.
   let parent = under(from);
   if (parent !== current()?.id) {
@@ -1108,7 +1118,6 @@ export function openGlance(url, from, origin = null) {
   }
   const id = fresh();
   const jar = S.tabs.has(parent) ? jarOf(S.tabs.get(parent)) : '';
-  const had = !!(S.tabs.get(from)?.had || S.tabs.get(parent)?.had);
   if (S.glance) closeGlance();
   S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar, ...(had && { had }) });
   send('view.create', { id, url, ...jarName(jar), ...(had && { had }) });

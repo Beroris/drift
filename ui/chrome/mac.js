@@ -182,7 +182,7 @@ function start() {
   on('mac', (message) => {
     if (message.do === 'split' && /^https?:/.test(message.url ?? '')) {
       const opener = S.glance?.id === message.id ? S.glance.parent : message.id;
-      const tab = model.newTab(message.url, { opener, behind: true });
+      const tab = model.newTab(message.url, { opener, behind: true, had: model.marked(message.id) });
       if (tab && opener) model.split(opener, tab.id);
     }
     // Finding, from the shortcut or the address bar's command, perhaps with what to look for.

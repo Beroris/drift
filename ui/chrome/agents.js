@@ -9,7 +9,7 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate } from './model.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked } from './model.js';
 import { miniAt } from './mini.js';
 import { $, face, makeRow, updateRow, report } from './view.js';
 import { icons } from './icons.js';
@@ -28,9 +28,9 @@ const answered = new Set();
 const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' || each.kind === 'withheld' ? `${each.kind}:${each.tab}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
-/** The tab a file was kept back in, which is a tool's or was one: `{ id, url }`, with the page it came from
- *  as `from` if it only opened for the file. */
-let blocked = null;
+/** Pages that a file was kept back in, which are a tool's or were one, by id: where each was then, and what to
+ *  open for the file. The card is out while the owner is looking at one. */
+const stopped = new Map();
 /** Tabs being woken to be shared: id to request number. */
 const waking = new Map();
 
@@ -56,7 +56,7 @@ on('ai.wake', (message) => wake(message.id));
 
 on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
-  blocked = { id: message.id, url: addressOf(message.id) };
+  stopped.set(message.id, { at: addressOf(message.id), url: addressOf(message.id) });
   changed();
 });
 
@@ -65,16 +65,18 @@ const addressOf = (id) => S.tabs.get(id)?.url ?? miniAt(id);
 /** Whether the owner is looking at a page: a tab's, a glance's or a mini window's. */
 const seen = (id) => showing().includes(id) || S.glance?.id === id || !!miniAt(id);
 
-// A page that a tool had has started a file. Whether that's the owner's doing or still the tool's can't be
-// told, so it's kept back, and they can have the page afresh.
-on('ai.withheld', (message) => {
-  const tab = S.tabs.get(message.id);
-  if (tab) tab.had = true;
-  const from = tab?.from && seen(tab.from) ? tab.from : null;
-  if (!seen(message.id) && !from) return;
-  blocked = { id: message.id, url: addressOf(message.id), from, there: from && addressOf(from) };
+const isWeb = (url) => /^https?:/i.test(url ?? '');
+
+/** A page that a tool had has started a file. Whether that's the owner's doing or still the tool's can't be
+ *  told, so it was kept back, and they can have the page afresh. */
+export function withheld({ id, url }) {
+  // They have gone somewhere else in it since.
+  if (!marked(id)) return;
+  const at = addressOf(id);
+  // One that only opened for the file is at no page of its own. There's the file's address, or the page before.
+  stopped.set(id, { at, url: [at, url, addressOf(S.tabs.get(id)?.from)].find(isWeb) ?? at });
   changed();
-});
+}
 
 // The tool has gone. A tab of its that the owner is looking at becomes the owner's.
 on('ai.close', (message) => {
@@ -180,21 +182,16 @@ function likely(tabs, { site, words }) {
   return best?.id ?? null;
 }
 
-/** What the card is about now. Word of a stopped download comes last, and goes with its tab. */
+/** What the card is about now. Word of a stopped download comes last, and goes with its page. */
 function front() {
-  if (!S.ai.on) return null;
-  if (waiting[0]) return waiting[0];
-  if (!blocked) return null;
-  const tab = S.tabs.get(blocked.id);
-  // A tab a page has opened is kept out of sight at first: see app.js.
-  if (tab?.held) return null;
-  const { id, url, from, there } = blocked;
-  // Gone somewhere else, it isn't the page the card is about.
-  if ((seen(id) && addressOf(id) === url) || (from && seen(from) && addressOf(from) === there)) {
-    if (!tab?.ai) return { kind: 'withheld', tab: id, url: url || there };
-    return { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' };
+  if (S.ai.on && waiting[0]) return waiting[0];
+  for (const [id, { at, url }] of stopped) {
+    const tab = S.tabs.get(id);
+    // A tab that a page has opened is kept out of sight at first: see app.js.
+    if (tab?.held) continue;
+    if ((!tab && !miniAt(id)) || addressOf(id) !== at) stopped.delete(id);
+    else if (seen(id)) return tab?.ai ? { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' } : { kind: 'withheld', tab: id, url };
   }
-  blocked = null;
   return null;
 }
 
@@ -285,13 +282,12 @@ card.addEventListener('click', (event) => {
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
   if (now.kind === 'blocked' || now.kind === 'withheld') {
-    blocked = null;
-    // A tab that only opened for the file has nothing in it to keep.
-    const tab = S.tabs.get(now.tab);
+    stopped.delete(now.tab);
     if (what === 'yes') {
-      if (now.kind === 'withheld' && tab?.from && !tab.title) {
-        navigate(tab.id, now.url);
-        activate(tab.id);
+      // A tab that only opened for the file, and never had a page, has nothing in it to keep.
+      if (now.kind === 'withheld' && S.tabs.get(now.tab)?.popup) {
+        navigate(now.tab, now.url);
+        activate(now.tab);
       } else newTab(now.url);
     }
     return changed();

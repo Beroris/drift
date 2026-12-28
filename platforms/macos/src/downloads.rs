@@ -100,9 +100,8 @@ fn tick() {
     after(EVERY, tick);
 }
 
-/// WebKit has begun to download something for a page. `asked` is whether the owner picked that from the
-/// page's right-click menu.
-pub fn started(web: &WKWebView, download: &WKDownload, asked: bool) {
+/// WebKit has begun to download something for a page.
+pub fn started(web: &WKWebView, download: &WKDownload) {
     let Some(mtm) = MainThreadMarker::new() else { return };
     unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*pages::delegate(mtm)))) };
     let tab = app(|app| app.id_of(web)).unwrap_or_default();
@@ -110,11 +109,11 @@ pub fn started(web: &WKWebView, download: &WKDownload, asked: bool) {
     if crate::agents::owns(&tab) {
         return fetch::started(&tab, download);
     }
-    if !asked && crate::agents::had(&tab) {
-        crate::agents::withheld(&tab);
+    let url = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
+    if crate::agents::had(&tab) {
+        crate::agents::withheld(&tab, &url);
         return unsafe { download.cancel(None) };
     }
-    let url = unsafe { download.originalRequest() }.map(|request| util::url_text(request.URL().as_deref())).unwrap_or_default();
     let count = COUNT.with(|count| count.replace_with(|count| *count + 1));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_millis()).unwrap_or(0);
     going(|going| going.push(Going { name: format!("d{now:x}{count}"), tab: tab.clone(), url, path: None, task: Some(download.retain()), rest: None, state: "going", got: 0, total: -1 }));

@@ -89,7 +89,7 @@ define_class!(
             let main = unsafe { response.isForMainFrame() };
             let id = page_id(web).unwrap_or_default();
             let policy = if (unsafe { !response.canShowMIMEType() } && !error) || (attachment && main) {
-                if kept_back(&id, main) { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
+                if kept_back(&id, main, &util::url_text(unsafe { response.response() }.URL().as_deref())) { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
             } else {
                 WKNavigationResponsePolicy::Allow
             };
@@ -162,12 +162,12 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn action_download(&self, web: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
-            downloads::started(web, download, false);
+            downloads::started(web, download);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn response_download(&self, web: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
-            downloads::started(web, download, false);
+            downloads::started(web, download);
         }
     }
 
@@ -304,7 +304,7 @@ define_class!(
         /// A download started from WebKit's own right-click menu ("Download Linked File").
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_download(&self, web: &WKWebView, download: &WKDownload) {
-            downloads::started(web, download, true);
+            downloads::started(web, download);
         }
     }
 );
@@ -356,7 +356,7 @@ define_class!(
 /// Whether a file that a tab has started is to be kept from the owner's folder: an AI tool's tab downloads
 /// nothing by itself, nor does one whose page was a tool's. `main` is whether it's the page itself that would
 /// have been the file.
-fn kept_back(id: &str, main: bool) -> bool {
+fn kept_back(id: &str, main: bool, address: &str) -> bool {
     if agents::owns(id) {
         // One in a frame can be an advertisement's, and says nothing about what a tool clicked.
         if main || !fetch::expects(id) {
@@ -366,7 +366,7 @@ fn kept_back(id: &str, main: bool) -> bool {
     }
     let kept = agents::had(id);
     if kept {
-        agents::withheld(id);
+        agents::withheld(id, address);
     }
     kept
 }
@@ -426,7 +426,7 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
     }
     if unsafe { action.shouldPerformDownload() } {
         let whole = source.as_ref().is_some_and(|frame| unsafe { frame.isMainFrame() });
-        let kept = page.as_ref().is_some_and(|id| kept_back(id, whole));
+        let kept = page.as_ref().is_some_and(|id| kept_back(id, whole, &address));
         return if kept { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Download };
     }
     let Some(Target::Page(id)) = target else {
@@ -533,7 +533,7 @@ pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: O
     // It belongs to the workspace of the page it came from, sign-ins and all.
     let jar = app(|app| app.jars.get(opener).cloned()).unwrap_or_default();
     crate::jars::put(&id, &jar);
-    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai, "fresh": agents::had(&id) }));
+    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai, "had": agents::had(&id) }));
     // A page WebKit is waiting for loads by itself, once it has its view.
     let web = web::create_page(&id, if config.is_some() { None } else { Some(address) }, config);
     later(crate::window::arrange);
@@ -594,7 +594,7 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
         let jar = app(|app| app.jars.get(&opener).cloned()).unwrap_or_default();
         crate::jars::put(&id, &jar);
         mini::open(&id, &opener, &shape, mtm);
-        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true, "had": agents::had(&id) }));
         let made = web::create_page(&id, None, Some(config))?;
         mini::fill(&id);
         return Some(Retained::into_super(made));

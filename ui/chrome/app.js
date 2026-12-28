@@ -102,6 +102,8 @@ on('init', (message) => {
 on('ai', (message) => {
   if (message.on) import('./agents.js');
 });
+// A tab a tool had says why a file was kept back, whether or not they're still on.
+on('ai.withheld', (message) => import('./agents.js').then((agents) => agents.withheld(message)));
 
 on('view', (message) => {
   const tab = S.tabs.get(message.id);
@@ -167,13 +169,13 @@ on('opened', (message) => {
     // The host's page has the opener's sign-ins, so the link is opened afresh with its own.
     send('view.close', { id: message.id });
     // What a tool may still be behind stays so, though the tab is another.
-    const sent = model.newTab(message.url, { into: route, behind, had: message.fresh });
+    const sent = model.newTab(message.url, { into: route, behind, had: message.had });
     if (behind) toast(`Opened in ${route.name}`, 2200, 'globe');
     else sent.from = opener;
     return;
   }
   const jar = model.jarOf(S.tabs.get(opener) ?? { jar: '' });
-  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar, had: message.fresh });
+  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar, had: message.had });
   tab.popup = fromWeb;
   if (message.behind) tab.from = null;
   if (fromWeb && !message.behind) {
@@ -216,7 +218,7 @@ on('open', (message) => {
 /** Where the host says a link is on the page, for a glance to grow out of and go back to. */
 const onPage = (at) => (at ? { x: at[0] / devicePixelRatio, y: at[1] / devicePixelRatio, w: at[2] / devicePixelRatio, h: at[3] / devicePixelRatio, page: true } : null);
 
-on('glance', (message) => model.openGlance(message.url, message.id, onPage(message.at)));
+on('glance', (message) => model.openGlance(message.url, message.id, onPage(message.at), model.marked(message.id)));
 
 function setSetting(key, value) {
   S.settings[key] = value;
@@ -396,7 +398,7 @@ function vim(what, from) {
       try {
         url = decodeURIComponent(what.slice(5));
       } catch {}
-      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: model.under(from), behind: true });
+      if (/^https?:\/\//.test(url)) model.newTab(url, { opener: model.under(from), behind: true, had: model.marked(from) });
     }
   }
 }
@@ -547,7 +549,7 @@ function splitKey(layout, side) {
 /** Glances at the link under the pointer, or the one the keyboard is on. */
 async function glanceAtLink() {
   const found = await ask('link.under', { id: S.glance?.id ?? current()?.id ?? '' });
-  if (found?.url) model.openGlance(found.url, found.id, onPage(found.at));
+  if (found?.url) model.openGlance(found.url, found.id, onPage(found.at), model.marked(found.id));
   else toast('No link under the pointer', 2200, 'link');
 }
 

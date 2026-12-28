@@ -9,7 +9,7 @@ use block2::{Block, DynBlock, RcBlock};
 use dispatch2::{DispatchData, DispatchQueue};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, CFString};
+use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopRunResult, CFRunLoopSource, CFString};
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 use objc2_security::{SecPolicy, SecTrust};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -137,11 +137,14 @@ fn no_proxy_by(script: &NSURL, url: &NSURL) -> bool {
         round.add_source(Some(&source), Some(&mode));
         let until = Instant::now() + REACHED;
         while said.get().is_none() && Instant::now() < until {
-            CFRunLoop::run_in_mode(Some(&mode), until.saturating_duration_since(Instant::now()).as_secs_f64(), true);
+            if CFRunLoop::run_in_mode(Some(&mode), until.saturating_duration_since(Instant::now()).as_secs_f64(), true) == CFRunLoopRunResult::Finished {
+                break;
+            }
         }
         source.invalidate();
     }
-    said.get().unwrap_or(true)
+    // One that never answers might have named one.
+    said.get().unwrap_or(false)
 }
 
 /// A connection, for the few things that may be done to one from another thread.

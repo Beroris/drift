@@ -64,7 +64,7 @@ async function keep(mini) {
   const { id, url, title, icon, loading, back, forward, muted, audible } = mini;
   const opener = S.tabs.has(mini.opener) ? mini.opener : null;
   if (!(await ask('mini.keep', { id }))) return (mini.going = false);
-  const tab = model.newTab(url, { id, opener, loaded: true, had: mini.had });
+  const tab = model.newTab(url, { id, opener, loaded: true, had: model.marked(id) });
   Object.assign(tab, { title, icon, loading: !!loading, back: !!back, forward: !!forward, muted: !!muted, audible: !!audible });
   model.changed();
 }
@@ -113,10 +113,14 @@ window.driftMini = {
 
 on('mini', (message) => {
   const { id } = message;
-  if (message.closed) return minis.delete(id);
+  if (message.closed) {
+    model.hadMinis.delete(id);
+    return minis.delete(id);
+  }
   if (message.opened) {
-    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, had: !!S.tabs.get(message.opener)?.had, web: /^https?:/.test(message.url) };
+    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, web: /^https?:/.test(message.url) };
     minis.set(id, mini);
+    if (message.had) model.hadMinis.add(id);
     window.open(`mini.html#${id}`, `drift-mini-${id}`);
     setTimeout(() => show(mini), HOLD);
     return;

@@ -158,7 +158,7 @@ export const DO = {
       const made = ids.flatMap((id) => {
         const tab = S.tabs.get(id);
         const copies = [];
-        for (let at = 0; at < count; at++) copies.push(model.newTab(tab.url, { opener: model.keeps(id) ? null : id, behind: true }));
+        for (let at = 0; at < count; at++) copies.push(model.newTab(tab.url, { opener: model.keeps(id) ? null : id, behind: true, had: model.marked(id) }));
         return copies;
       });
       if (made.length) model.activate(made[0].id);
@@ -247,8 +247,8 @@ export const DO = {
       for (const id of named ? ids : [front()]) {
         const tab = S.tabs.get(id);
         if (tab?.loaded) send('view.reload', { id });
-        // One that was resting only has to be loaded, which going to its own address does.
-        else if (tab) model.navigate(id, tab.url);
+        // One that was resting only has to be loaded.
+        else if (tab) model.wake(id);
       }
       const tab = current();
       if (tab) send('view.focus', { id: front() });

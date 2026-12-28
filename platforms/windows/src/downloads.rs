@@ -93,7 +93,8 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
             return crate::fetch::started(&from, &arguments);
         }
         if crate::agents::had(&from) {
-            crate::agents::withheld(&from);
+            let address = unsafe { arguments.DownloadOperation().map(|download| text(|value| download.Uri(value))) }.unwrap_or_default();
+            crate::agents::withheld(&from, &address);
             return unsafe { arguments.SetCancel(true) };
         }
         let download = unsafe { arguments.DownloadOperation()? };

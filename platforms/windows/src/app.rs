@@ -136,7 +136,7 @@ pub struct App {
     pub ui: Option<View>,
     pub views: HashMap<String, View>,
     /// Pages being made, and where each is to go once it exists.
-    pub pending: HashMap<String, Option<String>>,
+    pub pending: HashMap<String, (u64, Option<String>)>,
     /// The ones among them that are to be silent from the start.
     pub silent: std::collections::HashSet<String>,
     /// The pages from the back of the stack to the front.

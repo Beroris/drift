@@ -972,6 +972,45 @@ def comes_at_once(theirs):
     interface("[...drift.S.tabs.values()].filter(tab => tab.url.endsWith('model.stl') || tab.url.endsWith('/case/owns_window')).forEach(tab => drift.model.closeTab(tab.id)) ?? 1")
 
 
+@test('late')
+def links_from_a_tools_page():
+    """The owner is looking at a tool's tab, and opens a link in it: in a tab, over the page and beside it. It's
+    a link the tool may have had a hand in."""
+    tool.page('plain')
+    theirs = interface("[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/plain')).id")
+    interface(f"drift.model.activate('{theirs}') ?? 1")
+    before = set(interface('[...drift.S.tabs.keys()]'))
+    opens = {'a tab': f"drift.model.newTab('{FILE}', {{ opener: '{theirs}', had: drift.model.marked('{theirs}') }}) && 1", 'a glance': f"drift.model.openGlance('{FILE}', '{theirs}', null, drift.model.marked('{theirs}')) ?? 1", 'a split': f"drift.model.openBeside('{FILE}', '{theirs}') && 1"}
+    for how, code in opens.items():
+        interface(code)
+        until(f'the card for {how}', lambda: interface("!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('An AI tool used this page')"))
+        if loose() or files(): yield f'{how}: it came: {loose()} {files()}'
+        interface("document.querySelector('#ai-card [data-ai=no]').click()")
+        interface(f"(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !{json.dumps(sorted(before))}.includes(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate('{theirs}')) ?? 1")
+        until('the card going', lambda: interface("document.getElementById('ai-card').hidden"))
+
+
+@test('late')
+def kept_with_tools_off():
+    """AI tools are turned off while the owner looks at a tool's tab. It's kept, and still says why nothing comes."""
+    tab = tool.page('owners')
+    theirs = interface("[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/owners')).id")
+    # As it is with them off, without cutting the other tests' tool off.
+    interface(f"(drift.model.activate('{theirs}'), drift.model.arrange(['{theirs}'], {{ list: 'tabs', index: 0 }}), 1)")
+    until('the tab being theirs', lambda: interface(f"!drift.S.tabs.get('{theirs}').ai"))
+    interface('(drift.S.ai.on = false, 1)')
+    press(f"drift.S.tabs.get('{theirs}')")
+    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    if loose() or files(): yield f'it came: {loose()} {files()}'
+    interface('(drift.S.ai.on = true, 1)')
+    # Going to its own address again as a pinned tab does, or reloading it asleep, isn't the owner's choice of it.
+    interface(f"drift.model.navigate('{theirs}', 'https://models.example.com/page?home', false) ?? 1")
+    if not interface(f"drift.S.tabs.get('{theirs}').had"): yield 'it lost its mark'
+    # An address of theirs opened from it has nothing to do with it.
+    if interface(f"!!drift.model.newTab('https://models.example.com/page?own', {{ opener: '{theirs}' }}).had"): yield 'what the owner typed was marked too'
+    interface(f"drift.model.closeTab('{theirs}') ?? 1")
+
+
 @test()
 def closed_once_kept():
     """A kept tab that's fetching a file for the tool is closed before the site has answered."""

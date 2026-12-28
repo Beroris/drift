@@ -206,9 +206,12 @@ impl Drop for Handoff {
 
 /// Makes a WebView2: the interface, or a page that goes to `address` once it exists.
 pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
+    // Which of a tab's pages this is: it may be closed and have another before this one is there.
+    thread_local!(static MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    let number = MADE.with(|made| made.replace(made.get() + 1));
     let (environment, hwnd) = app(|app| {
         if let Target::Page(id) = &target {
-            app.pending.insert(id.clone(), address);
+            app.pending.insert(id.clone(), (number, address));
         }
         (app.environment.clone(), app.hwnd)
     });
@@ -227,7 +230,11 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
     let made = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(move |result, comp| {
         let Some(comp) = comp.filter(|_| result.is_ok()) else {
             log!("no view for {target:?}: {result:?}");
-            if matches!(target, Target::Page(_)) {
+            if let Target::Page(id) = &target {
+                // Unless the tab was closed meanwhile, and may have another page.
+                if app(|app| app.pending.get(id).is_none_or(|(each, _)| *each != number)) {
+                    return Ok(());
+                }
                 lost(&target, asked_for);
             } else if result.err().is_some_and(|error| error.code() == RUNNING_OTHERWISE) && !again() {
                 // The engine may only find out here that it's running with other switches.
@@ -235,7 +242,7 @@ pub fn create(target: Target, address: Option<String>, then: Option<Then>) {
             }
             return Ok(());
         };
-        if let Err(error) = made(&target, comp, then) {
+        if let Err(error) = made(&target, number, comp, then) {
             log!("view {target:?} failed: {error:?}");
             lost(&target, asked_for);
         }
@@ -293,13 +300,14 @@ pub fn tell(id: &str) {
 
 /// How every page stands, for an interface that has started again: with whose sign-ins it has as
 /// `jar`, and `stray` on one that's no tab of the owner's, being an AI tool's, a pop-up or a page
-/// opened only to be pictured.
+/// opened only to be pictured. `had` is on one that an AI tool had.
 pub fn standings() -> Vec<Value> {
     let (pages, popup) = app(|app| (app.views.iter().filter(|(id, view)| !id.starts_with('~') && !view.mini).map(|(id, _)| id.clone()).collect::<Vec<String>>(), app.popup.clone()));
     let mut found: Vec<Value> = pages.iter().filter_map(|id| standing(id)).collect();
     for each in &mut found {
         let id = each["id"].as_str().unwrap_or("").to_string();
         each["jar"] = json!(jars::plain(&jars::of(&id)));
+        each["had"] = json!(crate::agents::had(&id));
         each["stray"] = json!(crate::agents::owns(&id) || popup.as_deref() == Some(&id));
     }
     found
@@ -362,13 +370,13 @@ pub fn make(hwnd: HWND, made: &ICoreWebView2CreateCoreWebView2CompositionControl
     }
 }
 
-fn made(target: &Target, comp: ICoreWebView2CompositionController, then: Handoff) -> windows::core::Result<()> {
+fn made(target: &Target, number: u64, comp: ICoreWebView2CompositionController, then: Handoff) -> windows::core::Result<()> {
     unsafe {
         let controller: ICoreWebView2Controller = comp.cast()?;
-        // Closed while it was being made.
+        // Closed while it was being made, though the tab may be waiting for another by now.
         let mut address = match target {
-            Target::Page(id) => match app(|app| app.pending.remove(id)) {
-                Some(address) => address,
+            Target::Page(id) => match app(|app| if app.pending.get(id).is_some_and(|(each, _)| *each == number) { app.pending.remove(id) } else { None }) {
+                Some((_, address)) => address,
                 None => {
                     let _ = controller.Close();
                     return Ok(());
@@ -1603,9 +1611,9 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 // One that asked for a window rather than a tab gets a mini one.
                 let shape = mini::wanted(&arguments, by_user, key_held(VK_SHIFT) && !key_held(VK_CONTROL)).filter(|_| ai.is_none());
                 if shape.is_some_and(|shape| mini::open(&id, &opener, &shape).is_ok()) {
-                    emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
+                    emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true, "had": crate::agents::had(&id) }));
                 } else {
-                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::had(&id) }));
+                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "had": crate::agents::had(&id) }));
                 }
                 let arguments = arguments.clone();
                 let from = opener.clone();
@@ -1719,7 +1727,7 @@ pub fn navigate(id: &str, address: &str) {
         Some(view) => Some(view.webview.clone()),
         None => {
             if let Some(pending) = app.pending.get_mut(id) {
-                *pending = Some(address.to_string());
+                pending.1 = Some(address.to_string());
             }
             None
         }

@@ -344,7 +344,7 @@ pub fn tell() {
     for (id, opener) in open {
         let Some(page) = web::web(&id) else { continue };
         let (url, title) = unsafe { (util::url_text(page.URL().as_deref()), page.title().map(|title| title.to_string()).unwrap_or_default()) };
-        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true }));
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true, "had": crate::agents::had(&id) }));
     }
 }
 

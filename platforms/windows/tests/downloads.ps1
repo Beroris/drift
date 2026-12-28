@@ -670,6 +670,23 @@ try {
             if (Loose) { "it came: $(Loose)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
+        # The owner is looking at a tool's tab, and opens a link in it: in a tab, over the page and beside it. It's a
+        # link the tool may have had a hand in.
+        links_from_a_tools_page = {
+            Page $tool plain | Out-Null
+            $theirs = Interface "[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/plain')).id"
+            Interface "drift.model.activate($theirs) ?? 1" | Out-Null
+            Interface '(window.before = new Set(drift.S.tabs.keys())) && 1' | Out-Null
+            $opens = [ordered]@{ 'a tab' = "drift.model.newTab('$file', { opener: $theirs, had: drift.model.marked($theirs) }) && 1"; 'a glance' = "drift.model.openGlance('$file', $theirs, null, drift.model.marked($theirs)) ?? 1"; 'a split' = "drift.model.openBeside('$file', $theirs) && 1" }
+            foreach ($how in $opens.Keys) {
+                Interface $opens[$how] | Out-Null
+                Until "the card for $how" { (Interface "!document.getElementById('ai-card').hidden && document.getElementById('ai-card').textContent.includes('An AI tool used this page')") -eq 'true' }
+                if ((Loose) -or (Files)) { "${how}: it came: $(Loose) $(Files)" }
+                Interface "document.querySelector('#ai-card [data-ai=no]').click()" | Out-Null
+                Interface "(drift.S.glance && drift.model.closeGlance(), [...drift.S.tabs.keys()].filter(id => !window.before.has(id)).forEach(id => drift.model.closeTab(id)), drift.model.activate($theirs)) ?? 1" | Out-Null
+                Until 'the card going' { (Interface "document.getElementById('ai-card').hidden") -eq 'true' }
+            }
+        }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
             Until 'the owner''s page' { (Interface "[...drift.S.tabs.values()].some(tab => !tab.ai && tab.title === 'Case')") -eq 'true' }
@@ -769,7 +786,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

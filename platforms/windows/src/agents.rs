@@ -290,14 +290,17 @@ pub fn coming(id: &str, chosen: bool, marked: bool) {
 
 /// A page has opened another, which is no more the owner's doing than the first was.
 pub fn opened(id: &str, opener: &str) {
-    if had(opener) {
-        state(|state| state.had.insert(id.to_string()));
-    }
+    state(|state| {
+        // Its opener may have closed since.
+        if state.had.contains(opener) || state.past.contains(opener) {
+            state.had.insert(id.to_string());
+        }
+    });
 }
 
 /// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it.
-pub fn withheld(id: &str) {
-    emit(json!({ "e": "ai.withheld", "id": id }));
+pub fn withheld(id: &str, address: &str) {
+    emit(json!({ "e": "ai.withheld", "id": id, "url": address }));
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -481,9 +484,7 @@ pub fn closed(id: &str, kept: bool) {
         }
         state.loads.remove(id);
         state.going.remove(id);
-        if !kept {
-            state.arrived.remove(id);
-        }
+        state.arrived.remove(id);
         let mut had = false;
         for client in state.clients.values_mut() {
             let before = client.tabs.len();

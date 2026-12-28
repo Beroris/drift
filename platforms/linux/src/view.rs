@@ -406,10 +406,14 @@ fn with<T>(id: &str, act: impl FnOnce(&mut View) -> T) -> Option<T> {
 }
 
 fn listen(id: &str, sheet: &Sheet) {
+    // One that's [over](Sheet::over) says nothing more: its tab may have another page.
     let name = id.to_string();
-    sheet.connect_load_changed(move |sheet, event| loading(&name, sheet, event));
+    sheet.connect_load_changed(move |sheet, event| if !sheet.over() { loading(&name, sheet, event) });
     let name = id.to_string();
     sheet.connect_uri_notify(move |sheet| {
+        if sheet.over() {
+            return;
+        }
         // While a page is on its way, this is where it's going. That's not where the tab is.
         let now = sheet.uri().unwrap_or_default().to_string();
         let swapped = with(&name, |view| if view.going.is_none() && view.failed.is_none() && !view.address.is_empty() && view.address != now { view.address = now.clone(); true } else { false });
@@ -422,7 +426,7 @@ fn listen(id: &str, sheet: &Sheet) {
     sheet.connect_title_notify(move |sheet| {
         let title = sheet.title().unwrap_or_default().to_string();
         // The engine clears it as a page goes, and says the new one when it knows it.
-        if !title.is_empty() {
+        if !title.is_empty() && !sheet.over() {
             emit(json!({ "e": "view", "id": name, "title": title }));
         }
     });
@@ -435,15 +439,15 @@ fn listen(id: &str, sheet: &Sheet) {
         });
     }
     let name = id.to_string();
-    sheet.connect_favicon_notify(move |sheet| tell_icon(&name, sheet));
+    sheet.connect_favicon_notify(move |sheet| if !sheet.over() { tell_icon(&name, sheet) });
     let name = id.to_string();
-    sheet.connect_is_playing_audio_notify(move |sheet| emit(json!({ "e": "view", "id": name, "audible": sheet.is_playing_audio() })));
+    sheet.connect_is_playing_audio_notify(move |sheet| if !sheet.over() { emit(json!({ "e": "view", "id": name, "audible": sheet.is_playing_audio() })) });
     let name = id.to_string();
-    sheet.connect_is_muted_notify(move |sheet| emit(json!({ "e": "view", "id": name, "muted": sheet.is_muted() })));
+    sheet.connect_is_muted_notify(move |sheet| if !sheet.over() { emit(json!({ "e": "view", "id": name, "muted": sheet.is_muted() })) });
     for full in [true, false] {
         let name = id.to_string();
-        let changed = move |_: &Sheet| {
-            if full && crate::agents::keeps(&name, "the whole screen") {
+        let changed = move |sheet: &Sheet| {
+            if sheet.over() || full && crate::agents::keeps(&name, "the whole screen") {
                 return true;
             }
             let name = name.clone();
@@ -456,9 +460,12 @@ fn listen(id: &str, sheet: &Sheet) {
         if full { sheet.connect_enter_fullscreen(changed) } else { sheet.connect_leave_fullscreen(changed) };
     }
     let name = id.to_string();
-    sheet.connect_close(move |_| gone(&name));
+    sheet.connect_close(move |sheet| if !sheet.over() { gone(&name) });
     let name = id.to_string();
-    sheet.connect_web_process_terminated(move |_, reason| {
+    sheet.connect_web_process_terminated(move |sheet, reason| {
+        if sheet.over() {
+            return;
+        }
         log!("page {name}: process went: {reason:?}");
         // One that ends again as soon as it's back is left alone: that could go on for ever.
         let (address, again) = with(&name, |view| {
@@ -476,7 +483,10 @@ fn listen(id: &str, sheet: &Sheet) {
         }
     });
     let name = id.to_string();
-    sheet.connect_mouse_target_changed(move |_, hit, _| {
+    sheet.connect_mouse_target_changed(move |sheet, hit, _| {
+        if sheet.over() {
+            return;
+        }
         let link = hit.link_uri().unwrap_or_default().to_string();
         if with(&name, |view| std::mem::replace(&mut view.link, link.clone()) != link) == Some(true) && app(|app| app.settings.get("statusBar").and_then(Value::as_bool).unwrap_or(true)) {
             emit(json!({ "e": "hover", "id": name, "url": link }));
@@ -489,16 +499,24 @@ fn listen(id: &str, sheet: &Sheet) {
     let name = id.to_string();
     sheet.connect_context_menu(move |sheet, menu, hit| crate::menu::asked(&name, sheet, menu, hit));
     let name = id.to_string();
-    sheet.connect_load_failed(move |_, _, address, error| failed(&name, address, error));
+    sheet.connect_load_failed(move |sheet, _, address, error| sheet.over() || failed(&name, address, error));
     let name = id.to_string();
-    sheet.connect_load_failed_with_tls_errors(move |_, address, certificate, errors| {
+    sheet.connect_load_failed_with_tls_errors(move |sheet, address, certificate, errors| {
+        if sheet.over() {
+            return true;
+        }
         log!("certificate of {address}: {errors:?}");
         let (number, code) = doubted(errors);
         show_failure(&name, address, Some(certificate.clone()), code, json!({ "error": number }));
         true
     });
     let name = id.to_string();
-    sheet.connect_permission_request(move |_, request| permit::asked(&name, request));
+    sheet.connect_permission_request(move |sheet, request| {
+        if sheet.over() {
+            request.deny();
+        }
+        sheet.over() || permit::asked(&name, request)
+    });
     let name = id.to_string();
     sheet.connect_query_permission_state(move |_, query| permit::queried(&name, query));
     limit(id, sheet);
@@ -517,7 +535,10 @@ fn limit(id: &str, sheet: &Sheet) {
     use crate::agents;
     use webkit::ScriptDialogType as Dialog;
     let name = id.to_string();
-    sheet.connect_script_dialog(move |_, dialog| {
+    sheet.connect_script_dialog(move |sheet, dialog| {
+        if sheet.over() {
+            return true;
+        }
         if !agents::owns(&name) {
             return false;
         }
@@ -818,9 +839,9 @@ pub fn decided(id: &str, decision: &webkit::PolicyDecision, kind: webkit::Policy
             let Some(sheet) = make_page(&new, None) else { return };
             crate::agents::opened(&new, &from);
             if shift && !ctrl && mini::open(&new, &from, None) {
-                emit(json!({ "e": "mini", "id": new, "opener": from, "url": address, "opened": true }));
+                emit(json!({ "e": "mini", "id": new, "opener": from, "url": address, "opened": true, "had": crate::agents::had(&new) }));
             } else {
-                emit(json!({ "e": "opened", "id": new, "opener": from, "url": address, "user": true, "behind": !shift, "sized": false, "fresh": crate::agents::had(&new) }));
+                emit(json!({ "e": "opened", "id": new, "opener": from, "url": address, "user": true, "behind": !shift, "sized": false, "had": crate::agents::had(&new) }));
             }
             sheet.load_request(&request);
         });
@@ -899,9 +920,9 @@ fn opened(opener: &str, sheet: &Sheet, action: &webkit::NavigationAction) -> Opt
         let sized = place.is_some_and(|place| place.width() > 0 && place.height() > 0 && !usual.contains(&(place.width(), place.height())));
         let small = by_user && !tools && (sized || (shift && !ctrl));
         if small && mini::open(&id, &opener, place.filter(|_| sized)) {
-            emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
+            emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true, "had": crate::agents::had(&id) }));
         } else {
-            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::had(&id) }));
+            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "had": crate::agents::had(&id) }));
         }
     };
     let ready = tell.clone();
