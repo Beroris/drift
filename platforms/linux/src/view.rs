@@ -282,7 +282,7 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
     let policies = webkit::WebsitePolicies::builder().autoplay(if autoplay { webkit::AutoplayPolicy::Allow } else { webkit::AutoplayPolicy::AllowWithoutSound }).build();
     dress(false);
     dress(true);
-    let sheet = Sheet::new(target, Making { session: &session, context: &context, manager: &manager, settings: &settings(false), policies: Some(&policies), related: opener });
+    let sheet = Sheet::new(target, Making { session: &session, context: &context, manager: &manager, settings: &settings(crate::agents::owns(id)), policies: Some(&policies), related: opener });
     if opener.is_none() {
         // The interface's grey until something has come, so an opening tab doesn't glare in the dark.
         let shade = f32::from(crate::app::ground(app(|app| app.dark))) / 255.0;
@@ -303,7 +303,7 @@ fn make_page(id: &str, opener: Option<&Sheet>) -> Option<Sheet> {
         app(|app| app.vim = Some(binds));
     }
     crate::onepassword::made(id);
-    crate::agents::made(id, &sheet);
+    crate::agents::made(id);
     crate::rest::made(id, &sheet);
     // A tab that was turned down before its page was made.
     if let Some(level) = app(|app| app.volumes.get(id).copied()) {
