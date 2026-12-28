@@ -312,6 +312,9 @@ pub fn command(from: &Target, message: Value) {
             window::arrange();
             window::place_lights();
         }
+        // The pages are where the last layout put them, on the screen itself: what's asked of the
+        // system in one frame is drawn by the end of the next.
+        "layout.placed" => app::after(40, move || answer(Value::Null)),
         "view.create" => {
             if !app(|app| app.views.contains_key(&id)) {
                 let address = message.get("url").and_then(Value::as_str).map(str::to_string);

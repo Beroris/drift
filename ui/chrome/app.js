@@ -41,6 +41,7 @@ import { drawLock, watchIdle, lockNow, focusLock } from './lock.js';
 import { redrawMinis } from './mini.js';
 import { mac, linux, typed as typedHere } from '../shared/platform.js';
 import './linux.js';
+import { finds, openFind, closeFind, findStep } from './find.js';
 import { fillIn, lendFill } from './pass.js';
 
 const app = $('app');
@@ -309,8 +310,9 @@ on('quit', () => {
 async function took(tab, combo, press = combo) {
   const held = press.split('+');
   const letter = held.pop().toUpperCase();
+  const f = /^F(\d+)$/.exec(letter)?.[1];
   const shift = held.includes('shift');
-  const asked = inPage(tab.id, offerKey, shift ? letter : letter.toLowerCase(), `Key${letter}`, letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift, held.includes('meta'));
+  const asked = inPage(tab.id, offerKey, shift || f ? letter : letter.toLowerCase(), f ? letter : `Key${letter}`, f ? 111 + Number(f) : letter.charCodeAt(0), held.includes('ctrl'), held.includes('alt'), shift, held.includes('meta'));
   return (await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 250, false))])) === true;
 }
 
@@ -477,6 +479,7 @@ function shortcut(combo, asItBegan = false) {
       else if (S.popup) closePopup();
       else if (hideCard()) return true;
       else if (brainOpen()) stepOut();
+      else if (closeFind()) return true;
       else if (S.glance) model.closeGlance();
       else if (clearPicked()) return true;
       else if (S.side.compact && app.classList.contains('peek')) peek(false);
@@ -525,6 +528,11 @@ function shortcut(combo, asItBegan = false) {
     case 'ctrl+shift+a': if (!linux) openPage('extensions'); return true;
     case 'ctrl+,': openPage('settings'); return true;
     case 'ctrl+shift+delete': openPage('settings', 'privacy'); return true;
+    // Elsewhere the host sees to these itself.
+    // An extension that asked for one of these has it.
+    case 'ctrl+f': if (!finds || extensionKey(combo)) break; openFind(); return true;
+    case 'f3': case 'ctrl+g': if (!finds || extensionKey(combo)) break; findStep(); return true;
+    case 'shift+f3': case 'ctrl+shift+g': if (!finds || extensionKey(combo)) break; findStep(false); return true;
     case 'f11': send('win.fullscreen', { on: !S.window.fullscreen }); return true;
     // Only ever seen here, when the interface has the keyboard: pages handle these themselves.
     case 'ctrl+r': case 'f5': if (tab) send('view.reload', { id: tab.id }); return true;

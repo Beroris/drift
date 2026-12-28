@@ -555,7 +555,7 @@ export function toast(text, time = 2200, icon = 'check') {
   box.querySelector('.glyph').innerHTML = icons[icon] ?? '';
   // At the top right, under whatever else is showing there: the offer to add an extension, the
   // page tools' card, or word of an update.
-  const over = [$('offer'), $('toolcard'), $('update')].filter((each) => each && !each.hidden && !each.classList.contains('leaving'));
+  const over = [$('offer'), $('toolcard'), $('update'), $('finder')].filter((each) => each && !each.hidden && !each.classList.contains('leaving'));
   box.style.top = `${Math.max(18, ...over.map((each) => Math.round(each.getBoundingClientRect().bottom) + 8))}px`;
   clearTimeout(toast.timer);
   clearTimeout(toast.gone);
