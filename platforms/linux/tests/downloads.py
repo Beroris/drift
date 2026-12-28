@@ -283,8 +283,9 @@ worked = lambda to: f"<script>let on=()=>document.body.insertAdjacentHTML('befor
 case('worker', worked(FILE), 'is saved', 'model.stl', site='worker.example.com')
 case('worker_own', worked('/model.stl'), 'is saved', 'model.stl', site='worker.example.com')
 case('frame_first', button(f"let f=document.createElement('iframe');f.src='https://evil.example.org/quiet';document.body.append(f);setTimeout(()=>location='{FILE}',300)"), 'is saved', 'model.stl', never='HOME')
+pages.update(opens_one=button("window.open('/page')"))
 pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('https://example.net/model.stl'), own_popup=QUIET + button("window.open('/model.stl')"),
-             opens=button("let w=window.open('https://models.example.com/case/opened');setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"))
+             opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"))
 pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
@@ -592,11 +593,21 @@ def sent_by_its_opener():
     tab = tool.page('opens', 'evil.example.org')
     tool.call('click', **at(tab))
     opened = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models', tool.call('list_tabs')))[1]
+    time.sleep(1.6)
     for _ in range(3):
         said = tool.call('download', **at(opened))
         if 'openers.stl' in said or any('openers' in name for name in files()): yield f'took it for the page\'s own: {said}'
         if 'asking them now' in said: yield f'put it to the owner: {said}'
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
+
+
+@test()
+def window_of_its_own():
+    """A page of a tool's opens a window, which becomes another tab of the tool's."""
+    tab = tool.page('opens_one')
+    tool.call('click', **at(tab))
+    until('its page', lambda: re.search(r'"url": "https://models\.example\.com/page"', tool.call('list_tabs')))
+    if files() or loose(): yield 'something was saved'
 
 
 @test()

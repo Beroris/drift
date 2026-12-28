@@ -573,7 +573,8 @@ fn turned_down(id: &str, address: &str) {
 }
 
 /// A page is setting off for `address`. Says whether to stop it: a tool's own tab only goes to
-/// web pages. A shared tab that leaves the site it was shared on stops being shared.
+/// web pages. A shared tab that leaves the site it was shared on stops being shared. When another page
+/// sends it, the engine can't say where yet: then [`committed`] sees to it.
 pub fn starting(id: &str, address: &str) -> bool {
     let used = state(|state| {
         let used = state.clients.values().flat_map(|client| client.tabs.iter()).any(|tab| tab.id == id);
@@ -582,7 +583,7 @@ pub fn starting(id: &str, address: &str) -> bool {
         }
         used
     });
-    (used || glimpse(id)) && !stays(id, address)
+    !address.is_empty() && (used || glimpse(id)) && !stays(id, address)
 }
 
 /// A page has arrived at `address`, however it got there. Says whether it may stay: it's where
