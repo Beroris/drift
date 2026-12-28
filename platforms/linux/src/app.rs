@@ -68,6 +68,12 @@ pub struct View {
     pub ended: Option<std::time::Instant>,
     /// Where it's on its way to, until it has arrived.
     pub going: Option<String>,
+    /// Whether the engine has set off for that. When a page goes somewhere by itself, `going` is still the
+    /// address of that page until the site has answered.
+    pub begun: bool,
+    /// Where it was going has just come to nothing. The engine then says it has finished as well, of the
+    /// page that's still there.
+    pub broke: bool,
     /// Drift sent it where it's going, rather than the page that was there.
     pub sent: bool,
     /// A website opened it, and it has only gone where that website sent it.

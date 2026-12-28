@@ -141,6 +141,7 @@ class Web(http.server.BaseHTTPRequestHandler):
             self.head(200, {**STL, 'Content-Length': 200000, 'Accept-Ranges': 'bytes', 'ETag': '"one"'}); self.pour(100000, 20000, 0.05)
         elif plain == '/drip': self.head(200, {**STL, 'Content-Length': 900000}); self.pour(900000, 200)
         elif plain == '/wait': time.sleep(2.5); self.say(headers={'Location': 'https://cdn.example.net/after.stl'}, status=302)
+        elif plain == '/waits_itself': time.sleep(2.5); self.say('solid made up\nendsolid made up\n', {**STL, 'Content-Disposition': 'attachment; filename="model.stl"'})
         elif plain == '/big': self.head(200, {**STL, 'Content-Length': 150_000_000}); self.pour(150_000_000)
         elif plain == '/slow': self.head(200, {**STL, 'Content-Length': int(ask('for')) * 4000}); self.pour(int(ask('for')) * 4000, 1000)
         elif plain == '/sw.js': self.say('oninstall=()=>skipWaiting();onactivate=e=>e.waitUntil(clients.claim());onfetch=e=>e.respondWith(fetch(e.request))', text('text/javascript'))
@@ -312,6 +313,7 @@ pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
+             hurries_straight=PRESSED + goes('https://cdn.example.net/waits_itself'),
              hurries=PRESSED + goes('https://cdn.example.net/wait'), beside=PRESSED + "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>",
              overtakes=PRESSED + button(f"fetch('/clicked');setTimeout(()=>location='{FILE}',3000);setTimeout(()=>location='https://cdn.example.net/wait',3250)"),
              again=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a><script>setTimeout(()=>location='{FILE}',1000)</script>",
@@ -852,7 +854,7 @@ def pressed_too_soon():
     yield from too_soon('hasty', 'hurries')
 
 
-def too_soon(name, page):
+def too_soon(name, page, sent_on=True):
     other = let_in(name)
     tab = other.page(page)
     theirs = f"[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/{page}'))"
@@ -866,9 +868,15 @@ def too_soon(name, page):
     until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
     time.sleep(4)
     if not any('/pressed' in each for each in asked): yield 'the press never got to the page'
-    if not any('/after' in each for each in asked): yield "the tool's file never came to anything"
+    if sent_on and not any('/after' in each for each in asked): yield "the tool's file never came to anything"
     if loose() or files(): yield f'it came all the same: {loose()} {files()}'
     interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test('late')
+def pressed_too_soon_straight():
+    """The same, when the site sends the file from the address that was clicked."""
+    yield from too_soon('hastier', 'hurries_straight', sent_on=False)
 
 
 @test('late')

@@ -268,7 +268,7 @@ fn make_ui() {
 
 impl View {
     pub fn new(sheet: Sheet, manager: webkit::UserContentManager, address: String) -> Self {
-        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, sent: false, popup: false, laid: None }
+        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, begun: false, broke: false, sent: false, popup: false, laid: None }
     }
 }
 
@@ -603,7 +603,7 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
     match event {
         LoadEvent::Started | LoadEvent::Redirected => {
             // The page that says why another didn't load isn't news.
-            if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; view.going = Some(there.clone()); false }) != Some(false) {
+            if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; (view.going, view.begun, view.broke) = (Some(there.clone()), true, false); false }) != Some(false) {
                 return;
             }
             if event == LoadEvent::Started {
@@ -648,11 +648,10 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "url": there }));
         }
         LoadEvent::Finished => {
-            let going = with(id, |view| view.going.take()).flatten();
-            // The engine says it once more of the page that's still there, when what it was leaving for came to
-            // nothing. That's no arrival: it may have been a file, which is only said next.
-            let came = going.is_some();
-            let going = going.unwrap_or_default();
+            // What the page was leaving for has come to nothing, and it's still there. That's no arrival: it may
+            // have been a file, which is only said next. It may be on its way elsewhere already.
+            let came = with(id, |view| std::mem::take(&mut view.broke)) != Some(true);
+            let going = with(id, |view| if came { view.going.take() } else { None }).flatten().unwrap_or_default();
             // It says nothing of a port that isn't for web pages, and goes to a blank one instead.
             if there == "about:blank" && going.starts_with("http") {
                 return show_failure(id, &going, None, "ERR_UNSAFE_PORT", json!({}));
@@ -995,6 +994,7 @@ fn named(error: &glib::Error, online: bool) -> (u32, &'static str) {
 }
 
 fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
+    with(id, |view| view.broke = true);
     // An advertisement the content rules refused. A pop-up for it goes, and a page that was about
     // to be swapped for it stays. Somebody who asked for it is told.
     let refused = crate::block::refused(error);
@@ -1008,7 +1008,13 @@ fn failed(id: &str, address: &str, error: &glib::Error) -> bool {
     log!("page {id}: {address}: {error} ({})", error.domain().as_str());
     if stopped {
         // One that was stopped for another to load hasn't ended for whoever waits on that one.
-        let other = with(id, |view| view.going.take_if(|going| going.as_str() == address).is_none() && view.going.is_some()) == Some(true);
+        let other = with(id, |view| {
+            let other = !view.begun && view.going.as_ref().is_some_and(|going| going != address);
+            if !other {
+                view.going = None;
+            }
+            other
+        }) == Some(true);
         if !secure::ended(id, true) && !other {
             crate::agents::loaded(id, false);
         }
@@ -1098,7 +1104,7 @@ pub fn navigate(id: &str, address: &str) {
     }
     let Some(sheet) = app::sheet(id) else { return };
     // Said first, since the policy asks at once whether Drift sent it there.
-    with(id, |view| (view.going, view.sent, view.popup) = (Some(address.to_string()), true, false));
+    with(id, |view| (view.going, view.begun, view.sent, view.popup) = (Some(address.to_string()), false, true, false));
     crate::block::going(id, address);
     sheet.load_uri(address);
 }
