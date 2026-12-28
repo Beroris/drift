@@ -129,7 +129,7 @@ export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
   unsaved = 0;
-  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar });
+  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   const value = {
     v: 1,
@@ -423,7 +423,9 @@ export function titleOf(tab) {
 
 // ---------- Tabs ----------
 
-function load(tab) {
+/** Makes a tab's page. `chosen` is for one the owner sends it to themselves, which is theirs whatever the
+ *  tab's last page was: an AI tool may have had that one, and then its files are kept from them (`had`). */
+function load(tab, chosen = false) {
   if (tab.loaded || veiled(tab.id)) return;
   tab.loaded = true;
   tab.loading = true;
@@ -431,7 +433,8 @@ function load(tab) {
   tab.seen = Date.now();
   // Which of its pages this is, for an answer about an earlier one that arrives late.
   tab.made = (tab.made ?? 0) + 1;
-  send('view.create', { id: tab.id, url: tab.url || 'about:blank', ...jarName(jarOf(tab)) });
+  if (chosen) delete tab.had;
+  send('view.create', { id: tab.id, url: tab.url || 'about:blank', ...jarName(jarOf(tab)), ...(chosen && { chosen }), ...(tab.had && { had: true }) });
   if (tab.muted) send('view.mute', { id: tab.id, on: true });
   if (tab.volume < 1) send('view.volume', { id: tab.id, level: tab.volume, settled: true });
 }
@@ -452,9 +455,10 @@ function listUnder(home, opener, id) {
 /** Opens a tab. It goes just under the tab that opened it, or else where the New tab row is: the
  *  top of the workspace's list with the row above the tabs, the end with it below or hidden. A site
  *  with a workspace of its own opens there, unless `into` says where. `jar` is whose sign-ins the
- *  page has been made with already. */
-export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null } = {}) {
+ *  page has been made with already. One that comes of a page an AI tool `had` is marked as that was. */
+export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null, had = false } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
+  if (had || S.tabs.get(opener)?.had) tab.had = true;
   S.tabs.set(tab.id, tab);
   const from = opener ? spaceOf(opener) : shut(space()) ? S.spaces.find((each) => !shut(each)) ?? space() : space();
   const home = into ?? routeFor(tab.url, opener) ?? from;
@@ -620,7 +624,7 @@ export function closeTab(id, { forget = false } = {}) {
   if (keeps(id)) {
     unload(id);
   } else {
-    if (!forget && !tab.ai) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id });
+    if (!forget && !tab.ai) S.closed.push({ url: tab.url, title: tab.title, icon: tab.icon, when: Date.now(), space: here.id, at: here.tabs.indexOf(id), folder: locate(here.tabTree, id)?.folder?.id, had: tab.had });
     if (S.closed.length > 50) S.closed.shift();
     here.tabs = here.tabs.filter((other) => other !== id);
     S.tabs.delete(id);
@@ -637,7 +641,7 @@ export function reopen(last = S.closed.findLast((each) => !shut(S.spaces.find((o
   if (!last) return;
   S.closed = S.closed.filter((each) => each !== last);
   const home = S.spaces.find((each) => each.id === last.space) ?? space();
-  const tab = newTab(last.url, { into: home });
+  const tab = newTab(last.url, { into: home, had: last.had });
   tab.title = last.title;
   // Back where it was: in its folder if that's still there, above the tab that had taken its place.
   const folder = last.folder && locate(home.tabTree, last.folder)?.entry;
@@ -654,7 +658,12 @@ export function navigate(id, url) {
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   tab.url = url;
   tab.crashed = false;
-  if (tab.loaded) {
+  if (tab.had) {
+    // What the tool did in the old page can't follow them to a new one.
+    if (tab.lent) send('ai.unshare', { id });
+    if (tab.loaded) free(id);
+    load(tab, true);
+  } else if (tab.loaded) {
     tab.loading = true;
     send('view.nav', { id, url });
   } else {
@@ -1097,11 +1106,12 @@ export function openGlance(url, from, origin = null) {
     if (showing().includes(parent)) activate(parent);
     else parent = current()?.id ?? null;
   }
-  if (S.glance) closeGlance();
   const id = fresh();
   const jar = S.tabs.has(parent) ? jarOf(S.tabs.get(parent)) : '';
-  S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar });
-  send('view.create', { id, url, ...jarName(jar) });
+  const had = !!(S.tabs.get(from)?.had || S.tabs.get(parent)?.had);
+  if (S.glance) closeGlance();
+  S.tabs.set(id, { id, url, title: '', icon: '', loaded: true, loading: true, back: false, forward: false, jar, ...(had && { had }) });
+  send('view.create', { id, url, ...jarName(jar), ...(had && { had }) });
   send('view.focus', { id });
   S.glances.set(parent ?? S.space, { id, parent, origin });
   changed();

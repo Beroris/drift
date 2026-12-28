@@ -68,25 +68,8 @@ define_class!(
             if self.ivars().ui {
                 app(|app| app.pressed = Some(event.retain()));
             }
-            self.pressed();
             unsafe {
                 let _: () = msg_send![super(self), mouseDown: event];
-            }
-        }
-
-        #[unsafe(method(rightMouseDown:))]
-        fn right_mouse_down(&self, event: &NSEvent) {
-            self.pressed();
-            unsafe {
-                let _: () = msg_send![super(self), rightMouseDown: event];
-            }
-        }
-
-        #[unsafe(method(otherMouseDown:))]
-        fn other_mouse_down(&self, event: &NSEvent) {
-            self.pressed();
-            unsafe {
-                let _: () = msg_send![super(self), otherMouseDown: event];
             }
         }
 
@@ -253,13 +236,6 @@ define_class!(
 );
 
 impl WebView {
-    /// The mouse has gone down in it.
-    fn pressed(&self) {
-        if let Some(id) = app(|app| app.id_of((self as *const WebView).cast())) {
-            crate::agents::touched(&id);
-        }
-    }
-
     /// Says how much smaller it's drawn than it is, or that it isn't.
     pub fn draw_at(&self, by: Option<(f64, f64)>) {
         let by = by.filter(|(across, down)| *across > 0.0 && *down > 0.0);

@@ -331,6 +331,7 @@ pub fn command(from: &Target, message: Value) {
         }
         "view.create" => {
             if !app(|app| app.views.contains_key(&id)) {
+                crate::agents::coming(&id, on(&message, "chosen", false), on(&message, "had", false));
                 jars::put(&id, word(&message, "jar"));
             }
             view::create(&id, message.get("url").and_then(Value::as_str));
@@ -348,15 +349,9 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => {
-            crate::agents::touched(&id);
-            view::navigate(&id, word(&message, "url"));
-        }
+        "view.nav" => view::navigate(&id, word(&message, "url")),
         "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" | "view.devtools" | "view.print" => {
-            if matches!(name.as_str(), "view.back" | "view.forward" | "view.reload") {
-                crate::agents::touched(&id);
-            }
             if let Some(sheet) = app::sheet(&id) {
                 match name.as_str() {
                     "view.back" => view::back(&id),

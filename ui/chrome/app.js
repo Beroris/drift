@@ -166,15 +166,14 @@ on('opened', (message) => {
     const behind = message.behind || model.veiled(opener);
     // The host's page has the opener's sign-ins, so the link is opened afresh with its own.
     send('view.close', { id: message.id });
-    const sent = model.newTab(message.url, { into: route, behind });
     // What a tool may still be behind stays so, though the tab is another.
-    if (message.fresh) send('ai.gone', { id: sent.id, kept: true });
+    const sent = model.newTab(message.url, { into: route, behind, had: message.fresh });
     if (behind) toast(`Opened in ${route.name}`, 2200, 'globe');
     else sent.from = opener;
     return;
   }
   const jar = model.jarOf(S.tabs.get(opener) ?? { jar: '' });
-  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar });
+  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar, had: message.fresh });
   tab.popup = fromWeb;
   if (message.behind) tab.from = null;
   if (fromWeb && !message.behind) {

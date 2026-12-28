@@ -110,7 +110,7 @@ pub fn started(web: &WKWebView, download: &WKDownload, asked: bool) {
     if crate::agents::owns(&tab) {
         return fetch::started(&tab, download);
     }
-    if !asked && crate::agents::fresh(&tab) {
+    if !asked && crate::agents::had(&tab) {
         crate::agents::withheld(&tab);
         return unsafe { download.cancel(None) };
     }

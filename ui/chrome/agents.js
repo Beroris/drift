@@ -9,8 +9,9 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab } from './model.js';
-import { $, face, makeRow, updateRow, report, toast } from './view.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate } from './model.js';
+import { miniAt } from './mini.js';
+import { $, face, makeRow, updateRow, report } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
 
@@ -24,11 +25,12 @@ S.ai = { on: false, clients: [], asks: [] };
 let waiting = [];
 /** What the owner has just answered, by its card's key, until the host says it's settled. */
 const answered = new Set();
-const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' ? `blocked:${each.tab}` : `ask:${each.request}`);
+const keyOf = (each) => (each.kind === 'hello' ? `hello:${each.client}` : each.kind === 'from' ? `from:${each.site} ${each.from}` : each.kind === 'blocked' || each.kind === 'withheld' ? `${each.kind}:${each.tab}` : `ask:${each.request}`);
 /** The tab picked on the card that's out, by request. */
 const chosen = new Map();
-/** The tool's tab that the owner pressed a download in, which came to nothing. */
-let blocked = '';
+/** The tab a file was kept back in, which is a tool's or was one: `{ id, url }`, with the page it came from
+ *  as `from` if it only opened for the file. */
+let blocked = null;
 /** Tabs being woken to be shared: id to request number. */
 const waking = new Map();
 
@@ -54,13 +56,24 @@ on('ai.wake', (message) => wake(message.id));
 
 on('ai.blocked', (message) => {
   if (!showing().includes(message.id)) return;
-  blocked = message.id;
+  blocked = { id: message.id, url: addressOf(message.id) };
   changed();
 });
 
-// A tab that was a tool's has started a file that the owner didn't press for.
+const addressOf = (id) => S.tabs.get(id)?.url ?? miniAt(id);
+
+/** Whether the owner is looking at a page: a tab's, a glance's or a mini window's. */
+const seen = (id) => showing().includes(id) || S.glance?.id === id || !!miniAt(id);
+
+// A page that a tool had has started a file. Whether that's the owner's doing or still the tool's can't be
+// told, so it's kept back, and they can have the page afresh.
 on('ai.withheld', (message) => {
-  if (showing().includes(message.id)) toast('Drift stopped a file this tab started by itself. If you want it, press its button.', 5000, 'agent');
+  const tab = S.tabs.get(message.id);
+  if (tab) tab.had = true;
+  const from = tab?.from && seen(tab.from) ? tab.from : null;
+  if (!seen(message.id) && !from) return;
+  blocked = { id: message.id, url: addressOf(message.id), from, there: from && addressOf(from) };
+  changed();
 });
 
 // The tool has gone. A tab of its that the owner is looking at becomes the owner's.
@@ -89,6 +102,7 @@ on('view', (message) => {
 /** Makes a tool's tab the owner's: it joins the workspace's tabs, and the tool no longer has it. */
 function keep(tab) {
   delete tab.ai;
+  tab.had = true;
   send('ai.gone', { id: tab.id, kept: true });
   arrange([tab.id], { list: 'tabs', index: Infinity }, space());
   changed();
@@ -170,9 +184,17 @@ function likely(tabs, { site, words }) {
 function front() {
   if (!S.ai.on) return null;
   if (waiting[0]) return waiting[0];
-  const tab = S.tabs.get(blocked);
-  if (tab?.ai && showing().includes(tab.id)) return { kind: 'blocked', tab: tab.id, name: S.ai.clients.find((client) => client.tabs.includes(tab.id))?.name ?? 'an AI tool' };
-  blocked = '';
+  if (!blocked) return null;
+  const tab = S.tabs.get(blocked.id);
+  // A tab a page has opened is kept out of sight at first: see app.js.
+  if (tab?.held) return null;
+  const { id, url, from, there } = blocked;
+  // Gone somewhere else, it isn't the page the card is about.
+  if ((seen(id) && addressOf(id) === url) || (from && seen(from) && addressOf(from) === there)) {
+    if (!tab?.ai) return { kind: 'withheld', tab: id, url: url || there };
+    return { kind: 'blocked', tab: id, url, name: S.ai.clients.find((client) => client.tabs.includes(id))?.name ?? 'an AI tool' };
+  }
+  blocked = null;
   return null;
 }
 
@@ -185,8 +207,8 @@ function drawCard() {
   const key = keyOf(now);
   if (card.dataset.key !== key) {
     card.dataset.key = key;
-    card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard, blocked: blockedCard }[now.kind]();
-    card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
+    card.innerHTML = { hello: helloCard, ask: askCard, from: fromCard, blocked: blockedCard, withheld: withheldCard }[now.kind]();
+    if (now.kind !== 'withheld') card.querySelector('.who').textContent = now.kind === 'from' ? now.site : now.name;
     if (now.kind === 'from') card.querySelector('.where').textContent = now.from;
     if (now.kind === 'ask') {
       const why = card.querySelector('.why');
@@ -211,6 +233,10 @@ const helloCard = () => `<div class="top"><span class="glyph">${icons.agent}</sp
 const blockedCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text">This tab belongs to <b class="who"></b></span></div>`
   + '<p class="note">Files don\u2019t download from an AI tool\u2019s tab when you press them. Open the page in a tab of your own to get it.</p>'
   + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Open in my tabs</button></div>';
+
+const withheldCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who">An AI tool used this page</b></span></div>`
+  + '<p class="note">Drift can\u2019t tell its files from yours here, so it stopped this one. Open the page in a new tab to get it.</p>'
+  + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Open in new tab</button></div>';
 
 const fromCard = () => `<div class="top"><span class="glyph">${icons.agent}</span><span class="text"><b class="who"></b> sends its files from <b class="who where"></b></span></div>`
   + '<div class="buttons"><button class="quiet" data-ai="no">Dismiss</button><button class="primary" data-ai="yes">Allow</button></div>';
@@ -258,9 +284,16 @@ card.addEventListener('click', (event) => {
   }
   const what = event.target.closest('[data-ai]')?.dataset.ai;
   if (!what) return;
-  if (now.kind === 'blocked') {
-    blocked = '';
-    if (what === 'yes') newTab(S.tabs.get(now.tab).url);
+  if (now.kind === 'blocked' || now.kind === 'withheld') {
+    blocked = null;
+    // A tab that only opened for the file has nothing in it to keep.
+    const tab = S.tabs.get(now.tab);
+    if (what === 'yes') {
+      if (now.kind === 'withheld' && tab?.from && !tab.title) {
+        navigate(tab.id, now.url);
+        activate(tab.id);
+      } else newTab(now.url);
+    }
     return changed();
   }
   waiting.shift();

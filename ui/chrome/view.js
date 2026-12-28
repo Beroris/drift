@@ -481,7 +481,8 @@ export function report() {
   // The brain view has the pages to itself while it's there: see brain.js.
   const brain = stage.brain?.on();
   const message = {
-    panes: brain ? stage.brain.panes(scale) : [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
+    // `made` is there for a page that has taken another's place, which has to be given its own.
+    panes: brain ? stage.brain.panes(scale) : [...document.querySelectorAll('[data-view]')].map((element) => ({ id: element.dataset.view, made: S.tabs.get(element.dataset.view)?.made, ...box(element), r: Math.round(Number(element.dataset.round ?? 0) * scale), ...stage.size(element.dataset.view), ...stage.fit(element.dataset.view) })),
     // In the brain view a page may lie partly under the sidebar.
     covers: [...document.querySelectorAll(`[data-cover]:not([hidden])${brain ? ', #sidebar' : ''}`)].map(box).filter((rect) => rect.w > 0 && rect.x + rect.w > 0),
     overlay: overlays.size > 0,

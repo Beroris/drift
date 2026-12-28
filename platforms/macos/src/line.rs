@@ -9,10 +9,10 @@ use block2::{Block, DynBlock, RcBlock};
 use dispatch2::{DispatchData, DispatchQueue};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
-use objc2_core_foundation::{CFRetained, CFString};
+use objc2_core_foundation::{CFRetained, CFRunLoop, CFRunLoopSource, CFString};
 use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 use objc2_security::{SecPolicy, SecTrust};
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{CString, c_char, c_int, c_void};
 use std::io::{Error, ErrorKind, Read, Result};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::ptr::NonNull;
@@ -62,9 +62,25 @@ unsafe extern "C" {
 #[link(name = "CFNetwork", kind = "framework")]
 unsafe extern "C" {
     fn CFNetworkCopySystemProxySettings() -> *mut NSDictionary<NSString, AnyObject>;
-    fn CFNetworkCopyProxiesForURL(url: &NSURL, settings: &NSDictionary<NSString, AnyObject>) -> *mut NSArray<NSDictionary<NSString, AnyObject>>;
+    fn CFNetworkCopyProxiesForURL(url: &NSURL, settings: &NSDictionary<NSString, AnyObject>) -> *mut Ways;
+    fn CFNetworkExecuteProxyAutoConfigurationURL(script: &NSURL, url: &NSURL, done: extern "C-unwind" fn(*mut c_void, *const Ways, *const AnyObject), context: *const Context) -> *mut CFRunLoopSource;
     static kCFProxyTypeKey: &'static NSString;
     static kCFProxyTypeNone: &'static NSString;
+    static kCFProxyTypeAutoConfigurationURL: &'static NSString;
+    static kCFProxyAutoConfigurationURLKey: &'static NSString;
+}
+
+/// The ways there are to an address: straight, by a proxy, or as a script says.
+type Ways = NSArray<NSDictionary<NSString, AnyObject>>;
+
+/// What the framework hands on to the one it answers, as it lays it out itself.
+#[repr(C)]
+struct Context {
+    version: isize,
+    info: *mut c_void,
+    retain: *const c_void,
+    release: *const c_void,
+    describe: *const c_void,
 }
 
 const TLS_1_2: u16 = 0x0303;
@@ -74,15 +90,58 @@ const PREPARING: u32 = 2;
 /// The site has gone without saying that it's done, as plenty do at the end of a file.
 const LEFT_UNSAID: c_int = -9816;
 
-/// Whether this Mac goes straight to an address, and not through a proxy.
+/// Whether this Mac goes straight to an address, and not through a proxy. It may have to ask a script on the
+/// network, so it's not for the main thread.
 pub fn straight(address: &str) -> bool {
     let Some(url) = util::url(address) else { return false };
     // SAFETY: both give what's then the caller's, and take what they were made from.
     unsafe {
         let Some(settings) = Retained::from_raw(CFNetworkCopySystemProxySettings()) else { return true };
         let Some(ways) = Retained::from_raw(CFNetworkCopyProxiesForURL(&url, &settings)) else { return false };
-        ways.iter().all(|way| way.objectForKey(kCFProxyTypeKey).and_then(|kind| kind.downcast::<NSString>().ok()).is_some_and(|kind| kind.isEqualToString(kCFProxyTypeNone)))
+        ways.iter().all(|way| is_kind(&way, kCFProxyTypeNone) || scripted(&way).is_some_and(|script| no_proxy_by(&script, &url)))
     }
+}
+
+fn is_kind(way: &NSDictionary<NSString, AnyObject>, kind: &NSString) -> bool {
+    // SAFETY: it's the framework's own name.
+    way.objectForKey(unsafe { kCFProxyTypeKey }).and_then(|found| found.downcast::<NSString>().ok()).is_some_and(|found| found.isEqualToString(kind))
+}
+
+/// Where the script is that says which way to go, if it's one that does. With "Auto Proxy Discovery" on there's
+/// always one of these, whether or not the network has a script.
+fn scripted(way: &NSDictionary<NSString, AnyObject>) -> Option<Retained<NSURL>> {
+    // SAFETY: they're the framework's own names.
+    unsafe { is_kind(way, kCFProxyTypeAutoConfigurationURL).then(|| way.objectForKey(kCFProxyAutoConfigurationURLKey)).flatten()?.downcast::<NSURL>().ok() }
+}
+
+/// Whether a script leaves an address without a proxy. One that can't be had names none: macOS goes straight
+/// then too.
+fn no_proxy_by(script: &NSURL, url: &NSURL) -> bool {
+    /// What came of it: nothing yet, or whether there's no proxy.
+    type Said = std::cell::Cell<Option<bool>>;
+    extern "C-unwind" fn done(said: *mut c_void, ways: *const Ways, _: *const AnyObject) {
+        // SAFETY: it's what was handed over below, which waits for this, and there are ways or an error.
+        unsafe {
+            let straight = ways.as_ref().is_none_or(|ways| ways.iter().all(|way| is_kind(&way, kCFProxyTypeNone)));
+            (*said.cast::<Said>()).set(Some(straight));
+        }
+    }
+    let said = Said::new(None);
+    let context = Context { version: 0, info: (&raw const said).cast_mut().cast(), retain: std::ptr::null(), release: std::ptr::null(), describe: std::ptr::null() };
+    // A mode of its own, so that nothing else is run meanwhile.
+    let mode = CFString::from_static_str("app.drift.proxy");
+    // SAFETY: the source is this one's to let go of, and once it's done with nobody is answered any more.
+    unsafe {
+        let Some(source) = NonNull::new(CFNetworkExecuteProxyAutoConfigurationURL(script, url, done, &context)).map(|source| CFRetained::from_raw(source)) else { return false };
+        let Some(round) = CFRunLoop::current() else { return false };
+        round.add_source(Some(&source), Some(&mode));
+        let until = Instant::now() + REACHED;
+        while said.get().is_none() && Instant::now() < until {
+            CFRunLoop::run_in_mode(Some(&mode), until.saturating_duration_since(Instant::now()).as_secs_f64(), true);
+        }
+        source.invalidate();
+    }
+    said.get().unwrap_or(true)
 }
 
 /// A connection, for the few things that may be done to one from another thread.
@@ -324,6 +383,29 @@ mod tests {
             assert_eq!(with_sockaddr(at, |written| unsafe { from_sockaddr(written) }), Some(at.ip()));
         }
         assert_eq!(unsafe { from_sockaddr(std::ptr::null()) }, None);
+    }
+
+    #[test]
+    fn a_script_says_which_way() {
+        // Served from here, as a network's own would be.
+        let says = |words: &'static str| {
+            let ear = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = format!("http://{}/wpad.dat", ear.local_addr().unwrap());
+            std::thread::spawn(move || {
+                use std::io::Write;
+                for mut each in ear.incoming().flatten() {
+                    let _ = each.read(&mut [0; 4096]);
+                    let _ = write!(each, "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{words}", words.len());
+                }
+            });
+            no_proxy_by(&util::url(&at).unwrap(), &util::url("https://example.com/model.stl").unwrap())
+        };
+        assert!(says("function FindProxyForURL(url, host) { return 'DIRECT'; }"));
+        assert!(!says("function FindProxyForURL(url, host) { return 'PROXY 192.0.2.1:3128'; }"));
+        assert!(!says("function FindProxyForURL(url, host) { return 'PROXY 192.0.2.1:3128; DIRECT'; }"));
+        // Nobody has one there.
+        let at = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(no_proxy_by(&util::url(&format!("http://{at}/wpad.dat")).unwrap(), &util::url("https://example.com/").unwrap()));
     }
 
     #[test]

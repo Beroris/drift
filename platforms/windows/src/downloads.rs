@@ -92,7 +92,7 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
         if crate::agents::owns(&from) {
             return crate::fetch::started(&from, &arguments);
         }
-        if crate::agents::withholds(&from) {
+        if crate::agents::had(&from) {
             crate::agents::withheld(&from);
             return unsafe { arguments.SetCancel(true) };
         }

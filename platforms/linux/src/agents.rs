@@ -66,18 +66,13 @@ struct State {
     asked: u64,
     /// Tabs that were a tool's own and are being closed. Nothing they start is the owner's.
     leaving: HashSet<String>,
-    /// The tools' own tabs that have closed, and those the owner kept and closed untouched. The engine
-    /// may let a page run on for some seconds, and a file it starts then is still not the owner's doing.
+    /// The tools' own tabs whose page has closed, and those the owner kept whose page has: see [`back`].
     past: HashSet<String>,
     /// When the last of those closed.
     parted: Option<Instant>,
-    /// Tabs a tool had that are the owner's now, and that the owner hasn't pressed anything in yet: what
-    /// the tool did may still be behind a file one of them starts. True for one they have pressed something
-    /// in, but that was on its way somewhere by then and hasn't got there.
-    fresh: HashMap<String, bool>,
-    /// How many times each of those has set off for somewhere, so that the end of one going isn't taken
-    /// for the end of the next.
-    turns: HashMap<String, u32>,
+    /// Tabs whose page was a tool's, and those that a page of theirs opened. No file they start is ever put
+    /// among the owner's, whoever presses what: see [`had`].
+    had: HashSet<String>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -242,100 +237,66 @@ pub fn leaving(id: &str) -> bool {
     state(|state| state.leaving.contains(id))
 }
 
-/// A page has closed. What it still starts is nobody's: see [`past`].
-pub fn shut(id: &str) {
-    let not_theirs = !glimpse(id) && (owns(id) || fresh(id));
+/// A page has closed. Says whether it was a tool's, or was one: the engine may let it run on for some
+/// seconds, and what it still starts then is nobody's.
+pub fn shut(id: &str) -> bool {
+    let not_theirs = !glimpse(id) && (owns(id) || had(id));
     state(|state| {
         if not_theirs {
             state.past.insert(id.to_string());
             state.parted = Some(Instant::now());
         }
         state.leaving.remove(id);
-        state.fresh.remove(id);
-        state.turns.remove(id);
+        state.had.remove(id);
         state.arrived.remove(id);
     });
+    not_theirs
 }
 
-/// Whether a tab that has closed was a tool's, or never became the owner's. One that can't be named any
-/// more may have been, if such a tab has only just closed.
-pub fn past(id: &str) -> bool {
-    state(|state| state.past.contains(id) || id.is_empty() && state.parted.is_some_and(|at| at.elapsed().as_secs() < 30))
+/// Whether a page that can't be named any more may have been one of those: if one has only just closed.
+pub fn parted() -> bool {
+    state(|state| state.parted.is_some_and(|at| at.elapsed().as_secs() < 30))
 }
 
 /// A tab whose page was put away, or that's pinned and was closed, has its page again. If a tool had a hand
-/// in it, that page is one a tool chose, and it's as [`fresh`] as if the owner had only now kept it.
+/// in it, that page is one a tool chose, and no more the owner's than it was.
 fn back(id: &str) {
     let again = state(|state| state.past.remove(id));
     if again && !owns(id) {
-        state(|state| state.fresh.insert(id.to_string(), false));
+        state(|state| state.had.insert(id.to_string()));
     }
 }
 
-/// Whether a tab was a tool's, and a file it starts may still be the tool's doing and not the owner's.
-pub fn fresh(id: &str) -> bool {
-    state(|state| state.fresh.contains_key(id))
+/// Whether a tab has a page that was a tool's. What the tool did there may be behind any file it starts, at
+/// once or much later, and nothing on the page can tell that from what the owner presses. So the page keeps
+/// this for as long as it's there, and what comes of it as well. The owner gets a file by opening the page
+/// themselves: a tab they send elsewhere is given a new page, which is theirs.
+pub fn had(id: &str) -> bool {
+    state(|state| state.had.contains(id))
 }
 
-/// The owner pressed something in a page, or took it somewhere.
-pub fn touched(id: &str) {
-    if !fresh(id) {
-        return;
-    }
-    // Where the page was going already may be a file, and that isn't what they pressed.
-    // It may also have just ended because it's a file, which is only said next.
-    let ended = state(|state| state.arrived.get(id).is_some_and(|(at, ok)| !ok && at.elapsed().as_millis() < 1_000));
-    let loading = app::sheet(id).is_some_and(|sheet| sheet.is_loading());
-    if ended || loading {
-        state(|state| state.fresh.insert(id.to_string(), true));
-        // If it has set off again since, that is what has to come to an end.
-        if !loading {
-            cleared_soon(id);
-        }
-    } else {
-        state(|state| state.fresh.remove(id));
-    }
-}
-
-/// Where a tab was going when the owner first pressed something in it has come to an end, or they have
-/// sent it elsewhere.
-fn cleared(id: &str) {
+/// The interface is about to have a page made for a tab. Either the owner has sent it somewhere themselves,
+/// and the page is theirs, or it's to be marked as the one before it was, which may have been in an earlier
+/// run of Drift. See [`had`].
+pub fn coming(id: &str, chosen: bool, marked: bool) {
     state(|state| {
-        if state.fresh.get(id) == Some(&true) {
-            state.fresh.remove(id);
-        }
-    });
-}
-
-/// The same in a moment, unless it has set off for somewhere else by then.
-fn cleared_soon(id: &str) {
-    let turn = |id: &str| state(|state| state.turns.get(id).copied());
-    let (page, before) = (id.to_string(), turn(id));
-    after(1_000, move || {
-        if turn(&page) == before {
-            cleared(&page);
-        }
-    });
-}
-
-/// A tab has set off for somewhere new, so that where it was going before comes to nothing.
-pub fn sent(id: &str) {
-    cleared(id);
-    state(|state| {
-        if state.fresh.contains_key(id) {
-            *state.turns.entry(id.to_string()).or_default() += 1;
+        if chosen {
+            state.past.remove(id);
+            state.had.remove(id);
+        } else if marked {
+            state.past.insert(id.to_string());
         }
     });
 }
 
 /// A page has opened another, which is no more the owner's doing than the first was.
 pub fn opened(id: &str, opener: &str) {
-    if fresh(opener) {
-        state(|state| state.fresh.insert(id.to_string(), false));
+    if had(opener) {
+        state(|state| state.had.insert(id.to_string()));
     }
 }
 
-/// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
+/// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it.
 pub fn withheld(id: &str) {
     emit(json!({ "e": "ai.withheld", "id": id }));
 }
@@ -517,7 +478,7 @@ pub fn closed(id: &str, kept: bool) {
     let had = state(|state| {
         if kept {
             state.leaving.remove(id);
-            state.fresh.insert(id.to_string(), false);
+            state.had.insert(id.to_string());
         } else if state.clients.values().any(|client| client.tabs.iter().any(|tab| tab.id == id && tab.shared.is_none())) {
             // Its page is still there for a moment.
             state.leaving.insert(id.to_string());
@@ -793,12 +754,6 @@ fn act_in(id: &str) {
 
 /// A page has finished loading, or failed to.
 pub fn loaded(id: &str, ok: bool) {
-    if ok {
-        cleared(id);
-    } else if fresh(id) {
-        // It may have ended because it's a file, which is only said next.
-        cleared_soon(id);
-    }
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (Instant::now(), ok));
         state.loads.remove(id)

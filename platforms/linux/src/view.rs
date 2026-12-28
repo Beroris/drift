@@ -483,9 +483,9 @@ fn listen(id: &str, sheet: &Sheet) {
         }
     });
     let name = id.to_string();
-    sheet.connect_decide_policy(move |_, decision, kind| decide(&name, decision, kind));
+    sheet.connect_decide_policy(move |sheet, decision, kind| decide(&name, sheet, decision, kind));
     let name = id.to_string();
-    sheet.connect_create(move |_, action| opened(&name, action).map(|sheet| sheet.upcast()));
+    sheet.connect_create(move |sheet, action| opened(&name, sheet, action).map(|sheet| sheet.upcast()));
     let name = id.to_string();
     sheet.connect_context_menu(move |sheet, menu, hit| crate::menu::asked(&name, sheet, menu, hit));
     let name = id.to_string();
@@ -606,9 +606,6 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; (view.going, view.begun, view.broke) = (Some(there.clone()), true, false); false }) != Some(false) {
                 return;
             }
-            if event == LoadEvent::Started {
-                crate::agents::sent(id);
-            }
             if crate::agents::starting(id, &there) {
                 let sheet = sheet.clone();
                 return later(move || sheet.stop_loading());
@@ -714,9 +711,8 @@ fn gone(id: &str) {
 }
 
 /// Whether a page may go somewhere, or its answer be shown.
-fn decide(id: &str, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
-    // The page of a tool's tab that has closed may run on for a moment. It goes nowhere, and opens nothing.
-    if crate::agents::past(id) {
+fn decide(id: &str, sheet: &Sheet, decision: &webkit::PolicyDecision, kind: webkit::PolicyDecisionType) -> bool {
+    if sheet.over() {
         decision.ignore();
         return true;
     }
@@ -820,10 +816,11 @@ pub fn decided(id: &str, decision: &webkit::PolicyDecision, kind: webkit::Policy
             let new = new_id();
             jars::put(&new, &jars::of(&from));
             let Some(sheet) = make_page(&new, None) else { return };
+            crate::agents::opened(&new, &from);
             if shift && !ctrl && mini::open(&new, &from, None) {
                 emit(json!({ "e": "mini", "id": new, "opener": from, "url": address, "opened": true }));
             } else {
-                emit(json!({ "e": "opened", "id": new, "opener": from, "url": address, "user": true, "behind": !shift, "sized": false }));
+                emit(json!({ "e": "opened", "id": new, "opener": from, "url": address, "user": true, "behind": !shift, "sized": false, "fresh": crate::agents::had(&new) }));
             }
             sheet.load_request(&request);
         });
@@ -864,7 +861,7 @@ fn new_id() -> String {
 
 /// A page asks for a window: it gets a tab, or a small window if that's what it asked for. The
 /// page stays its opener, which sign-in pop-ups rely on.
-fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
+fn opened(opener: &str, sheet: &Sheet, action: &webkit::NavigationAction) -> Option<Sheet> {
     let address = action.request().and_then(|request| request.uri()).unwrap_or_default().to_string();
     let by_user = action.is_user_gesture();
     let held = gdk::ModifierType::from_bits_truncate(action.modifiers());
@@ -872,7 +869,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
     if action.frame_name().as_deref() == Some(KEYS) || address.starts_with(&format!("{}:", bridge::SCHEME)) {
         return None;
     }
-    if crate::agents::glimpse(opener) || crate::agents::leaving(opener) || crate::agents::past(opener) || crate::fetch::window(opener, &address) {
+    if sheet.over() || crate::agents::glimpse(opener) || crate::agents::leaving(opener) || crate::fetch::window(opener, &address) {
         return None;
     }
     let tools = crate::agents::owns(opener);
@@ -904,7 +901,7 @@ fn opened(opener: &str, action: &webkit::NavigationAction) -> Option<Sheet> {
         if small && mini::open(&id, &opener, place.filter(|_| sized)) {
             emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
         } else {
-            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::fresh(&id) }));
+            emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::had(&id) }));
         }
     };
     let ready = tell.clone();
@@ -1369,7 +1366,7 @@ pub fn close(id: &str) {
     crate::onepassword::closed(id);
     crate::rest::forget(id);
     crate::outlook::closed(id);
-    crate::agents::shut(id);
+    let over = crate::agents::shut(id);
     secure::forget(id);
     let view = app(|app| {
         app.volumes.remove(id);
@@ -1382,6 +1379,7 @@ pub fn close(id: &str) {
         view.manager.unregister_script_message_handler("pass", Some(WORLD));
         view.manager.unregister_script_message_handler("kept", Some(WORLD));
         view.manager.unregister_script_message_handler("heard", Some(AI_WORLD));
+        view.sheet.let_go(over);
         view.sheet.stop_loading();
         view.sheet.unparent();
     }

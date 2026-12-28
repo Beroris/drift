@@ -84,11 +84,12 @@ fn report(name: &str, download: &webkit::Download, state: &str) {
 pub fn begun(download: &webkit::Download) {
     // An AI tool's tab downloads nothing by itself: it would land in the owner's folder unasked.
     let from = tab(download);
-    if crate::agents::owns(&from) {
+    let over = download.web_view().and_downcast::<Sheet>().is_some_and(|sheet| sheet.over()) || from.is_empty() && crate::agents::parted();
+    if !over && crate::agents::owns(&from) {
         return crate::fetch::started(&from, download);
     }
     // As it sets off: the tab may have closed by the time the site answers.
-    let (fresh, past) = (crate::agents::fresh(&from), crate::agents::past(&from));
+    let had = !over && crate::agents::had(&from);
     download.connect_decide_destination(move |download, suggested| {
         let kind = KINDS.with(|kinds| {
             kinds.borrow().iter().find(|(each, _)| each == download).map(|(_, kind)| match kind {
@@ -99,11 +100,11 @@ pub fn begun(download: &webkit::Download) {
         match kind {
             Some(Some(to)) => download.set_destination(&to.to_string_lossy()),
             Some(None) => ask(download, suggested),
-            None if fresh => {
+            None if had => {
                 crate::agents::withheld(&from);
                 download.cancel();
             }
-            None if past => {
+            None if over => {
                 log!("a file from a tool's tab that has closed was stopped");
                 download.cancel();
             }

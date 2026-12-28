@@ -436,10 +436,7 @@ pub fn handle_key(event: &NSEvent) -> bool {
         // A site's own dialogs and text come first: only what Drift does there is taken.
         let open = press.cmd && !press.ctrl && !press.alt && !press.shift && chars.eq_ignore_ascii_case("o");
         let name = if open { Some("ctrl+o".to_string()) } else { keys::shortcut(press, State::default()).filter(|(_, swallow)| *swallow).map(|(name, _)| name) };
-        let Some(name) = name else {
-            crate::agents::touched(&id);
-            return false;
-        };
+        let Some(name) = name else { return false };
         crate::mini::key(&id, &name);
         return true;
     }
@@ -452,12 +449,7 @@ pub fn handle_key(event: &NSEvent) -> bool {
     let page = matches!(focus, Target::Page(_));
     let state = State { page, switching, extensions: &extensions, taken: &taken, freed: &freed, recording };
     let pressed = press.pressed();
-    let Some((name, swallow)) = keys::shortcut(press, state) else {
-        if let Target::Page(id) = &focus {
-            crate::agents::touched(id);
-        }
-        return false;
-    };
+    let Some((name, swallow)) = keys::shortcut(press, state) else { return false };
     if !swallow {
         SHARED.set(Some((event.retain(), focus.clone())));
     }

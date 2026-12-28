@@ -107,12 +107,7 @@ pub fn listen(window: &gtk::Window) {
             return if back { glib::Propagation::Stop } else { glib::Propagation::Proceed };
         }
         let Some(Target::Page(id)) = crate::stage::target_of(gtk::prelude::GtkWindowExt::focus(&window)) else { return glib::Propagation::Proceed };
-        let combo = name(plain(key, code, controller.group()), state & HELD);
-        let held = matches!(key, Key::Control_L | Key::Control_R | Key::Shift_L | Key::Shift_R | Key::Alt_L | Key::Alt_R | Key::Meta_L | Key::Meta_R | Key::Super_L | Key::Super_R);
-        if !held && combo.as_deref().is_none_or(|combo| shortcut(combo).is_none()) {
-            crate::agents::touched(&id);
-        }
-        let Some(combo) = combo else { return glib::Propagation::Proceed };
+        let Some(combo) = name(plain(key, code, controller.group()), state & HELD) else { return glib::Propagation::Proceed };
         if mini::has(&id) {
             if mini::shortcut(&combo) {
                 emit(json!({ "e": "mini", "id": id, "key": combo }));

@@ -495,7 +495,7 @@ pub fn caught(id: &str, page: &WKWebView, action: &WKNavigationAction, url: &str
 
 /// Whether something was sent on from another address, and so began before this. If that can't be told,
 /// it's taken to have been.
-pub fn sent_on(action: &WKNavigationAction) -> bool {
+fn sent_on(action: &WKNavigationAction) -> bool {
     !web::responds(action, sel!(_isRedirect)) || unsafe { msg_send![action, _isRedirect] }
 }
 

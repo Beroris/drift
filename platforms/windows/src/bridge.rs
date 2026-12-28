@@ -673,6 +673,8 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             let address = message.get("url").and_then(Value::as_str).map(str::to_string);
             if !app(|app| app.views.contains_key(&id) || app.pending.contains_key(&id)) {
+                let said = |name: &str| message.get(name).and_then(Value::as_bool).unwrap_or(false);
+                crate::agents::coming(&id, said("chosen"), said("had"));
                 jars::put(&id, word(&message, "jar"));
                 view::create(Target::Page(id), address, None);
             } else {
@@ -694,13 +696,11 @@ pub fn command(from: &Target, message: Value) {
             answer(json!(free));
         }
         "view.nav" => {
-            crate::agents::touched(&id);
             let (page, address) = (id.clone(), word(&message, "url").to_string());
             view::ready(&id, move || view::navigate(&page, &address));
         }
         "view.back" if secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" => {
-            crate::agents::touched(&id);
             if let Some(webview) = view::webview(&id) {
                 view::ready(&id, move || unsafe {
                     let _ = match name.as_str() {

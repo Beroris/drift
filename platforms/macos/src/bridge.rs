@@ -324,6 +324,7 @@ pub fn command(from: &Target, message: Value) {
         "view.create" => {
             if !app(|app| app.views.contains_key(&id)) {
                 let address = message.get("url").and_then(Value::as_str).map(str::to_string);
+                crate::agents::coming(&id, flag(&message, "chosen", false), flag(&message, "had", false));
                 crate::jars::put(&id, word(&message, "jar"));
                 web::create_page(&id, address.as_deref(), None);
             }
@@ -348,15 +349,9 @@ pub fn command(from: &Target, message: Value) {
             }
             answer(json!(free));
         }
-        "view.nav" => {
-            crate::agents::touched(&id);
-            web::navigate(&id, word(&message, "url"));
-        }
+        "view.nav" => web::navigate(&id, word(&message, "url")),
         "view.back" if crate::secure::back(&id) => {}
         "view.back" | "view.forward" | "view.reload" | "view.stop" => {
-            if name != "view.stop" {
-                crate::agents::touched(&id);
-            }
             if let Some(web) = web::web(&id) {
                 // After a crash the page loads again from where it was.
                 app(|app| {

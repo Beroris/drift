@@ -305,11 +305,6 @@ pub fn standings() -> Vec<Value> {
     found
 }
 
-/// Whether a page is on its way somewhere.
-pub fn loading(id: &str) -> bool {
-    app(|app| app.views.get(id).is_some_and(|view| view.loading))
-}
-
 /// The page has begun to load, or has finished.
 fn set_loading(id: &str, loading: bool) {
     app(|app| {
@@ -823,9 +818,6 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         let ours = std::rc::Rc::new(Ours::default());
         let files = ours.clone();
-        // Where the page set off for last, so that the end of one that was overtaken isn't taken for its end.
-        let latest = std::rc::Rc::new(std::cell::Cell::new(0u64));
-        let ended = latest.clone();
         webview.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
@@ -850,7 +842,6 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                     return Ok(());
                 }
                 crate::rest::going(&name, number);
-                latest.set(number);
                 files.coming.set(address.starts_with(bridge::SITE).then_some(number));
                 if let Some(webview) = webview.as_ref() {
                     crate::page::going(&name, webview, &address);
@@ -858,9 +849,6 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 }
                 if let Some(webview) = webview.as_ref().filter(|_| files.coming.get().is_some()) {
                     files.set(webview, true);
-                }
-                if !flag(|value| arguments.IsRedirected(value)) {
-                    crate::agents::sent(&name);
                 }
                 set_loading(&name, true);
                 emit(json!({ "e": "view", "id": name, "loading": true, "pending": address, "crashed": false }));
@@ -929,13 +917,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if secure::ended(&name, number, ok, status) {
                     return Ok(());
                 }
-                // One that was overtaken says nothing about where the page is going now.
+                set_loading(&name, false);
                 crate::rest::arrived(&name, number);
-                let last = ended.get() == number;
-                if last {
-                    set_loading(&name, false);
-                }
-                crate::agents::loaded(&name, ok, last);
+                crate::agents::loaded(&name, ok);
                 if ours.coming.get() == Some(number) {
                     ours.coming.set(None);
                 }
@@ -1075,16 +1059,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 let mut key = 0u32;
                 arguments.VirtualKey(&mut key)?;
                 let (ctrl, shift, alt) = (key_held(VK_CONTROL), key_held(VK_SHIFT), key_held(VK_MENU));
-                // One that was down before the page had the keyboard wasn't pressed in it.
-                let mut how = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
-                arguments.PhysicalKeyStatus(&mut how)?;
-                let pressed = !how.WasKeyDown.as_bool();
                 if mini::has(&name) {
                     if let Some(shortcut) = mini::shortcut(key as u16, ctrl, shift, alt) {
                         arguments.SetHandled(true)?;
                         emit(json!({ "e": "mini", "id": name, "key": shortcut }));
-                    } else if pressed {
-                        crate::agents::touched(&name);
                     }
                     return Ok(());
                 }
@@ -1093,12 +1071,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                         arguments.SetHandled(true)?;
                     }
                     emit(json!({ "e": "key", "key": shortcut, "id": name }));
-                    return Ok(());
-                }
-                if pressed && ![VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN].contains(&VIRTUAL_KEY(key as u16)) {
-                    crate::agents::touched(&name);
-                }
-                if bridge::freed(key as u16, ctrl, shift, alt)
+                } else if bridge::freed(key as u16, ctrl, shift, alt)
                     && let Ok(arguments) = arguments.cast::<ICoreWebView2AcceleratorKeyPressedEventArgs2>()
                 {
                     arguments.SetIsBrowserAcceleratorKeyEnabled(false)?;
@@ -1632,7 +1605,7 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                 if shape.is_some_and(|shape| mini::open(&id, &opener, &shape).is_ok()) {
                     emit(json!({ "e": "mini", "id": id, "opener": opener, "url": address, "opened": true }));
                 } else {
-                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::fresh(&id) }));
+                    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "fresh": crate::agents::had(&id) }));
                 }
                 let arguments = arguments.clone();
                 let from = opener.clone();

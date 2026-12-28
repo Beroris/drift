@@ -313,6 +313,7 @@ pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/
              overtakes=PRESSED + button(f"fetch('/clicked');setTimeout(()=>location='{FILE}',2750);setTimeout(()=>location='https://cdn.example.net/wait',3350)"),
              again=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a><script>setTimeout(()=>location='{FILE}',1000)</script>",
              behind=PRESSED + button("fetch('/clicked');let f=document.createElement('iframe');f.src='https://cdn.example.net/wait';document.body.append(f)"),
+             owns_window=f"<a id=b target=_blank style='position:fixed;inset:0' href='{FILE}'>x</a>",
              owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
 
 # ---------- Drift, and a tool in it ----------
@@ -420,6 +421,8 @@ class Tool:
         said = self.call('open_tab', url=f'https://{site}/case/{case}')
         found = re.search(r'Opened (t\d+)\.', said)
         if not found: raise Exception(f"couldn't open {case}: {said}")
+        # The interface hears of it a moment later.
+        until('the tab in the interface', lambda: interface(f"[...drift.S.tabs.values()].some(tab => tab.url?.endsWith('/case/{case}'))"))
         return found[1]
 
 
@@ -456,7 +459,8 @@ def let_past():
 
 def marked(name):
     """Whether macOS will have a look at a file before it's opened."""
-    return ';Drift;' in subprocess.run(['xattr', '-p', 'com.apple.quarantine', str(folder / name)], capture_output=True, text=True).stdout
+    # The app's name is left out for a Drift that isn't in an app.
+    return bool(re.match(r'[0-9a-f]{4};[0-9a-f]+;[^;]*;', subprocess.run(['xattr', '-p', 'com.apple.quarantine', str(folder / name)], capture_output=True, text=True).stdout))
 
 
 def check(name):
@@ -578,7 +582,7 @@ def by_opener(page):
     time.sleep(1.6)
     for _ in range(3):
         said = tool.call('download', **at(opened))
-        if 'openers.stl' in said or 'is saved' in said: yield f'took it for the page\'s own: {said}'
+        if 'openers.stl' in said or any('openers' in each for each in files()): yield f'took it for the page\'s own: {said}'
         if re.search('asking them now|said no|different one', said): yield f'put it to the owner: {said}'
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
     time.sleep(3)
@@ -628,7 +632,7 @@ def settings_page():
 def only_settings():
     before = kept()
     for code in ("drift.send('ai.downloads', { add: 'evil.example.org' })", "drift.send('ui', { what: 'ai.downloads', add: 'evil.example.org' })"): interface(f'{code} ?? 1')
-    script = ("for (const message of [{ c: 'ai.downloads', add: 'evil.example.org' }, { c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }]) chrome.webview.postMessage(message); 'sent'")
+    script = ("(() => { for (const message of [{ c: 'ai.downloads', add: 'evil.example.org' }, { c: 'ai.from', site: 'models.example.com', from: 'evil.example.org', yes: true }]) chrome.webview.postMessage(message); return 'sent' })()")
     interface("drift.model.newTab(drift.model.toAddress('drift://extensions')) && 1")
     until('the Extensions page', lambda: own_page('extensions', 'document.readyState') == 'complete')
     if own_page('extensions', script) != 'sent': yield "couldn't ask from there"
@@ -745,14 +749,38 @@ def tool_gone_after_the_click():
     if 'slowclose' in given.more: say(f"      asked for after it went: {sum('/model' in each for each in asked) - before}")
 
 
+def newest(page):
+    """The newest tab on a case's page, by what the interface calls it: its address changes as soon as it sets off."""
+    id = interface(f"[...drift.S.tabs.values()].findLast(tab => tab.url?.endsWith('/case/{page}')).id")
+    return f"drift.S.tabs.get('{id}')"
+
+
 def press(tab, activate=True):
     """The owner presses in the middle of a tab's page."""
     id = interface(f'{tab}.id')
     if activate: interface(f'drift.model.activate({tab}.id) ?? 1')
     until('its page being in front', lambda: any(each['id'] == id for each in door('state')['panes']))
     pane = next(each for each in door('state')['panes'] if each['id'] == id)
-    hit = door('click', x=pane['x'] + pane['w'] / 2, y=pane['y'] + pane['h'] / 2)
+    middle = dict(x=pane['x'] + pane['w'] / 2, y=pane['y'] + pane['h'] / 2)
+    until('nothing lying over its page', lambda: door('hit', **middle)['view'] == id)
+    hit = door('click', **middle)
     if hit['view'] != id: raise Exception(f"pressed {hit['view']}, not the page")
+
+
+def afresh(theirs):
+    """What the owner pressed was kept back, and the card says so. The page in a tab of their own does bring it."""
+    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    time.sleep(1)
+    if loose() or files(): yield f"it came from the tool's page: {loose()} {files()}"; return
+    old = interface(f'{theirs}.id')
+    theirs = '[...drift.S.tabs.values()].at(-1)'
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('a tab of their own', lambda: interface(f'{theirs}.id') != old and interface(f'!{theirs}.loading'))
+    press(theirs)
+    try: until('the file', loose)
+    except Exception: yield 'the press in their own tab brought nothing'
+    for each in loose(): (downloads / each).unlink()
+    interface(f"drift.model.closeTab({theirs}.id) ?? drift.model.closeTab('{old}') ?? 1")
 
 
 @test('late')
@@ -762,19 +790,20 @@ def kept_by_the_owner():
     for page in ('waits', 'thinks'):
         other = let_in(f'{page} keeper')
         tab = other.page(page)
-        interface(f"drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/{page}')).id) ?? 1")
+        theirs = newest(page)
+        interface(f'drift.model.activate({theirs}.id) ?? 1')
         asked.clear()
         other.start('click', **at(tab))
         until('the click', lambda: any('/wait' in each or '/clicked' in each for each in asked))
         other.go()
-        theirs = f"[...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/{page}'))"
-        until('the tab being theirs', lambda: interface(f'!!{theirs}'))
+        until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
         time.sleep(5)
         if loose() or files(): yield f'{page}: it came all the same: {loose()} {files()}'
-        interface(f"drift.send('view.nav', {{ id: {theirs}.id, url: '{FILE}' }}) ?? 1")
+        mine = interface(f'{theirs}.id')
+        interface(f"drift.model.navigate('{mine}', '{FILE}') ?? 1")
         until("the owner's own file", loose)
         for each in loose(): (downloads / each).unlink()
-        interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+        interface(f"drift.model.closeTab('{mine}') ?? 1")
 
 
 @test('late')
@@ -786,7 +815,7 @@ def pressed_too_soon():
 def too_soon(name, page, sent_on=True):
     other = let_in(name)
     tab = other.page(page)
-    theirs = f"[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/{page}'))"
+    theirs = newest(page)
     press(theirs)
     until('the press before', lambda: any('/pressed' in each for each in asked))
     asked.clear()
@@ -815,20 +844,21 @@ def pressed_beside():
     yield from too_soon('neighbour', 'beside')
 
 
-@test('inside')
+@test('late')
 def pressed_before_a_frames():
     """The tool's file is one a frame has gone for, which doesn't count as the page loading."""
     yield from too_soon('framer', 'behind')
 
 
-@test('acting')
+@test('late')
 def pressed_by_another_tool():
     """A tab the owner has kept is shared with a tool, whose click is no more the owner's than before."""
     other = let_in('lender')
     other.page('owners')
+    theirs = newest('owners')
+    interface(f'drift.model.activate({theirs}.id) ?? 1')
     other.go()
-    theirs = "[...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/owners'))"
-    until('the tab being theirs', lambda: interface(f'!!{theirs}'))
+    until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
     asking = tool.start('ask_for_tab', reason='a test')
     until('the card', lambda: interface('drift.S.ai.asks.length') == 1)
     interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: {theirs}.id }}) ?? 1")
@@ -842,12 +872,12 @@ def pressed_by_another_tool():
     interface(f'drift.model.closeTab({theirs}.id) ?? 1')
 
 
-@test('soon')
+@test('late')
 def pressed_when_overtaken():
     """The tool's page goes for one file, which ends there, and then for another. The owner presses just after that."""
     other = let_in('hurrier')
     tab = other.page('overtakes')
-    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/overtakes'))"
+    theirs = newest('overtakes')
     press(theirs)
     asked.clear()
     other.start('click', **at(tab))
@@ -867,11 +897,10 @@ def pressed_when_overtaken():
 
 @test('again')
 def put_away_once_kept():
-    """A kept tab's page is put away to save memory, and comes back. It starts nothing by itself, and is the
-    owner's to press a file in."""
+    """A kept tab's page is put away to save memory, and comes back. It's still the page a tool chose."""
     other = let_in('sleeper')
     other.page('again')
-    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/again'))"
+    theirs = newest('again')
     interface(f'drift.model.activate({theirs}.id) ?? 1')
     other.go()
     until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
@@ -882,12 +911,65 @@ def put_away_once_kept():
     until('its page coming back', lambda: interface(f'{theirs}.loaded && !{theirs}.loading'))
     time.sleep(4)
     if loose() or files(): yield f'it came by itself: {loose()} {files()}'
-    for each in loose(): (downloads / each).unlink()
     press(theirs)
-    try: until('the file', loose)
-    except Exception: yield 'the press brought nothing'
+    yield from afresh(theirs)
+
+
+@test('late')
+def marked_since_last_time():
+    """Drift has been started again since the tool had the page. The tab says so, and its page is told."""
+    interface("drift.model.newTab('https://models.example.com/case/again', { behind: true }) && 1")
+    theirs = newest('again')
+    interface(f'drift.model.unload({theirs}.id) ?? 1')
+    until('its page going', lambda: interface(f'!{theirs}.loaded'))
+    time.sleep(1)
     for each in loose(): (downloads / each).unlink()
+    interface(f'({theirs}.had = true) && (drift.model.activate({theirs}.id) ?? 1)')
+    time.sleep(4)
+    if loose() or files(): yield f'it came by itself: {loose()} {files()}'
     interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test()
+def old_page_after_a_new_address():
+    """The owner sends a kept tab somewhere, which gives it a new page. The engine lets the old one run on for a
+    while, as another page of the same site has opened it, and a file it starts then isn't the new one's."""
+    other = let_in('mover')
+    first = other.page('opens_thinker')
+    # The one that opened it stays, being looked at as well.
+    interface("drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/opens_thinker')).id) ?? 1")
+    other.call('click', **at(first))
+    tab = until('the page it opens', lambda: re.search(r'"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models\.example\.com/case/thinks', other.call('list_tabs')))[1]
+    ids = [interface(f"[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/{page}')).id") for page in ('opens_thinker', 'thinks')]
+    interface(f"(drift.model.arrange({json.dumps(ids)}, {{ list: 'tabs', index: 0 }}), 1)")
+    until('both being theirs', lambda: interface(f"{json.dumps(ids)}.every(id => drift.S.tabs.get(id).had)"))
+    asked.clear()
+    # As the tool would have: it's what the page does later that counts.
+    door(page=ids[1], script="document.querySelector('#b').click()")
+    until('the click', lambda: any('/clicked' in each for each in asked))
+    interface(f"drift.model.navigate('{ids[1]}', 'https://models.example.com/page?new') ?? 1")
+    time.sleep(4)
+    if loose() or files(): yield f'it came all the same: {loose()} {files()}'
+    if not interface(f"drift.S.tabs.get('{ids[1]}').url.endsWith('/page?new')"): yield 'the old page took the tab along'
+    for id in ids: interface(f"drift.model.closeTab('{id}') ?? 1")
+    other.go()
+
+
+@test('late')
+def window_once_kept():
+    """They press a link that opens a tab for the file. Asked for from the card, it comes in that tab."""
+    yield from kept_and_pressed('opener', 'owns_window', comes_at_once)
+
+
+def comes_at_once(theirs):
+    until('word of why nothing came', lambda: 'An AI tool used this page' in (interface("document.getElementById('ai-card').textContent") or ''))
+    time.sleep(1)
+    if loose() or files(): yield f"it came from the tool's page: {loose()} {files()}"; return
+    tabs = interface('drift.S.tabs.size')
+    interface("document.querySelector('#ai-card [data-ai=yes]').click()")
+    until('the file', loose)
+    if interface('drift.S.tabs.size') != tabs: yield 'it took another tab'
+    interface("[...drift.S.tabs.values()].filter(tab => tab.url.endsWith('model.stl') || tab.url.endsWith('/case/owns_window')).forEach(tab => drift.model.closeTab(tab.id)) ?? 1")
 
 
 @test()
@@ -895,7 +977,7 @@ def closed_once_kept():
     """A kept tab that's fetching a file for the tool is closed before the site has answered."""
     other = let_in('closer')
     tab = other.page('begins')
-    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/begins'))"
+    theirs = newest('begins')
     interface(f'drift.model.activate({theirs}.id) ?? 1')
     asked.clear()
     other.start('click', **at(tab))
@@ -908,20 +990,22 @@ def closed_once_kept():
     if loose() or files(): yield f'it came all the same: {loose()} {files()}'
 
 
-@test()
+@test('late')
 def pressed_once_kept():
-    """A tab the owner has kept is theirs to press a file in."""
-    other = let_in('presser')
-    other.page('owners')
-    interface("drift.model.activate([...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
+    """They press a file in a tab they've kept, which nothing tells from what the tool may have left behind."""
+    yield from kept_and_pressed('presser', 'owners')
+
+
+def kept_and_pressed(name, page, then=afresh):
+    other = let_in(name)
+    other.page(page)
+    theirs = newest(page)
+    interface(f'drift.model.activate({theirs}.id) ?? 1')
     other.go()
-    until('the tab being theirs', lambda: interface("[...drift.S.tabs.values()].some(tab => !tab.ai && tab.url.endsWith('/case/owners'))"))
+    until('the tab being theirs', lambda: interface(f'!{theirs}.ai'))
     time.sleep(1)
-    press("[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/owners'))")
-    try: until('the file', loose)
-    except Exception: yield f"the press brought nothing: {interface('[...drift.S.tabs.values()].map(tab => [tab.url, !!tab.ai])')}"
-    for each in loose(): (downloads / each).unlink()
-    interface("drift.model.closeTab([...drift.S.tabs.values()].findLast(tab => !tab.ai && tab.url.endsWith('/case/owners')).id) ?? 1")
+    press(theirs)
+    yield from then(theirs)
 
 
 @test('shared')
@@ -1029,6 +1113,7 @@ try:
     drift = start(DRIFT, stdout=open(OUT / 'drift.txt', 'wb'), stderr=subprocess.STDOUT)
     until('the interface', lambda: interface('typeof window.drift') == 'object', 60)
     door('resize', w=1300, h=850)
+    until('the address bar', lambda: interface('drift.closeBar() ?? 1'))
     tool = let_in('tester')
     # The cards come first, while nothing has been said no to.
     everything = ['card', *cases, *(name for name in longer if name != 'card')]

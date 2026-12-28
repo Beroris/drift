@@ -227,11 +227,50 @@ function Press-Kept($name, $page, $before, $press) {
     Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
     Start-Sleep 1
     & $press
-    Until 'the file' { Loose }
-    Clear-Loose
+    Get-Afresh $theirs
+}
+# What they pressed was kept back, and the card says so. The page in a tab of their own does bring it.
+function Get-Afresh($theirs) {
+    Until 'word of why nothing came' { (Interface 'document.getElementById("ai-card").textContent') -match 'An AI tool used this page' }
+    Start-Sleep 1
+    if ((Loose) -or (Files)) { "it came from the tool's page: $(Loose) $(Files)"; return }
+    $old = Interface "$theirs?.id"
+    $count = Interface 'drift.S.tabs.size'
+    Interface 'document.querySelector("#ai-card [data-ai=yes]").click()' | Out-Null
+    Start-Sleep 2
+    # A tab that only opened for the file has it at once, and there's no other then.
+    if (-not (Loose)) {
+        Until 'a tab of their own' { (Interface "$theirs.id") -ne $old -and (Interface "!$theirs.loading") -eq 'true' }
+        Close-Bar
+        Press-Mouse
+        try { Until 'the file' { Loose } } catch { 'the press in their own tab brought nothing' }
+    } elseif ((Interface 'drift.S.tabs.size') -ne $count) { 'it took another tab' }
+    if (Loose) { Clear-Loose }
+    Interface "drift.S.tabs.forEach((tab) => !tab.ai && /case|model\.stl/.test(tab.url) && drift.model.closeTab(tab.id)) ?? 1" | Out-Null
+}
+# They press something in a tab that has just become theirs, while the tool's file is still on its way.
+function Press-Early($name, $page) {
+    $other = Let-In $name
+    $tab = Page $other $page
+    $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/$page'))"
+    Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+    # Awake before the tool's click, so that the press that counts comes in time.
+    Close-Bar; Press-Mouse; Start-Sleep 1
+    if (Loose) { Clear-Loose }
+    [Inside]::Run("/case/$page", 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
+    [Web]::Asked.Clear()
+    $other.Start('click', (At $tab)) | Out-Null
+    Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
+    $other.Dispose()
+    Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+    Press-Mouse
+    Start-Sleep 5
+    if ([Inside]::Run("/case/$page", 'window.pressed') -ne 'true') { 'the press never got to the page' }
+    if (-not ([Web]::Asked.ToArray() -match '/after')) { "the tool's file never came to anything" }
+    if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
     Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
 }
-# The same with Enter. The page has to have the keyboard first: they press an empty part of it while it's
+# As `Press-Kept`, with Enter. The page has to have the keyboard first: they press an empty part of it while it's
 # still the tool's.
 function Enter-Kept($name, $page) {
     Press-Kept $name $page {
@@ -518,58 +557,25 @@ try {
                 Start-Sleep 5
                 if (Loose) { "${page}: in the owner's folder: $(Loose)" }
                 if (Files) { "${page}: saved: $(Files)" }
-                Interface "drift.send('view.nav', { id: $theirs.id, url: '$file' }) ?? 1" | Out-Null
+                $mine = Interface "$theirs.id"
+                Interface "drift.model.navigate($mine, '$file') ?? 1" | Out-Null
                 Until "the owner's own file" { Loose }
                 Clear-Loose
-                Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+                Interface "drift.model.closeTab($mine) ?? 1" | Out-Null
             }
         }
         # The owner presses something else in the tab while the tool's file is still on its way.
-        pressed_too_soon = {
-            $other = Let-In 'hasty'
-            $tab = Page $other waits
-            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/waits'))"
-            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
-            # Awake before the tool's click, so that the press that counts comes in time.
-            Close-Bar; Press-Mouse; Start-Sleep 1
-            [Inside]::Run('/case/waits', 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
-            [Web]::Asked.Clear()
-            $other.Start('click', (At $tab)) | Out-Null
-            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
-            $other.Dispose()
-            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
-            Press-Mouse
-            Start-Sleep 4
-            if ([Inside]::Run('/case/waits', 'window.pressed') -ne 'true') { 'the press never got to the page' }
-            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
-            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
-        }
-        # A tab the owner has kept is theirs to press a file in, with the mouse or a key.
-        pressed_once_kept = { Press-Kept 'presser' owners {} { Press-Mouse } }
-        key_once_kept = { Enter-Kept 'typist' plain }
-        # What it presses opens in a tab of its own, or takes its time.
-        key_for_a_window = { Enter-Kept 'opener' window }
-        key_for_a_slow_one = { Enter-Kept 'waiter' made }
+        pressed_too_soon = { Press-Early 'hasty' waits }
         # They press a file of their own while the tool's is still on its way. Which of them is whose can't be told.
-        pressed_beside = {
-            $other = Let-In 'neighbour'
-            $tab = Page $other beside
-            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/beside'))"
-            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
-            Close-Bar
-            [Inside]::Run('/case/beside', 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
-            [Web]::Asked.Clear()
-            $other.Start('click', (At $tab)) | Out-Null
-            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
-            $other.Dispose()
-            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
-            Press-Mouse
-            Start-Sleep 5
-            if ([Inside]::Run('/case/beside', 'window.pressed') -ne 'true') { 'the press never got to the page' }
-            if (-not ([Web]::Asked.ToArray() -match '/after')) { "the tool's file never came to anything" }
-            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
-            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
-        }
+        pressed_beside = { Press-Early 'neighbour' beside }
+        # The tool's file is one a frame has gone for, which the page itself doesn't count as loading.
+        pressed_before_a_frames = { Press-Early 'framer' behind }
+        # They press a file in a tab they've kept, with the mouse or a key. Nothing tells it from what the tool may
+        # have left behind.
+        pressed_once_kept = { Press-Kept 'presser' owners {} { Press-Mouse } }
+        key_once_kept = { Enter-Kept 'typist' owners }
+        # What it presses opens in a tab of its own.
+        key_for_a_window = { Enter-Kept 'opener' window }
         # The tool's page goes for one file, which ends there, and then for another. They press just after that.
         pressed_when_overtaken = {
             $other = Let-In 'hurrier'
@@ -592,8 +598,7 @@ try {
             if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
-        # A kept tab's page is put away to save memory, and comes back. It starts nothing by itself, and is the
-        # owner's to press a file in.
+        # A kept tab's page is put away to save memory, and comes back. It's still the page a tool chose.
         put_away_once_kept = {
             $other = Let-In 'sleeper'
             Page $other again | Out-Null
@@ -610,9 +615,39 @@ try {
             Start-Sleep 4
             if ((Loose) -or (Files)) { "it came by itself: $(Loose) $(Files)"; Clear-Loose }
             Press-Mouse
-            Until 'the file' { Loose }
-            Clear-Loose
+            Get-Afresh $theirs
+        }
+        # Drift has been started again since the tool had the page. The tab says so, and its page is told.
+        marked_since_last_time = {
+            Interface "drift.model.newTab('https://models.example.com/case/again', { behind: true }) && 1" | Out-Null
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/again'))"
+            Interface "drift.model.unload($theirs.id) ?? 1" | Out-Null
+            Until 'its page going' { (Interface "$theirs.loaded") -eq 'false' }
+            Start-Sleep 1
+            if (Loose) { Clear-Loose }
+            Interface "($theirs.had = true) && (drift.model.activate($theirs.id) ?? 1)" | Out-Null
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came by itself: $(Loose) $(Files)"; if (Loose) { Clear-Loose } }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+        }
+        # The owner sends a kept tab somewhere while its page is thinking of a file. It gets a new page for that.
+        old_page_after_a_new_address = {
+            $other = Let-In 'mover'
+            $tab = Page $other thinks
+            $id = Interface "[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/thinks')).id"
+            Interface "drift.model.activate($id) ?? 1" | Out-Null
+            [Web]::Asked.Clear()
+            $other.Start('click', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "drift.S.tabs.get($id).ai === undefined") -eq 'true' }
+            Interface "drift.model.navigate($id, 'https://models.example.com/page?new') ?? 1" | Out-Null
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
+            if ((Interface "drift.S.tabs.get($id).title") -ne '"A page"') { "the new page never came: $(Interface "drift.S.tabs.get($id).title")" }
+            # It has the old one's place on the screen.
+            if ([Inside]::Run('/page?new', 'document.visibilityState + innerWidth') -notmatch 'visible[1-9]') { "it can't be seen" }
+            Interface "drift.model.closeTab($id) ?? 1" | Out-Null
         }
         # They type in the address bar, and are back at the page when it sets off by itself.
         key_elsewhere = {
@@ -717,9 +752,9 @@ try {
     }
     [Web]::Pages['owners'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a>"
     [Web]::Pages['beside'] = "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>"
+    [Web]::Pages['behind'] = & $script "let f=document.createElement('iframe');f.src='https://cdn.example.net/wait';document.body.append(f)"
     [Web]::Pages['opens_thinker'] = & $script "window.open('https://models.example.com/case/thinks')"
     [Web]::Pages['window'] = "<a id=b target=_blank href='$file'>x</a>"
-    [Web]::Pages['made'] = & $script "setTimeout(()=>{let a=document.createElement('a');a.href='/model.stl';a.download='';document.body.append(a);a.click()},3000)"
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
     [Web]::Pages['waits'] = & $goes 'https://cdn.example.net/wait'
@@ -733,8 +768,8 @@ try {
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
-    $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_for_a_slow_one', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_when_overtaken = 'soon'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

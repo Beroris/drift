@@ -54,6 +54,9 @@ export const redrawMinis = () => minis.forEach(redraw);
 /** Whether a page is in a mini window, and not a tab. */
 export const isMini = (id) => minis.has(id);
 
+/** The address of the page in a mini window, or nothing. */
+export const miniAt = (id) => minis.get(id)?.url ?? '';
+
 /** Makes the page a tab of the main window. It isn't loaded again: the page itself moves. */
 async function keep(mini) {
   if (mini.going) return;
@@ -61,7 +64,7 @@ async function keep(mini) {
   const { id, url, title, icon, loading, back, forward, muted, audible } = mini;
   const opener = S.tabs.has(mini.opener) ? mini.opener : null;
   if (!(await ask('mini.keep', { id }))) return (mini.going = false);
-  const tab = model.newTab(url, { id, opener, loaded: true });
+  const tab = model.newTab(url, { id, opener, loaded: true, had: mini.had });
   Object.assign(tab, { title, icon, loading: !!loading, back: !!back, forward: !!forward, muted: !!muted, audible: !!audible });
   model.changed();
 }
@@ -112,7 +115,7 @@ on('mini', (message) => {
   const { id } = message;
   if (message.closed) return minis.delete(id);
   if (message.opened) {
-    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, web: /^https?:/.test(message.url) };
+    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, had: !!S.tabs.get(message.opener)?.had, web: /^https?:/.test(message.url) };
     minis.set(id, mini);
     window.open(`mini.html#${id}`, `drift-mini-${id}`);
     setTimeout(() => show(mini), HOLD);

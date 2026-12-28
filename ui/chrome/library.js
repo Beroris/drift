@@ -363,8 +363,9 @@ function tool(entry, what) {
     case 'again': {
       const tab = current();
       files.forget(it);
-      // Through the page in front, if there is one: a tab of its own would be left empty.
-      if (tab?.loaded) send('view.nav', { id: tab.id, url: it.url });
+      // Through the page in front, if there is one: a tab of its own would be left empty. Not one an AI
+      // tool has or had, whose files are kept back.
+      if (tab?.loaded && !tab.ai && !tab.had) send('view.nav', { id: tab.id, url: it.url });
       else model.newTab(it.url);
       break;
     }

@@ -88,9 +88,8 @@ define_class!(
             let error = http.as_ref().is_some_and(|http| http.statusCode() >= 400);
             let main = unsafe { response.isForMainFrame() };
             let id = page_id(web).unwrap_or_default();
-            let from = util::url_text(unsafe { response.response() }.URL().as_deref());
             let policy = if (unsafe { !response.canShowMIMEType() } && !error) || (attachment && main) {
-                if kept_back(&id, main, &from) { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
+                if kept_back(&id, main) { WKNavigationResponsePolicy::Cancel } else { WKNavigationResponsePolicy::Download }
             } else {
                 WKNavigationResponsePolicy::Allow
             };
@@ -100,7 +99,6 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
             let Some(id) = page_id(web) else { return };
-            agents::sent(&id);
             let pending = address_of(web);
             emit(json!({ "e": "view", "id": id, "loading": true, "pending": pending }));
         }
@@ -299,7 +297,7 @@ define_class!(
         fn stayed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>, kind: isize) {
             // An anchor, or a step in the history; not the page writing its own history.
             if let Some(id) = page_id(web).filter(|_| kind == 0 || kind == 3) {
-                agents::stayed(&id);
+                agents::loaded(&id, true);
             }
         }
 
@@ -356,9 +354,9 @@ define_class!(
 // ---------- Navigation ----------
 
 /// Whether a file that a tab has started is to be kept from the owner's folder: an AI tool's tab downloads
-/// nothing by itself, nor does one that was a tool's before the owner has pressed something in it. `main` is
-/// whether it's the page itself that would have been the file.
-fn kept_back(id: &str, main: bool, address: &str) -> bool {
+/// nothing by itself, nor does one whose page was a tool's. `main` is whether it's the page itself that would
+/// have been the file.
+fn kept_back(id: &str, main: bool) -> bool {
     if agents::owns(id) {
         // One in a frame can be an advertisement's, and says nothing about what a tool clicked.
         if main || !fetch::expects(id) {
@@ -366,7 +364,7 @@ fn kept_back(id: &str, main: bool, address: &str) -> bool {
         }
         return true;
     }
-    let kept = agents::fresh(id) || !main && agents::inside(id, address);
+    let kept = agents::had(id);
     if kept {
         agents::withheld(id);
     }
@@ -389,9 +387,6 @@ fn decide_navigation(web: &WKWebView, action: &WKNavigationAction) -> WKNavigati
     }
     let moved = std::cell::Cell::new(false);
     let policy = judge(web, action, &moved);
-    if let Some(id) = id.as_ref().filter(|_| policy == WKNavigationActionPolicy::Allow && target.is_some()) {
-        agents::sending(id, main, fetch::sent_on(action), &address);
-    }
     if policy != WKNavigationActionPolicy::Allow && main && !moved.get()
         && let Some(id) = id
     {
@@ -431,7 +426,7 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
     }
     if unsafe { action.shouldPerformDownload() } {
         let whole = source.as_ref().is_some_and(|frame| unsafe { frame.isMainFrame() });
-        let kept = page.as_ref().is_some_and(|id| kept_back(id, whole, &address));
+        let kept = page.as_ref().is_some_and(|id| kept_back(id, whole));
         return if kept { WKNavigationActionPolicy::Cancel } else { WKNavigationActionPolicy::Download };
     }
     let Some(Target::Page(id)) = target else {
@@ -538,7 +533,7 @@ pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: O
     // It belongs to the workspace of the page it came from, sign-ins and all.
     let jar = app(|app| app.jars.get(opener).cloned()).unwrap_or_default();
     crate::jars::put(&id, &jar);
-    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai, "fresh": agents::fresh(&id) }));
+    emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": user, "behind": behind, "ai": ai, "fresh": agents::had(&id) }));
     // A page WebKit is waiting for loads by itself, once it has its view.
     let web = web::create_page(&id, if config.is_some() { None } else { Some(address) }, config);
     later(crate::window::arrange);

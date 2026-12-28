@@ -988,9 +988,6 @@ pub fn on_mouse(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) {
         }) } else { None };
         (target, comp, inside, small.then_some(place), left, track, refocus)
     });
-    if down && let Target::Page(id) = &target {
-        crate::agents::touched(id);
-    }
     unsafe {
         if let Some(left) = left {
             let _ = left.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE, 0, POINT::default());

@@ -54,6 +54,8 @@ mod imp {
         pub inset: Cell<Option<[f64; 5]>>,
         /// In a window that isn't the main one, where nothing lies over it.
         pub alone: Cell<bool>,
+        /// Its tab has let go of it, and it was an AI tool's or had been.
+        pub over: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -222,6 +224,18 @@ impl Sheet {
         let sheet = building.build();
         sheet.imp().target.replace(Some(target));
         sheet
+    }
+
+    /// Its tab lets go of it. See [`Sheet::over`].
+    pub fn let_go(&self, over: bool) {
+        self.imp().over.set(over);
+    }
+
+    /// Whether it was an AI tool's page, or had been, and its tab has let go of it. The engine may let a page run
+    /// on for a moment after that, when its tab may have another already. It goes nowhere, and what it starts is
+    /// nobody's.
+    pub fn over(&self) -> bool {
+        self.imp().over.get()
     }
 
     pub fn target(&self) -> Option<Target> {
