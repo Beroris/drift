@@ -36,6 +36,11 @@ fn parts(id: &str) -> Option<Parts> {
     })
 }
 
+/// Whether [`hold`] would change nothing for a page.
+pub fn drawn(id: &str) -> bool {
+    parts(id).is_none_or(|parts| parts.drawn)
+}
+
 /// Has page `id` drawn until [`release`] is called as many times as this was. Says whether it
 /// will be: false for a page that has gone, or one in a window of its own.
 pub fn hold(id: &str) -> bool {

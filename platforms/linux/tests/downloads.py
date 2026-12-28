@@ -309,6 +309,7 @@ pages.update(turned=goes('https://www.example.org/model.stl'), turned_6=goes('ht
              opens=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/named?as=openers.stl',30),1500)"), opened=button(f"setTimeout(()=>location='{FILE}',1500)"),
              opens_led=button("let w=window.open('https://models.example.com/case/opened');setTimeout(()=>setInterval(()=>w.location='https://cdn.example.net/to?at=https://evil.example.org/openers.stl',30),1500)"))
 PRESSED = """<script>addEventListener('mousedown',event=>event.isTrusted&&event.clientX>200&&fetch('/pressed'),true)</script>"""
+pages.update(starts="<script>setTimeout(()=>location='/model.stl',1000)</script>", opens_linked="<a id=b target=_blank rel=opener style='position:fixed;inset:0' href='/case/linked'>x</a>", linked=button("opener.location='/model.stl'"))
 pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/model.stl'), waits=goes('https://cdn.example.net/wait'), slow=goes('https://cdn.example.net/slow?for=25'), long=goes('https://cdn.example.net/slow?for=62'),
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
@@ -1111,13 +1112,17 @@ in_page = lambda id, code: door(page=id, script=code)
 def lend(page, site='models.example.com'):
     """The owner opens a page of their own and shares it with the tool. Gives both names of the tab."""
     id = interface(f"drift.model.newTab('https://{site}/case/{page}').id")
+    return share(id), id
+
+
+def share(id):
     until("the owner's page", lambda: there(id))
-    asking = tool.start('ask_for_tab', reason=f'to see {page}')
+    asking = tool.start('ask_for_tab', reason=f'to see {id}')
     until('the card', lambda: interface('drift.S.ai.asks.length') == 1)
     interface(f"drift.send('ai.answer', {{ request: drift.S.ai.asks[0].request, tab: '{id}' }}) ?? 1")
     found = re.search(r'with you: (t\d+)', tool.answer(asking, 8))
-    if not found: raise Exception(f"{page} wasn't shared")
-    return found[1], id
+    if not found: raise Exception(f"{id} wasn't shared")
+    return found[1]
 
 
 there = lambda id: interface(f"(tab => tab.loaded && !tab.loading && tab.title === 'Case')(drift.S.tabs.get('{id}'))")
@@ -1211,6 +1216,54 @@ def shared_and_taken_back():
     if 'taken back' not in tool.answer(going, 5): yield f'said: {tool.answer(going, 1)}'
     time.sleep(4)
     if loose() or files(): yield f'it came all the same: {loose()} {files()}'
+    theirs_again(id)
+
+
+@test('shared')
+def shared_and_linked():
+    """The owner's page had opened the one they share. What the tool presses there sends the first one for a file."""
+    first = interface("drift.model.newTab('https://models.example.com/case/opens_linked').id")
+    until('the first page', lambda: there(first))
+    press(f"drift.S.tabs.get('{first}')")
+    second = until('the page it opens', lambda: interface("[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/linked'))?.id"))
+    tab = share(second)
+    asked.clear()
+    tool.call('click', **at(tab))
+    until('the file being asked for', lambda: any('/model.stl' in each for each in asked))
+    time.sleep(2)
+    if loose() or files(): yield f'it came: {loose()} {files()}'
+    if had(first) != 'lent': yield f"the first page isn't marked: {had(first)}"
+    for each in loose(): (downloads / each).unlink()
+    theirs_again(second); theirs_again(first)
+
+
+@test('shared')
+def shared_and_woken():
+    """A shared tab has been unloaded, and the tool reads it. The page starts a file as it loads."""
+    tab, id = lend('starts')
+    yield from comes('as the owner opened it')
+    interface("drift.model.newTab('https://models.example.com/page?aside') && 1")
+    interface(f"drift.model.unload('{id}') ?? 1")
+    until('its page going', lambda: interface(f"!drift.S.tabs.get('{id}').loaded"))
+    tool.call('read_page', tab=tab)
+    time.sleep(3)
+    if loose() or files(): yield f'it came: {loose()} {files()}'
+    if had(id) != 'lent': yield f"it isn't marked: {had(id)}"
+    for each in loose(): (downloads / each).unlink()
+    theirs_again(id)
+
+
+@test()
+def shared_and_fetched_again():
+    """The tool has fetched a file from a shared tab. The owner opens the page afresh there, and wants the same one."""
+    tab, id = lend('owners')
+    said = tool.call('download', **at(tab))
+    if 'is saved' not in said: yield f'said: {said}'
+    shutil.rmtree(folder, ignore_errors=True)
+    interface(f"drift.model.navigate('{id}', 'https://models.example.com/case/owners') ?? 1")
+    until('the page afresh', lambda: not had(id) and there(id))
+    in_page(id, "document.querySelector('#b').click()")
+    yield from comes('the same file')
     theirs_again(id)
 
 

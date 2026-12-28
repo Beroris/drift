@@ -1757,6 +1757,7 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     format!("h{now:x}{}", app.next_id)
                 });
                 crate::agents::opened(&id, &opener);
+                crate::agents::linked(&id, &opener);
                 // What an AI tool's tab opens is another of its tabs, behind the owner's.
                 let ai = crate::agents::adopt(&id, &opener);
                 // Ctrl held: a tab behind, unless Shift is held with it.

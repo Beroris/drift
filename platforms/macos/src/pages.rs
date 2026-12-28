@@ -527,6 +527,9 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
 pub fn open_tab(opener: &str, address: &str, user: bool, behind: bool, config: Option<&WKWebViewConfiguration>) -> Option<Retained<WebView>> {
     let id = app(|app| app.fresh_id());
     agents::opened(&id, opener);
+    if config.is_some() {
+        agents::linked(&id, opener);
+    }
     // What an AI tool's tab opens is another of its tabs, behind the owner's.
     let ai = agents::adopt(&id, opener);
     let behind = behind || ai.is_some();
@@ -591,6 +594,7 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
         let mtm = MainThreadMarker::new()?;
         let id = app(|app| app.fresh_id());
         agents::opened(&id, &opener);
+        agents::linked(&id, &opener);
         let jar = app(|app| app.jars.get(&opener).cloned()).unwrap_or_default();
         crate::jars::put(&id, &jar);
         mini::open(&id, &opener, &shape, mtm);

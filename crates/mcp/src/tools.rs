@@ -144,7 +144,8 @@ pub fn exists(name: &str) -> bool {
 }
 
 /// Whether a page can notice what a tool is about to do in it, and so whether what it does afterwards may be
-/// the tool's doing. Reading it and looking at it can't be told from inside. A click, which `download` makes
+/// the tool's doing. Reading it can't be told from inside, nor can looking at it
+/// while it shows: the browser sees to one that doesn't. A click, which `download` makes
 /// too, is noted by the browser as it's made: a file that's refused before then has changed nothing.
 pub fn touches(name: &str, args: &Value) -> bool {
     match name {

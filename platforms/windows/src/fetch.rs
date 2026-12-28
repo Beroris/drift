@@ -91,6 +91,8 @@ const WAIT: u64 = 55_000;
 const READY: u64 = 30_000;
 /// How long after the click a file has to set off.
 const PERMIT: u64 = 30_000;
+/// How long the page's own go at a file that was caught may take to be told of.
+const CALLED_OFF: Duration = Duration::from_secs(5);
 /// How long the engine has to say who really answered, once there's an answer.
 const REAL_WAIT: Duration = Duration::from_secs(5);
 /// How long a file may go with hardly any of it coming before it's given up.
@@ -201,8 +203,8 @@ thread_local! {
     static JOB: RefCell<Option<Job>> = const { RefCell::new(None) };
     static OVER: RefCell<Vec<Over>> = const { RefCell::new(Vec::new()) };
     /// The tab and the address of the last one that was caught. The page's own go at it, which was
-    /// called off, may still be told of as a download.
-    static CAUGHT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    /// called off, may still be told of as a download, soon after.
+    static CAUGHT: RefCell<Option<(String, String, Instant)>> = const { RefCell::new(None) };
     static MADE: Cell<u64> = const { Cell::new(0) };
     /// What each fetching view listens to, by the file's number, held for as long as the view is there.
     static VIEWS: RefCell<Vec<(u64, Listening)>> = const { RefCell::new(Vec::new()) };
@@ -644,7 +646,7 @@ fn refused(site: &str, address: &str, sure: bool) -> Option<String> {
 /// The file has set off for `url`: it's asked for again apart from the page.
 fn catch(number: u64, url: &str, verb: &str, from: &str, sure: bool) {
     let Some((site, tab)) = job(|job| (job.number == number && job.stage == Stage::Pressed).then(|| (job.site.clone(), job.tab.clone()))).flatten() else { return };
-    CAUGHT.with(|caught| *caught.borrow_mut() = Some((tab, url.to_string())));
+    CAUGHT.with(|caught| *caught.borrow_mut() = Some((tab, url.to_string(), Instant::now())));
     if verb != "GET" {
         return finish(Err("The button sends a form, which Drift doesn't do for a file. Ask the person you're working for to download it.".into()));
     }
@@ -687,6 +689,11 @@ fn watch_over(number: u64) {
     after(left.as_millis() as u64 + 100, move || watch_over(number));
 }
 
+/// The owner has a page of their own in a tab: what a tool had there is nothing to do with it.
+pub fn forget(id: &str) {
+    CAUGHT.with(|caught| caught.borrow_mut().take_if(|(tab, ..)| tab == id));
+}
+
 /// Whether a tool has clicked for a file in a tab, and it hasn't set off yet.
 pub fn awaits(id: &str) -> bool {
     job(|job| job.tab == id && job.stage == Stage::Pressed) == Some(true)
@@ -694,7 +701,7 @@ pub fn awaits(id: &str) -> bool {
 
 /// Whether a file that has started in a tab is to do with the click a tool made for one there.
 pub fn expects(id: &str, url: &str) -> bool {
-    awaits(id) || CAUGHT.with(|caught| caught.borrow().as_ref().is_some_and(|(tab, at)| tab == id && at == url))
+    awaits(id) || CAUGHT.with(|caught| caught.borrow().as_ref().is_some_and(|(tab, at, when)| tab == id && at == url && when.elapsed() < CALLED_OFF))
 }
 
 /// The page asked for a new window. Says whether that was the file, which then needs none.
@@ -723,7 +730,7 @@ fn begun(id: &str, arguments: &ICoreWebView2DownloadStartingEventArgs) -> window
     let download = unsafe { arguments.DownloadOperation()? };
     let url = text(|value| unsafe { download.Uri(value) });
     // The page's own go at one that was caught.
-    if CAUGHT.with(|caught| caught.borrow_mut().take_if(|(tab, at)| tab == id && *at == url)).is_some() {
+    if CAUGHT.with(|caught| caught.borrow_mut().take_if(|(tab, at, when)| tab == id && *at == url && when.elapsed() < CALLED_OFF)).is_some() {
         return unsafe { arguments.SetCancel(true) };
     }
     let Some((number, page)) = job(|job| (job.tab == id && job.stage == Stage::Pressed).then(|| (job.number, job.page.clone()))).flatten() else {

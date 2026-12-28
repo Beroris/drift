@@ -88,6 +88,8 @@ struct State {
     acted: HashMap<String, Instant>,
     /// What Drift kept a page from opening on the owner's screen since then.
     kept: HashMap<String, &'static str>,
+    /// Pages that can reach one another, by the number they share: one opened the other, and the engine keeps that.
+    kin: HashMap<String, u64>,
     made: u64,
 }
 
@@ -251,6 +253,7 @@ pub fn shut(id: &str) -> bool {
         }
         state.leaving.remove(id);
         state.had.remove(id);
+        state.kin.remove(id);
         state.arrived.remove(id);
     });
     not_theirs
@@ -280,11 +283,40 @@ pub fn had(id: &str) -> bool {
 }
 
 /// A tool is about to do something in a page that the page can notice. In one of the owner's, that makes it a
-/// page a tool [`had`], from here on: a script there can wait for as long as it likes before it acts on it.
+/// page a tool [`had`], from here on: a script there can wait for as long as it likes before it acts on it. So
+/// are the pages it can send somewhere, which are those it opened and those that opened it.
 fn touch(id: &str) {
-    if !owns(id) && state(|state| state.had.insert(id.to_string())) {
+    if owns(id) {
+        return;
+    }
+    let fresh: Vec<String> = state(|state| {
+        let group = state.kin.get(id).copied();
+        let kin: Vec<String> = state.kin.iter().filter(|(other, number)| Some(**number) == group && *other != id).map(|(other, _)| other.clone()).collect();
+        std::iter::once(id.to_string()).chain(kin).filter(|each| state.had.insert(each.clone())).collect()
+    });
+    for id in fresh {
         emit(json!({ "e": "ai.had", "id": id }));
     }
+}
+
+/// A tool has one of the owner's tabs loaded again, which has had no page for a while. What the page does as it
+/// loads is the tool's doing.
+fn touch_unloaded(id: &str) {
+    if owns(id) {
+        return;
+    }
+    state(|state| state.past.insert(id.to_string()));
+    emit(json!({ "e": "ai.had", "id": id }));
+}
+
+/// The engine has made a page the opener of another, so each can send the other somewhere: see [`touch`]. A
+/// link can ask that it doesn't, but the engine doesn't say so.
+pub fn linked(id: &str, opener: &str) {
+    state(|state| {
+        state.made += 1;
+        let group = *state.kin.entry(opener.to_string()).or_insert(state.made);
+        state.kin.insert(id.to_string(), group);
+    });
 }
 
 /// The interface is about to have a page made for a tab. Either the owner has sent it somewhere themselves,
@@ -1163,6 +1195,7 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
         return act(short, id, done);
     }
     // An unloaded tab is loaded again, out of sight.
+    touch_unloaded(&id);
     emit(json!({ "e": "ai.wake", "id": id }));
     let page = id.clone();
     wait_load(&id, move |result| {
@@ -1237,7 +1270,8 @@ fn mark_changed(connection: u64, short: &str) {
 
 fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done: Done) {
     let word = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-    if drift_mcp::tools::touches(tool, &args) {
+    // Drawn to be looked at, a page that was out of sight is told so.
+    if drift_mcp::tools::touches(tool, &args) || matches!(tool, "screenshot" | "wait_for") && !peek::drawn(&id) {
         touch(&id);
     }
     // Drift's own screen is there, with buttons that are the owner's to press.

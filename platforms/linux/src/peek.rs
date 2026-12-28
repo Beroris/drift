@@ -14,6 +14,11 @@ thread_local! {
     static HELD: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
 }
 
+/// Whether [`hold`] would change nothing for a page.
+pub fn drawn(id: &str) -> bool {
+    app(|app| app.views.get(id).is_none_or(|view| view.shown || view.mini))
+}
+
 /// Has page `id` drawn until [`release`] is called as many times as this was.
 pub fn hold(id: &str) {
     let first = HELD.with(|held| {

@@ -9,7 +9,7 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked } from './model.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis } from './model.js';
 import { miniAt } from './mini.js';
 import { $, face, makeRow, updateRow, report } from './view.js';
 import { icons } from './icons.js';
@@ -98,12 +98,12 @@ on('ai.shared', (message) => {
   changed();
 });
 
-// A tool has done something in a tab that was shared with it. Its files are kept back from now on, until the
+// A tool has done something in a tab that was shared with it, or in one that tab's page can reach. Its files are kept back from now on, until the
 // owner has the page afresh, and so are those of what it leads to.
 on('ai.had', ({ id }) => {
   const tab = S.tabs.get(id);
-  if (!tab) return;
-  tab.had ||= 'lent';
+  if (tab) tab.had ||= 'lent';
+  else if (miniAt(id)) hadMinis.add(id);
   changed();
 });
 

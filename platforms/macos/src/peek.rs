@@ -8,7 +8,7 @@
 
 use crate::app::app;
 use crate::{log, web};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSView, NSWindowOcclusionState};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -20,6 +20,11 @@ thread_local! {
 /// A page's view, whether it's in a pane now, and how solid it's to be there.
 fn parts(id: &str) -> Option<(objc2::rc::Retained<web::WebView>, bool, f64)> {
     app(|app| app.views.get(id).filter(|view| !view.mini).map(|view| (view.web.clone(), view.shown, view.fade)))
+}
+
+/// Whether [`hold`] would change nothing for a page: it's in a pane, and its window can be seen.
+pub fn drawn(id: &str) -> bool {
+    parts(id).is_none_or(|(page, shown, _)| shown && page.window().is_some_and(|window| window.occlusionState().contains(NSWindowOcclusionState::Visible)))
 }
 
 /// Has page `id` drawn until [`release`] is called as many times as this was. Says whether it
