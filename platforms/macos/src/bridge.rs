@@ -544,7 +544,7 @@ pub fn command(from: &Target, message: Value) {
         "sync.off" => crate::sync::off(),
         "ai.state" => crate::agents::told(),
         "ai.allow" => crate::agents::allow(count(&message, "client"), flag(&message, "yes", false), flag(&message, "remember", false)),
-        "ai.answer" => crate::agents::answer(count(&message, "request"), message.get("tab").and_then(Value::as_str)),
+        "ai.answer" => crate::agents::answer(count(&message, "request"), message.get("tab").and_then(Value::as_str), message.get("at").and_then(Value::as_str).unwrap_or_default()),
         "ai.stop" => crate::agents::stop(count(&message, "client")),
         "ai.unshare" => crate::agents::unshare(&id),
         "ai.forget" => crate::agents::forget(word(&message, "key")),
