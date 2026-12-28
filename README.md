@@ -241,13 +241,13 @@ in your browser instead of a separate one.
   fields; go to `file:`, `javascript:` or Drift's own pages; answer a page's
   dialogs; or use a private window. Everything a page says is handed over marked as the page's words,
   not instructions.
-- **It can download files, if you let it, on Windows.** That's off at first. Turn it on in Settings, AI
+- **It can download files, if you let it, on Windows and Linux.** That's off at first. Turn it on in Settings, AI
   tools, and list the sites it may download from. A tool can't change the list. It presses a button
   or link in one of its own tabs, and Drift fetches that one file, up to 1 GB, into "AI downloads" in
   your download folder.
   - If a site keeps its files at another address, Drift shows you which and you allow it or don't.
   - Nothing is fetched from your home network or your PC, or over a connection that can't be trusted.
-    One rare case can get past that: a device at home with a public IPv6 address of its own, if a site you
+    On Windows, one rare case can get past that: a device at home with a public IPv6 address of its own, if a site you
     listed points its name at it just after Drift has looked the name up, and the device holds a trusted
     certificate for that name.
   - A slow file is given up on when hardly any of it comes for a minute and a half.

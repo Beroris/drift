@@ -488,6 +488,20 @@ try {
                 foreach ($each in $tab, $script:opened) { $tool.Call('close_tab', (@{ tab = $each } | ConvertTo-Json)) | Out-Null }
             }
         }
+        # A tab is closed while its page is about to start a file, and the page that opened it stays.
+        closed_while_it_thinks = {
+            $first = Page $tool opens_thinker
+            $tool.Call('click', (At $first)) | Out-Null
+            $script:opened = ''
+            Until 'the page it opens' { if ($tool.Call('list_tabs', '{}') -match '"tab": "(t\d+)",\s*"title": [^\n]*\n\s*"url": "https://models\.example\.com/case/thinks') { $script:opened = $Matches[1] }; $script:opened }
+            [Web]::Asked.Clear()
+            $tool.Start('click', (At $script:opened)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+            $tool.Call('close_tab', (@{ tab = $script:opened } | ConvertTo-Json)) | Out-Null
+            Start-Sleep 4
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
+            $tool.Call('close_tab', (@{ tab = $first } | ConvertTo-Json)) | Out-Null
+        }
         # The tool goes while a file it clicked for is on its way, or hasn't been thought of yet, and the owner
         # is looking at the tab. What they go to there themselves does come.
         kept_by_the_owner = {
@@ -659,6 +673,7 @@ try {
     }
     [Web]::Pages['owners'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a>"
     [Web]::Pages['beside'] = "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>"
+    [Web]::Pages['opens_thinker'] = & $script "window.open('https://models.example.com/case/thinks')"
     [Web]::Pages['window'] = "<a id=b target=_blank href='$file'>x</a>"
     [Web]::Pages['made'] = & $script "setTimeout(()=>{let a=document.createElement('a');a.href='/model.stl';a.download='';document.body.append(a);a.click()},3000)"
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
