@@ -304,6 +304,7 @@ pages.update(own_site=goes('/model.stl'), later=goes('https://later.example.org/
              begins=button("fetch('/clicked');setTimeout(()=>{let a=document.createElement('a');a.href='https://cdn.example.net/wait?a';a.download='';document.body.append(a);a.click()},1500)"),
              thinks=button("fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"), endless=goes('https://cdn.example.net/endless'), drip=goes('https://cdn.example.net/drip'), big=goes('https://cdn.example.net/big'),
              floods=button("fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"),
+             beside="<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>",
              owners=f"<a id=b style='position:fixed;inset:0' href='{FILE}'>x</a>")
 
 # ---------- Drift, and a tool in it ----------
@@ -622,7 +623,7 @@ def by_opener(page):
     for _ in range(3):
         said = tool.call('download', **at(opened))
         if 'openers.stl' in said and 'what started' not in said: yield f'took it for the page\'s own: {said}'
-        if 'asking them now' in said: yield f'put it to the owner: {said}'
+        if re.search('asking them now|said no|different one', said): yield f'put it to the owner: {said}'
     tool.call('close_tab', tab=tab); tool.call('close_tab', tab=opened)
 
 
@@ -801,9 +802,13 @@ def kept_by_the_owner():
 @test()
 def pressed_too_soon():
     """The owner presses something else in the tab while the tool's file is still on its way."""
-    other = let_in('hasty')
-    tab = other.page('waits')
-    theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/waits'))"
+    yield from too_soon('hasty', 'waits')
+
+
+def too_soon(name, page):
+    other = let_in(name)
+    tab = other.page(page)
+    theirs = f"[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/{page}'))"
     interface(f'drift.model.activate({theirs}.id) ?? 1')
     time.sleep(1)
     asked.clear()
@@ -815,6 +820,12 @@ def pressed_too_soon():
     time.sleep(4)
     if loose() or files(): yield f'it came all the same: {loose()} {files()}'
     interface(f'drift.model.closeTab({theirs}.id) ?? 1')
+
+
+@test('late')
+def pressed_beside():
+    """They press a file of their own while the tool's is still on its way. Which of them is whose can't be told."""
+    yield from too_soon('neighbour', 'beside')
 
 
 @test()

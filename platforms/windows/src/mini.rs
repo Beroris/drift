@@ -101,6 +101,11 @@ pub fn has(id: &str) -> bool {
     window(id).is_some()
 }
 
+/// The page in a mini window, if that's what a window is.
+pub fn page(hwnd: HWND) -> Option<String> {
+    with(hwnd, |mini| mini.id.clone())
+}
+
 /// Whether a page has a mini window of its making open. It's kept loaded while it has.
 pub fn opened_by(id: &str) -> bool {
     minis(|minis| minis.iter().any(|mini| mini.opener == id))

@@ -513,7 +513,8 @@ fn mark(id: &str, webview: &ICoreWebView2, asked: bool) -> bool {
 }
 
 /// Notes a navigation a page has started, and [`arrived`] that one has ended. Only the end of
-/// the latest counts, so an earlier one that was overtaken doesn't speak for it.
+/// the latest counts, so an earlier one that was overtaken doesn't speak for it: it's told whether
+/// it was the latest.
 pub fn going(id: &str, navigation: u64) {
     state(|state| {
         if let Some(page) = state.pages.get_mut(id) {
@@ -522,12 +523,15 @@ pub fn going(id: &str, navigation: u64) {
     });
 }
 
-pub fn arrived(id: &str, navigation: u64) {
+pub fn arrived(id: &str, navigation: u64) -> bool {
     state(|state| {
-        if let Some(page) = state.pages.get_mut(id).filter(|page| page.going == Some(navigation)) {
+        let Some(page) = state.pages.get_mut(id) else { return true };
+        let last = page.going.is_none_or(|going| going == navigation);
+        if last {
             page.going = None;
         }
-    });
+        last
+    })
 }
 
 /// A page whose process has gone has nothing under way any more, whether or not the engine

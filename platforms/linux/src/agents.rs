@@ -70,6 +70,9 @@ struct State {
     /// the tool did may still be behind a file one of them starts. True for one they have pressed something
     /// in, but that was on its way somewhere by then and hasn't got there.
     fresh: HashMap<String, bool>,
+    /// How many times each of those has set off for somewhere, so that the end of one going isn't taken
+    /// for the end of the next.
+    turns: HashMap<String, u32>,
     /// Tools the owner stopped while Drift has been running: asked about again if they come back.
     stopped: HashSet<String>,
     /// Waiting for a page to finish loading, by tab.
@@ -239,6 +242,8 @@ pub fn shut(id: &str) {
     state(|state| {
         state.leaving.remove(id);
         state.fresh.remove(id);
+        state.turns.remove(id);
+        state.arrived.remove(id);
     });
 }
 
@@ -253,7 +258,9 @@ pub fn touched(id: &str) {
         return;
     }
     // Where the page was going already may be a file, and that isn't what they pressed.
-    if app::sheet(id).is_some_and(|sheet| sheet.is_loading()) {
+    // It may also have just ended because it's a file, which is only said next.
+    let ended = state(|state| state.arrived.get(id).is_some_and(|(at, ok)| !ok && at.elapsed().as_millis() < 1_000));
+    if ended || app::sheet(id).is_some_and(|sheet| sheet.is_loading()) {
         state(|state| state.fresh.insert(id.to_string(), true));
     } else {
         state(|state| state.fresh.remove(id));
@@ -273,6 +280,11 @@ fn cleared(id: &str) {
 /// A tab has set off for somewhere new, so that where it was going before comes to nothing.
 pub fn sent(id: &str) {
     cleared(id);
+    state(|state| {
+        if state.fresh.contains_key(id) {
+            *state.turns.entry(id.to_string()).or_default() += 1;
+        }
+    });
 }
 
 /// A page has opened another, which is no more the owner's doing than the first was.
@@ -285,7 +297,6 @@ pub fn opened(id: &str, opener: &str) {
 /// A file was kept from the owner's folder, for a tab that's [`fresh`]. They're told how to have it.
 pub fn withheld(id: &str) {
     emit(json!({ "e": "ai.withheld", "id": id }));
-    cleared(id);
 }
 
 /// Has the interface close a tab that was a tool's own. Until it has, what the page was up to is still
@@ -472,7 +483,9 @@ pub fn closed(id: &str, kept: bool) {
         }
         state.loads.remove(id);
         state.going.remove(id);
-        state.arrived.remove(id);
+        if !kept {
+            state.arrived.remove(id);
+        }
         state.acted.remove(id);
         state.kept.remove(id);
         let mut had = false;
@@ -740,10 +753,15 @@ fn act_in(id: &str) {
 pub fn loaded(id: &str, ok: bool) {
     if ok {
         cleared(id);
-    } else {
+    } else if fresh(id) {
         // It may have ended because it's a file, which is only said next.
-        let page = id.to_string();
-        after(1_000, move || cleared(&page));
+        let turn = |id: &str| state(|state| state.turns.get(id).copied());
+        let (page, before) = (id.to_string(), turn(id));
+        after(1_000, move || {
+            if turn(&page) == before {
+                cleared(&page);
+            }
+        });
     }
     let waiting = state(|state| {
         state.arrived.insert(id.to_string(), (Instant::now(), ok));

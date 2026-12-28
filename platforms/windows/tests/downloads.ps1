@@ -228,6 +228,15 @@ function Press-Kept($name, $page, $before, $press) {
     Clear-Loose
     Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
 }
+# The same with Enter. The page has to have the keyboard first: they press an empty part of it while it's
+# still the tool's.
+function Enter-Kept($name, $page) {
+    Press-Kept $name $page {
+        Press-Mouse
+        [Inside]::Run("/case/$page", 'document.getElementById("b").focus()') | Out-Null
+        if ([Inside]::Run("/case/$page", 'document.hasFocus()') -ne 'true') { throw "the page hasn't got the keyboard" }
+    } { [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0) }
+}
 # Once they have come: a file goes by another name until then.
 function Clear-Loose {
     Until 'the file being whole' { (Loose) -and -not ((Loose) -match 'crdownload|\.tmp$') }
@@ -470,7 +479,7 @@ try {
                 foreach ($turn in 1..3) {
                     $said = $tool.Call('download', (At $script:opened))
                     if ($said -match 'openers\.stl' -and $said -notmatch "didn't say that it started") { "${page}: took it for the page's own: $said" }
-                    if ($said -match 'asking them now') { "${page}: put it to the owner: $said" }
+                    if ($said -match 'asking them now|said no|different one') { "${page}: put it to the owner: $said" }
                 }
                 if ($page -eq 'opens' -and (Files) -match 'openers') { "saved: $(Files)" }
                 foreach ($each in $tab, $script:opened) { $tool.Call('close_tab', (@{ tab = $each } | ConvertTo-Json)) | Out-Null }
@@ -520,13 +529,50 @@ try {
         }
         # A tab the owner has kept is theirs to press a file in, with the mouse or a key.
         pressed_once_kept = { Press-Kept 'presser' owners {} { Press-Mouse } }
-        key_once_kept = {
-            # The page has to have the keyboard first: they press an empty part of it while it's still the tool's.
-            Press-Kept 'typist' plain {
-                Press-Mouse
-                [Inside]::Run('/case/plain', 'document.getElementById("b").focus()') | Out-Null
-                if ([Inside]::Run('/case/plain', 'document.hasFocus()') -ne 'true') { throw "the page hasn't got the keyboard" }
-            } { [Mouse]::keybd_event(13, 0, 0, 0); [Mouse]::keybd_event(13, 0, 2, 0) }
+        key_once_kept = { Enter-Kept 'typist' plain }
+        # What it presses opens in a tab of its own, or takes its time.
+        key_for_a_window = { Enter-Kept 'opener' window }
+        key_for_a_slow_one = { Enter-Kept 'waiter' made }
+        # They press a file of their own while the tool's is still on its way. Which of them is whose can't be told.
+        pressed_beside = {
+            $other = Let-In 'neighbour'
+            $tab = Page $other beside
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/beside'))"
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Close-Bar
+            [Inside]::Run('/case/beside', 'addEventListener("mousedown", (event) => event.isTrusted && event.clientX > 200 && (window.pressed = true), true)') | Out-Null
+            [Web]::Asked.Clear()
+            $other.Start('click', (At $tab)) | Out-Null
+            Until 'the click' { [Web]::Asked.ToArray() -match '/wait' }
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+            Press-Mouse
+            Start-Sleep 5
+            if ([Inside]::Run('/case/beside', 'window.pressed') -ne 'true') { 'the press never got to the page' }
+            if (-not ([Web]::Asked.ToArray() -match '/after')) { "the tool's file never came to anything" }
+            if ((Loose) -or (Files)) { "it came all the same: $(Loose) $(Files)" }
+            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
+        }
+        # They type in the address bar, and are back at the page when it sets off by itself.
+        key_elsewhere = {
+            $other = Let-In 'bystander'
+            Page $other plain | Out-Null
+            $theirs = "[...drift.S.tabs.values()].findLast(tab => tab.url.endsWith('/case/plain'))"
+            Interface "drift.model.activate($theirs.id) ?? 1" | Out-Null
+            Close-Bar; Press-Mouse
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "$theirs.ai === undefined") -eq 'true' }
+            Interface "drift.openBar('new') ?? 1" | Out-Null
+            Start-Sleep 1
+            [Mouse]::keybd_event(0x51, 0, 0, 0); [Mouse]::keybd_event(0x51, 0, 2, 0)
+            Start-Sleep -Milliseconds 500
+            if ((Interface "[...document.querySelectorAll('#bar input')].some(line => line.value === 'q')") -ne 'true') { 'nothing was typed in the address bar' }
+            Close-Bar
+            if ([Inside]::Run('/case/plain', 'document.hasFocus()') -ne 'true') { "the page hasn't got the keyboard back" }
+            [Inside]::Run('/case/plain', "location = '$file'") | Out-Null
+            Start-Sleep 3
+            if (Loose) { "it came: $(Loose)" }
+            Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
         shared_tab = {
             Interface "drift.model.newTab('https://models.example.com/case/plain').id ?? 1" | Out-Null
@@ -609,6 +655,9 @@ try {
         }
     }
     [Web]::Pages['owners'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a>"
+    [Web]::Pages['beside'] = "<a style='position:fixed;inset:0' href='/model.stl' download>y</a><a id=b style='position:fixed;top:0' href='https://cdn.example.net/wait'>x</a>"
+    [Web]::Pages['window'] = "<a id=b target=_blank href='$file'>x</a>"
+    [Web]::Pages['made'] = & $script "setTimeout(()=>{let a=document.createElement('a');a.href='/model.stl';a.download='';document.body.append(a);a.click()},3000)"
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"
     [Web]::Pages['waits'] = & $goes 'https://cdn.example.net/wait'
@@ -620,12 +669,13 @@ try {
     [Web]::Pages['big'] = & $goes 'https://cdn.example.net/big'
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_for_a_slow_one', 'key_elsewhere'
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_tab = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })
     $run = @(if ($Off) { $all | Where-Object { ($cases[$_].off -eq $Off) -or ($guards[$_] -eq $Off) } } else { $all })
-    $run = @($run | Where-Object { ($_ -in 'pressed_too_soon', 'pressed_once_kept', 'key_once_kept') -eq [bool]$Presses })
+    $run = @($run | Where-Object { ($_ -in $pressing) -eq [bool]$Presses })
     if ($Only) { $run = @($run | Where-Object { $_ -in $Only }) }
     foreach ($name in $run) {
         $wrong = @(try { if ($longer.Contains($name)) { Remove-Item $folder -Recurse -Force -ErrorAction Ignore; & $longer[$name] } else { Check $name } } catch { "$_" })

@@ -188,8 +188,7 @@ pub fn watch(on: bool, minutes: f64) {
     look();
 }
 
-/// How long nobody has used the keyboard or the mouse, in milliseconds.
-pub fn idle() -> u32 {
+fn idle() -> u32 {
     let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
     unsafe { if GetLastInputInfo(&mut last).as_bool() { GetTickCount().wrapping_sub(last.dwTime) } else { 0 } }
 }

@@ -305,12 +305,12 @@ pub fn standings() -> Vec<Value> {
     found
 }
 
-/// The page has begun to load, or has finished.
 /// Whether a page is on its way somewhere.
 pub fn loading(id: &str) -> bool {
     app(|app| app.views.get(id).is_some_and(|view| view.loading))
 }
 
+/// The page has begun to load, or has finished.
 fn set_loading(id: &str, loading: bool) {
     app(|app| {
         if let Some(view) = app.views.get_mut(id) {
@@ -925,9 +925,12 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 if secure::ended(&name, number, ok, status) {
                     return Ok(());
                 }
-                set_loading(&name, false);
-                crate::rest::arrived(&name, number);
-                crate::agents::loaded(&name, ok);
+                // One that was overtaken says nothing about where the page is going now.
+                let last = crate::rest::arrived(&name, number);
+                if last {
+                    set_loading(&name, false);
+                }
+                crate::agents::loaded(&name, ok, last);
                 if ours.coming.get() == Some(number) {
                     ours.coming.set(None);
                 }
