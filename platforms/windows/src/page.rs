@@ -121,6 +121,41 @@ pub fn run(id: &str, code: String, answer: impl FnOnce(Value) + 'static) {
 
 /// Does what [`run`] does, in the script world named `world`.
 pub fn run_in(id: &str, world: &'static str, code: String, answer: impl FnOnce(Value) + 'static) {
+    evaluate(id, world, code, true, answer);
+}
+
+/// Asks the function that `code` comes to about what the engine has at a point of the page, in whole CSS
+/// pixels from its top left: what a click there would press, however the frames around it are moved,
+/// turned or zoomed. If it can't be told, the answer is no.
+pub fn ask_at(id: &str, world: &'static str, code: String, (across, down): (i64, i64), answer: impl FnOnce(bool) + 'static) {
+    let page = id.to_string();
+    evaluate(id, world, code, false, move |found| {
+        let (Some(asked), context) = (found["object"].as_str().map(str::to_string), found["context"].clone()) else { return answer(false) };
+        let held = page.clone();
+        tool(&page, "DOM.getNodeForLocation", &json!({ "x": across, "y": down }), move |there| {
+            let node = there.map(|there| there["backendNodeId"].clone()).unwrap_or_default();
+            let page = held.clone();
+            tool(&held, "DOM.resolveNode", &json!({ "backendNodeId": node, "executionContextId": context }), move |there| {
+                let there = there.map(|there| there["object"]["objectId"].clone()).unwrap_or_default();
+                if there.is_null() {
+                    tool(&page, "Runtime.releaseObject", &json!({ "objectId": asked }), |_| {});
+                    return answer(false);
+                }
+                let ask = json!({ "objectId": asked, "functionDeclaration": "function (there) { return this(there); }", "arguments": [{ "objectId": there }], "returnByValue": true });
+                tool(&page, "Runtime.callFunctionOn", &ask, move |said| {
+                    answer(said.is_ok_and(|said| said["result"]["value"] == json!(true)));
+                });
+                for held in [json!(asked), there] {
+                    tool(&page, "Runtime.releaseObject", &json!({ "objectId": held }), |_| {});
+                }
+            });
+        });
+    });
+}
+
+/// Runs `code` in a world, and answers with what it comes to: its `value`, or with `whole` not asked
+/// for, the engine's name for the `object` it is and the `context` it's in.
+fn evaluate(id: &str, world: &'static str, code: String, whole: bool, answer: impl FnOnce(Value) + 'static) {
     let Some(webview) = view::webview(id) else { return answer(json!({ "error": "gone" })) };
     crate::rest::wake(id);
     let page = webview.clone();
@@ -134,13 +169,15 @@ pub fn run_in(id: &str, world: &'static str, code: String, answer: impl FnOnce(V
                 Ok(made) => made["executionContextId"].clone(),
                 Err(error) => return answer(json!({ "error": error })),
             };
-            call(&inside, "Runtime.evaluate", &json!({ "contextId": context, "expression": code, "awaitPromise": true, "returnByValue": true }), move |result| {
+            let within = context.clone();
+            call(&inside, "Runtime.evaluate", &json!({ "contextId": context, "expression": code, "awaitPromise": true, "returnByValue": whole }), move |result| {
                 answer(match result {
                     Err(error) => json!({ "error": error }),
                     Ok(result) if result.get("exceptionDetails").is_some() => {
                         let thrown = &result["exceptionDetails"];
                         json!({ "error": thrown["exception"]["description"].as_str().or(thrown["text"].as_str()).unwrap_or("failed") })
                     }
+                    Ok(result) if !whole => json!({ "object": result["result"]["objectId"], "context": within }),
                     Ok(result) => json!({ "value": result["result"]["value"] }),
                 });
             });

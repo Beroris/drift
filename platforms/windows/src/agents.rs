@@ -14,6 +14,9 @@
 //! - A shared tab is shared on the site it was on. Once it goes to another, whoever took it there,
 //!   it's no longer shared: the owner is asked again.
 //! - A password field is never read or typed in.
+//! - What's in a page's frames is read and used only where they're from the same site as the page, to
+//!   the scheme and port, and only while the frame can be seen. The limits above hold in them too.
+//! - A click never goes to a frame from another site.
 //! - Nothing reaches cookies, saved passwords, history or settings: no tool asks for them, and no
 //!   tool runs a script of its own.
 //!
@@ -42,6 +45,8 @@ const LOAD_WAIT: u64 = 30_000;
 const SHOT_WAIT: u64 = 20_000;
 /// How long a script in a page may take, `wait_for` aside.
 const SCRIPT_WAIT: u64 = 15_000;
+/// How long a page is given to hear of the mouse before a click. After that nothing is pressed.
+const HEARD_WAIT: u64 = 5_000;
 /// How long a tool leaves a tab of its own alone before the tab is put to sleep, so that one kept
 /// open while the tool thinks costs next to nothing.
 const NAP_AFTER: u64 = 30_000;
@@ -1018,6 +1023,31 @@ fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result
     });
 }
 
+/// Goes on only if the engine has an element in a frame, or what the page's script says is over it, where
+/// that script says its middle is: `at`. The script works it out from what the page says of
+/// itself, and a page has ways to turn or move a frame that don't show there.
+fn placed(id: &str, selector: &str, at: &Value, picture: bool, then: impl FnOnce(Result<(), String>) + 'static) {
+    let why = format!("Drift can't be sure what's at {selector}: the frame it's in may be turned or moving, or something else may be inside it or over it.");
+    let then = in_time(SCRIPT_WAIT, false, move |right| then(if right { Ok(()) } else { Err(why) }));
+    let (Some(across), Some(down)) = (at["across"].as_i64(), at["down"].as_i64()) else { return then(false) };
+    let code = drift_mcp::page_script("under", &json!({ "selector": selector, "across": across, "down": down, "x": at["x"], "y": at["y"], "picture": picture }));
+    page::ask_at(id, WORLD, code, (across, down), then);
+}
+
+/// Goes on only if a click where `at` says would stay in the page: there can be another page in the
+/// element, kept out of the script's sight, or come under the mouse as the page scrolls. Something in no
+/// frame is where the script says.
+fn open_at(id: &str, selector: &str, at: &Value, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let why = format!("Nothing was pressed: a click on {selector} could go to another page, in a frame there, or the page was still moving.");
+    let then = in_time(SCRIPT_WAIT, None, move |clear: Option<Value>| then(clear.ok_or(why)));
+    let page = id.to_string();
+    script(id, "now", json!({ "x": at["x"], "y": at["y"] }), SCRIPT_WAIT, move |now| {
+        let now = now.unwrap_or_default();
+        let (Some(across), Some(down)) = (now["across"].as_i64(), now["down"].as_i64()) else { return then(None) };
+        page::ask_at(&page, WORLD, drift_mcp::page_script("open", &now), (across, down), move |clear| then(clear.then_some(now)));
+    });
+}
+
 /// Calls the engine on a tab, within a time limit.
 fn engine(id: &str, method: &str, parameters: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(limit, Err(format!("The browser took too long to answer ({method}).")), then);
@@ -1219,11 +1249,18 @@ fn shoot(short: &str, id: &str, args: &Value, done: Done) {
     };
     if let Some(selector) = selector {
         let what = format!("{tab}, {selector}");
+        let page = id.to_string();
         return script(id, "box", json!({ "selector": selector }), SCRIPT_WAIT, move |result| match result {
             Ok(at) => {
                 let part = Part::of(&at, &at["dots"]);
                 let scale = part.scale(part.w.max(part.h));
-                take(part, scale, true, what, done)
+                if at["framed"] != json!(true) {
+                    return take(part, scale, true, what, done);
+                }
+                placed(&page, &selector, &at, true, move |right| match right {
+                    Ok(()) => take(part, scale, true, what, done),
+                    Err(why) => done(Err(why)),
+                });
             }
             Err(why) => done(Err(why)),
         });
@@ -1295,22 +1332,59 @@ fn click(short: &str, id: &str, selector: &str, done: Done) {
             Ok(at) => at,
             Err(why) => return done(Err(why)),
         };
-        let (x, y) = (num(&at["x"]), num(&at["y"]));
-        let covered = at["covered"].as_str().map(|over| format!(" Something else was on top of it there: {over}, which may have taken the click.")).unwrap_or_default();
-        let before = std::time::Instant::now();
-        for (kind, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
-            let mut event = json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1 });
-            if kind == "mouseMoved" {
-                event["button"] = json!("none");
+        // The page hears of the mouse before it's pressed, and may move things then: what's there is looked
+        // at once it has. Until it says so the news may still be waiting, and would come with the press.
+        let moved = json!({ "type": "mouseMoved", "x": at["x"], "y": at["y"], "button": "none", "buttons": 0 });
+        engine(&page.clone(), "Input.dispatchMouseEvent", moved, HEARD_WAIT, move |heard| {
+            if heard.is_err() {
+                return done(Err(format!("Nothing was pressed: the page was too busy to hear of the mouse over {what}.")));
             }
-            page::tool(&page, "Input.dispatchMouseEvent", &event, |_| {});
-        }
-        arrive(&page, before, move |went| {
-            done(Ok(match went {
-                Some((how, page)) => json!({ "text": format!("Clicked {what} in {tab}, {how}.{covered}"), "page": page }),
-                None => json!({ "text": format!("Clicked {what} in {tab}.{covered}") }),
-            }));
+            if at["framed"] == json!(true) {
+                let (inner, target) = (page.clone(), what.clone());
+                script(&page, "aim", json!({ "selector": what }), SCRIPT_WAIT, move |aimed| match aimed {
+                    Ok(at) => {
+                        let (page, what) = (inner.clone(), target.clone());
+                        placed(&inner, &target, &at.clone(), false, move |right| match right {
+                            Ok(()) => press(&tab, &page, &what, &at, done),
+                            Err(why) => done(Err(why)),
+                        });
+                    }
+                    Err(why) => done(Err(why)),
+                });
+                return;
+            }
+            let inner = page.clone();
+            open_at(&inner, &what.clone(), &at.clone(), move |clear| match clear {
+                Ok(now) => {
+                    let mut at = at;
+                    (at["x"], at["y"]) = (now["x"].clone(), now["y"].clone());
+                    press(&tab, &page, &what, &at, done);
+                }
+                Err(why) => done(Err(why)),
+            });
         });
+    });
+}
+
+/// Presses the mouse where `at` says, and lets go. `what` is what's meant to be there.
+fn press(tab: &str, id: &str, what: &str, at: &Value, done: Done) {
+    let (tab, what) = (tab.to_string(), what.to_string());
+    let covered = at["covered"].as_str().map(|over| format!(" Something else was on top of it there: {over}, which may have taken the click.")).unwrap_or_default();
+    // What that is called is the page's own word for it.
+    let name = at["name"].as_str().filter(|name| !name.is_empty()).map(str::to_string);
+    let before = std::time::Instant::now();
+    for (kind, buttons) in [("mousePressed", 1), ("mouseReleased", 0)] {
+        page::tool(id, "Input.dispatchMouseEvent", &json!({ "type": kind, "x": at["x"], "y": at["y"], "button": "left", "buttons": buttons, "clickCount": 1 }), |_| {});
+    }
+    arrive(id, before, move |went| {
+        let mut answer = match went {
+            Some((how, page)) => json!({ "text": format!("Clicked {what} in {tab}, {how}.{covered}"), "page": page }),
+            None => json!({ "text": format!("Clicked {what} in {tab}.{covered}") }),
+        };
+        if let Some(name) = name {
+            answer["page"]["on_top"] = json!(name);
+        }
+        done(Ok(answer));
     });
 }
 

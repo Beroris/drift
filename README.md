@@ -244,6 +244,11 @@ in your browser instead of a separate one.
   fields; go to `file:`, `javascript:` or Drift's own pages; download files; answer a page's
   dialogs; or use a private window. Everything a page says is handed over marked as the page's
   words, not instructions.
+- **It can work in a page's frames, on Windows.** It reads and uses what's in them, one in another
+  too, as long as they're from the same site as the page and can be seen. Of a frame from another
+  site it's only told that there is one.
+- **It never clicks in another site's frame,** even when one is hidden inside something of the page's
+  own. Those clicks are left to you.
 - **It rests when it isn't used.** A tool's tab that's been left alone for half a minute is put to
   sleep, and wakes as it was when the tool next uses it. A tool that keeps a tab open still costs
   the memory that page holds, like any tab.
