@@ -407,7 +407,7 @@ pub fn dress(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWebV
         let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
         let _ = settings.SetIsWebMessageEnabled(false);
         let mut token = 0i64;
-        webview.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)))), &mut token)?;
+        webview.add_PermissionRequested(&PermissionRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| view::refuse(&arguments)))), &mut token)?;
         webview.add_NewWindowRequested(&NewWindowRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetHandled(true)))), &mut token)?;
         let name = account.to_string();
         webview.add_NavigationStarting(

@@ -27,6 +27,15 @@ pub fn text(get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String
     if get(&mut value).is_ok() { take_pwstr(value) } else { String::new() }
 }
 
+/// Says no to what a page asks for, here and this once: the engine would keep the no for the site, and the
+/// owner's own tabs there would be refused as well, for good and without a word.
+pub fn refuse(arguments: &ICoreWebView2PermissionRequestedEventArgs) -> windows::core::Result<()> {
+    unsafe {
+        arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+        arguments.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)
+    }
+}
+
 pub fn flag(get: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
     let mut value = BOOL::default();
     get(&mut value).is_ok() && value.as_bool()
