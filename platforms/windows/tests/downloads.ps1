@@ -322,6 +322,8 @@ function Clear-Loose {
     Get-ChildItem $given -File -Force | Remove-Item -Force
 }
 function Loose { @(Get-ChildItem $given -File -Force | ForEach-Object Name) }
+# What sites have been allowed or refused for good.
+function Remembered { Interface "import('/chrome/host.js').then(host => host.ask('perm.list')).then(list => list.map(each => each.name + ' ' + each.allowed).join())" }
 # A fresh one each time: one left behind is put to sleep.
 function Open-Settings {
     Interface "[...drift.S.tabs.values()].filter(tab => tab.url?.includes('pages/settings')).forEach(tab => drift.model.closeTab(tab.id))" | Out-Null
@@ -706,6 +708,13 @@ try {
             if (Loose) { "it came: $(Loose)" }
             Interface "drift.model.closeTab($theirs.id) ?? 1" | Out-Null
         }
+        # A page in a tool's tab asks to send notifications. It's refused, and the owner's own tabs at that site aren't.
+        refused_only_there = {
+            $tab = Page $tool 'wants'
+            $tool.Call('click', (At $tab)) | Out-Null
+            Until 'the answer' { [Inside]::Run('/case/wants', 'document.title') -match 'denied' }
+            if ((Remembered) -ne '""') { "it's remembered for the site: $(Remembered)" }
+        }
         # The owner is looking at a tool's tab, and opens a link in it: in a tab, over the page and beside it. It's a
         # link the tool may have had a hand in.
         links_from_a_tools_page = {
@@ -812,7 +821,7 @@ try {
             try { Until 'the other' { "$(Loose)" -eq 'other.stl' } } catch { "it then brought $(Loose)" }
             Comes 'from the card again'
             # The engine's own question about a second file was answered for this page, and for no other.
-            if ((Interface "import('/chrome/host.js').then(host => host.ask('perm.list')).then(list => list.filter(each => each.name === 'Automatic downloads').length)") -ne '0') { 'the site may start files from now on' }
+            if ((Remembered) -ne '""') { "it's remembered for the site: $(Remembered)" }
             Shut-Tab $id
         }
         # The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
@@ -1058,6 +1067,7 @@ try {
     [Web]::Pages['linked'] = & $script "opener.location='/model.stl'"
     [Web]::Pages['slowly'] = & $goes 'https://cdn.example.net/slow?for=6'
     [Web]::Pages['once'] = & $goes 'https://cdn.example.net/once'
+    [Web]::Pages['wants'] = & $script "Notification.requestPermission().then(answer=>document.title=answer)"
     [Web]::Pages['own_site'] = & $goes '/model.stl'
     [Web]::Pages['later'] = & $goes 'https://later.example.org/model.stl'
     [Web]::Pages['busy'] = "<button id=b onmousedown=`"fetch('/pressed')`">x</button><script>let been;addEventListener('mousemove',()=>{if(been)return;been=1;let ask=new XMLHttpRequest;ask.open('GET','/over',false);ask.send();let end=Date.now()+3000;while(Date.now()<end);})</script>"

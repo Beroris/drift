@@ -752,8 +752,13 @@ pub fn dress(id: &str, webview: &ICoreWebView2) {
         }
         let mut token = 0i64;
         let name = id.to_string();
-        // One the owner has kept asks them like any other tab.
-        let refuse = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| arguments.filter(|_| owns(&name)).map_or(Ok(()), |arguments| arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY))));
+        // One the owner has kept asks them like any other tab. The no is only for here: the engine would keep it
+        // for the site, and the owner's own tabs there would be refused as well.
+        let refuse = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
+            let Some(arguments) = arguments.filter(|_| owns(&name)) else { return Ok(()) };
+            arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+            arguments.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)
+        }));
         let _ = webview.add_PermissionRequested(&refuse, &mut token);
         let name = id.to_string();
         let _ = webview.add_ScriptDialogOpening(
