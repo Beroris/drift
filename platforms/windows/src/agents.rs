@@ -1089,7 +1089,7 @@ fn said(mut answer: Value) -> Result<Value, String> {
 }
 
 /// Reads a page's outline, and the facts about it. The script can't see into closed shadow roots, so the
-/// engine says what frames there are.
+/// engine says what frames there are, and which of those roots.
 fn outline(id: &str, selector: Value, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(SCRIPT_WAIT, Err("The page took too long to answer.".to_string()), then);
     let code = match code_for(id, "outline", &json!({ "selector": selector })) {
