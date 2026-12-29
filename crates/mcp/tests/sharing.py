@@ -497,15 +497,21 @@ def works_where_its_shared():
     (OUT / 'a page.html').write_text('<!doctype html><title>a page</title><p>words of the file</p>')
     id = interface(f"drift.model.newTab({json.dumps((OUT / 'a page.html').as_uri().replace('%20', ' '))}).id")
     until('the file', lambda: interface(f"(tab => !tab.loading && tab.title === 'a page')(drift.S.tabs.get('{id}'))"))
-    said, _ = use('read_page', share(id), **{'as': 'text'})
+    short = share(id)
+    said, _ = use('read_page', short, **{'as': 'text'})
     if 'words of the file' not in said: yield f"a file can't be read: {said}"
-    close(id, front)
+    # An outline comes with Drift's facts. Only on Windows can it tell that no frame is left out.
+    page = tab('/works?outline')
+    for shared in short, share(page):
+        said, _ = use('read_page', shared, **{'as': 'outline'})
+        if 'Drift facts: {"v":1,' not in said or WINDOWS and '"unread_shown":0' not in said: yield f'an outline has no facts: {said}'
+    close(id, page, front)
 
 
 def does_nothing_elsewhere():
     """A shared tab that's loaded again for a call and comes out at another site: the call does nothing there."""
     front = tab('/front')
-    for name, parts in (ACTS | dict(navigate=dict(url=f'{THERE}/sent?sent=1'))).items():
+    for name, parts in (ACTS | dict(navigate=dict(url=f'{THERE}/sent?sent=1'), read_page={'as': 'outline'})).items():
         id = tab(f'/turns?{name}')
         short = share(id)
         interface(f"(drift.model.activate('{front}'), 1)")
