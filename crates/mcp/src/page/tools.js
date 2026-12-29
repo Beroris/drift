@@ -390,7 +390,7 @@
       if (style.visibility === 'visible') return true;
       const over = parentOf(text);
       // Its style can have changed their case and the room between them.
-      const bare = (words) => (words ?? '').replace(/\s+/g, '').toUpperCase().toLowerCase();
+      const bare = (words) => (words ?? '').replace(/\s+/g, '').toLowerCase().toUpperCase();
       return !!over && bare(saidBy(over)).includes(bare(text.data));
     };
 
@@ -406,7 +406,9 @@
       const enter = (element, style) => {
         // A closed one's words are laid out all the same. Its elements say for themselves that they aren't shown.
         const inner = kindOf(element) === 'details' && viewOf(pageOf(element)).getComputedStyle(element, '::details-content');
-        const folded = inner && inner.contentVisibility === 'hidden' && inner.display !== 'contents';
+        const shows = inner && inner.contentVisibility;
+        // Not every engine says it of a part that's its own: then it's by whether it's open.
+        const folded = inner && (shows === 'hidden' || (shows !== 'visible' && attribute(element, 'open') === null)) && inner.display !== 'contents';
         for (const each of nodesOf(element).reverse()) if (!folded || kindOfNode(each) !== Node.TEXT_NODE) left.push([each, style]);
       };
       enter(root, styleOf(root));

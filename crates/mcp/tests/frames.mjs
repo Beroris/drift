@@ -825,7 +825,7 @@ test('one shadow root doesn\'t take a page\'s other words away', '/lettered', as
   const text = await tab.text();
   for (const each of ['Lettered', 'Buy now', 'Loose words', 'Summed', 'Unheard of', 'More', 'Openly']) assert(text.includes(each), `${each} in ${text}`);
   assert.doesNotMatch(text, /Icon name|color:red|Kept back|Hidden too|Never shown|Secretly|unseen/);
-}, { without: [['else enter(node, its);', ''], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ['.includes(bare(text.data))', '.length > 0'], ["inner && inner.contentVisibility === 'hidden'", 'false']] });
+}, { without: [['else enter(node, its);', ''], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ['.includes(bare(text.data))', '.length > 0'], ["const folded = inner && (", 'const folded = false && (']] });
 
 test('a button that\'s two elements is listed once', '/twins', async (tab) => {
   const { page, facts } = await tab.read();
@@ -847,7 +847,7 @@ test('Drift says so when words are seen through a slot that shows them', '/inlin
   const { page, facts } = await tab.read();
   assert.equal(facts.frames, null);
   assert.match(page, SEALED);
-}, { without: [['return !!over && bare', 'return false && bare'], ['.toUpperCase().toLowerCase()', '']] });
+}, { without: [['return !!over && bare', 'return false && bare'], ['.toLowerCase().toUpperCase()', '']] });
 
 for (const [what, html, options, check] of [
   ['words', 'Pay in three', {}, ['if (kind === Node.TEXT_NODE && node.data.trim() && ', 'if (0 && ']],
