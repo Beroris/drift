@@ -89,6 +89,8 @@ struct State {
     /// Pages that can reach one another, by the number they share: one opened the other, and the engine keeps that.
     kin: HashMap<String, u64>,
     made: u64,
+    /// Which page opened a tab, for one of [`had`] that has had no page of its own yet: see [`withheld`].
+    empty: HashMap<String, String>,
 }
 
 struct Client {
@@ -260,6 +262,7 @@ pub fn shut(id: &str) {
         state.had.remove(id);
         state.kin.remove(id);
         state.arrived.remove(id);
+        state.empty.remove(id);
     });
 }
 
@@ -349,13 +352,22 @@ pub fn opened(id: &str, opener: &str) {
         // Its opener may have closed since.
         if state.had.contains(opener) || state.past.contains(opener) {
             state.had.insert(id.to_string());
+            state.empty.insert(id.to_string(), opener.to_string());
         }
     });
 }
 
+/// A tab has a page of its own now, whatever it opened for.
+pub fn filled(id: &str) {
+    state(|state| state.empty.remove(id));
+}
+
 /// A file was kept from the owner's folder, for a tab that a tool [`had`]. They're told how to have it, and a
-/// tool that may use the tab is told how it can.
+/// tool that may use the tab is told how it can. The engine closes a tab that only opened for a file, so for
+/// one of those it's said of the page that opened it, which is where the owner is.
 pub fn withheld(id: &str, address: &str) {
+    let opener = state(|state| state.empty.get(id).filter(|opener| state.had.contains(*opener)).cloned());
+    let id = opener.as_deref().unwrap_or(id);
     heard(id, json!({ "kind": "drift", "text": "Drift stopped a file from downloading. Use the download tool for the one you want." }));
     emit(json!({ "e": "ai.withheld", "id": id, "url": address }));
 }

@@ -84,8 +84,25 @@ fn report(name: &str, from: &str, download: &ICoreWebView2DownloadOperation) -> 
 /// Watches what a tab downloads.
 pub fn watch(id: &str, webview: &ICoreWebView2) {
     let Ok(webview) = webview.cast::<ICoreWebView2_4>() else { return };
-    let from = id.to_string();
     let mut token = 0i64;
+    // The engine asks by itself before a page's second file. Where a tool had the page every file is kept back,
+    // and the card asks about each, so there the engine is told to go on. Said for this once: kept, it would
+    // hold for the site's other pages.
+    let from = id.to_string();
+    let several = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
+        let Some(arguments) = arguments else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+        unsafe {
+            arguments.PermissionKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS && !crate::agents::owns(&from) && crate::agents::had(&from) {
+                arguments.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
+                arguments.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)?;
+            }
+        }
+        Ok(())
+    }));
+    let _ = unsafe { webview.add_PermissionRequested(&several, &mut token) };
+    let from = id.to_string();
     let starting = DownloadStartingEventHandler::create(Box::new(move |_, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
         let address = unsafe { arguments.DownloadOperation().map(|download| text(|value| download.Uri(value))) }.unwrap_or_default();

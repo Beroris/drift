@@ -883,7 +883,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         // The first of a page to arrive says its site has answered.
         let name = id.to_string();
         webview.add_ContentLoading(
-            &ContentLoadingEventHandler::create(Box::new(move |_, arguments| {
+            &ContentLoadingEventHandler::create(Box::new(move |webview, arguments| {
+                if webview.is_some_and(|webview| !matches!(text(|value| webview.Source(value)).as_str(), "" | "about:blank")) {
+                    crate::agents::filled(&name);
+                }
                 PAPERS.with(|papers| papers.borrow_mut().remove(&name));
                 emit(json!({ "e": "find", "id": name, "fresh": true }));
                 if let Some(arguments) = arguments.filter(|arguments| !flag(|value| arguments.IsErrorPage(value))) {

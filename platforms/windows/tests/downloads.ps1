@@ -811,6 +811,8 @@ try {
             Answer-Card yes
             try { Until 'the other' { "$(Loose)" -eq 'other.stl' } } catch { "it then brought $(Loose)" }
             Comes 'from the card again'
+            # The engine's own question about a second file was answered for this page, and for no other.
+            if ((Interface "import('/chrome/host.js').then(host => host.ask('perm.list')).then(list => list.filter(each => each.name === 'Automatic downloads').length)") -ne '0') { 'the site may start files from now on' }
             Shut-Tab $id
         }
         # The card that asks for a tab comes under a press that was meant for the page. Then the tab the owner has
