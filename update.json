@@ -1,35 +1,35 @@
 {
-  "version": "1.14.2",
-  "notes": "https://github.com/Beroris/drift/releases/tag/v1.14.2",
+  "version": "1.15.0",
+  "notes": "https://github.com/Beroris/drift/releases/tag/v1.15.0",
   "setup": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.14.2/Drift-1.14.2-Setup.exe",
-    "sha256": "1420e0c3c2c6c9e5c33759cd5cdbe42596e4542056af262ef9c6b8fb6f12e22b"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.15.0/Drift-1.15.0-Setup.exe",
+    "sha256": "dd883e143fde5a1e939d25c5b5d7e3c0a604183e01def2196a961c300bfdaa65"
   },
   "portable": {
-    "url": "https://github.com/Beroris/drift/releases/download/v1.14.2/Drift-1.14.2-Portable.exe",
-    "sha256": "386ab9aa1b10c7269e188b01ef5a294e734e4cd9a68408f6824d3904c683ac6c"
+    "url": "https://github.com/Beroris/drift/releases/download/v1.15.0/Drift-1.15.0-Portable.exe",
+    "sha256": "d16fc48421f5d5990d209a8d495e22447b9c5e1850354e69967b699f63999133"
   },
-  "signature": "IAhnZDeAiXE0GA9cz/8/DemwraCHRB4fy02USu1bvuADstVushw2/exeszLdu6xIIkZXXEMtsGlj78a65KoZxQ==",
+  "signature": "o449UlMboKzPajqCEHxO96qBaObFnwMwHrAQiCJQXVjgiSUI7/izI93kIFx5ebediPyMqYWmWZcz+naA3hT+7g==",
   "linux-x86_64": {
-    "version": "1.14.2",
-    "notes": "https://github.com/Beroris/drift/releases/tag/v1.14.2",
+    "version": "1.15.0",
+    "notes": "https://github.com/Beroris/drift/releases/tag/v1.15.0",
     "deb": {
-      "url": "https://github.com/Beroris/drift/releases/download/v1.14.2/drift_1.14.2_amd64.deb",
-      "sha256": "b6473e194d2e25f8a8a4d66577b18ee89f6aacc9272479c74810e47e38593092"
+      "url": "https://github.com/Beroris/drift/releases/download/v1.15.0/drift_1.15.0_amd64.deb",
+      "sha256": "132d7246f315992b7d27ee20569d35c6c580a8cb3bc3b50981fbe33098106f69"
     },
     "tar": {
-      "url": "https://github.com/Beroris/drift/releases/download/v1.14.2/Drift-1.14.2-linux-x86_64.tar.gz",
-      "sha256": "be99c13e48b2a5e4bcd662b9d1a1d91ae0698ad1e56fd91467811101ae27d0a7"
+      "url": "https://github.com/Beroris/drift/releases/download/v1.15.0/Drift-1.15.0-linux-x86_64.tar.gz",
+      "sha256": "77e58935437aee707004ece0df251652d0a82c14d1b825059ea149b4f8e0e4d5"
     },
-    "signature": "7JcHKH2D3/cQSslcx8JeoB2jJGB++Y4daP22bgdfE54EINbSsR7GnXSLKn5+sO9adyD3WcswHxqCbFvGM9PxDw=="
+    "signature": "dk08B8Prn9bvWoLIfYwWVnI13kVuBu6pp2ZBdgDc7xdPAuc/x/sHCPgNtN+oQDxGczn7LefmFvqExZh2CJv39A=="
   },
   "macos": {
-    "version": "1.14.2",
-    "notes": "https://github.com/Beroris/drift/releases/tag/v1.14.2",
+    "version": "1.15.0",
+    "notes": "https://github.com/Beroris/drift/releases/tag/v1.15.0",
     "dmg": {
-      "url": "https://github.com/Beroris/drift/releases/download/v1.14.2/Drift-1.14.2-Mac.dmg",
-      "sha256": "a59a2be9954344e1e105df1a6dd00fbba4d40e78dd39825c35262730b3703657"
+      "url": "https://github.com/Beroris/drift/releases/download/v1.15.0/Drift-1.15.0-Mac.dmg",
+      "sha256": "1adb506441035f7a1e6dbdbb0565666083901092df37bcdf255058a7fd4af709"
     },
-    "signature": "Z/WJtbRH1aCK3Jq1EwWXiaQPMiyAGX9UBZwJvK0aURloyVIGdRBVtWqEP2JZnTx3f0d3KODzFL96xAwQy5TjaQ=="
+    "signature": "PeiBzkj+xDpfRs35Wdu6VvJo6bZFz1JVKLtb1m4nKbObMjI/iCJA25/KhJF28jivF9jwZDqOQOAZ9//PwwSVOw=="
   }
 }
