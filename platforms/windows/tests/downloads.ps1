@@ -794,8 +794,8 @@ try {
             $new = Interface "$fresh.id"
             # Both are at the same address: the old one goes, so that it's the new one that's pressed.
             Shut-Tab $id
-            Until 'the old page going' { @([Inside]::Pages() -match '/case/made_by_page').Count -eq 1 }
-            [Inside]::Run('/case/made_by_page', 'document.getElementById("b").click()') | Out-Null
+            Until 'the old page going' { @([Inside]::Pages() -match 'models\.example\.com/case/made_by_page').Count -eq 1 }
+            [Inside]::Run('models.example.com/case/made_by_page', 'document.getElementById("b").click()') | Out-Null
             Comes 'from the fresh page'
             Shut-Tab $new
         }
