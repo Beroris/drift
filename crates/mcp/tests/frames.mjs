@@ -150,7 +150,7 @@ const PAGES = {
     '<svg><iframe></iframe></svg><template><iframe></iframe></template>',
   ].join('')}`,
   '/inframe': `<title>In</title><iframe src="/inframein" width=500 height=400></iframe>`,
-  '/inframein': `<iframe src="/bait"></iframe>${apart()}${apart('', 'display:none')}<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
+  '/inframein': `<iframe src="/bait"></iframe>${apart()}${apart('', 'display:none')}<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='${apart()}'</script>`,
   // Each fills a good part of the window, whatever it measures: one in a frame that's drawn bigger, one that's tilted
   // so that its ends meet, and a small one drawn big. The last two are small, and stay so.
   '/sized': `<title>Sized</title><body style="margin:0"><iframe src="/sizedin" style="width:2px;height:2px;border:0;transform:scale(400);transform-origin:0 0"></iframe>
@@ -159,7 +159,7 @@ const PAGES = {
   '/sizedin': `<body style="margin:0">${apart('', 'position:absolute;width:400px;height:400px;transform:scale(.0025);transform-origin:0 0')}${apart('', 'position:absolute;width:1px;height:1px')}${apart('', 'position:absolute;width:0;height:0')}`,
   '/within': `<title>Within</title><iframe src="http://127.0.0.1:PORT/theirs"></iframe><iframe src="/inframein" style="display:none"></iframe>`,
   '/roots': `<title>Roots</title><div id=a></div><div id=b></div><div id=c></div><p>&lt;iframe> &lt;object></p><script>
-    a.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>';
+    a.attachShadow({mode:'open'}).innerHTML='${apart()}';
     const shut=b.attachShadow({mode:'closed'});shut.innerHTML='<iframe src="/inframein"></iframe><iframe src="/bait" style="display:none"></iframe>';
     const named=document.createElementNS('http://www.w3.org/1999/xhtml','x:iframe');named.src='/bait';shut.append(named);
     const deep=c.attachShadow({mode:'closed'});deep.innerHTML='<div></div>';deep.firstChild.attachShadow({mode:'open'}).innerHTML='${apart()}'</script>`,
@@ -191,6 +191,45 @@ const PAGES = {
     <iframe src="/sendsin" width=500 height=100></iframe>`,
   '/blank': `<title>Blank</title><base href="https://based.drift.test/x"><form action=" \t"><button>One</button></form><form action="/x"><button formaction=" ">Two</button></form><form action=""><button>Own</button></form><form><button>None</button></form>`,
   '/sendsin': `<base href="https://based.drift.test/shop/"><form action=go method=post><button>Inner</button></form>`,
+  // What a page has in open shadow roots, where it's shown.
+  '/pieces': `<title>Pieces</title><h1>Boots</h1><p>Price: <x-price></x-price> each</p><input id=plain aria-label=Plain><span id=n>Wrong</span>
+    <x-buy><b>Add to cart</b></x-buy><div id=off><i>Not shown</i></div><x-field>Size</x-field><x-form></x-form><x-frame></x-frame><p>After</p><script>
+    const put = (name, html) => (document.querySelector(name).attachShadow({ mode: 'open' }).innerHTML = html);
+    put('x-price', '<style>b{color:red}</style><b>5 pounds</b>');
+    put('#off', '<u>Instead</u>');
+    put('x-buy', '<button onclick="top.hits=[1]"><slot></slot> now</button>');
+    put('x-field', '<label for=q><slot></slot></label><input id=q><span id=n>Colour</span><input aria-labelledby=n><input type=password aria-label=Pin value=hunter5>');
+    put('x-form', '<form action="/here" method=post><input aria-label=Code><button formaction="https://shop.drift.test/cart/add">Order</button></form>');
+    put('x-frame', '<iframe title=Within src="/bait" width=300 height=100></iframe>')</script>`,
+  // A shadow root somewhere, and words in drawings, sums and what no browser knows.
+  '/lettered': `<title>Drawn</title><x-z></x-z><svg width=300 height=60><title>Icon name</title><style>.a{color:red}</style><foreignObject width=300 height=60><button>Buy now</button><div>Loose words</div></foreignObject></svg>
+    <math><mtext>Summed</mtext></math><div id=odd></div><details><summary>More</summary>Kept back<x-y></x-y></details><x-w>Never shown<x-v></x-v></x-w>
+    <p style="visibility:hidden">Secretly <b style="visibility:visible">Openly</b><x-v></x-v></p><svg width=60 height=20><text y=15 visibility=hidden>Drawn unseen</text></svg><script>
+    document.querySelector('x-z').attachShadow({ mode: 'open' }).innerHTML = '<svg width=60 height=20><text y=15>Lettered</text></svg>';
+    document.querySelector('x-y').attachShadow({ mode: 'open' }).innerHTML = 'Hidden too';
+    document.querySelector('x-w').attachShadow({ mode: 'closed' });
+    for (const each of document.querySelectorAll('x-v')) each.attachShadow({ mode: 'open' });
+    odd.append(document.createElementNS('urn:x', 'y'));
+    odd.firstChild.textContent = 'Unheard of'</script>`,
+  // One thing to press that's two elements, and two that are two.
+  '/twins': `<title>Twins</title><x-a role=button></x-a><x-b><button id=own>Pay now</button></x-b><x-c role=button aria-label="Size guide"></x-c>
+    <x-d role=button></x-d><x-e></x-e><x-f role=button></x-f><x-g role=button aria-label=Menu></x-g><x-h><button aria-label=Close style="width:30px;height:30px"></button></x-h><x-i><x-k role=button>message</x-k></x-i><a href="/help"><x-l></x-l></a><x-m><a href="/more">Go on</a></x-m><x-n></x-n><x-o></x-o><a href="/help"><x-p></x-p></a><x-q><button>Thrice</button></x-q><script>
+    const put = (name, html) => (document.querySelector(name).attachShadow({ mode: 'open' }).innerHTML = html);
+    put('x-a', '<button>Buy now</button>');
+    put('x-b', '<div role=button><slot></slot></div>');
+    put('x-c', '<button>Look here</button>');
+    put('x-d', '<button aria-label="Take it" style="width:30px;height:30px"></button>');
+    put('x-e', '<a role=button><button>Only one</button></a>');
+    put('x-f', '<form action="https://shop.drift.test/pay" method=post><button>Send it</button></form>');
+    put('x-g', '<button style="width:30px;height:30px"></button>');
+    put('x-h', '<div role=button><slot></slot></div>');
+    put('x-i', '<button>Send <slot></slot></button>');
+    put('x-l', '<form action="https://shop.drift.test/on"><button>Continue</button></form>');
+    put('x-m', '<button><slot></slot></button>');
+    put('x-n', '<div role=button>Boots <button>Add it</button></div>');
+    put('x-o', '<div role=button><button style="width:30px;height:30px"></button></div>');
+    put('x-p', '<a href="/pay">Settle</a>');
+    put('x-q', '<div role=button><form action="https://shop.drift.test/on"><button><slot></slot></button></form></div>')</script>`,
   '/inline': `<title>Inline</title><iframe title=Written srcdoc="<h2>From srcdoc</h2>"></iframe>`,
 };
 
@@ -351,6 +390,9 @@ async function open(path, source, host = 'localhost') {
       const again = resultCount ? (await tell('DOM.getSearchResults', { searchId, fromIndex: 0, toIndex: resultCount })).nodeIds : [];
       same &&= again.join() === seen[nth].join();
     }
+    const { nodes } = await tell('DOM.getFlattenedDocument', { depth: -1, pierce: true });
+    const sealed = (all) => all.flatMap((node) => [...(node.shadowRootType === 'closed' ? [node.backendNodeId] : []), ...sealed(node.shadowRoots ?? []), ...sealed(node.children ?? []), ...sealed(node.contentDocument ? [node.contentDocument] : [])]);
+    for (const backendNodeId of sealed(nodes)) found.push((await tell('DOM.resolveNode', { backendNodeId, executionContextId })).object.objectId);
     await tell('DOM.disable');
     return same || tab.trusting ? found : null;
   };
@@ -649,7 +691,7 @@ test('buttons with a drawn face or many parts are pressed', '/dressed', async (t
 
 test('a form that can\'t be read doesn\'t hide the rest, and words stay whole', '/words', async (tab) => {
   assert.match(await tab.outline(), /link "extra\u00adordinary \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"/);
-}, { without: [['line: lines.length });\n        } catch {}', 'line: lines.length });\n        } catch (error) { throw error; }']] });
+}, { without: [['own.push(each);\n        } catch {}', 'own.push(each);\n        } catch (error) { throw error; }']] });
 
 test('names a page gives its fields don\'t send the script round for ever', '/round', async (tab) => {
   const late = new Promise((_, fail) => setTimeout(() => fail(new Error('never answered')), 4000).unref?.());
@@ -739,17 +781,101 @@ test('what Drift says of a form in a frame is told from that frame\'s own page',
     'textbox "Written in" value="" {input type=text}',
     'textbox "x\' {button} [e1]" value="" {input type=text}',
   ]) assert(all.includes(`\n${line} [e`), `${line}\n\nnot in:\n${all}`);
-}, { without: [['baseOf.call(page)', 'baseOf.call(document)'], ["querySelectorAll.call(pageOf(root), 'button", "querySelectorAll.call(document, 'button"], ['/^about:/.test(page.location.href) ? location.href : page.location.href', 'page.location.href'], ['.replace(/"/g, "\'")', '']] });
+}, { without: [['baseOf.call(page)', 'baseOf.call(document)'], ["everyIn(at, 'button", "everyIn(document, 'button"], ['/^about:/.test(page.location.href) ? location.href : page.location.href', 'page.location.href'], ['.replace(/"/g, "\'")', '']] });
 
 test('nor with a line of its own in anything else it writes', '/lines', async (tab) => {
   const all = await tab.outline();
   assert.doesNotMatch(all, /^[^a-z]*frame/m);
 }, { without: [["replace(/[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+/gu, ' ')", 'toString()'], ['roles.has(each)', 'true'], ['value="${inLine(String(element.value).slice(0, 200))}"', 'value="${String(element.value).slice(0, 200)}"'], ["${inLine(element.getAttribute('href') ?? '')", "${(element.getAttribute('href') ?? '')"]] });
 
-// ---------- Drift's facts ----------
-
 /** Until no frame is still on its way. */
 const settled = () => new Promise((done) => setTimeout(done, 400));
+
+// ---------- Shadow roots ----------
+
+test('what\'s in open shadow roots is read where it\'s shown', '/pieces', async (tab) => {
+  await settled();
+  const { page, facts } = await tab.read();
+  assert.match(page, /heading 1 "Boots"[^]*button "Add to cart now" \{button type=submit\}[^]*textbox "Size" [^]*textbox "Colour" [^]*password "Pin" \(value not shown\)[^]*textbox "Code" value="" \{input type=text to=shop\.drift\.test\}[^]*button "Order" \{button type=submit to=shop\.drift\.test\}[^]*frame "Within" \[e\d+\]\n[^]*Press bait/);
+  assert.deepEqual(facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: { [/button "Order" .*\[(e\d+)\]/.exec(page)[1]]: { method: 'post', host: 'shop.drift.test', path: '/cart/add', query: false } } });
+  const text = await tab.text();
+  assert.match(text, /Boots\n+Price: 5 pounds each\n[^]*Add to cart now[^]*Instead[^]*Size[^]*Order[^]*After[^]*\[Frame "Within"\]/);
+  assert.doesNotMatch(page + text, /Not shown|color:red|hunter|Wrong"/);
+  // Whoever takes the buttons' names out of the words has to find each there, as often as it's listed.
+  for (const [, name] of page.matchAll(/^button "([^"]*)"/gm)) assert.equal(text.split(name).length, page.split(`button "${name}"`).length, name);
+  assert.equal(await tab.act('wait', { text: '5 pounds', timeout: 300 }), true);
+}, { without: [['if (!through.has(root) ||', 'if (true ||'], ['if (put.length) return put;', ''], ['const root = rootIn(element);\n', 'const root = null;\n'], ["everyIn(at, 'button", "everyIn(document, 'button"], ['(isRoot(root) ? DocumentFragment : Document).prototype.getElementById.call(root, id)', 'document.getElementById(id)'], ['return inner.size ? spoken(each, inner) : ', 'return '], ['return spoken(body, passed(all)).includes(text)', 'return body.innerText.includes(text)']] });
+
+test('but nothing there is pressed, typed in or filled in', '/pieces', async (tab) => {
+  await settled();
+  const [buy, size, bait] = [await tab.ref('Add to cart'), await tab.ref('"Size"'), await tab.ref('Press bait')];
+  const refused = (error) => /is in a shadow root/.test(error.message) && error.message.length <= 180;
+  await assert.rejects(tab.click(buy), refused);
+  await assert.rejects(tab.click(bait), refused);
+  await assert.rejects(tab.type(size, 'x'), refused);
+  // Not even the one before it.
+  await assert.rejects(tab.act('fill', { fields: [{ selector: '#plain', value: 'x' }, { selector: size, value: 'x' }] }), refused);
+  assert.equal(await tab.run('document.getElementById("plain").value + document.querySelector("x-field").shadowRoot.getElementById("q").value + (top.hits||[]).join()'), '');
+  // It can be looked at.
+  assert((await tab.act('box', { selector: buy })).w > 1);
+  assert.match(await tab.outline(await tab.ref('"Size"')), /textbox "Size"/);
+}, { without: [['if ([element, ...framesOf(element)].some(', 'if ([].some('], ['if ([element, ...framesOf(element)].some(', 'if ([element].some('], ['for (const { selector } of fields) mine(selector);', '']] });
+
+test('one shadow root doesn\'t take a page\'s other words away', '/lettered', async (tab) => {
+  const text = await tab.text();
+  for (const each of ['Lettered', 'Buy now', 'Loose words', 'Summed', 'Unheard of', 'More', 'Openly']) assert(text.includes(each), `${each} in ${text}`);
+  assert.doesNotMatch(text, /Icon name|color:red|Kept back|Hidden too|Never shown|Secretly|unseen/);
+}, { without: [['else enter(node, its);', ''], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ['.includes(bare(text.data))', '.length > 0'], ["inner && inner.contentVisibility === 'hidden'", 'false']] });
+
+test('a button that\'s two elements is listed once', '/twins', async (tab) => {
+  const { page, facts } = await tab.read();
+  const listed = [...page.matchAll(/^button "([^"]*)" \{([^}]*)\}/gm)].map(([, name, tag]) => `${name}: ${tag}`);
+  assert.deepEqual(listed, ['Buy now: x-a', 'Pay now: button type=submit', 'Size guide: x-c', 'Look here: button type=submit', ': x-d', 'Take it: button type=submit', 'Only one: a', 'Send it: x-f to=shop.drift.test', 'Menu: x-g', ': button type=submit', ': div', 'Close: button type=submit', 'Send message: button type=submit', 'message: x-k', 'Continue: button type=submit to=shop.drift.test', 'Go on: button type=submit', 'Boots Add it: div', 'Add it: button type=submit', ': div', ': button type=submit', 'Thrice: button type=submit to=shop.drift.test']);
+  assert.match(page, /^link "Continue" -> \/help \{a\} /m);
+  assert.match(page, /^link "Settle" -> \/help [^]*^link "Settle" -> \/pay /m);
+  const ref = (name) => new RegExp(`button "${name}" .*\\[(e\\d+)\\]`).exec(page)[1];
+  const shop = { method: 'post', host: 'shop.drift.test', path: '/pay', query: false };
+  assert.deepEqual(facts.forms, { [ref('Send it')]: shop, [ref('Continue')]: { ...shop, method: 'get', path: '/on' }, [ref('Thrice')]: { ...shop, method: 'get', path: '/on' } });
+}, { without: [['if (shut(element)) {', 'if (0) {'], ['if (shut(at)) {', 'if (0) {'], ['!!name && over.name === name', 'over.name === name'], ['over.name === name', 'over.name.includes(name)'], ['over.role === each.role &&', ''], ["(each.role !== 'link' || attribute(over.element, 'href') === attribute(element, 'href'))", 'true'], ['join(over, each);', ''], ['stays.site = goes.site;', '']] });
+
+const SEALED = /\n\(a part of this page that Drift can\u2019t see into: not read\)$/;
+/** Adds an element with a closed shadow root to a page. */
+const seal = (html, { on = 'document.body', style = '', light = '' } = {}) => `{ const host = document.createElement('div'); host.style = ${JSON.stringify(style)}; host.innerHTML = ${JSON.stringify(light)}; ${on}.append(host); host.attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(html)}; }`;
+
+test('Drift says so when words are seen through a slot that shows them', '/inline', async (tab) => {
+  await tab.run(`{ const host = document.createElement('div'); document.body.append(host); const shut = host.attachShadow({ mode: 'closed' }); shut.innerHTML = '<x-o style="visibility:hidden">Größe</x-o>'; shut.firstChild.attachShadow({ mode: 'open' }).innerHTML = '<slot style="visibility:visible;text-transform:uppercase"></slot>'; }`);
+  const { page, facts } = await tab.read();
+  assert.equal(facts.frames, null);
+  assert.match(page, SEALED);
+}, { without: [['return !!over && bare', 'return false && bare'], ['.toUpperCase().toLowerCase()', '']] });
+
+for (const [what, html, options, check] of [
+  ['words', 'Pay in three', {}, ['if (kind === Node.TEXT_NODE && node.data.trim() && ', 'if (0 && ']],
+  ['a button', '<button aria-label=Buy></button>', {}, ['(roleOf(node) || ', '(']],
+  ['a picture', '<div><img src="/dot.png" width=60 height=30></div>', {}, ['/^(img|svg|canvas|video)$/.test(kindOf(node))', 'false']],
+  ['something in a frame that\'s read', 'Pay in three', { on: 'document.querySelector("iframe").contentDocument.body' }, ['at = read.has(frame) ? frame : null;', 'at = null;']],
+]) test(`Drift says so when a closed shadow root shows ${what}`, '/inline', async (tab) => {
+  await tab.run(seal(html, options));
+  const { page, facts } = await tab.read();
+  assert.equal(facts.frames, null);
+  assert.match(page, SEALED);
+}, { without: [check, ['count.sealed ||= shows(each);', ''], ['count?.sure && !count.sealed &&', 'count?.sure &&'], ['[body, note, own]', '[body, own]']] });
+
+test('and one that shows nothing of its own is no matter', '/inline', async (tab) => {
+  await tab.run(seal('Pay in three', { style: 'display:none' }) + seal('<b>Pay</b>', { style: 'visibility:hidden' }) + seal('<style>b{color:red}</style><div><slot></slot></div>', { light: '<button>Read</button>' }));
+  const { page, facts } = await tab.read();
+  assert.deepEqual(facts.frames, { unread_shown: 0, unread_hidden: 0 });
+  assert.doesNotMatch(page, /not read/);
+  assert.match(page, /button "Read"/);
+}, { without: [['if (!drawnAt(text)) return false;', ''], ["if (style.visibility === 'visible') return true;", 'return true;']] });
+
+test('what\'s said of other sites\' frames stays the last line', '/mixed', async (tab) => {
+  await settled();
+  await tab.run(seal('Pay in three'));
+  assert.match((await tab.read()).page, /\[e\d+\]\n\(a part of this page that Drift can\u2019t see into: not read\)\n\([^\n]* from another site here: not read\)$/);
+}, { without: [['[body, note, own]', '[body, own, note]']] });
+
+// ---------- Drift's facts ----------
 
 test('a page with no frames has none that weren\'t read', '/plain', async (tab) => {
   assert.deepEqual((await tab.read()).facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: {} });
@@ -876,7 +1002,7 @@ test('where frames aren\'t looked into, each is counted', '/mixed', async (tab) 
   await settled();
   assert.deepEqual(await tab.frames(), [4, 0]);
   assert.doesNotMatch(await tab.outline(), /^frame |a frame from|frames from/m);
-}, { frames: false, without: [['if (FRAMES) look(root);', 'look(root);']] });
+}, { frames: false, without: [['if (FRAMES) look(all);', 'look(all);']] });
 
 test('what a button sends to another site is told', '/sends', async (tab) => {
   await settled();

@@ -156,8 +156,8 @@ pub fn ask_at(id: &str, world: &'static str, code: String, (across, down): (i64,
 
 /// Gives the function that `code` comes to all the elements of these kinds that the engine has in the page and
 /// the frames that share its process, closed shadow roots included, or null if it can't be sure of having all,
-/// or not within `limit` milliseconds. Answers as [`run_in`] does, with what the function gives. A kind is the
-/// end of an element's name, and there may be others among them.
+/// or not within `limit` milliseconds. With them come the closed shadow roots themselves. Answers as [`run_in`]
+/// does, with what the function gives. A kind is the end of an element's name, and there may be others among them.
 pub fn ask_about(id: &str, world: &'static str, code: String, kinds: &'static [&'static str], limit: u64, answer: impl FnOnce(Value) + 'static) {
     let page = id.to_string();
     evaluate(id, world, code, false, move |found| {
@@ -237,7 +237,7 @@ impl Hunt {
 
     /// Searches for the kinds from the `nth` on: first to find them, and `again` to see that it's still the same.
     fn search(self, nth: usize, again: bool) {
-        let Some(kind) = self.kinds.get(nth) else { return if again { self.finish(true) } else { self.name() } };
+        let Some(kind) = self.kinds.get(nth) else { return if again { self.seal() } else { self.name() } };
         // Written so, it's looked for at the end of elements' names, in every shadow root: one can have a prefix,
         // such as `x:iframe`. It also finds words that say the same, which whoever asked has to leave out.
         self.ask("DOM.performSearch", json!({ "query": format!("{kind}>") }), move |hunt, found| {
@@ -269,19 +269,50 @@ impl Hunt {
         self.search(nth + 1, again);
     }
 
-    /// Has the engine name them, one after the other.
-    fn name(mut self) {
-        let Some(node) = self.nodes.pop() else { return self.search(0, true) };
+    /// Finds the closed shadow roots, which no search does: one can have nothing in it but words. It comes last, as
+    /// the engine's numbers are others after it. Asked for as a list, since as a tree a page can be deeper than
+    /// what reads it goes.
+    fn seal(self) {
+        self.ask("DOM.getFlattenedDocument", json!({ "depth": -1, "pierce": true }), |mut hunt, found| {
+            let Some(nodes) = found["nodes"].as_array() else { return hunt.finish(false) };
+            sealed(nodes, &mut hunt.nodes);
+            if hunt.nodes.len() > MOST_FOUND {
+                return hunt.finish(false);
+            }
+            hunt.name_by("backendNodeId", |hunt| hunt.finish(true));
+        });
+    }
+
+    /// Has the engine name what was found, one after the other.
+    fn name(self) {
+        self.name_by("nodeId", |hunt| hunt.search(0, true));
+    }
+
+    fn name_by(mut self, number: &'static str, then: fn(Self)) {
+        let Some(node) = self.nodes.pop() else { return then(self) };
         let context = self.context.clone();
-        self.ask("DOM.resolveNode", json!({ "nodeId": node, "executionContextId": context }), |mut hunt, mut found| {
+        self.ask("DOM.resolveNode", json!({ number: node, "executionContextId": context }), move |mut hunt, mut found| {
             // The engine gives nothing for one in another site's frame, which is no matter: that frame is one itself.
             match found["object"]["objectId"].take() {
                 Value::Null if found["object"]["subtype"] != "null" => return hunt.finish(false),
                 Value::Null => {}
                 name => hunt.names.push(name),
             }
-            hunt.name();
+            hunt.name_by(number, then);
         });
+    }
+}
+
+/// Adds the engine's lasting numbers for the closed shadow roots among `nodes`, and in what each has with it.
+fn sealed(nodes: &[Value], found: &mut Vec<Value>) {
+    for node in nodes.iter().filter(|node| !node.is_null()) {
+        if node["shadowRootType"] == "closed" {
+            found.push(node["backendNodeId"].clone());
+        }
+        for inner in ["shadowRoots", "children"] {
+            sealed(node[inner].as_array().map_or(&[], Vec::as_slice), found);
+        }
+        sealed(std::slice::from_ref(&node["contentDocument"]), found);
     }
 }
 
@@ -974,5 +1005,29 @@ pub fn language_heard(message: &Value) {
     let number = message.get("n").and_then(Value::as_u64).unwrap_or(0);
     if let Some(answer) = state(|state| state.asked.remove(&number)) {
         answer(message.get("language").cloned().unwrap_or(Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_shadow_roots_are_found_wherever_they_are() {
+        let root = |kind: &str, number: u32, more: Value| {
+            let mut root = json!({ "shadowRootType": kind, "backendNodeId": number });
+            root.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap());
+            json!({ "backendNodeId": 1000 + number, "shadowRoots": [root] })
+        };
+        let nodes = [
+            root("closed", 1, json!({})),
+            root("open", 2, json!({ "children": [root("closed", 3, json!({}))] })),
+            root("user-agent", 4, json!({})),
+            json!({ "contentDocument": { "children": [root("closed", 5, json!({}))] } }),
+            json!({ "nodeValue": "closed" }),
+        ];
+        let mut found = Vec::new();
+        sealed(&nodes, &mut found);
+        assert_eq!(found, [json!(1), json!(3), json!(5)]);
     }
 }

@@ -24,6 +24,7 @@
     const kindOfNode = asker(Node, 'nodeType');
     const nodeOver = asker(Node, 'parentNode');
     const nodeIn = asker(Node, 'firstChild');
+    const nodeAfter = asker(Node, 'nextSibling');
     const hostOf = asker(ShadowRoot, 'host');
     /** What a node is in, out of shadow roots and frames too. */
     const above = (node) => {
@@ -41,6 +42,7 @@
     const viewOf = asker(Document, 'defaultView');
     const bodyOf = asker(Document, 'body');
     const focusedIn = asker(Document, 'activeElement');
+    const wordsOf = asker(HTMLElement, 'innerText');
 
     // A password field's value is kept from every way a tool has of reading it. A field that has
     // been one stays one: a page's "show password" makes it a plain one.
@@ -103,10 +105,55 @@
 
     // ---------- Frames ----------
 
+    /** The shadow root that a page has given an element, if this world sees into it. Only these can have one:
+     *  what the browser keeps in a field or a video is its own. */
+    const rootIn = (element) => {
+      const root = shadowOf(element);
+      return root && /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$|-/.test(kindOf(element)) ? root : null;
+    };
+    const isRoot = (node) => kindOfNode(node) === Node.DOCUMENT_FRAGMENT_NODE;
+
+    /** What the page has put in a slot, if it's one and has anything. */
+    const putIn = (element) => {
+      if (kindOf(element) !== 'slot') return [];
+      try {
+        return HTMLSlotElement.prototype.assignedNodes.call(element);
+      } catch {
+        // Something in a drawing that goes by the same name.
+        return [];
+      }
+    };
+
+    /** What's in an element as it is shown: its shadow root's nodes in place of its own, and in a slot what the page
+     *  has put there. */
+    const nodesOf = (element) => {
+      const root = rootIn(element);
+      const put = root ? [] : putIn(element);
+      if (put.length) return put;
+      const nodes = [];
+      for (let at = nodeIn(root ?? element); at; at = nodeAfter(at)) nodes.push(at);
+      return nodes;
+    };
+
+    /** What an element is in, seen the same way. */
+    const around = (element) => slotOf(element) ?? parentOf(element) ?? (isRoot(rootOf(element)) ? hostOf(rootOf(element)) : null);
+
+    /** An element and all those in it, in the order they're shown. */
+    const flat = (root) => {
+      const all = [];
+      const left = [root];
+      while (left.length) {
+        const at = left.pop();
+        all.push(at);
+        for (const each of nodesOf(at).reverse()) if (kindOfNode(each) === Node.ELEMENT_NODE) left.push(each);
+      }
+      return all;
+    };
+
     const FRAMES = __FRAMES__;
     const HOLDERS = /^(iframe|frame|object|embed|fencedframe)$/;
     const isFrame = (element) => /^(iframe|frame)$/.test(kindOf(element));
-    const framesIn = (root) => (isFrame(root) ? [root] : [...Element.prototype.querySelectorAll.call(root, 'iframe, frame')]);
+    const framesIn = (all) => (isFrame(all[0]) ? [all[0]] : all.filter(isFrame));
 
     /** What a frame shows, if tools may look into it: a page from the very site the tab is on. Two of
      *  a kind that have both set `document.domain` can see into each other, and still aren't that. */
@@ -150,8 +197,8 @@
     };
 
     /** The frames in part of a page that can be seen and looked into, with those in them, as
-     *  `{ frame, body }`, and how many more there are that can't be looked into. */
-    const parts = (root) => {
+     *  `{ frame, body, all }`, and how many more there are that can't be looked into. `all` is what `flat` gives. */
+    const parts = (all) => {
       const found = [];
       let apart = 0;
       const look = (from) => {
@@ -161,11 +208,12 @@
           const body = page && (bodyOf(page) ?? page.documentElement);
           if (!page) apart++;
           if (!body) continue;
-          found.push({ frame, body });
-          look(body);
+          const inner = flat(body);
+          found.push({ frame, body, all: inner });
+          look(inner);
         }
       };
-      if (FRAMES) look(root);
+      if (FRAMES) look(all);
       return { found, apart };
     };
     const others = (apart) => (apart ? `(${apart === 1 ? 'a frame' : `${apart} frames`} from another site here: not read)` : '');
@@ -284,6 +332,14 @@
       return element;
     };
 
+    /** The same for something that's to be pressed, typed in or filled in, which Drift does in the page itself alone:
+     *  how it looks at what's under the mouse and has the keyboard hasn't been tried in a shadow root. */
+    const mine = (what) => {
+      const element = must(what);
+      if ([element, ...framesOf(element)].some((each) => isRoot(rootOf(each)))) throw new Error(`${what} is in a shadow root, a part of the page that Drift can read but not press or type in. A click on the element that has it, by a CSS selector, may do.`);
+      return element;
+    };
+
     /** An attribute as it is written: a form's own field can be called getAttribute, and stand in for the real one. */
     const attribute = (element, name) => Element.prototype.getAttribute.call(element, name);
 
@@ -302,16 +358,115 @@
     /** A page's own words, for one line of an outline: they can't end it, or a name or value in it. */
     const inLine = (text) => String(text ?? '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/"/g, "'");
 
+    /** Of an element and those in it, which `all` has, the ones that have a shadow root in them, or something from
+     *  outside one. */
+    const passed = (all) => {
+      const through = new Set();
+      for (const each of all) {
+        if (!rootIn(each) && !putIn(each).length) continue;
+        for (let at = each; at && !through.has(at); at = at === all[0] ? null : around(at)) through.add(at);
+      }
+      return through;
+    };
+
+    /** An element's `innerText`, or null if it's none of HTML's and has none. */
+    const saidBy = (element) => {
+      try {
+        return wordsOf(element);
+      } catch {
+        return null;
+      }
+    };
+    const styleOf = (element) => viewOf(pageOf(element)).getComputedStyle(element);
+    const drawnAt = (text) => {
+      const range = Document.prototype.createRange.call(pageOf(text));
+      range.selectNode(text);
+      return range.getClientRects().length > 0;
+    };
+    /** Whether words can be seen, with the `style` of what they're in. That may have put them in a slot of a closed
+     *  shadow root, with a style of its own: only the browser knows then, and tells by what it says of all in there. */
+    const visible = (text, style) => {
+      if (!drawnAt(text)) return false;
+      if (style.visibility === 'visible') return true;
+      const over = parentOf(text);
+      // Its style can have changed their case and the room between them.
+      const bare = (words) => (words ?? '').replace(/\s+/g, '').toUpperCase().toLowerCase();
+      return !!over && bare(saidBy(over)).includes(bare(text.data));
+    };
+
+    /** What an element says, as `innerText` has it, and with that what's in shadow roots, where it's shown: whatever
+     *  an outline lists from one has its words here too. `through` is what `passed` gives, for it or what it's in. */
+    const spoken = (root, through = passed(flat(root))) => {
+      // The browser can read all others.
+      if (!through.has(root) || (!Element.prototype.getClientRects.call(root).length && styleOf(root).display !== 'contents')) return saidBy(root) ?? root.textContent;
+      // Words, and how many new lines there have to be between them.
+      const said = [];
+      // What's still to be looked at, the last first: `[node, style of what it's in]`, or `[null, what to say]`.
+      const left = [];
+      const enter = (element, style) => {
+        // A closed one's words are laid out all the same. Its elements say for themselves that they aren't shown.
+        const inner = kindOf(element) === 'details' && viewOf(pageOf(element)).getComputedStyle(element, '::details-content');
+        const folded = inner && inner.contentVisibility === 'hidden' && inner.display !== 'contents';
+        for (const each of nodesOf(element).reverse()) if (!folded || kindOfNode(each) !== Node.TEXT_NODE) left.push([each, style]);
+      };
+      enter(root, styleOf(root));
+      while (left.length) {
+        const [node, style] = left.pop();
+        if (!node) {
+          said.push(style);
+          continue;
+        }
+        const kind = kindOfNode(node);
+        if (kind === Node.TEXT_NODE) {
+          const words = /^(pre|break)/.test(style.whiteSpace) ? node.data : node.data.replace(/\s+/g, ' ');
+          if (words.trim() ? visible(node, style) : words) said.push(words);
+        }
+        if (kind !== Node.ELEMENT_NODE) continue;
+        const its = styleOf(node);
+        const { display } = its;
+        const bare = display === 'contents';
+        if (!display || display === 'none' || (!bare && Element.prototype.checkVisibility?.call(node) === false)) continue;
+        if (kindOf(node) === 'br') {
+          said.push('\n');
+          continue;
+        }
+        const lines = bare || /^(inline|ruby|table-cell)/.test(display) ? 0 : kindOf(node) === 'p' ? 2 : 1;
+        said.push(lines);
+        left.push([null, display === 'table-cell' ? '\t' : lines]);
+        const words = bare || through.has(node) ? null : saidBy(node);
+        if (words !== null) said.push(words);
+        // A drawing's words are shown, and there can be a piece of page in it.
+        else enter(node, its);
+      }
+      let text = '';
+      let due = 0;
+      for (const each of said) {
+        if (typeof each === 'number') due = Math.max(due, each);
+        else if (each.trim() || each === '\n' || (each && !due)) {
+          text = due ? `${text.replace(/[ \t]+$/, '')}${text ? '\n'.repeat(due) : ''}${each.replace(/^ +/, '')}` : text + (/\s$/.test(text) ? each.replace(/^ +/, '') : each);
+          due = 0;
+        }
+      }
+      return text.trim();
+    };
+
     /** What a person would call an element. */
-    const label = (element) => {
+    const label = (element, through) => {
       const said = attribute(element, 'aria-label') || attribute(element, 'alt') || attribute(element, 'title');
       if (said) return plain(said);
       const by = attribute(element, 'aria-labelledby');
-      if (by) return plain(by.split(/\s+/).map((id) => pageOf(element).getElementById(id)?.textContent ?? '').join(' '));
-      if (element.labels?.length) return plain([...element.labels].map((each) => each.textContent).join(' '));
+      // A name can be partly from outside its shadow root, or in another one.
+      const words = (each) => {
+        const inner = each ? passed(flat(each)) : [];
+        return inner.size ? spoken(each, inner) : each?.textContent ?? '';
+      };
+      const root = rootOf(element);
+      const named = (id) => (isRoot(root) ? DocumentFragment : Document).prototype.getElementById.call(root, id);
+      if (by) return plain(by.split(/\s+/).map((id) => words(named(id))).join(' '));
+      if (element.labels?.length) return plain([...element.labels].map(words).join(' '));
       if (element.localName === 'input' && /^(button|submit|reset)$/.test(element.type)) return plain(element.value || element.type);
       if (element.placeholder) return plain(element.placeholder);
-      return plain(element.innerText ?? element.textContent).slice(0, 120);
+      return plain(spoken(element, through)).slice(0, 120);
     };
 
     const roles = new Set('alert alertdialog application article banner blockquote button caption cell checkbox code columnheader combobox complementary contentinfo definition deletion dialog document emphasis feed figure form generic grid gridcell group heading image img insertion link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation none note option paragraph presentation progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status strong subscript superscript switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(' '));
@@ -329,7 +484,8 @@
       if (tag === 'textarea') return 'textbox';
       if (tag === 'select') return 'list';
       if (tag === 'img' && element.alt) return 'image';
-      if (element.isContentEditable && element.parentElement && !element.parentElement.isContentEditable) return 'textbox';
+      const over = parentOf(element) ?? (isRoot(rootOf(element)) ? hostOf(rootOf(element)) : null);
+      if (element.isContentEditable && over && !over.isContentEditable) return 'textbox';
       if (['nav', 'main', 'header', 'footer', 'form', 'dialog'].includes(tag)) return tag;
       return null;
     };
@@ -396,8 +552,8 @@
       return { method, host: to.host, path: to.pathname, query: to.href.split('#')[0].includes('?') };
     };
 
-    const lineOf = (element, role, buttons) => {
-      let line = `${role} "${inLine(label(element))}"`;
+    const lineOf = (element, role, buttons, name) => {
+      let line = `${role} "${inLine(name)}"`;
       if (role === 'link') line += ` -> ${inLine(element.getAttribute('href') ?? '').trim().replace(/'/g, '%27').replace(/ /g, '%20')}`;
       if (role === 'password') line += ' (value not shown)';
       else if ('value' in element && role !== 'button' && role !== 'link' && element.tagName !== 'LI') line += ` value="${inLine(String(element.value).slice(0, 200))}"`;
@@ -406,27 +562,33 @@
       return `${line} ${facts(element, buttons)} [${refOf(element)}]`;
     };
 
-    /** The outline of part of a page, as `text`, with what else was seen in the same go: what the buttons in
-     *  it send to other sites, as `[ref, how]`, and the frames it has all of, with their pages, as `read`. */
+    /** The outline of part of a page, which `textWith` gives, with a note of Drift's at its end if there's one. With
+     *  it, what else was seen in the same go: what the buttons in it send to other sites, as `[ref, how]`, and the
+     *  frames it has all of, with their pages, as `read`. */
     const outline = (root) => {
       const lines = [];
       const sent = [];
       const whole = [];
-      list(root, lines, sent);
-      const { found, apart } = parts(root);
-      for (const { frame, body } of found) {
+      const every = flat(root);
+      list(every, lines, sent);
+      const { found, apart } = parts(every);
+      for (const { frame, all: inner } of found) {
         if (lines.length >= 600) break;
         lines.push(`frame "${nameOf(frame)}" [${refOf(frame)}]`);
-        list(body, lines, sent);
+        list(inner, lines, sent);
         if (lines.length < 600 && !loading(frame)) whole.push({ frame, page: frame.contentDocument, last: lines.length });
       }
-      // Without a ref, and so last: nothing that follows it could be mistaken for a part of it.
-      if (apart) lines.push(others(apart));
+      const all = lines.join('\n');
+      const cut = all.length > MOST;
+      // Drift's own lines have no ref, and so are last: nothing that follows one could be mistaken for a part of it.
+      // The one about other sites' frames ends the outline, as programs look for it there.
+      const own = cut ? `[cut off: ${all.length - MOST} more characters]` : others(apart);
+      const body = cut ? all.slice(0, MOST) : all || (own ? '' : '(nothing to list: no headings, links, buttons or fields)');
       // Where each line ends, as one that's cut off isn't in it.
       let end = -1;
       const ends = lines.map((line) => (end += line.length + 1));
       return {
-        text: clip(lines.length ? lines.join('\n') : '(nothing to list: no headings, links, buttons or fields)', MOST),
+        textWith: (note) => [body, note, own].filter(Boolean).join('\n'),
         sent: sent.filter(({ line }) => ends[line - 1] <= MOST).map(({ ref, how }) => [ref, how]),
         read: new Map(whole.filter(({ last }) => ends[last - 1] <= MOST).map(({ frame, page }) => [frame, page])),
       };
@@ -462,6 +624,24 @@
       }
     };
 
+    /** Whether there's anything in a closed shadow root to see that an outline or the page's words would have had, or
+     *  a picture, which may say anything. What the page has put in its slots is the page's, and frames are counted. */
+    const shows = (root) => {
+      const left = [root];
+      while (left.length) {
+        const at = left.pop();
+        for (let node = nodeIn(at); node; node = nodeAfter(node)) {
+          const kind = kindOfNode(node);
+          if (kind === Node.TEXT_NODE && node.data.trim() && visible(node, styleOf(parentOf(node) ?? hostOf(rootOf(node))))) return true;
+          if (kind !== Node.ELEMENT_NODE) continue;
+          if (seen(node) && (roleOf(node) || /^(img|svg|canvas|video)$/.test(kindOf(node)))) return true;
+          left.push(node);
+          if (rootIn(node)) left.push(rootIn(node));
+        }
+      }
+      return false;
+    };
+
     /** Whether an element is laid out, at any size, and not told to stay out of sight. */
     const displayed = (element) => !!element.getClientRects().length && viewOf(pageOf(element)).getComputedStyle(element).visibility === 'visible';
 
@@ -477,7 +657,7 @@
       return !displayed(frame) || small(frame.offsetWidth, width) || small(frame.offsetHeight, height);
     };
 
-    const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
+    const everyIn = (root, what = '*') => [...(kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, what)];
 
     /** Whether an `object` that has no page now may still get one: the engine only begins with it once it's laid
      *  out, and what comes needn't be what its `type` says. It may have no size until then. */
@@ -486,7 +666,7 @@
     /** Looks at every frame in the whole page, wherever it is: `known` has each with whether it's `read`, `shown`
      *  or `hidden`, and `sure` is whether that can be told of all. What's in a frame that isn't read goes with it. */
     const unread = (read) => {
-      const count = { sure: true, known: new Map() };
+      const count = { sure: true, known: new Map(), sealed: false };
       const add = (frame) => {
         count.known.set(frame, read.has(frame) ? 'read' : hidden(frame) ? 'hidden' : 'shown');
         if (read.has(frame)) look(frame.contentDocument);
@@ -516,9 +696,9 @@
       }
     };
 
-    /** Adds those that are in closed shadow roots, of all the elements that the engine has found. It looks a
-     *  moment after the page was read: if anything is another way by then, or it hasn't found what was seen
-     *  here, there's no telling. */
+    /** Adds those that are in closed shadow roots, of all the elements that the engine has found, and whether any of
+     *  those roots, which it has found too, shows something of its own. It looks a moment after the page was read: if
+     *  anything is another way by then, or it hasn't found what was seen here, there's no telling. */
     const addClosed = (count, read, found) => {
       const there = new Set(found);
       const now = unread(read);
@@ -531,7 +711,8 @@
         [...count.known.keys()].every((each) => there.has(each));
       if (!same) count.sure = false;
       for (const each of there) {
-        if (kindOfNode(each) !== Node.ELEMENT_NODE || !HOLDERS.test(kindOf(each)) || count.known.has(each)) continue;
+        const sealed = isRoot(each);
+        if (!sealed && (kindOfNode(each) !== Node.ELEMENT_NODE || !HOLDERS.test(kindOf(each)) || count.known.has(each))) continue;
         if (!connected(each)) count.sure = false;
         let closed = false;
         let at = each;
@@ -548,36 +729,101 @@
           }
         }
         if (!at || !closed) continue;
-        if (holds(each)) count.known.set(each, hidden(each) ? 'hidden' : 'shown');
+        if (sealed) {
+          // One that can't be looked through may show anything.
+          try {
+            count.sealed ||= shows(each);
+          } catch {
+            count.sealed = true;
+          }
+        }
+        else if (holds(each)) count.known.set(each, hidden(each) ? 'hidden' : 'shown');
         else if (waits(each)) count.sure = false;
       }
     };
 
-    /** Adds what there is to list in one page, or part of it, and to `sent` what its buttons send to other
+    const PRESSED = /^(button|checkbox|link|menuitem(checkbox|radio)?|option|radio|switch|tab)$/;
+    /** Takes out what would be listed twice: a thing to press that's in another one and says the same.
+     *  To whoever looks they're one, whose words are on the page once. Of the two it's one in a shadow root that goes,
+     *  and nothing if neither is: that's how it has always been. Whether the new one, `each`, is to be listed. */
+    const alone = (each, own, pressed) => {
+      const { element, name } = each;
+      const shut = (at) => isRoot(rootOf(at));
+      // Two without a name say nothing. Nor is a button the same as a link, or a link as one to elsewhere.
+      const same = (over) => !!name && over.name === name && over.role === each.role && (each.role !== 'link' || attribute(over.element, 'href') === attribute(element, 'href'));
+      // A click on the one that stays is a click on the other too, so it says where that goes.
+      const join = (stays, goes) => {
+        if (goes.how === undefined) return;
+        if (stays.how === undefined) {
+          stays.line = stays.line.replace(/\} (?=\[e\d+\]$)/, () => ` to=${goes.site}} `);
+          stays.site = goes.site;
+        }
+        stays.how = stays.how === undefined ? goes.how : null;
+      };
+      for (let at = around(element); at; at = around(at)) {
+        const over = pressed.get(at);
+        if (!over || !same(over)) continue;
+        if (shut(element)) {
+          join(over, each);
+          return false;
+        }
+        if (shut(at)) {
+          join(each, over);
+          own.splice(own.indexOf(over), 1);
+          pressed.delete(at);
+        }
+      }
+      return true;
+    };
+
+    /** Adds what there is to list in one page, or part of it, which `all` has, and to `sent` what its buttons send to other
      *  sites. What's in its frames isn't. */
-    const list = (root, lines, sent) => {
-      const buttons = [...Document.prototype.querySelectorAll.call(pageOf(root), 'button, input')].filter((each) => /^(submit|image)$/.test(each.type));
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
-      for (let element = root; element && lines.length < 600; element = walker.nextNode()) {
+    const list = (all, lines, sent) => {
+      // A form's buttons are where it is: in the page itself, or in the same shadow root.
+      const beside = new Map();
+      const buttonsBy = (element) => {
+        const at = rootOf(element);
+        if (!beside.has(at)) beside.set(at, everyIn(at, 'button, input').filter((each) => /^(submit|image)$/.test(each.type)));
+        return beside.get(at);
+      };
+      const through = passed(all);
+      const own = [];
+      const pressed = new Map();
+      for (const element of all) {
+        if (lines.length + own.length >= 600) break;
         // A form whose fields take the names of its own parts can't be read, and says nothing. The rest can.
         try {
           const role = roleOf(element);
           if (!role || !seen(element)) continue;
-          lines.push(lineOf(element, role, buttons));
-          let how = null;
+          const buttons = buttonsBy(element);
+          const name = label(element, through);
+          const each = { element, role, name: plain(name), line: lineOf(element, role, buttons, name), how: null };
           try {
-            how = sending(element, buttons);
+            each.how = sending(element, buttons);
           } catch {}
-          if (how !== undefined) sent.push({ ref: refOf(element), how, line: lines.length });
+          if (through.size && PRESSED.test(role)) {
+            each.site = 'unknown';
+            try {
+              each.site = elsewhere(goes(element, buttons)?.to);
+            } catch {}
+            if (!alone(each, own, pressed)) continue;
+            pressed.set(element, each);
+          }
+          own.push(each);
         } catch {}
+      }
+      for (const { element, line, how } of own) {
+        lines.push(line);
+        if (how !== undefined) sent.push({ ref: refOf(element), how, line: lines.length });
       }
     };
 
     /** What part of a page says, and then what each frame in it does. */
     const words = (root) => {
-      const said = root.innerText ?? root.textContent ?? '';
-      const { found, apart } = parts(root);
-      return [said, ...found.map(({ frame, body }) => `[Frame "${nameOf(frame)}"]\n${body.innerText ?? body.textContent ?? ''}`), others(apart)].filter((each, nth) => each || !nth).join('\n\n');
+      const all = flat(root);
+      const said = spoken(root, passed(all));
+      const { found, apart } = parts(all);
+      return [said, ...found.map(({ frame, body, all: inner }) => `[Frame "${nameOf(frame)}"]\n${spoken(body, passed(inner))}`), others(apart)].filter((each, nth) => each || !nth).join('\n\n');
     };
 
     const usual = ['display', 'position', 'box-sizing', 'width', 'height', 'margin', 'padding', 'border', 'border-radius', 'color', 'background-color', 'font-family', 'font-size', 'font-weight', 'line-height', 'opacity', 'z-index', 'gap', 'flex-direction', 'justify-content', 'align-items', 'grid-template-columns', 'overflow'];
@@ -606,10 +852,12 @@
        *  another site. Null stands for what can't be told.
        *
        *  The function is to be given every element that may hold a page and the page's root, as the engine finds
-       *  them, closed shadow roots included. Without those, null, the frames can be counted only if this world sees all. */
+       *  them, closed shadow roots included, and those roots themselves. Without those, null, the frames can be counted
+       *  only if this world sees all. Nor can they if a closed root shows something: who reads that no frame was left
+       *  out takes it that nothing was. */
       outline({ selector }) {
-        const { text, sent, read } = outline(start(selector));
-        const page = head() + text;
+        const { textWith, sent, read } = outline(start(selector));
+        const top = head();
         let count = null;
         try {
           count = unread(read);
@@ -618,11 +866,12 @@
           let frames = null;
           try {
             if (count && found) addClosed(count, read, found);
-            if (count?.sure && (found || seesAll())) {
+            if (count?.sure && !count.sealed && (found || seesAll())) {
               const many = (how) => [...count.known.values()].filter((each) => each === how).length;
               frames = { unread_shown: many('shown'), unread_hidden: many('hidden') };
             }
           } catch {}
+          const page = top + textWith(count?.sealed && '(a part of this page that Drift can\u2019t see into: not read)');
           return { page, facts: { frames, forms: Object.fromEntries(sent) } };
         };
       },
@@ -728,7 +977,7 @@
       },
       /** Brings an element into view and says where its middle is, in the window's CSS pixels. */
       aim({ selector }) {
-        const element = must(selector);
+        const element = mine(selector);
         // Its middle is as good as anywhere, and nobody would know what's there.
         if (isFrame(element) && inside(element)) throw new Error(`${selector} is a frame: click something in it. read_page lists what it has.`);
         const { x, y, top, framed, across, down } = spot(element, selector);
@@ -738,7 +987,7 @@
         return { x, y, framed, across, down, covered: covered ? `<${TAGS.has(kindOf(top)) ? kindOf(top) : 'element'}>` : null, name: covered ? inLine(label(top)).slice(0, 60) : null };
       },
       focus({ selector }) {
-        const element = must(selector);
+        const element = mine(selector);
         if (isSecret(element)) throw new Error('Typing in password fields is left to the owner.');
         element.scrollIntoView({ block: 'center', behavior: 'instant' });
         element.focus();
@@ -772,8 +1021,10 @@
       },
       fill({ fields }) {
         const done = [];
+        // Before anything is written.
+        for (const { selector } of fields) mine(selector);
         for (const { selector, value } of fields) {
-          const element = must(selector);
+          const element = mine(selector);
           if (isSecret(element)) throw new Error(`${selector} is a password field: those are left to the owner.`);
           if (element.type === 'checkbox' || element.type === 'radio') {
             const want = value === true || value === 'true' || value === 'on';
@@ -808,7 +1059,9 @@
             return !!element && seen(element);
           }
           const body = bodyOf(document);
-          return !!body && [body, ...parts(body).found.map((each) => each.body)].some((each) => (each.innerText ?? '').includes(text));
+          if (!body) return false;
+          const all = flat(body);
+          return spoken(body, passed(all)).includes(text) || parts(all).found.some((each) => spoken(each.body, passed(each.all)).includes(text));
         };
         const until = Date.now() + timeout;
         while (Date.now() < until) {
