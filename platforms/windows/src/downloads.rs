@@ -89,8 +89,12 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     // gets past what's below, so there the engine is told to go on. A no would keep every later file of the tab
     // from being heard of, the owner's too. Said for this once: kept, it would hold for the site's other pages.
     let from = id.to_string();
-    let several = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
+    let several = PermissionRequestedEventHandler::create(Box::new(move |webview, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
+        // Its tab has let it go, and nobody is there to be asked anything.
+        if webview.is_some_and(|webview| crate::view::closing(&webview)) {
+            return crate::view::refuse(&arguments);
+        }
         unsafe {
             if crate::view::wanted(&arguments) == COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS && (crate::agents::owns(&from) || crate::agents::had(&from)) {
                 arguments.cast::<ICoreWebView2PermissionRequestedEventArgs3>()?.SetSavesInProfile(false)?;
@@ -103,7 +107,7 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let from = id.to_string();
     let starting = DownloadStartingEventHandler::create(Box::new(move |webview, arguments| {
         let Some(arguments) = arguments else { return Ok(()) };
-        // Whether a tool had the page is forgotten as its tab closes, a moment before the page itself is.
+        // Whether a tool had the page is forgotten as its tab lets it go, and the page is there for a while yet.
         if webview.is_none_or(|webview| crate::view::closing(&webview)) {
             return unsafe { arguments.SetCancel(true) };
         }

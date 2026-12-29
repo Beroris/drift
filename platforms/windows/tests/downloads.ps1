@@ -711,6 +711,7 @@ try {
                 Until 'the file being asked for' { [Web]::Asked.ToArray() -match '/late' }
                 if ($how -eq 'closed') { Shut-Tab $id } else { Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null }
                 Start-Sleep 5
+                if ($how -eq 'elsewhere' -and (Interface "drift.S.tabs.get($id).url") -notmatch 'page\?after') { "the tab says it's at $(Interface "drift.S.tabs.get($id).url")" }
                 if (Loose) { "${how}: it came: $(Loose)"; Get-ChildItem $given -File -Force | Remove-Item -Force -ErrorAction Ignore }
                 Shut-Tab $id
             }
@@ -1126,7 +1127,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; pressed_after_two = 'second' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; gone_before_it_comes = 'empty'; pressed_after_two = 'second' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

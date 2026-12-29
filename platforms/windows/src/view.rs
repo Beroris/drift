@@ -828,8 +828,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         if let Ok(webview) = webview.cast::<ICoreWebView2_4>() {
             let name = id.to_string();
             webview.add_FrameCreated(
-                &FrameCreatedEventHandler::create(Box::new(move |_, arguments| {
-                    if let Some(frame) = arguments.and_then(|arguments| arguments.Frame().ok()) {
+                &FrameCreatedEventHandler::create(Box::new(move |webview, arguments| {
+                    if let Some(frame) = arguments.filter(|_| !gone(webview.as_ref())).and_then(|arguments| arguments.Frame().ok()) {
                         frame_made(&name, frame);
                     }
                     Ok(())
@@ -845,6 +845,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             &NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
                 let address = text(|value| arguments.Uri(value));
+                // It's being emptied, and goes nowhere else.
+                if gone(webview.as_ref()) {
+                    return arguments.SetCancel(address != "about:blank");
+                }
                 if links::starting(&name, &arguments, &address) {
                     return arguments.SetCancel(true);
                 }
@@ -883,6 +887,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let files = ours.clone();
         webview.add_SourceChanged(
             &SourceChangedEventHandler::create(Box::new(move |webview, arguments| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 let Some(webview) = webview else { return Ok(()) };
                 files.settle(&webview);
                 if arguments.is_some_and(|arguments| !flag(|value| arguments.IsNewDocument(value))) {
@@ -900,6 +907,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_ContentLoading(
             &ContentLoadingEventHandler::create(Box::new(move |webview, arguments| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 if webview.is_some_and(|webview| !matches!(text(|value| webview.Source(value)).as_str(), "" | "about:blank")) {
                     crate::agents::filled(&name);
                 }
@@ -917,6 +927,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |webview, _| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 let Some(webview) = webview else { return Ok(()) };
                 crate::rest::titled(&name);
                 emit(json!({ "e": "view", "id": name, "title": text(|value| webview.DocumentTitle(value)) }));
@@ -927,6 +940,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |webview, _| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 let Some(webview) = webview else { return Ok(()) };
                 emit(json!({ "e": "view", "id": name, "back": flag(|value| webview.CanGoBack(value)), "forward": flag(|value| webview.CanGoForward(value)) }));
                 Ok(())
@@ -936,6 +952,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |webview, arguments| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 let (Some(webview), Some(arguments)) = (webview, arguments) else { return Ok(()) };
                 let mut number = 0u64;
                 let _ = arguments.NavigationId(&mut number);
@@ -975,6 +994,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             let name = id.to_string();
             let _ = webview.add_FaviconChanged(
                 &FaviconChangedEventHandler::create(Box::new(move |webview, _| {
+                    if gone(webview.as_ref()) {
+                        return Ok(());
+                    }
                     let Some(webview) = webview.and_then(|webview| webview.cast::<ICoreWebView2_15>().ok()) else { return Ok(()) };
                     emit(json!({ "e": "view", "id": name, "icon": text(|value| webview.FaviconUri(value)) }));
                     Ok(())
@@ -986,6 +1008,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             let name = id.to_string();
             let _ = webview.add_IsDocumentPlayingAudioChanged(
                 &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |webview, _| {
+                    if gone(webview.as_ref()) {
+                        return Ok(());
+                    }
                     let Some(webview) = webview.and_then(|webview| webview.cast::<ICoreWebView2_8>().ok()) else { return Ok(()) };
                     emit(json!({ "e": "view", "id": name, "audible": flag(|value| webview.IsDocumentPlayingAudio(value)) }));
                     Ok(())
@@ -995,6 +1020,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
             let name = id.to_string();
             let _ = webview.add_IsMutedChanged(
                 &IsMutedChangedEventHandler::create(Box::new(move |webview, _| {
+                    if gone(webview.as_ref()) {
+                        return Ok(());
+                    }
                     let Some(webview) = webview.and_then(|webview| webview.cast::<ICoreWebView2_8>().ok()) else { return Ok(()) };
                     emit(json!({ "e": "view", "id": name, "muted": flag(|value| webview.IsMuted(value)) }));
                     Ok(())
@@ -1005,6 +1033,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         webview.add_ContainsFullScreenElementChanged(
             &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |webview, _| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 let Some(webview) = webview else { return Ok(()) };
                 let full = flag(|value| webview.ContainsFullScreenElement(value));
                 let name = name.clone();
@@ -1022,7 +1053,10 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         )?;
         let name = id.to_string();
         webview.add_WindowCloseRequested(
-            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            &WindowCloseRequestedEventHandler::create(Box::new(move |webview, _| {
+                if gone(webview.as_ref()) {
+                    return Ok(());
+                }
                 emit(json!({ "e": "closed", "id": name }));
                 Ok(())
             })),
@@ -1030,7 +1064,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         )?;
         let name = id.to_string();
         webview.add_ProcessFailed(
-            &ProcessFailedEventHandler::create(Box::new(move |_, arguments| {
+            &ProcessFailedEventHandler::create(Box::new(move |webview, arguments| {
                 let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
                 let (mut reason, mut exit) = (COREWEBVIEW2_PROCESS_FAILED_REASON_UNEXPECTED, 0i32);
                 if let Some(arguments) = arguments {
@@ -1043,6 +1077,9 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
                 log!("page {name}: process failed, kind {}, reason {}, exit {exit:#x}", kind.0, reason.0);
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                     engine_gone();
+                }
+                if gone(webview.as_ref()) {
+                    return Ok(());
                 }
                 if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
                     crate::rest::stopped(&name);
@@ -1740,8 +1777,8 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
         webview.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
-                // What's known by the tab, such as that a tool had it, no longer goes for a page that's being
-                // closed. What it opened would be taken for the owner's.
+                // What's known by the tab, such as that a tool had it, no longer goes for a page that it has
+                // let go of. What it opened would be taken for the owner's.
                 let Some(webview) = webview.filter(|webview| !closing(webview)) else { return arguments.SetHandled(true) };
                 let address = text(|value| arguments.Uri(value));
                 let by_user = flag(|value| arguments.IsUserInitiated(value));
@@ -1969,7 +2006,7 @@ pub fn close(id: &str) {
             let _ = device.Commit();
         }
     }
-    shut_page(view.controller, marked);
+    if marked { empty(view.controller, view.webview) } else { shut(view.controller) }
     mini::closed(id);
 }
 
@@ -1979,15 +2016,78 @@ thread_local! {
     static SHUTTING: RefCell<Vec<(ICoreWebView2Controller, Option<IUnknown>)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// How long a page that an AI tool had is kept once its tab has let it go, and how many are at the most.
+///
+/// A file it has asked for may come as the page is closed, or much later if its site takes its time. The engine
+/// asks nobody about a file whose page has closed: it goes straight to the owner's folder. While the page is
+/// there, Drift hears of the file and stops it. So the page is emptied, and closed in a while.
+const EMPTY_FOR: u64 = 5 * 60 * 1000;
+const EMPTY_MOST: usize = 12;
+
+/// A page that has been let go of, and is kept with nothing in it.
+struct Emptied {
+    number: u64,
+    controller: ICoreWebView2Controller,
+    page: IUnknown,
+}
+
+thread_local! {
+    static EMPTIED: RefCell<Vec<Emptied>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes everything out of a page that an AI tool had, and closes it later: see [`EMPTY_FOR`].
+fn empty(controller: ICoreWebView2Controller, webview: ICoreWebView2) {
+    thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    let Ok(page) = webview.cast::<IUnknown>() else { return shut(controller) };
+    let number = NEXT.with(|next| next.replace(next.get() + 1));
+    // From here on it's known by itself, and not by its tab.
+    let over = EMPTIED.with(|emptied| {
+        let mut emptied = emptied.borrow_mut();
+        emptied.push(Emptied { number, controller: controller.clone(), page });
+        (emptied.len() > EMPTY_MOST).then(|| emptied[0].number)
+    });
+    if let Some(oldest) = over {
+        retire(oldest);
+    }
+    let hwnd = app(|app| app.hwnd);
+    // Not at once, for the reason that `shut` doesn't.
+    later(move || unsafe {
+        // A mini window goes, and would take it along.
+        let _ = controller.SetParentWindow(hwnd);
+        if let Ok(webview) = webview.cast::<ICoreWebView2_3>() {
+            let _ = webview.Resume();
+        }
+        let _ = controller.SetIsVisible(false);
+        if let Ok(webview) = webview.cast::<ICoreWebView2_8>() {
+            let _ = webview.SetIsMuted(true);
+        }
+        // Its scripts first, so that it can't object to going.
+        let _ = webview.CallDevToolsProtocolMethod(windows::core::w!("Emulation.setScriptExecutionDisabled"), windows::core::w!("{\"value\":true}"), None);
+        let _ = webview.Stop();
+        let _ = webview.Navigate(windows::core::w!("about:blank"));
+        if let Ok(webview) = webview.cast::<ICoreWebView2_19>() {
+            let _ = webview.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+        }
+    });
+    app::after(EMPTY_FOR, move || retire(number));
+}
+
+/// Closes an emptied page, if it's still there.
+fn retire(number: u64) {
+    let found = EMPTIED.with(|emptied| {
+        let mut emptied = emptied.borrow_mut();
+        emptied.iter().position(|each| each.number == number).map(|at| emptied.remove(at))
+    });
+    if let Some(Emptied { controller, page, .. }) = found {
+        SHUTTING.with(|shutting| shutting.borrow_mut().push((controller, Some(page))));
+        later(shut_now);
+    }
+}
+
 /// Closes a view, though not at once: this may have come from the view's own answer to something it was
 /// asked. The engine still has that answer to clear away, and faults if its view has gone meanwhile.
 pub fn shut(controller: ICoreWebView2Controller) {
-    shut_page(controller, false);
-}
-
-fn shut_page(controller: ICoreWebView2Controller, marked: bool) {
-    let page = if marked { unsafe { controller.CoreWebView2() }.and_then(|webview| webview.cast()).ok() } else { None };
-    SHUTTING.with(|shutting| shutting.borrow_mut().push((controller, page)));
+    SHUTTING.with(|shutting| shutting.borrow_mut().push((controller, None)));
     app::later(shut_now);
 }
 
@@ -2003,12 +2103,19 @@ pub fn shut_now() {
     }
 }
 
-/// Whether this is a page that an AI tool had, and its view is waiting to be closed, or closing. Its tab is gone by
-/// then, or has another page, so nothing that's known by the tab says anything about this one. The view itself
-/// mustn't be asked any more.
+/// Whether this is a page that an AI tool had, and that its tab has let go of. The tab is gone by then, or has
+/// another page, so nothing that's known by the tab says anything about this one.
 pub fn closing(webview: &ICoreWebView2) -> bool {
+    if EMPTIED.with(|emptied| emptied.borrow().is_empty()) && SHUTTING.with(|shutting| shutting.borrow().is_empty()) {
+        return false;
+    }
     let Ok(this) = webview.cast::<IUnknown>() else { return true };
-    SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
+    EMPTIED.with(|emptied| emptied.borrow().iter().any(|each| each.page == this)) || SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
+}
+
+/// The same, of whoever tells of something.
+fn gone(webview: Option<&ICoreWebView2>) -> bool {
+    webview.is_some_and(closing)
 }
 
 /// Whether a tab still has this very page. Its view mustn't be asked for anything unless it has.
@@ -2019,6 +2126,9 @@ fn shows(id: &str, page: &ICoreWebView2) -> bool {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
+    for each in EMPTIED.with(|emptied| emptied.take()) {
+        SHUTTING.with(|shutting| shutting.borrow_mut().push((each.controller, Some(each.page))));
+    }
     shut_now();
     if let Some(context) = app(|app| app.context.take()) {
         unsafe {

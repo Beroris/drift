@@ -74,7 +74,8 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     let mut token = 0i64;
     let name = id.to_string();
     let leaving = NavigationStartingEventHandler::create(Box::new(move |webview, arguments| {
-        if let (Some(webview), Some(arguments)) = (webview, arguments) {
+        // One that its tab has let go of is only being emptied.
+        if let (Some(webview), Some(arguments)) = (webview.filter(|webview| !crate::view::closing(webview)), arguments) {
             starting(&name, &webview, &text(|value| unsafe { arguments.Uri(value) }));
         }
         Ok(())
