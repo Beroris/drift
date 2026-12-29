@@ -168,6 +168,8 @@ const PAGES = {
   '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100><embed src="/dot.png" type="image/png" width=60 height=30><embed src="http://127.0.0.1:PORT/full" type="image/svg+xml" width=60 height=30><embed src="/bait" type="text/html" style="display:none">`,
   '/waits': `<title>Waits</title><object data="/none">Something else</object>`,
   '/waitspicture': `<title>Picture</title><object data="/dot.png" type="image/png" width=60 height=30></object>`,
+  // It says it's a picture, and has no size until its answer comes: a page.
+  '/waitslate': `<title>Late</title><script>onload=()=>setTimeout(()=>{const o=document.createElement('object');o.type='image/png';o.data='/late';document.body.append(o)})</script>`,
   '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
   '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
   '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
@@ -201,6 +203,7 @@ const servers = await Promise.all([0, 1].map(() => new Promise((done) => {
   const server = createServer((request, answer) => {
     const page = PAGES[request.url.split('?')[0]];
     const picture = PICTURES[request.url];
+    if (request.url === '/late') return void setTimeout(() => answer.writeHead(200, { 'content-type': 'text/html' }).end('<p>Late</p>'), 5_000).unref();
     if (picture) return answer.writeHead(200, { 'content-type': picture[0] }).end(picture[1]);
     answer.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'origin-agent-cluster': '?0' });
     answer.end(page ? `<!doctype html>${page}`.replaceAll('PORT', port).replaceAll('OTHER', other) : 'none');
@@ -763,12 +766,12 @@ test('frames are counted by whether they can be seen', '/counted', async (tab) =
   await settled();
   assert.deepEqual(await tab.frames(), [7, 6]);
   assert.match((await tab.read()).page, /Press bait[^]*Written[^]*By script/);
-}, { without: [["visibility !== 'visible'", 'false'], ['=== document ? 1 : 0', '=== document ? 0 : 0'], ['return (kind ===', 'return true || (kind ===']] });
+}, { without: [["&& viewOf(pageOf(element)).getComputedStyle(element).visibility === 'visible';", ';'], ['=== document ? 1 : 0', '=== document ? 0 : 0'], ['return (kind ===', 'return true || (kind ===']] });
 
 test('one isn\'t hidden for how small it measures alone', '/sized', async (tab) => {
   await settled();
   assert.deepEqual(await tab.frames(), [4, 3]);
-}, { without: [['laid <= most && drawn', 'drawn'], ['laid <= most && drawn <= most', 'laid <= most'], ['=== document ? 1 : 0', '=== document ? 1 : 1']] });
+}, { without: [['laid <= most && drawn', 'drawn'], ['laid <= most && drawn <= most', 'laid <= most'], ['laid <= most && drawn <= most', 'drawn <= 1'], ['=== document ? 1 : 0', '=== document ? 1 : 1']] });
 
 test('a frame in a frame is counted', '/inframe', async (tab) => {
   await settled();
@@ -863,10 +866,10 @@ test('one in a closed shadow root is counted once, whatever is written in it', '
   assert.deepEqual(await tab.frames(), [1, 0]);
 });
 
-for (const path of ['/waits', '/waitspicture']) test(`Drift says so when an object may still get a page: ${path}`, path, async (tab) => {
+for (const path of ['/waits', '/waitspicture', '/waitslate']) test(`Drift says so when an object may still get a page: ${path}`, path, async (tab) => {
   await settled();
   assert.equal((await tab.read()).facts.frames, null);
-}, { without: [['&& !hidden(element);', '&& false;']] });
+}, { without: [['&& displayed(element);', path === '/waitslate' ? '&& !hidden(element);' : '&& false;']] });
 
 // As on Linux and a Mac, where no frame is looked into.
 test('where frames aren\'t looked into, each is counted', '/mixed', async (tab) => {

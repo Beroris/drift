@@ -462,6 +462,9 @@
       }
     };
 
+    /** Whether an element is laid out, at any size, and not told to stay out of sight. */
+    const displayed = (element) => !!element.getClientRects().length && viewOf(pageOf(element)).getComputedStyle(element).visibility === 'visible';
+
     /** Whether a frame is hidden from whoever looks at the page, or next to nothing, as one that isn't
      *  displayed is. One that's only out of view, covered or see-through isn't.
      *
@@ -471,14 +474,14 @@
       const { width, height } = frame.getBoundingClientRect();
       const most = pageOf(frame) === document ? 1 : 0;
       const small = (laid, drawn) => laid <= most && drawn <= most;
-      return !frame.getClientRects().length || viewOf(pageOf(frame)).getComputedStyle(frame).visibility !== 'visible' || small(frame.offsetWidth, width) || small(frame.offsetHeight, height);
+      return !displayed(frame) || small(frame.offsetWidth, width) || small(frame.offsetHeight, height);
     };
 
     const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
 
     /** Whether an `object` that has no page now may still get one: the engine only begins with it once it's laid
-     *  out, and what comes needn't be what its `type` says. */
-    const waits = (element) => kindOf(element) === 'object' && !hidden(element);
+     *  out, and what comes needn't be what its `type` says. It may have no size until then. */
+    const waits = (element) => kindOf(element) === 'object' && displayed(element);
 
     /** Looks at every frame in the whole page, wherever it is: `known` has each with whether it's `read`, `shown`
      *  or `hidden`, and `sure` is whether that can be told of all. What's in a frame that isn't read goes with it. */
