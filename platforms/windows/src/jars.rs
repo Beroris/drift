@@ -470,6 +470,7 @@ pub fn remove(jar: String, answer: impl FnOnce(Value) + 'static) {
     for id in pages {
         view::close(&id);
     }
+    view::retire_all(Some(&jar));
     // Their leaving is seen to first, so it isn't taken for this view's.
     later(move || {
         with(jar.clone(), move |profile, shut| {

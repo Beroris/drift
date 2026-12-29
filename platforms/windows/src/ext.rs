@@ -871,6 +871,7 @@ pub fn tell_front() {
         let hidden: Vec<String> = unseen.chain(app.ui.as_ref()).map(|view| view.engine_id.clone()).filter(|id| !id.is_empty()).collect();
         (bridge, front, hidden)
     });
+    let hidden: Vec<String> = hidden.into_iter().chain(view::emptied()).collect();
     let message = json!({ "drift": "front", "front": front, "hidden": hidden }).to_string();
     for bridge in bridge.into_iter().chain(jars::bridges()) {
         unsafe {

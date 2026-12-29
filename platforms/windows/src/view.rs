@@ -438,7 +438,10 @@ fn made(target: &Target, number: u64, comp: ICoreWebView2CompositionController, 
         )?;
         let focus_of = target.clone();
         controller.add_GotFocus(
-            &FocusChangedEventHandler::create(Box::new(move |_, _| {
+            &FocusChangedEventHandler::create(Box::new(move |controller, _| {
+                if let_go(controller.as_ref()) {
+                    return Ok(());
+                }
                 // What has the keyboard in a mini window is no business of the main one's.
                 if matches!(&focus_of, Target::Page(id) if mini::has(id)) {
                     return Ok(());
@@ -817,7 +820,7 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         let name = id.to_string();
         controller.add_ZoomFactorChanged(
             &ZoomFactorChangedEventHandler::create(Box::new(move |controller, _| {
-                let Some(controller) = controller else { return Ok(()) };
+                let Some(controller) = controller.filter(|controller| !let_go(Some(controller))) else { return Ok(()) };
                 let mut zoom = 1.0;
                 let _ = controller.ZoomFactor(&mut zoom);
                 emit(json!({ "e": "view", "id": name, "zoom": zoom }));
@@ -1116,8 +1119,8 @@ fn setup_page(id: &str, controller: &ICoreWebView2Controller, webview: &ICoreWeb
         )?;
         let name = id.to_string();
         controller.add_AcceleratorKeyPressed(
-            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, arguments| {
-                let Some(arguments) = arguments else { return Ok(()) };
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |controller, arguments| {
+                let Some(arguments) = arguments.filter(|_| !let_go(controller.as_ref())) else { return Ok(()) };
                 let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                 arguments.KeyEventKind(&mut kind)?;
                 if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
@@ -1966,6 +1969,7 @@ pub fn close(id: &str) {
     crate::page::closed(id);
     crate::outlook::closed(id);
     let marked = crate::agents::owns(id) || crate::agents::had(id);
+    let jar = jars::of(id);
     crate::agents::shut(id);
     find_forget(Some(id));
     secure::forget(id);
@@ -2006,7 +2010,7 @@ pub fn close(id: &str) {
             let _ = device.Commit();
         }
     }
-    if marked { empty(view.controller, view.webview) } else { shut(view.controller) }
+    if marked { empty(id, jar, view) } else { shut(view.controller) }
     mini::closed(id);
 }
 
@@ -2021,12 +2025,22 @@ thread_local! {
 /// A file it has asked for may come as the page is closed, or much later if its site takes its time. The engine
 /// asks nobody about a file whose page has closed: it goes straight to the owner's folder. While the page is
 /// there, Drift hears of the file and stops it. So the page is emptied, and closed in a while.
+///
+/// It isn't watertight: a site that takes longer still, or a page that makes way for newer ones, can leave a file there.
+/// Each costs about 20 MB.
 const EMPTY_FOR: u64 = 5 * 60 * 1000;
-const EMPTY_MOST: usize = 12;
+const EMPTY_MOST: usize = 30;
+/// The same for a page that Drift opened only to picture it, which never takes the place of a tool's.
+const GLIMPSE_FOR: u64 = 30 * 1000;
+const GLIMPSE_MOST: usize = 3;
 
 /// A page that has been let go of, and is kept with nothing in it.
 struct Emptied {
     number: u64,
+    glimpse: bool,
+    /// Whose sign-ins it has.
+    jar: String,
+    engine_id: String,
     controller: ICoreWebView2Controller,
     page: IUnknown,
 }
@@ -2036,15 +2050,19 @@ thread_local! {
 }
 
 /// Takes everything out of a page that an AI tool had, and closes it later: see [`EMPTY_FOR`].
-fn empty(controller: ICoreWebView2Controller, webview: ICoreWebView2) {
+fn empty(id: &str, jar: String, view: View) {
+    let View { controller, webview, engine_id, .. } = view;
+    let glimpse = crate::agents::glimpse(id);
+    let (time, most) = if glimpse { (GLIMPSE_FOR, GLIMPSE_MOST) } else { (EMPTY_FOR, EMPTY_MOST) };
     thread_local!(static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
     let Ok(page) = webview.cast::<IUnknown>() else { return shut(controller) };
     let number = NEXT.with(|next| next.replace(next.get() + 1));
     // From here on it's known by itself, and not by its tab.
     let over = EMPTIED.with(|emptied| {
         let mut emptied = emptied.borrow_mut();
-        emptied.push(Emptied { number, controller: controller.clone(), page });
-        (emptied.len() > EMPTY_MOST).then(|| emptied[0].number)
+        emptied.push(Emptied { number, glimpse, jar, engine_id, controller: controller.clone(), page });
+        let like: Vec<u64> = emptied.iter().filter(|each| each.glimpse == glimpse).map(|each| each.number).collect();
+        (like.len() > most).then(|| like[0])
     });
     if let Some(oldest) = over {
         retire(oldest);
@@ -2052,12 +2070,13 @@ fn empty(controller: ICoreWebView2Controller, webview: ICoreWebView2) {
     let hwnd = app(|app| app.hwnd);
     // Not at once, for the reason that `shut` doesn't.
     later(move || unsafe {
-        // A mini window goes, and would take it along.
+        // Out of sight first, so that it doesn't keep the keyboard. A mini window goes, and would take it along.
+        let _ = controller.SetIsVisible(false);
         let _ = controller.SetParentWindow(hwnd);
         if let Ok(webview) = webview.cast::<ICoreWebView2_3>() {
             let _ = webview.Resume();
         }
-        let _ = controller.SetIsVisible(false);
+        asks_nothing(&webview);
         if let Ok(webview) = webview.cast::<ICoreWebView2_8>() {
             let _ = webview.SetIsMuted(true);
         }
@@ -2068,8 +2087,46 @@ fn empty(controller: ICoreWebView2Controller, webview: ICoreWebView2) {
         if let Ok(webview) = webview.cast::<ICoreWebView2_19>() {
             let _ = webview.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
         }
+        // Extensions aren't to take it for a tab.
+        ext::tell_front();
     });
-    app::after(EMPTY_FOR, move || retire(number));
+    app::after(time, move || retire(number));
+}
+
+/// Keeps a page that's being emptied from asking the owner anything: whether to leave it, who they are, or whether to
+/// open another program.
+fn asks_nothing(webview: &ICoreWebView2) {
+    let mut token = 0i64;
+    unsafe {
+        if let Ok(settings) = webview.Settings() {
+            let _ = settings.SetAreDefaultScriptDialogsEnabled(false);
+        }
+        let leave = ScriptDialogOpeningEventHandler::create(Box::new(|_, arguments| {
+            let Some(arguments) = arguments else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT;
+            arguments.Kind(&mut kind)?;
+            if kind == COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD { arguments.Accept() } else { Ok(()) }
+        }));
+        let _ = webview.add_ScriptDialogOpening(&leave, &mut token);
+        if let Ok(webview) = webview.cast::<ICoreWebView2_18>() {
+            let _ = webview.add_LaunchingExternalUriScheme(&LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetCancel(true)))), &mut token);
+        }
+        if let Ok(webview) = webview.cast::<ICoreWebView2_10>() {
+            let _ = webview.add_BasicAuthenticationRequested(&BasicAuthenticationRequestedEventHandler::create(Box::new(|_, arguments| arguments.map_or(Ok(()), |arguments| arguments.SetCancel(true)))), &mut token);
+        }
+    }
+}
+
+/// What the engine calls the emptied pages.
+pub fn emptied() -> Vec<String> {
+    EMPTIED.with(|emptied| emptied.borrow().iter().map(|each| each.engine_id.clone()).filter(|id| !id.is_empty()).collect())
+}
+
+/// Has the emptied pages closed by the next [`shut_now`]: all of them, or those with one jar's sign-ins.
+pub fn retire_all(jar: Option<&str>) {
+    let found: Vec<Emptied> = EMPTIED.with(|emptied| emptied.borrow_mut().extract_if(.., |each| jar.is_none_or(|jar| each.jar == jar)).collect());
+    SHUTTING.with(|shutting| shutting.borrow_mut().extend(found.into_iter().map(|each| (each.controller, Some(each.page)))));
+    later(shut_now);
 }
 
 /// Closes an emptied page, if it's still there.
@@ -2113,6 +2170,11 @@ pub fn closing(webview: &ICoreWebView2) -> bool {
     EMPTIED.with(|emptied| emptied.borrow().iter().any(|each| each.page == this)) || SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
 }
 
+/// The same, by the page's controller.
+fn let_go(controller: Option<&ICoreWebView2Controller>) -> bool {
+    controller.and_then(|controller| unsafe { controller.CoreWebView2() }.ok()).is_some_and(|webview| closing(&webview))
+}
+
 /// The same, of whoever tells of something.
 fn gone(webview: Option<&ICoreWebView2>) -> bool {
     webview.is_some_and(closing)
@@ -2126,9 +2188,7 @@ fn shows(id: &str, page: &ICoreWebView2) -> bool {
 
 /// Closes everything, as the window goes.
 pub fn close_all() {
-    for each in EMPTIED.with(|emptied| emptied.take()) {
-        SHUTTING.with(|shutting| shutting.borrow_mut().push((each.controller, Some(each.page))));
-    }
+    retire_all(None);
     shut_now();
     if let Some(context) = app(|app| app.context.take()) {
         unsafe {

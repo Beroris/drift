@@ -240,6 +240,7 @@ pub fn finish(hwnd: HWND, then: impl FnOnce() + 'static) {
     for id in pages {
         view::close(&id);
     }
+    view::retire_all(None);
     view::shut_now();
     wipe(&settings, CLOSING, Box::new(then));
 }

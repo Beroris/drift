@@ -82,7 +82,7 @@ pub fn watch(id: &str, webview: &ICoreWebView2) {
     }));
     let name = id.to_string();
     let arriving = ContentLoadingEventHandler::create(Box::new(move |webview, _| {
-        if let Some(webview) = webview.filter(|_| state(|state| state.late.remove(&name))) {
+        if let Some(webview) = webview.filter(|webview| !crate::view::closing(webview) && state(|state| state.late.remove(&name))) {
             // The page is there and has run next to nothing yet.
             quietly(&webview, &offers(), |_| {});
         }

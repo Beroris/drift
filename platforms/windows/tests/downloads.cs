@@ -111,7 +111,7 @@ public static class Web {
         }
         // A few bytes a second, for as long as anyone takes them.
         else if (plain == "/drip") { Head(stream, "200 OK", model + "Content-Length: 900000\r\n"); Pour(stream, 900000, 200); }
-        else if (plain == "/late") { Thread.Sleep(2500); Say(stream, "200 OK", file + "Content-Disposition: attachment; filename=late.stl\r\n", body); }
+        else if (plain == "/late") { Thread.Sleep(Query("for") is { Length: > 0 } seconds ? int.Parse(seconds) * 1000 : 2500); Say(stream, "200 OK", file + "Content-Disposition: attachment; filename=late.stl\r\n", body); }
         else if (plain == "/wait") { Thread.Sleep(2500); Say(stream, "302 There", "Location: https://cdn.example.net/after.stl\r\n", Array.Empty<byte>()); }
         else if (plain == "/chunks") {
             // In pieces, with no word of how long it is. Unless it's whole, the end never comes.

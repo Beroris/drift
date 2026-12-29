@@ -716,6 +716,33 @@ try {
                 Shut-Tab $id
             }
         }
+        # The same, and the tool goes through more tabs meanwhile.
+        crowded_before_it_comes = {
+            $tab, $id = Lend tardier
+            [Web]::Asked.Clear()
+            $tool.Call('click', (At $tab)) | Out-Null
+            Until 'the file being asked for' { [Web]::Asked.ToArray() -match '/late' }
+            $since = Get-Date
+            Shut-Tab $id
+            foreach ($n in 1..14) { $other = Page $tool plain; $tool.Call('close_tab', "{`"tab`":`"$other`"}") | Out-Null }
+            $took = ((Get-Date) - $since).TotalSeconds
+            if ($took -gt 24) { "the tabs took too long to say anything: $took s" }
+            Start-Sleep ([Math]::Max(1, 29 - $took))
+            if (Loose) { "it came: $(Loose)"; Get-ChildItem $given -File -Force | Remove-Item -Force -ErrorAction Ignore }
+        }
+        # A page that would rather stay, and plays: closed all the same, with nothing asked.
+        stubborn_page_goes = {
+            $tab, $id = Lend stubborn
+            [Inside]::Run('/case/stubborn', 'document.getElementById("b").click()') | Out-Null
+            $tool.Call('click', (At $tab)) | Out-Null
+            Start-Sleep 1
+            Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null
+            Start-Sleep 3
+            if ([Inside]::Pages() -match '/case/stubborn') { "it's still there" }
+            $says = Interface "(tab => JSON.stringify([tab.url, !!tab.audible, tab.zoom ?? 1, !!tab.crashed]))(drift.S.tabs.get($id))"
+            if ($says -notmatch 'page\?after.*false,1,false') { "the tab says: $says" }
+            Shut-Tab $id
+        }
         # A tool's page starts two files by itself, which come to nothing. The tab becomes the owner's, and what they
         # press there is asked about: the engine mustn't have given up on the tab.
         pressed_after_two = {
@@ -1096,7 +1123,9 @@ try {
         }
         nothing_left_behind = {
             Start-Sleep 2
-            $left = @([Inside]::Pages() | Where-Object { $_ -match 'about:blank|cdn\.example' })
+            # Pages the tools had are kept a while with nothing in them.
+            $left = @([Inside]::Pages() | Where-Object { $_ -match 'cdn\.example|/case/stubborn' })
+            if (([Inside]::Pages() -match 'about:blank').Count -gt 33) { 'more emptied pages than are kept' }
             if ($left) { "views left: $($left -join ', ')" }
         }
     }
@@ -1119,6 +1148,8 @@ try {
     # One file after another, so that some set off just as the tab is closing.
     [Web]::Pages['floods'] = & $script "fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"
     [Web]::Pages['tardy'] = "<a id=b download href='/late'>x</a>"
+    [Web]::Pages['tardier'] = "<a id=b download href='/late?for=25'>x</a>"
+    [Web]::Pages['stubborn'] = & $script "onbeforeunload=e=>e.preventDefault();let c=new AudioContext;let o=c.createOscillator();o.connect(c.destination);o.start()"
     [Web]::Pages['overtakes'] = & $script "fetch('/clicked');setTimeout(()=>location='$file',3000);setTimeout(()=>location='https://cdn.example.net/wait',3250)"
     [Web]::Pages['again'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a><script>setTimeout(()=>location='$file',1000)</script>"
     [Web]::Pages['endless'] = & $goes 'https://cdn.example.net/endless'
@@ -1127,7 +1158,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; gone_before_it_comes = 'empty'; pressed_after_two = 'second' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; gone_before_it_comes = 'empty'; crowded_before_it_comes = 'crowd'; pressed_after_two = 'second' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })
