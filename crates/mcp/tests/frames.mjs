@@ -151,6 +151,12 @@ const PAGES = {
   ].join('')}`,
   '/inframe': `<title>In</title><iframe src="/inframein" width=500 height=400></iframe>`,
   '/inframein': `<iframe src="/bait"></iframe>${apart()}${apart('', 'display:none')}<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
+  // Each fills a good part of the window, whatever it measures: one in a frame that's drawn bigger, one that's tilted
+  // so that its ends meet, and a small one drawn big. The last two are small, and stay so.
+  '/sized': `<title>Sized</title><body style="margin:0"><iframe src="/sizedin" style="width:2px;height:2px;border:0;transform:scale(400);transform-origin:0 0"></iframe>
+    ${apart('', 'position:absolute;left:-49500px;width:100000px;height:600px;transform:perspective(190px) rotateY(60deg)')}
+    ${apart('', 'width:1px;height:1px;transform:scale(400)')}${apart('', 'width:1px;height:1px')}${apart('', 'width:0;height:0')}`,
+  '/sizedin': `<body style="margin:0">${apart('', 'position:absolute;width:400px;height:400px;transform:scale(.0025);transform-origin:0 0')}${apart('', 'position:absolute;width:1px;height:1px')}${apart('', 'position:absolute;width:0;height:0')}`,
   '/within': `<title>Within</title><iframe src="http://127.0.0.1:PORT/theirs"></iframe><iframe src="/inframein" style="display:none"></iframe>`,
   '/roots': `<title>Roots</title><div id=a></div><div id=b></div><div id=c></div><p>&lt;iframe> &lt;object></p><script>
     a.attachShadow({mode:'open'}).innerHTML='<iframe src="/bait"></iframe>';
@@ -320,7 +326,7 @@ async function open(path, source, host = 'localhost') {
     if (!(await askAt('open', { ...now, x: sent(now.x), y: sent(now.y) }, now))) throw new Error('it would go to another page');
     return now;
   };
-  /** As `everywhere` in Drift's page.rs: what the engine has of the elements that can hold a page. */
+  /** As `Hunt` in Drift's page.rs: what the engine has of the elements that can hold a page. */
   const everywhere = async (executionContextId) => {
     await tell('DOM.getDocument', { depth: 0 });
     const found = [];
@@ -757,7 +763,12 @@ test('frames are counted by whether they can be seen', '/counted', async (tab) =
   await settled();
   assert.deepEqual(await tab.frames(), [7, 6]);
   assert.match((await tab.read()).page, /Press bait[^]*Written[^]*By script/);
-}, { without: [["visibility !== 'visible'", 'false'], ['width <= 1', 'width < 1'], ['return (kind ===', 'return true || (kind ===']] });
+}, { without: [["visibility !== 'visible'", 'false'], ['=== document ? 1 : 0', '=== document ? 0 : 0'], ['return (kind ===', 'return true || (kind ===']] });
+
+test('one isn\'t hidden for how small it measures alone', '/sized', async (tab) => {
+  await settled();
+  assert.deepEqual(await tab.frames(), [4, 3]);
+}, { without: [['laid <= most && drawn', 'drawn'], ['laid <= most && drawn <= most', 'laid <= most'], ['=== document ? 1 : 0', '=== document ? 1 : 1']] });
 
 test('a frame in a frame is counted', '/inframe', async (tab) => {
   await settled();

@@ -463,10 +463,15 @@
     };
 
     /** Whether a frame is hidden from whoever looks at the page, or next to nothing, as one that isn't
-     *  displayed is. One that's only out of view, covered or see-through isn't. */
+     *  displayed is. One that's only out of view, covered or see-through isn't.
+     *
+     *  How big it looks isn't enough to go by: one that's tilted can fill the window with its two ends at the same
+     *  spot. So it has to be laid out that small as well. One in another frame grows with that, and has to be nothing. */
     const hidden = (frame) => {
       const { width, height } = frame.getBoundingClientRect();
-      return viewOf(pageOf(frame)).getComputedStyle(frame).visibility !== 'visible' || width <= 1 || height <= 1;
+      const most = pageOf(frame) === document ? 1 : 0;
+      const small = (laid, drawn) => laid <= most && drawn <= most;
+      return !frame.getClientRects().length || viewOf(pageOf(frame)).getComputedStyle(frame).visibility !== 'visible' || small(frame.offsetWidth, width) || small(frame.offsetHeight, height);
     };
 
     const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
