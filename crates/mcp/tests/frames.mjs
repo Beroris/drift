@@ -213,7 +213,7 @@ const PAGES = {
     odd.firstChild.textContent = 'Unheard of'</script>`,
   // One thing to press that's two elements, and two that are two.
   '/twins': `<title>Twins</title><x-a role=button></x-a><x-b><button id=own>Pay now</button></x-b><x-c role=button aria-label="Size guide"></x-c>
-    <x-d role=button></x-d><x-e></x-e><x-f role=button></x-f><x-g role=button aria-label=Menu></x-g><x-h><button aria-label=Close style="width:30px;height:30px"></button></x-h><x-i><x-k role=button>message</x-k></x-i><a href="/help"><x-l></x-l></a><x-m><a href="/more">Go on</a></x-m><x-n></x-n><script>
+    <x-d role=button></x-d><x-e></x-e><x-f role=button></x-f><x-g role=button aria-label=Menu></x-g><x-h><button aria-label=Close style="width:30px;height:30px"></button></x-h><x-i><x-k role=button>message</x-k></x-i><a href="/help"><x-l></x-l></a><x-m><a href="/more">Go on</a></x-m><x-n></x-n><x-o></x-o><a href="/help"><x-p></x-p></a><x-q><button>Thrice</button></x-q><script>
     const put = (name, html) => (document.querySelector(name).attachShadow({ mode: 'open' }).innerHTML = html);
     put('x-a', '<button>Buy now</button>');
     put('x-b', '<div role=button><slot></slot></div>');
@@ -226,7 +226,10 @@ const PAGES = {
     put('x-i', '<button>Send <slot></slot></button>');
     put('x-l', '<form action="https://shop.drift.test/on"><button>Continue</button></form>');
     put('x-m', '<button><slot></slot></button>');
-    put('x-n', '<div role=button>Boots <button>Add it</button></div>')</script>`,
+    put('x-n', '<div role=button>Boots <button>Add it</button></div>');
+    put('x-o', '<div role=button><button style="width:30px;height:30px"></button></div>');
+    put('x-p', '<a href="/pay">Settle</a>');
+    put('x-q', '<div role=button><form action="https://shop.drift.test/on"><button><slot></slot></button></form></div>')</script>`,
   '/inline': `<title>Inline</title><iframe title=Written srcdoc="<h2>From srcdoc</h2>"></iframe>`,
 };
 
@@ -822,28 +825,29 @@ test('one shadow root doesn\'t take a page\'s other words away', '/lettered', as
   const text = await tab.text();
   for (const each of ['Lettered', 'Buy now', 'Loose words', 'Summed', 'Unheard of', 'More', 'Openly']) assert(text.includes(each), `${each} in ${text}`);
   assert.doesNotMatch(text, /Icon name|color:red|Kept back|Hidden too|Never shown|Secretly|unseen/);
-}, { without: [['else enter(node, its);', ''], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ['.includes(plain(text.data).toLowerCase())', '.length > 0'], ["const folded = kindOf(element) === 'details'", "const folded = kindOf(element) === ''"]] });
+}, { without: [['else enter(node, its);', ''], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ['.includes(bare(text.data))', '.length > 0'], ["inner && inner.contentVisibility === 'hidden'", 'false']] });
 
 test('a button that\'s two elements is listed once', '/twins', async (tab) => {
   const { page, facts } = await tab.read();
   const listed = [...page.matchAll(/^button "([^"]*)" \{([^}]*)\}/gm)].map(([, name, tag]) => `${name}: ${tag}`);
-  assert.deepEqual(listed, ['Buy now: x-a', 'Pay now: button type=submit', 'Size guide: x-c', 'Look here: button type=submit', ': x-d', 'Take it: button type=submit', 'Only one: a', 'Send it: x-f to=shop.drift.test', 'Menu: x-g', ': button type=submit', ': div', 'Close: button type=submit', 'Send message: button type=submit', 'message: x-k', 'Continue: button type=submit to=shop.drift.test', 'Go on: button type=submit', 'Boots Add it: div', 'Add it: button type=submit']);
+  assert.deepEqual(listed, ['Buy now: x-a', 'Pay now: button type=submit', 'Size guide: x-c', 'Look here: button type=submit', ': x-d', 'Take it: button type=submit', 'Only one: a', 'Send it: x-f to=shop.drift.test', 'Menu: x-g', ': button type=submit', ': div', 'Close: button type=submit', 'Send message: button type=submit', 'message: x-k', 'Continue: button type=submit to=shop.drift.test', 'Go on: button type=submit', 'Boots Add it: div', 'Add it: button type=submit', ': div', ': button type=submit', 'Thrice: button type=submit to=shop.drift.test']);
   assert.match(page, /^link "Continue" -> \/help \{a\} /m);
+  assert.match(page, /^link "Settle" -> \/help [^]*^link "Settle" -> \/pay /m);
   const ref = (name) => new RegExp(`button "${name}" .*\\[(e\\d+)\\]`).exec(page)[1];
   const shop = { method: 'post', host: 'shop.drift.test', path: '/pay', query: false };
-  assert.deepEqual(facts.forms, { [ref('Send it')]: shop, [ref('Continue')]: { ...shop, method: 'get', path: '/on' } });
-}, { without: [['if (shut(element) && over', 'if (0 && over'], ['if (!shut(element) && shut(at) &&', 'if (0 &&'], ['shut(element) && over.name === name', 'shut(element) && over.name.includes(name)'], ['join(over, each);', ''], ['over.name === name && asMuch(each, over)', 'over.name.includes(name) && asMuch(each, over)'], [' && asMuch(over, each)', ''], [' && asMuch(each, over)', '']] });
+  assert.deepEqual(facts.forms, { [ref('Send it')]: shop, [ref('Continue')]: { ...shop, method: 'get', path: '/on' }, [ref('Thrice')]: { ...shop, method: 'get', path: '/on' } });
+}, { without: [['if (shut(element)) {', 'if (0) {'], ['if (shut(at)) {', 'if (0) {'], ['!!name && over.name === name', 'over.name === name'], ['over.name === name', 'over.name.includes(name)'], ['over.role === each.role &&', ''], ["(each.role !== 'link' || attribute(over.element, 'href') === attribute(element, 'href'))", 'true'], ['join(over, each);', ''], ['stays.site = goes.site;', '']] });
 
 const SEALED = /\n\(a part of this page that Drift can\u2019t see into: not read\)$/;
 /** Adds an element with a closed shadow root to a page. */
 const seal = (html, { on = 'document.body', style = '', light = '' } = {}) => `{ const host = document.createElement('div'); host.style = ${JSON.stringify(style)}; host.innerHTML = ${JSON.stringify(light)}; ${on}.append(host); host.attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(html)}; }`;
 
 test('Drift says so when words are seen through a slot that shows them', '/inline', async (tab) => {
-  await tab.run(`{ const host = document.createElement('div'); document.body.append(host); const shut = host.attachShadow({ mode: 'closed' }); shut.innerHTML = '<x-o style="visibility:hidden">Buy now</x-o>'; shut.firstChild.attachShadow({ mode: 'open' }).innerHTML = '<slot style="visibility:visible"></slot>'; }`);
+  await tab.run(`{ const host = document.createElement('div'); document.body.append(host); const shut = host.attachShadow({ mode: 'closed' }); shut.innerHTML = '<x-o style="visibility:hidden">Größe</x-o>'; shut.firstChild.attachShadow({ mode: 'open' }).innerHTML = '<slot style="visibility:visible;text-transform:uppercase"></slot>'; }`);
   const { page, facts } = await tab.read();
   assert.equal(facts.frames, null);
   assert.match(page, SEALED);
-}, { without: [['return !!over && plain', 'return false && plain']] });
+}, { without: [['return !!over && bare', 'return false && bare'], ['.toUpperCase().toLowerCase()', '']] });
 
 for (const [what, html, options, check] of [
   ['words', 'Pay in three', {}, ['if (kind === Node.TEXT_NODE && node.data.trim() && ', 'if (0 && ']],

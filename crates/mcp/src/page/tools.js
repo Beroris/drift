@@ -389,7 +389,9 @@
       if (!drawnAt(text)) return false;
       if (style.visibility === 'visible') return true;
       const over = parentOf(text);
-      return !!over && plain(saidBy(over)).toLowerCase().includes(plain(text.data).toLowerCase());
+      // Its style can have changed their case and the room between them.
+      const bare = (words) => (words ?? '').replace(/\s+/g, '').toUpperCase().toLowerCase();
+      return !!over && bare(saidBy(over)).includes(bare(text.data));
     };
 
     /** What an element says, as `innerText` has it, and with that what's in shadow roots, where it's shown: whatever
@@ -403,7 +405,8 @@
       const left = [];
       const enter = (element, style) => {
         // A closed one's words are laid out all the same. Its elements say for themselves that they aren't shown.
-        const folded = kindOf(element) === 'details' && attribute(element, 'open') === null && viewOf(pageOf(element)).getComputedStyle(element, '::details-content').contentVisibility !== 'visible';
+        const inner = kindOf(element) === 'details' && viewOf(pageOf(element)).getComputedStyle(element, '::details-content');
+        const folded = inner && inner.contentVisibility === 'hidden' && inner.display !== 'contents';
         for (const each of nodesOf(element).reverse()) if (!folded || kindOfNode(each) !== Node.TEXT_NODE) left.push([each, style]);
       };
       enter(root, styleOf(root));
@@ -746,22 +749,25 @@
     const alone = (each, own, pressed) => {
       const { element, name } = each;
       const shut = (at) => isRoot(rootOf(at));
-      // A link says less of what a press does than a button.
-      const asMuch = (stays, goes) => stays.role === 'button' || goes.role !== 'button';
+      // Two without a name say nothing. Nor is a button the same as a link, or a link as one to elsewhere.
+      const same = (over) => !!name && over.name === name && over.role === each.role && (each.role !== 'link' || attribute(over.element, 'href') === attribute(element, 'href'));
       // A click on the one that stays is a click on the other too, so it says where that goes.
       const join = (stays, goes) => {
         if (goes.how === undefined) return;
-        if (stays.how === undefined) stays.line = stays.line.replace(/\} (?=\[e\d+\]$)/, () => ` to=${goes.site}} `);
+        if (stays.how === undefined) {
+          stays.line = stays.line.replace(/\} (?=\[e\d+\]$)/, () => ` to=${goes.site}} `);
+          stays.site = goes.site;
+        }
         stays.how = stays.how === undefined ? goes.how : null;
       };
       for (let at = around(element); at; at = around(at)) {
         const over = pressed.get(at);
-        if (!over) continue;
-        if (shut(element) && over.name === name && asMuch(over, each)) {
+        if (!over || !same(over)) continue;
+        if (shut(element)) {
           join(over, each);
           return false;
         }
-        if (!shut(element) && shut(at) && over.name === name && asMuch(each, over)) {
+        if (shut(at)) {
           join(each, over);
           own.splice(own.indexOf(over), 1);
           pressed.delete(at);
