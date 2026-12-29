@@ -384,8 +384,13 @@
       return range.getClientRects().length > 0;
     };
     /** Whether words can be seen, with the `style` of what they're in. That may have put them in a slot of a closed
-     *  shadow root, with a style of its own: only the browser knows then. */
-    const visible = (text, style) => drawnAt(text) && (style.visibility === 'visible' || (!!parentOf(text) && saidBy(parentOf(text))?.trim() !== ''));
+     *  shadow root, with a style of its own: only the browser knows then, and tells by what it says of all in there. */
+    const visible = (text, style) => {
+      if (!drawnAt(text)) return false;
+      if (style.visibility === 'visible') return true;
+      const over = parentOf(text);
+      return !!over && plain(saidBy(over)).toLowerCase().includes(plain(text.data).toLowerCase());
+    };
 
     /** What an element says, as `innerText` has it, and with that what's in shadow roots, where it's shown: whatever
      *  an outline lists from one has its words here too. `through` is what `passed` gives, for it or what it's in. */
@@ -398,7 +403,7 @@
       const left = [];
       const enter = (element, style) => {
         // A closed one's words are laid out all the same. Its elements say for themselves that they aren't shown.
-        const folded = kindOf(element) === 'details' && attribute(element, 'open') === null;
+        const folded = kindOf(element) === 'details' && attribute(element, 'open') === null && viewOf(pageOf(element)).getComputedStyle(element, '::details-content').contentVisibility !== 'visible';
         for (const each of nodesOf(element).reverse()) if (!folded || kindOfNode(each) !== Node.TEXT_NODE) left.push([each, style]);
       };
       enter(root, styleOf(root));
@@ -427,8 +432,8 @@
         left.push([null, display === 'table-cell' ? '\t' : lines]);
         const words = bare || through.has(node) ? null : saidBy(node);
         if (words !== null) said.push(words);
-        // What a drawing is called isn't shown. Its words are, and there can be a piece of page in it.
-        else if (!/^(defs|desc|metadata|script|style|symbol|title)$/.test(kindOf(node))) enter(node, its);
+        // A drawing's words are shown, and there can be a piece of page in it.
+        else enter(node, its);
       }
       let text = '';
       let due = 0;
@@ -735,26 +740,28 @@
     };
 
     const PRESSED = /^(button|checkbox|link|menuitem(checkbox|radio)?|option|radio|switch|tab)$/;
-    /** Takes out what would be listed twice: a thing to press that's in another one and says no more than that does.
+    /** Takes out what would be listed twice: a thing to press that's in another one and says the same.
      *  To whoever looks they're one, whose words are on the page once. Of the two it's one in a shadow root that goes,
      *  and nothing if neither is: that's how it has always been. Whether the new one, `each`, is to be listed. */
     const alone = (each, own, pressed) => {
       const { element, name } = each;
       const shut = (at) => isRoot(rootOf(at));
+      // A link says less of what a press does than a button.
+      const asMuch = (stays, goes) => stays.role === 'button' || goes.role !== 'button';
       // A click on the one that stays is a click on the other too, so it says where that goes.
       const join = (stays, goes) => {
         if (goes.how === undefined) return;
-        if (stays.how === undefined) stays.line = stays.line.replace(/\} (?=\[e\d+\]$)/, ` to=${goes.site}} `);
+        if (stays.how === undefined) stays.line = stays.line.replace(/\} (?=\[e\d+\]$)/, () => ` to=${goes.site}} `);
         stays.how = stays.how === undefined ? goes.how : null;
       };
-      for (let at = around(element); at && name; at = around(at)) {
+      for (let at = around(element); at; at = around(at)) {
         const over = pressed.get(at);
-        if (!over?.name) continue;
-        if (shut(element) && over.name.includes(name)) {
+        if (!over) continue;
+        if (shut(element) && over.name === name && asMuch(over, each)) {
           join(over, each);
           return false;
         }
-        if (!shut(element) && shut(at) && (over.name.includes(name) || name.includes(over.name))) {
+        if (!shut(element) && shut(at) && over.name === name && asMuch(each, over)) {
           join(each, over);
           own.splice(own.indexOf(over), 1);
           pressed.delete(at);
@@ -784,7 +791,7 @@
           if (!role || !seen(element)) continue;
           const buttons = buttonsBy(element);
           const name = label(element, through);
-          const each = { element, name: plain(name), line: lineOf(element, role, buttons, name), how: null };
+          const each = { element, role, name: plain(name), line: lineOf(element, role, buttons, name), how: null };
           try {
             each.how = sending(element, buttons);
           } catch {}
