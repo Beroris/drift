@@ -1732,14 +1732,17 @@ fn keys_asked(id: &str, address: &str) {
 /// That request dies with the page: handing a view to the request of a page that has since been
 /// closed takes the whole browser down. So an extension's pop-up, which is closed the moment it
 /// opens a tab, isn't made an opener at all, and any other page is looked for again before its
-/// request is touched.
+/// request is touched. The page, that is, and not its tab, which may have another by then.
 fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::Result<()> {
     let opener = id.to_string();
     let mut token = 0i64;
     unsafe {
         webview.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(move |_, arguments| {
+            &NewWindowRequestedEventHandler::create(Box::new(move |webview, arguments| {
                 let Some(arguments) = arguments else { return Ok(()) };
+                // What's known by the tab, such as that a tool had it, no longer goes for a page that's being
+                // closed. What it opened would be taken for the owner's.
+                let Some(webview) = webview.filter(|webview| !closing(webview)) else { return arguments.SetHandled(true) };
                 let address = text(|value| arguments.Uri(value));
                 let by_user = flag(|value| arguments.IsUserInitiated(value));
                 let named = arguments.cast::<ICoreWebView2NewWindowRequestedEventArgs2>().map(|named| text(|value| named.Name(value))).unwrap_or_default();
@@ -1793,12 +1796,12 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     emit(json!({ "e": "opened", "id": id, "opener": opener, "url": address, "user": by_user, "behind": behind, "sized": sized, "ai": ai, "had": crate::agents::had(&id) }));
                 }
                 let arguments = arguments.clone();
-                let from = opener.clone();
+                let (from, page) = (opener.clone(), webview);
                 create(
                     Target::Page(id),
                     None,
                     Some(Box::new(move |webview| {
-                        if !app(|app| app.views.contains_key(&from)) {
+                        if !shows(&from, &page) {
                             // Nobody is left to be the opener: the tab just goes where it was sent.
                             if let Some(webview) = webview {
                                 let _ = webview.Navigate(PCWSTR(wide(&address).as_ptr()));
@@ -1998,6 +2001,12 @@ pub fn shut_now() {
 pub fn closing(webview: &ICoreWebView2) -> bool {
     let Ok(this) = webview.cast::<IUnknown>() else { return true };
     SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
+}
+
+/// Whether a tab still has this very page. Its view mustn't be asked for anything unless it has.
+fn shows(id: &str, page: &ICoreWebView2) -> bool {
+    let same = |webview: ICoreWebView2| Some(webview.cast::<IUnknown>().ok()? == page.cast::<IUnknown>().ok()?);
+    webview(id).and_then(same).unwrap_or(false)
 }
 
 /// Closes everything, as the window goes.

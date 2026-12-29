@@ -697,7 +697,21 @@ try {
                 Start-Sleep -Milliseconds (300 + 37 * $turn)
                 if ($turn % 2) { Shut-Tab $id } else { Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null }
                 Start-Sleep 2
-                if (Loose) { "turn ${turn}: it came: $((Loose).Count) files"; Clear-Loose }
+                Shut-Tab $id
+                if (Loose) { "turn ${turn}: it came: $(Loose)"; Start-Sleep 1; Get-ChildItem $given -File -Force | Remove-Item -Force -ErrorAction Ignore }
+                if ($drift.HasExited) { "turn ${turn}: Drift has gone"; break }
+            }
+        }
+        # A file sets off from a page a tool had, and the site only answers once that page has gone.
+        gone_before_it_comes = {
+            foreach ($how in 'closed', 'elsewhere') {
+                $tab, $id = Lend tardy
+                [Web]::Asked.Clear()
+                $tool.Call('click', (At $tab)) | Out-Null
+                Until 'the file being asked for' { [Web]::Asked.ToArray() -match '/late' }
+                if ($how -eq 'closed') { Shut-Tab $id } else { Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null }
+                Start-Sleep 5
+                if (Loose) { "${how}: it came: $(Loose)"; Get-ChildItem $given -File -Force | Remove-Item -Force -ErrorAction Ignore }
                 Shut-Tab $id
             }
         }
@@ -1103,6 +1117,7 @@ try {
     [Web]::Pages['thinks'] = & $script "fetch('/clicked');setTimeout(()=>location='https://cdn.example.net/after.stl',2000)"
     # One file after another, so that some set off just as the tab is closing.
     [Web]::Pages['floods'] = & $script "fetch('/clicked');let n=0;setInterval(()=>{let a=document.createElement('a');a.href='/model.stl?'+n++;a.download='';document.body.append(a);a.click();if(n%5==0)window.open('/model.stl?w'+n)},15)"
+    [Web]::Pages['tardy'] = "<a id=b download href='/late'>x</a>"
     [Web]::Pages['overtakes'] = & $script "fetch('/clicked');setTimeout(()=>location='$file',3000);setTimeout(()=>location='https://cdn.example.net/wait',3250)"
     [Web]::Pages['again'] = "<a id=b style='position:fixed;inset:0' href='$file'>x</a><script>setTimeout(()=>location='$file',1000)</script>"
     [Web]::Pages['endless'] = & $goes 'https://cdn.example.net/endless'
