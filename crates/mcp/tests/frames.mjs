@@ -161,7 +161,7 @@ const PAGES = {
   '/closedin': `<div id=h></div><script>h.attachShadow({mode:'closed'}).innerHTML='<iframe src="/bait"></iframe>'</script>`,
   '/objects': `<title>Objects</title><object data="/bait" type="text/html" width=300 height=100></object><embed src="/bait" type="text/html" width=300 height=100><embed src="/dot.png" type="image/png" width=60 height=30><embed src="http://127.0.0.1:PORT/full" type="image/svg+xml" width=60 height=30><embed src="/bait" type="text/html" style="display:none">`,
   '/waits': `<title>Waits</title><object data="/none">Something else</object>`,
-  '/waitspicture': `<title>Picture</title><object data="/dot.png" type="image/png"></object>`,
+  '/waitspicture': `<title>Picture</title><object data="/dot.png" type="image/png" width=60 height=30></object>`,
   '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
   '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
   '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
