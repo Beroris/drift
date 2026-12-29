@@ -1770,6 +1770,8 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                     return arguments.SetHandled(true);
                 }
                 let deferral = arguments.GetDeferral()?;
+                // Said now, as there may be no page left to say it to later. The engine makes no window of its own.
+                arguments.SetHandled(true)?;
                 let id = app(|app| {
                     app.next_id += 1;
                     // Tabs outlive the run that made them, so the name has to be one no earlier
@@ -1811,7 +1813,6 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
                         if let Some(webview) = webview {
                             let _ = arguments.SetNewWindow(webview);
                         }
-                        let _ = arguments.SetHandled(true);
                         let _ = deferral.Complete();
                     })),
                 );
@@ -1927,6 +1928,7 @@ pub fn close(id: &str) {
     crate::media::forget(id);
     crate::page::closed(id);
     crate::outlook::closed(id);
+    let marked = crate::agents::owns(id) || crate::agents::had(id);
     crate::agents::shut(id);
     find_forget(Some(id));
     secure::forget(id);
@@ -1967,19 +1969,24 @@ pub fn close(id: &str) {
             let _ = device.Commit();
         }
     }
-    shut(view.controller);
+    shut_page(view.controller, marked);
     mini::closed(id);
 }
 
 thread_local! {
-    /// The views that are to be closed once whatever is running now has finished, each with its page.
+    /// The views that are to be closed once whatever is running now has finished, each with its page if
+    /// that's one an AI tool had.
     static SHUTTING: RefCell<Vec<(ICoreWebView2Controller, Option<IUnknown>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Closes a view, though not at once: this may have come from the view's own answer to something it was
 /// asked. The engine still has that answer to clear away, and faults if its view has gone meanwhile.
 pub fn shut(controller: ICoreWebView2Controller) {
-    let page = unsafe { controller.CoreWebView2() }.and_then(|webview| webview.cast()).ok();
+    shut_page(controller, false);
+}
+
+fn shut_page(controller: ICoreWebView2Controller, marked: bool) {
+    let page = if marked { unsafe { controller.CoreWebView2() }.and_then(|webview| webview.cast()).ok() } else { None };
     SHUTTING.with(|shutting| shutting.borrow_mut().push((controller, page)));
     app::later(shut_now);
 }
@@ -1996,8 +2003,9 @@ pub fn shut_now() {
     }
 }
 
-/// Whether a page's view is waiting to be closed, or closing. Its tab is gone by then, or has another page, so
-/// nothing that's known by the tab says anything about this one. The view itself mustn't be asked any more.
+/// Whether this is a page that an AI tool had, and its view is waiting to be closed, or closing. Its tab is gone by
+/// then, or has another page, so nothing that's known by the tab says anything about this one. The view itself
+/// mustn't be asked any more.
 pub fn closing(webview: &ICoreWebView2) -> bool {
     let Ok(this) = webview.cast::<IUnknown>() else { return true };
     SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
