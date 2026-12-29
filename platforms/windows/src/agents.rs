@@ -752,8 +752,11 @@ pub fn dress(id: &str, webview: &ICoreWebView2) {
         }
         let mut token = 0i64;
         let name = id.to_string();
-        // One the owner has kept asks them like any other tab.
-        let refuse = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| arguments.filter(|_| owns(&name)).map_or(Ok(()), |arguments| crate::view::refuse(&arguments))));
+        // One the owner has kept asks them like any other tab. A second file is answered in `downloads::watch`.
+        let refuse = PermissionRequestedEventHandler::create(Box::new(move |_, arguments| {
+            let ours = arguments.filter(|arguments| owns(&name) && crate::view::wanted(arguments) != COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS);
+            ours.map_or(Ok(()), |arguments| crate::view::refuse(&arguments))
+        }));
         let _ = webview.add_PermissionRequested(&refuse, &mut token);
         let name = id.to_string();
         let _ = webview.add_ScriptDialogOpening(

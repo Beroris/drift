@@ -13,7 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, HCURSOR, SM_SHUTTINGDOWN};
-use windows::core::{BOOL, HRESULT, Interface, PCWSTR, PWSTR};
+use windows::core::{BOOL, HRESULT, IUnknown, Interface, PCWSTR, PWSTR};
 
 // The loader is built into the exe, so there's no WebView2Loader.dll to ship beside it.
 #[link(name = "WebView2LoaderStatic", kind = "static")]
@@ -25,6 +25,13 @@ unsafe extern "system" {
 pub fn text(get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
     let mut value = PWSTR::null();
     if get(&mut value).is_ok() { take_pwstr(value) } else { String::new() }
+}
+
+/// What a page asks for.
+pub fn wanted(arguments: &ICoreWebView2PermissionRequestedEventArgs) -> COREWEBVIEW2_PERMISSION_KIND {
+    let mut kind = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
+    let _ = unsafe { arguments.PermissionKind(&mut kind) };
+    kind
 }
 
 /// Says no to what a page asks for, here and this once: the engine would keep the no for the site, and the
@@ -1962,24 +1969,35 @@ pub fn close(id: &str) {
 }
 
 thread_local! {
-    /// The views that are to be closed once whatever is running now has finished.
-    static SHUTTING: RefCell<Vec<ICoreWebView2Controller>> = const { RefCell::new(Vec::new()) };
+    /// The views that are to be closed once whatever is running now has finished, each with its page.
+    static SHUTTING: RefCell<Vec<(ICoreWebView2Controller, Option<IUnknown>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Closes a view, though not at once: this may have come from the view's own answer to something it was
 /// asked. The engine still has that answer to clear away, and faults if its view has gone meanwhile.
 pub fn shut(controller: ICoreWebView2Controller) {
-    SHUTTING.with(|shutting| shutting.borrow_mut().push(controller));
+    let page = unsafe { controller.CoreWebView2() }.and_then(|webview| webview.cast()).ok();
+    SHUTTING.with(|shutting| shutting.borrow_mut().push((controller, page)));
     app::later(shut_now);
 }
 
 /// Closes the views that are waiting to be. Never to be called from an answer of the engine's.
 pub fn shut_now() {
-    for controller in SHUTTING.with(|shutting| shutting.take()) {
+    // Each stays on the list until it has closed: see `closing`.
+    while let Some((controller, _)) = SHUTTING.with(|shutting| shutting.borrow().first().cloned()) {
         unsafe {
             let _ = controller.Close();
         }
+        let closed = SHUTTING.with(|shutting| shutting.borrow_mut().extract_if(.., |(other, _)| *other == controller).collect::<Vec<_>>());
+        drop(closed);
     }
+}
+
+/// Whether a page's view is waiting to be closed, or closing. Its tab is gone by then, or has another page, so
+/// nothing that's known by the tab says anything about this one. The view itself mustn't be asked any more.
+pub fn closing(webview: &ICoreWebView2) -> bool {
+    let Ok(this) = webview.cast::<IUnknown>() else { return true };
+    SHUTTING.with(|shutting| shutting.borrow().iter().any(|(_, page)| page.as_ref() == Some(&this)))
 }
 
 /// Closes everything, as the window goes.

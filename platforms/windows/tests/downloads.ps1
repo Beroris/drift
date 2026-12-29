@@ -687,6 +687,34 @@ try {
             if ([Inside]::Run('/page?new', 'document.visibilityState + innerWidth') -notmatch 'visible[1-9]') { "it can't be seen" }
             Interface "drift.model.closeTab($id) ?? 1" | Out-Null
         }
+        # A page that starts one file after another is closed, or sent somewhere by the owner, in the middle of it.
+        closed_while_it_floods = {
+            foreach ($turn in 1..8) {
+                $tab, $id = Lend floods
+                [Web]::Asked.Clear()
+                $tool.Call('click', (At $tab)) | Out-Null
+                Until 'the click' { [Web]::Asked.ToArray() -match '/clicked' }
+                Start-Sleep -Milliseconds (300 + 37 * $turn)
+                if ($turn % 2) { Shut-Tab $id } else { Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null }
+                Start-Sleep 2
+                if (Loose) { "turn ${turn}: it came: $((Loose).Count) files"; Clear-Loose }
+                Shut-Tab $id
+            }
+        }
+        # A tool's page starts two files by itself, which come to nothing. The tab becomes the owner's, and what they
+        # press there is asked about: the engine mustn't have given up on the tab.
+        pressed_after_two = {
+            $other = Let-In 'doubler'
+            Page $other owners | Out-Null
+            $id = Interface "[...drift.S.tabs.values()].findLast(tab => tab.ai && tab.url.endsWith('/case/owners')).id"
+            Interface "drift.model.activate($id) ?? 1" | Out-Null
+            foreach ($each in 'one', 'two', 'three') { [Inside]::Run('/case/owners', "location = '/named?as=$each.stl'") | Out-Null; Start-Sleep 1 }
+            $other.Dispose()
+            Until 'the tab being theirs' { (Interface "drift.S.tabs.get($id).ai === undefined") -eq 'true' }
+            Start-Sleep 1
+            [Inside]::Run('/case/owners', 'document.getElementById("b").click()') | Out-Null
+            Get-FromCard "drift.S.tabs.get($id)"
+        }
         # They type in the address bar, and are back at the page when it sets off by itself.
         key_elsewhere = {
             $other = Let-In 'bystander'
@@ -1083,7 +1111,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; pressed_after_two = 'second' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })
