@@ -252,9 +252,10 @@ in your browser instead of a separate one.
     its files from yours there. That goes for a tab you shared too, once the tool has done more than read
     it, and for tabs its page opened or was opened by. A card says which file was held back, and
     one press on it downloads the file for you. A new address you type in that tab is yours again.
-  - On Windows that isn't watertight once the page has closed. Drift keeps up to 30 such pages for five minutes,
-    with nothing in them, to stop files that come late. One that comes later still, or as Drift is
-    closing, can land in your download folder. Drift doesn't open it.
+  - On Windows that isn't watertight once the page has closed. Drift keeps such pages for five minutes, with
+    nothing in them, to stop files that come late. It keeps the 30 newest at most, and closes them sooner
+    if you delete their workspace or close Drift. A file that comes after that can land in your download
+    folder. Drift doesn't open it.
   - If a site keeps its files at another address, Drift shows you which and you allow it or don't.
   - Nothing is fetched from your home network or your computer, or over a connection that can't be trusted.
     On Windows, one rare case can get past that: a device at home with a public IPv6 address of its own, if a site you

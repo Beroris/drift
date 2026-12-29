@@ -724,6 +724,10 @@ try {
             Until 'the file being asked for' { [Web]::Asked.ToArray() -match '/late' }
             $since = Get-Date
             Shut-Tab $id
+            # Pages that Drift only opens to picture them have room of their own.
+            foreach ($n in 1..5) { Interface "drift.send('view.create', { id: 'glimpse-t$n', url: 'https://models.example.com/page?$n' }) ?? 1" | Out-Null }
+            Start-Sleep 2
+            foreach ($n in 1..5) { Interface "drift.send('view.close', { id: 'glimpse-t$n' }) ?? 1" | Out-Null }
             foreach ($n in 1..14) { $other = Page $tool plain; $tool.Call('close_tab', "{`"tab`":`"$other`"}") | Out-Null }
             $took = ((Get-Date) - $since).TotalSeconds
             if ($took -gt 24) { "the tabs took too long to say anything: $took s" }
@@ -735,6 +739,7 @@ try {
             $tab, $id = Lend stubborn
             [Inside]::Run('/case/stubborn', 'document.getElementById("b").click()') | Out-Null
             $tool.Call('click', (At $tab)) | Out-Null
+            Interface "drift.send('view.zoom', { id: $id, factor: 1.5 }) ?? 1" | Out-Null
             Start-Sleep 1
             Interface "drift.model.navigate($id, 'https://models.example.com/page?after') ?? 1" | Out-Null
             Start-Sleep 3
@@ -1158,7 +1163,7 @@ try {
     [Web]::Pages['slow'] = & $goes 'https://cdn.example.net/slow?for=25'
     [Web]::Pages['long'] = & $goes 'https://cdn.example.net/slow?for=62'
     $pressing = 'pressed_too_soon', 'pressed_beside', 'pressed_before_a_frames', 'pressed_when_overtaken', 'put_away_once_kept', 'pressed_once_kept', 'key_once_kept', 'key_for_a_window', 'key_elsewhere'
-    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; gone_before_it_comes = 'empty'; crowded_before_it_comes = 'crowd'; pressed_after_two = 'second' }
+    $guards = @{ doubtful_page = 'doubt'; tool_gone_after_the_click = 'leaving'; only_settings = 'may'; folder_is_a_link = 'link'; taken_off_the_list = 'taken'; shared_and_listed = 'expects'; shared_and_clicked = 'shared'; shared_then_pressed = 'shared'; shared_and_linked = 'shared'; shared_and_woken = 'shared'; shared_and_taken_back = 'shared'; sent_by_its_opener = 'linked'; kept_by_the_owner = 'late'; pressed_too_soon = 'late'; pressed_beside = 'late'; key_elsewhere = 'late'; pressed_before_a_frames = 'late'; pressed_when_overtaken = 'late'; pressed_once_kept = 'late'; key_once_kept = 'late'; key_for_a_window = 'late'; marked_since_last_time = 'late'; links_from_a_tools_page = 'late'; put_away_once_kept = 'again'; program_isnt_started = 'program'; beside_the_owners = 'replace'; closed_while_it_floods = 'closing'; gone_before_it_comes = 'empty'; crowded_before_it_comes = 'crowd'; stubborn_page_goes = 'stubborn'; pressed_after_two = 'second' }
 
     # The cards come first, while nothing has been said no to.
     $all = @('card') + @($cases.Keys) + @($longer.Keys | Where-Object { $_ -ne 'card' })

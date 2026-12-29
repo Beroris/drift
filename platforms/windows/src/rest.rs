@@ -587,7 +587,7 @@ pub fn nap(id: &str, called: impl Fn() -> bool + 'static) -> bool {
         log!("page {name}: nap {result:?} {slept}");
         if result.is_ok() && slept {
             // Shown or called on while it was going to sleep: nothing else would wake it.
-            if crate::view::closing(&webview) {
+            if !crate::view::shows(&name, &webview) {
                 // Its tab has another page by now.
             } else if called() || app(|app| app.views.get(&name).is_some_and(|view| view.shown)) {
                 wake(&name);
@@ -700,7 +700,8 @@ pub fn sleep(id: &str) {
                     }
                     return Ok(());
                 }
-                if crate::view::closing(&page) {
+                // Its tab has another page by now.
+                if !crate::view::shows(&name, &page) {
                     return Ok(());
                 }
                 // Shown while it was going to sleep: nothing else would wake it.

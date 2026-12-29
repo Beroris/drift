@@ -1865,12 +1865,18 @@ fn new_windows_become_tabs(id: &str, webview: &ICoreWebView2) -> windows::core::
 
 /// Asks the engine what it calls a page, which is the name extensions can be told.
 fn learn_engine_id(target: &Target, webview: &ICoreWebView2) {
-    let target = target.clone();
+    let (target, page) = (target.clone(), webview.clone());
     let learnt = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
         let found = serde_json::from_str::<Value>(&answer).ok().filter(|_| result.is_ok()).and_then(|answer| answer["targetInfo"]["targetId"].as_str().map(str::to_string));
         if let Some(found) = found {
+            // Its tab may have let go of it since, and have another.
+            EMPTIED.with(|emptied| {
+                if let Some(each) = emptied.borrow_mut().iter_mut().find(|each| each.webview == page) {
+                    each.engine_id = found.clone();
+                }
+            });
             app(|app| {
-                if let Some(view) = app.view_mut(&target) {
+                if let Some(view) = app.view_mut(&target).filter(|view| view.webview == page) {
                     view.engine_id = found;
                 }
             });
@@ -2042,6 +2048,7 @@ struct Emptied {
     jar: String,
     engine_id: String,
     controller: ICoreWebView2Controller,
+    webview: ICoreWebView2,
     page: IUnknown,
 }
 
@@ -2060,7 +2067,7 @@ fn empty(id: &str, jar: String, view: View) {
     // From here on it's known by itself, and not by its tab.
     let over = EMPTIED.with(|emptied| {
         let mut emptied = emptied.borrow_mut();
-        emptied.push(Emptied { number, glimpse, jar, engine_id, controller: controller.clone(), page });
+        emptied.push(Emptied { number, glimpse, jar, engine_id, controller: controller.clone(), webview: webview.clone(), page });
         let like: Vec<u64> = emptied.iter().filter(|each| each.glimpse == glimpse).map(|each| each.number).collect();
         (like.len() > most).then(|| like[0])
     });
@@ -2172,7 +2179,7 @@ pub fn closing(webview: &ICoreWebView2) -> bool {
 
 /// The same, by the page's controller.
 fn let_go(controller: Option<&ICoreWebView2Controller>) -> bool {
-    controller.and_then(|controller| unsafe { controller.CoreWebView2() }.ok()).is_some_and(|webview| closing(&webview))
+    controller.is_some_and(|controller| unsafe { controller.CoreWebView2() }.map_or(true, |webview| closing(&webview)))
 }
 
 /// The same, of whoever tells of something.
@@ -2181,7 +2188,7 @@ fn gone(webview: Option<&ICoreWebView2>) -> bool {
 }
 
 /// Whether a tab still has this very page. Its view mustn't be asked for anything unless it has.
-fn shows(id: &str, page: &ICoreWebView2) -> bool {
+pub fn shows(id: &str, page: &ICoreWebView2) -> bool {
     let same = |webview: ICoreWebView2| Some(webview.cast::<IUnknown>().ok()? == page.cast::<IUnknown>().ok()?);
     webview(id).and_then(same).unwrap_or(false)
 }
