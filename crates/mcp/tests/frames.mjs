@@ -169,7 +169,7 @@ const PAGES = {
   '/waits': `<title>Waits</title><object data="/none">Something else</object>`,
   '/waitspicture': `<title>Picture</title><object data="/dot.png" type="image/png" width=60 height=30></object>`,
   // It says it's a picture, and has no size until its answer comes: a page.
-  '/waitslate': `<title>Late</title><script>onload=()=>setTimeout(()=>{const o=document.createElement('object');o.type='image/png';o.data='/late';document.body.append(o)})</script>`,
+  '/waitslate': `<title>Late</title><script>onload=()=>setTimeout(()=>{const o=document.createElement('object');o.type='image/png';o.data='/heldback';document.body.append(o)})</script>`,
   '/twice': `<title>Twice</title><div id=h></div><script>const f=document.createElement('iframe');f.srcdoc='<html><p>In</p></html>';h.attachShadow({mode:'closed'}).append(f)</script>`,
   '/slow': `<title>Slow</title><iframe loading=lazy src="/bait" style="position:absolute;top:90000px"></iframe><iframe src="/bait"></iframe>`,
   '/long': `<title>Long</title><iframe src="/bait"></iframe><iframe src="/longin"></iframe><iframe src="/bait"></iframe>`,
@@ -203,7 +203,7 @@ const servers = await Promise.all([0, 1].map(() => new Promise((done) => {
   const server = createServer((request, answer) => {
     const page = PAGES[request.url.split('?')[0]];
     const picture = PICTURES[request.url];
-    if (request.url === '/late') return void setTimeout(() => answer.writeHead(200, { 'content-type': 'text/html' }).end('<p>Late</p>'), 5_000).unref();
+    if (request.url === '/heldback') return void setTimeout(() => answer.writeHead(200, { 'content-type': 'text/html' }).end('<p>Late</p>'), 5_000).unref();
     if (picture) return answer.writeHead(200, { 'content-type': picture[0] }).end(picture[1]);
     answer.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'origin-agent-cluster': '?0' });
     answer.end(page ? `<!doctype html>${page}`.replaceAll('PORT', port).replaceAll('OTHER', other) : 'none');
