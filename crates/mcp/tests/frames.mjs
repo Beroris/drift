@@ -201,12 +201,25 @@ const PAGES = {
     put('x-field', '<label for=q><slot></slot></label><input id=q><span id=n>Colour</span><input aria-labelledby=n><input type=password aria-label=Pin value=hunter5>');
     put('x-form', '<form action="/here" method=post><input aria-label=Code><button formaction="https://shop.drift.test/cart/add">Order</button></form>');
     put('x-frame', '<iframe title=Within src="/bait" width=300 height=100></iframe>')</script>`,
+  // A shadow root somewhere, and words in drawings, sums and what no browser knows.
+  '/lettered': `<title>Drawn</title><x-z></x-z><svg width=300 height=60><title>Icon name</title><style>.a{color:red}</style><foreignObject width=300 height=60><button>Buy now</button><div>Loose words</div></foreignObject></svg>
+    <math><mtext>Summed</mtext></math><div id=odd></div><details><summary>More</summary>Kept back<x-y></x-y></details><script>
+    document.querySelector('x-z').attachShadow({ mode: 'open' }).innerHTML = '<svg width=60 height=20><text y=15>Lettered</text></svg>';
+    document.querySelector('x-y').attachShadow({ mode: 'open' }).innerHTML = 'Hidden too';
+    odd.append(document.createElementNS('urn:x', 'y'));
+    odd.firstChild.textContent = 'Unheard of'</script>`,
   // One thing to press that's two elements, and two that are two.
-  '/twins': `<title>Twins</title><x-a role=button></x-a><x-b><button id=own>Pay now</button></x-b><x-c role=button aria-label="Size guide"></x-c><script>
+  '/twins': `<title>Twins</title><x-a role=button></x-a><x-b><button id=own>Pay now</button></x-b><x-c role=button aria-label="Size guide"></x-c>
+    <x-d role=button></x-d><x-e></x-e><x-f role=button></x-f><x-g role=button aria-label=Menu></x-g><x-h><button aria-label=Close style="width:30px;height:30px"></button></x-h><script>
     const put = (name, html) => (document.querySelector(name).attachShadow({ mode: 'open' }).innerHTML = html);
     put('x-a', '<button>Buy now</button>');
     put('x-b', '<div role=button><slot></slot></div>');
-    put('x-c', '<button>Look here</button>')</script>`,
+    put('x-c', '<button>Look here</button>');
+    put('x-d', '<button aria-label="Take it" style="width:30px;height:30px"></button>');
+    put('x-e', '<a role=button><button>Only one</button></a>');
+    put('x-f', '<form action="https://shop.drift.test/pay" method=post><button>Send it</button></form>');
+    put('x-g', '<button style="width:30px;height:30px"></button>');
+    put('x-h', '<div role=button><slot></slot></div>')</script>`,
   '/inline': `<title>Inline</title><iframe title=Written srcdoc="<h2>From srcdoc</h2>"></iframe>`,
 };
 
@@ -643,7 +656,7 @@ test('ordinary buttons are pressed as ever, with a frame of their own as well', 
   assert.match(await tab.hits(), /bait$/);
 });
 
-test('an own drawing in a button isn\'t taken for another site\'s', '/drawn', async (tab) => {
+test('an own drawing in a button isn\'t taken for another site\'s', '/lettered', async (tab) => {
   await tab.click('#b');
 });
 
@@ -668,7 +681,7 @@ test('buttons with a drawn face or many parts are pressed', '/dressed', async (t
 
 test('a form that can\'t be read doesn\'t hide the rest, and words stay whole', '/words', async (tab) => {
   assert.match(await tab.outline(), /link "extra\u00adordinary \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"/);
-}, { without: [['} catch {}\n        } catch {}', '} catch {}\n        } catch (error) { throw error; }']] });
+}, { without: [['own.push(each);\n        } catch {}', 'own.push(each);\n        } catch (error) { throw error; }']] });
 
 test('names a page gives its fields don\'t send the script round for ever', '/round', async (tab) => {
   const late = new Promise((_, fail) => setTimeout(() => fail(new Error('never answered')), 4000).unref?.());
@@ -781,7 +794,7 @@ test('what\'s in open shadow roots is read where it\'s shown', '/pieces', async 
   // Whoever takes the buttons' names out of the words has to find each there, as often as it's listed.
   for (const [, name] of page.matchAll(/^button "([^"]*)"/gm)) assert.equal(text.split(name).length, page.split(`button "${name}"`).length, name);
   assert.equal(await tab.act('wait', { text: '5 pounds', timeout: 300 }), true);
-}, { without: [['if (!through.has(root) ||', 'if (true ||'], ['if (put.length) return put;', ''], ['const root = rootIn(element);\n', 'const root = null;\n'], ["everyIn(at, 'button", "everyIn(document, 'button"], ['(isRoot(root) ? DocumentFragment : Document).prototype.getElementById.call(root, id)', 'document.getElementById(id)'], ['plain(each.textContent) || spoken(each)', 'plain(each.textContent)'], ['spoken(each).includes(text)', '(each.innerText ?? "").includes(text)']] });
+}, { without: [['if (!through.has(root) ||', 'if (true ||'], ['if (put.length) return put;', ''], ['const root = rootIn(element);\n', 'const root = null;\n'], ["everyIn(at, 'button", "everyIn(document, 'button"], ['(isRoot(root) ? DocumentFragment : Document).prototype.getElementById.call(root, id)', 'document.getElementById(id)'], ['return inner.size ? spoken(each, inner) : ', 'return '], ['return spoken(body, passed(all)).includes(text)', 'return body.innerText.includes(text)']] });
 
 test('but nothing there is pressed, typed in or filled in', '/pieces', async (tab) => {
   await settled();
@@ -798,17 +811,32 @@ test('but nothing there is pressed, typed in or filled in', '/pieces', async (ta
   assert.match(await tab.outline(await tab.ref('"Size"')), /textbox "Size"/);
 }, { without: [['if ([element, ...framesOf(element)].some(', 'if ([].some('], ['if ([element, ...framesOf(element)].some(', 'if ([element].some('], ['for (const { selector } of fields) mine(selector);', '']] });
 
+test('one shadow root doesn\'t take a page\'s other words away', '/lettered', async (tab) => {
+  const text = await tab.text();
+  for (const each of ['Lettered', 'Buy now', 'Loose words', 'Summed', 'Unheard of', 'More']) assert(text.includes(each), `${each} in ${text}`);
+  assert.doesNotMatch(text, /Icon name|color:red|Kept back|Hidden too/);
+}, { without: [['enter(node, its);', ';'], ['if (words.trim() ? visible(node, style) : words)', 'if (words)'], ["const folded = kindOf(element) === 'details'", "const folded = kindOf(element) === ''"], ['defs|desc|metadata|script|style|symbol|title', 'defs']] });
+
 test('a button that\'s two elements is listed once', '/twins', async (tab) => {
-  const listed = [...(await tab.outline()).matchAll(/^button "([^"]*)" \{([^ }]*)/gm)].map(([, name, tag]) => `${name}: ${tag}`);
-  assert.deepEqual(listed, ['Buy now: x-a', 'Pay now: button', 'Size guide: x-c', 'Look here: button']);
-}, { without: [['if (twin && isRoot(rootOf(element))) continue;', ''], ['if (twin) own.splice(own.indexOf(twin), 1);', ''], ['(over.name.includes(name) || name.includes(over.name))', 'true']] });
+  const { page, facts } = await tab.read();
+  const listed = [...page.matchAll(/^button "([^"]*)" \{([^}]*)\}/gm)].map(([, name, tag]) => `${name}: ${tag}`);
+  assert.deepEqual(listed, ['Buy now: x-a', 'Pay now: button type=submit', 'Size guide: x-c', 'Look here: button type=submit', ': x-d', 'Take it: button type=submit', 'Only one: a', 'Send it: x-f to=shop.drift.test', 'Menu: x-g', ': button type=submit', ': div', 'Close: button type=submit']);
+  assert.deepEqual(facts.forms, { [/"Send it" .*\[(e\d+)\]/.exec(page)[1]]: { method: 'post', host: 'shop.drift.test', path: '/pay', query: false } });
+}, { without: [['if (shut(element) && over', 'if (0 && over'], ['if (!shut(element) && shut(at) &&', 'if (0 &&'], ['shut(element) && over.name.includes(name)', 'shut(element)'], ['if (!over?.name) continue;', 'if (!over) continue;'], ['at && name; at', 'at; at'], ['join(over, each);', '']] });
 
 const SEALED = /\n\(a part of this page that Drift can\u2019t see into: not read\)$/;
 /** Adds an element with a closed shadow root to a page. */
 const seal = (html, { on = 'document.body', style = '', light = '' } = {}) => `{ const host = document.createElement('div'); host.style = ${JSON.stringify(style)}; host.innerHTML = ${JSON.stringify(light)}; ${on}.append(host); host.attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(html)}; }`;
 
+test('Drift says so when words are seen through a slot that shows them', '/inline', async (tab) => {
+  await tab.run(`{ const host = document.createElement('div'); document.body.append(host); const shut = host.attachShadow({ mode: 'closed' }); shut.innerHTML = '<x-o style="visibility:hidden">Buy now</x-o>'; shut.firstChild.attachShadow({ mode: 'open' }).innerHTML = '<slot style="visibility:visible"></slot>'; }`);
+  const { page, facts } = await tab.read();
+  assert.equal(facts.frames, null);
+  assert.match(page, SEALED);
+}, { without: [["|| (!!parentOf(text) && saidBy(parentOf(text))?.trim() !== '')", '']] });
+
 for (const [what, html, options, check] of [
-  ['words', 'Pay in three', {}, ['if (kind === Node.TEXT_NODE && node.data.trim())', 'if (0)']],
+  ['words', 'Pay in three', {}, ['if (kind === Node.TEXT_NODE && node.data.trim() && ', 'if (0 && ']],
   ['a button', '<button aria-label=Buy></button>', {}, ['(roleOf(node) || ', '(']],
   ['a picture', '<div><img src="/dot.png" width=60 height=30></div>', {}, ['/^(img|svg|canvas|video)$/.test(kindOf(node))', 'false']],
   ['something in a frame that\'s read', 'Pay in three', { on: 'document.querySelector("iframe").contentDocument.body' }, ['at = read.has(frame) ? frame : null;', 'at = null;']],
@@ -817,7 +845,7 @@ for (const [what, html, options, check] of [
   const { page, facts } = await tab.read();
   assert.equal(facts.frames, null);
   assert.match(page, SEALED);
-}, { without: [check, ['if (sealed) count.sealed ||= shows(each);', 'if (sealed) ;'], ['count?.sure && !count.sealed &&', 'count?.sure &&'], ['[body, note, own]', '[body, own]']] });
+}, { without: [check, ['count.sealed ||= shows(each);', ''], ['count?.sure && !count.sealed &&', 'count?.sure &&'], ['[body, note, own]', '[body, own]']] });
 
 test('and one that shows nothing of its own is no matter', '/inline', async (tab) => {
   await tab.run(seal('Pay in three', { style: 'display:none' }) + seal('<b>Pay</b>', { style: 'visibility:hidden' }) + seal('<style>b{color:red}</style><div><slot></slot></div>', { light: '<button>Read</button>' }));
@@ -825,7 +853,7 @@ test('and one that shows nothing of its own is no matter', '/inline', async (tab
   assert.deepEqual(facts.frames, { unread_shown: 0, unread_hidden: 0 });
   assert.doesNotMatch(page, /not read/);
   assert.match(page, /button "Read"/);
-}, { without: [['range.getClientRects().length &&', ''], [".getComputedStyle(by).visibility === 'visible'", '']] });
+}, { without: [['=> drawnAt(text) && (', '=> ('], ["(style.visibility === 'visible' ||", '(true ||']] });
 
 test('what\'s said of other sites\' frames stays the last line', '/mixed', async (tab) => {
   await settled();
@@ -960,7 +988,7 @@ test('where frames aren\'t looked into, each is counted', '/mixed', async (tab) 
   await settled();
   assert.deepEqual(await tab.frames(), [4, 0]);
   assert.doesNotMatch(await tab.outline(), /^frame |a frame from|frames from/m);
-}, { frames: false, without: [['if (FRAMES) look(root);', 'look(root);']] });
+}, { frames: false, without: [['if (FRAMES) look(all);', 'look(all);']] });
 
 test('what a button sends to another site is told', '/sends', async (tab) => {
   await settled();

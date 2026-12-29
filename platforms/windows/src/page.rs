@@ -1007,3 +1007,27 @@ pub fn language_heard(message: &Value) {
         answer(message.get("language").cloned().unwrap_or(Value::Null));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_shadow_roots_are_found_wherever_they_are() {
+        let root = |kind: &str, number: u32, more: Value| {
+            let mut root = json!({ "shadowRootType": kind, "backendNodeId": number });
+            root.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap());
+            json!({ "backendNodeId": 1000 + number, "shadowRoots": [root] })
+        };
+        let nodes = [
+            root("closed", 1, json!({})),
+            root("open", 2, json!({ "children": [root("closed", 3, json!({}))] })),
+            root("user-agent", 4, json!({})),
+            json!({ "contentDocument": { "children": [root("closed", 5, json!({}))] } }),
+            json!({ "nodeValue": "closed" }),
+        ];
+        let mut found = Vec::new();
+        sealed(&nodes, &mut found);
+        assert_eq!(found, [json!(1), json!(3), json!(5)]);
+    }
+}
