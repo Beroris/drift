@@ -774,7 +774,7 @@ test('what\'s in open shadow roots is read where it\'s shown', '/pieces', async 
   await settled();
   const { page, facts } = await tab.read();
   assert.match(page, /heading 1 "Boots"[^]*button "Add to cart now" \{button type=submit\}[^]*textbox "Size" [^]*textbox "Colour" [^]*password "Pin" \(value not shown\)[^]*textbox "Code" value="" \{input type=text to=shop\.drift\.test\}[^]*button "Order" \{button type=submit to=shop\.drift\.test\}[^]*frame "Within" \[e\d+\]\n[^]*Press bait/);
-  assert.deepEqual(facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: { [/"Order" .*\[(e\d+)\]/.exec(page)[1]]: { method: 'post', host: 'shop.drift.test', path: '/cart/add', query: false } } });
+  assert.deepEqual(facts, { frames: { unread_shown: 0, unread_hidden: 0 }, forms: { [/button "Order" .*\[(e\d+)\]/.exec(page)[1]]: { method: 'post', host: 'shop.drift.test', path: '/cart/add', query: false } } });
   const text = await tab.text();
   assert.match(text, /Boots\n+Price: 5 pounds each\n[^]*Add to cart now[^]*Instead[^]*Size[^]*Order[^]*After[^]*\[Frame "Within"\]/);
   assert.doesNotMatch(page + text, /Not shown|color:red|hunter|Wrong"/);
