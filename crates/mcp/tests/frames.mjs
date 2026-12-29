@@ -220,7 +220,8 @@ for (const each of globSync('drift-frames-*', { cwd: tmpdir() })) {
 const folder = mkdtempSync(join(tmpdir(), 'drift-frames-'));
 // It's spoken to through a pipe, and ends by itself when that closes: also if this is ended from outside.
 // Each site has a process of its own in it, as in Drift, which the shell alone wouldn't do.
-const browser = spawn(program, ['--remote-debugging-pipe', '--site-per-process', `--user-data-dir=${folder}`, '--no-first-run', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
+// Without a store of its own for passwords it waits for the desktop's on Linux, for ever if that's locked.
+const browser = spawn(program, ['--remote-debugging-pipe', '--site-per-process', `--user-data-dir=${folder}`, '--no-first-run', '--password-store=basic', '--disable-extensions', '--disable-features=OriginKeyedProcessesByDefault,OriginAgentClusterDefaultEnabled', '--window-size=1000,700', '--host-resolver-rules=MAP *.drift.test 127.0.0.1', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] });
 const [, , errors, orders, answers] = browser.stdio;
 
 // However this ends, the browser goes and its profile with it.
