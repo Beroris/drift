@@ -1248,18 +1248,41 @@ fn with_tab(connection: u64, args: &Value, done: Done, act: impl FnOnce(String, 
 /// Runs one of `page/tools.js`'s acts in a tab, within a time limit.
 fn script(id: &str, act: &str, args: Value, limit: u64, then: impl FnOnce(Result<Value, String>) + 'static) {
     let then = in_time(limit, Err("The page took too long to answer.".to_string()), then);
-    let code = match place(id) {
-        None => return then(Err(GONE.into())),
-        Some(None) => drift_mcp::page_script(act, &args),
-        Some(Some(site)) => drift_mcp::page_script_at(&site, act, &args),
+    match code_for(id, act, &args) {
+        Ok(code) => page::run_in(id, WORLD, code, move |answer| then(said(answer))),
+        Err(why) => then(Err(why)),
+    }
+}
+
+/// The code for one of those acts, which says first that the page is one the tool may use.
+fn code_for(id: &str, act: &str, args: &Value) -> Result<String, String> {
+    match place(id) {
+        None => Err(GONE.into()),
+        Some(None) => Ok(drift_mcp::page_script(act, args)),
+        Some(Some(site)) => Ok(drift_mcp::page_script_at(&site, act, args)),
+    }
+}
+
+/// What a script came to, or why it didn't.
+fn said(mut answer: Value) -> Result<Value, String> {
+    match answer.get("error").and_then(Value::as_str) {
+        // The message, without where in Drift's own script it was raised.
+        Some(why) => Err(why.lines().next().unwrap_or("").trim_start_matches("Error: ").to_string()),
+        None => Ok(answer["value"].take()),
+    }
+}
+
+/// Reads a page's outline, and the facts about it. The script can't see into closed shadow roots, so the
+/// engine says what frames there are.
+fn outline(id: &str, selector: Value, then: impl FnOnce(Result<Value, String>) + 'static) {
+    let then = in_time(SCRIPT_WAIT, Err("The page took too long to answer.".to_string()), then);
+    let code = match code_for(id, "outline", &json!({ "selector": selector })) {
+        Ok(code) => code,
+        Err(why) => return then(Err(why)),
     };
-    page::run_in(id, WORLD, code, move |answer| {
-        then(match answer.get("error").and_then(Value::as_str) {
-            // The message, without where in Drift's own script it was raised.
-            Some(why) => Err(why.lines().next().unwrap_or("").trim_start_matches("Error: ").to_string()),
-            None => Ok(answer.get("value").cloned().unwrap_or(Value::Null)),
-        })
-    });
+    // `html` is the page's root, which the script knows is there, and `frame` the end of three kinds' names. That
+    // one is last, for the least time to pass until the script looks again.
+    page::ask_about(id, WORLD, code, &["object", "embed", "html", "frame"], 4_000, move |answer| then(said(answer)));
 }
 
 /// Goes on only if the engine has an element in a frame, or what the page's script says is over it, where
@@ -1367,7 +1390,8 @@ fn act(tool: &str, connection: u64, short: String, id: String, args: Value, done
         "read_page" => {
             let as_ = if word("as") == "text" { "text" } else { "outline" };
             let selector = args.get("selector").cloned().unwrap_or(Value::Null);
-            script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, move |result| done(result.map(|page| json!({ "text": if as_ == "text" { format!("{short}, as text:") } else { format!("{short}, as outline: headings, links, buttons and fields only. Read it as text for its words.") }, "page": page }))));
+            let done = move |result: Result<Value, String>| done(result.map(|read| drift_mcp::read_answer(&short, as_, read)));
+            if as_ == "text" { script(&id, "read", json!({ "as": as_, "selector": selector }), SCRIPT_WAIT, done) } else { outline(&id, selector, done) }
         }
         "screenshot" => shoot(&short, &id, &args, done),
         "add_css" => {

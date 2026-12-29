@@ -23,6 +23,7 @@
     const parentOf = asker(Node, 'parentElement');
     const kindOfNode = asker(Node, 'nodeType');
     const nodeOver = asker(Node, 'parentNode');
+    const nodeIn = asker(Node, 'firstChild');
     const hostOf = asker(ShadowRoot, 'host');
     /** What a node is in, out of shadow roots and frames too. */
     const above = (node) => {
@@ -36,6 +37,7 @@
     const shownBy = asker(HTMLObjectElement, 'contentDocument');
     const windowOf = asker(HTMLObjectElement, 'contentWindow');
     const connected = asker(Node, 'isConnected');
+    const stateOf = asker(Document, 'readyState');
     const viewOf = asker(Document, 'defaultView');
     const bodyOf = asker(Document, 'body');
     const focusedIn = asker(Document, 'activeElement');
@@ -293,6 +295,8 @@
     };
 
     const clip = (text, most) => (text.length > most ? `${text.slice(0, most)}\n[cut off: ${text.length - most} more characters]` : text);
+    // Of what a page says, for one answer.
+    const MOST = 60000;
     const plain = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
 
     /** A page's own words, for one line of an outline: they can't end it, or a name or value in it. */
@@ -343,24 +347,53 @@
       const auto = /^(input|textarea|select)$/.test(tag) ? (element.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).filter((each) => autofill.has(each)).join(' ') : '';
       // The end of it is what says which field it is.
       if (auto) said += ` autocomplete=${auto.slice(-60).trim()}`;
-      const form = /^(input|button|textarea|select)$/.test(tag) ? element.form : null;
-      if (form) {
-        // Enter goes the way of the form's first submit button, which can have an address of its own.
-        const button = /^(submit|image)$/.test(element.type) ? element : buttons.find((each) => each.form === form);
-        try {
-          const page = pageOf(element);
-          // A frame's page can be one written into this one, with no address of its own: a form there that
-          // names none goes nowhere else.
-          const own = /^about:/.test(page.location.href) ? location.href : page.location.href;
-          const to = new URL((button && attribute(button, 'formaction')) || attribute(form, 'action') || own, baseOf.call(page));
-          if (to.host !== location.host) said += ` to=${to.host || to.protocol.replace(/[^a-z0-9.-]/g, '')}`;
-          // The same site, but sent where anyone on the way can read it.
-          else if (to.protocol === 'http:' && location.protocol === 'https:') said += ` to=http:${to.host}`;
-        } catch {
-          said += ' to=unknown';
-        }
-      }
+      const sent = goes(element, buttons);
+      const site = sent && elsewhere(sent.to);
+      if (site) said += ` to=${site}`;
       return `{${said}}`;
+    };
+
+    /** Where the form of a field or a button goes, as `{ form, to }`, or null if it's in none. An address that
+     *  can't be told is null too. */
+    const goes = (element, buttons) => {
+      const form = /^(input|button|textarea|select)$/.test(element.localName) ? element.form : null;
+      if (!form) return null;
+      // Enter goes the way of the form's first submit button, which can have an address of its own.
+      const button = /^(submit|image)$/.test(element.type) ? element : buttons.find((each) => each.form === form);
+      try {
+        const page = pageOf(element);
+        // A frame's page can be one written into this one, with no address of its own: a form there that
+        // names none goes nowhere else.
+        const own = /^about:/.test(page.location.href) ? location.href : page.location.href;
+        return { form, to: new URL((button && attribute(button, 'formaction')) || attribute(form, 'action') || own, baseOf.call(page)) };
+      } catch {
+        return { form, to: null };
+      }
+    };
+
+    /** What an outline calls the site an address is on, or nothing if it's the page's own. */
+    const elsewhere = (to) => {
+      if (!to) return 'unknown';
+      if (to.host !== location.host) return to.host || to.protocol.replace(/[^a-z0-9.-]/g, '');
+      // The same site, but sent where anyone on the way can read it.
+      return to.protocol === 'http:' && location.protocol === 'https:' ? `http:${to.host}` : '';
+    };
+
+    /** How a button sends its form to another site: null if that can't be said exactly, and undefined if it
+     *  doesn't. Lib.rs looks at each part again, and lets nothing else through. */
+    const sending = (element, buttons) => {
+      if (!/^(input|button)$/.test(element.localName) || !/^(submit|image)$/.test(element.type)) return undefined;
+      const sent = goes(element, buttons);
+      if (!sent || !elsewhere(sent.to)) return undefined;
+      const { form, to } = sent;
+      // An address of nothing but spaces is none to a browser, and the form goes to its own page: the line says
+      // otherwise.
+      const blank = (attribute(element, 'formaction') ?? attribute(form, 'action'))?.trim() === '';
+      if (to?.protocol !== 'https:' || to.username || to.password || blank) return null;
+      const how = attribute(element, 'formmethod') ?? attribute(form, 'method') ?? '';
+      // Anything else is the usual way, to a browser.
+      const method = /^(post|dialog)$/i.test(how) ? how.toLowerCase() : 'get';
+      return { method, host: to.host, path: to.pathname, query: to.href.split('#')[0].includes('?') };
     };
 
     const lineOf = (element, role, buttons) => {
@@ -373,22 +406,156 @@
       return `${line} ${facts(element, buttons)} [${refOf(element)}]`;
     };
 
+    /** The outline of part of a page, as `text`, with what else was seen in the same go: what the buttons in
+     *  it send to other sites, as `[ref, how]`, and the frames it has all of, with their pages, as `read`. */
     const outline = (root) => {
       const lines = [];
-      list(root, lines);
+      const sent = [];
+      const whole = [];
+      list(root, lines, sent);
       const { found, apart } = parts(root);
       for (const { frame, body } of found) {
         if (lines.length >= 600) break;
         lines.push(`frame "${nameOf(frame)}" [${refOf(frame)}]`);
-        list(body, lines);
+        list(body, lines, sent);
+        if (lines.length < 600 && !loading(frame)) whole.push({ frame, page: frame.contentDocument, last: lines.length });
       }
       // Without a ref, and so last: nothing that follows it could be mistaken for a part of it.
       if (apart) lines.push(others(apart));
-      return lines.length ? lines.join('\n') : '(nothing to list: no headings, links, buttons or fields)';
+      // Where each line ends, as one that's cut off isn't in it.
+      let end = -1;
+      const ends = lines.map((line) => (end += line.length + 1));
+      return {
+        text: clip(lines.length ? lines.join('\n') : '(nothing to list: no headings, links, buttons or fields)', MOST),
+        sent: sent.filter(({ line }) => ends[line - 1] <= MOST).map(({ ref, how }) => [ref, how]),
+        read: new Map(whole.filter(({ last }) => ends[last - 1] <= MOST).map(({ frame, page }) => [frame, page])),
+      };
     };
 
-    /** Adds what there is to list in one page, or part of it. What's in its frames isn't. */
-    const list = (root, lines) => {
+    /** Whether a frame that can be looked into has yet to get all of its page. Until then it shows an empty one,
+     *  and an empty one counts as that: a page can be on its way there without a word of it here. One that
+     *  goes on to another page has the page it's leaving. */
+    const loading = (frame) => {
+      const page = frame.contentDocument;
+      if (stateOf(page) === 'loading') return true;
+      if (!/^about:blank($|[?#])/.test(viewOf(page).location.href)) return false;
+      if (attribute(frame, 'srcdoc') !== null || !bodyOf(page) || !nodeIn(bodyOf(page))) return true;
+      const from = attribute(frame, 'src')?.trim();
+      try {
+        return !!from && !/^(about|javascript):$/.test(new URL(from, baseOf.call(frame)).protocol);
+      } catch {
+        return false;
+      }
+    };
+
+    /** Whether there's a page in a frame, or in an `object`. An `embed` doesn't say, and is taken to have one. */
+    const holds = (element) => {
+      const kind = kindOf(element);
+      if (kind === 'embed') return true;
+      // One that the engine has no use for is an element like any other.
+      if (kind === 'fencedframe') return typeof HTMLFencedFrameElement === 'function';
+      try {
+        // Elements of another kind can go by the same name, in a drawing: they have none.
+        return (kind === 'object' ? windowOf(element) : element.contentWindow ?? null) !== null;
+      } catch {
+        return false;
+      }
+    };
+
+    /** Whether an element is laid out, at any size, and not told to stay out of sight. */
+    const displayed = (element) => !!element.getClientRects().length && viewOf(pageOf(element)).getComputedStyle(element).visibility === 'visible';
+
+    /** Whether a frame is hidden from whoever looks at the page, or next to nothing, as one that isn't
+     *  displayed is. One that's only out of view, covered or see-through isn't.
+     *
+     *  How big it looks isn't enough to go by: one that's tilted can fill the window with its two ends at the same
+     *  spot. So it has to be laid out that small as well. One in another frame grows with that, and has to be nothing. */
+    const hidden = (frame) => {
+      const { width, height } = frame.getBoundingClientRect();
+      const most = pageOf(frame) === document ? 1 : 0;
+      const small = (laid, drawn) => laid <= most && drawn <= most;
+      return !displayed(frame) || small(frame.offsetWidth, width) || small(frame.offsetHeight, height);
+    };
+
+    const everyIn = (root) => (kindOfNode(root) === Node.DOCUMENT_NODE ? Document : DocumentFragment).prototype.querySelectorAll.call(root, '*');
+
+    /** Whether an `object` that has no page now may still get one: the engine only begins with it once it's laid
+     *  out, and what comes needn't be what its `type` says. It may have no size until then. */
+    const waits = (element) => kindOf(element) === 'object' && displayed(element);
+
+    /** Looks at every frame in the whole page, wherever it is: `known` has each with whether it's `read`, `shown`
+     *  or `hidden`, and `sure` is whether that can be told of all. What's in a frame that isn't read goes with it. */
+    const unread = (read) => {
+      const count = { sure: true, known: new Map() };
+      const add = (frame) => {
+        count.known.set(frame, read.has(frame) ? 'read' : hidden(frame) ? 'hidden' : 'shown');
+        if (read.has(frame)) look(frame.contentDocument);
+      };
+      const look = (root) => {
+        for (const each of everyIn(root)) {
+          const kind = kindOf(each);
+          if (kind !== 'input' && shadowOf(each)) look(shadowOf(each));
+          if (!HOLDERS.test(kind)) continue;
+          if (holds(each)) add(each);
+          else if (waits(each)) count.sure = false;
+        }
+      };
+      look(document);
+      return count;
+    };
+
+    /** Whether this world sees into closed shadow roots, as one can on a Mac. If not, there may always be
+     *  one with a frame in it that nothing here shows. */
+    const seesAll = () => {
+      try {
+        const host = Document.prototype.createElementNS.call(document, 'http://www.w3.org/1999/xhtml', 'div');
+        Element.prototype.attachShadow.call(host, { mode: 'closed' });
+        return !!shadowOf(host);
+      } catch {
+        return false;
+      }
+    };
+
+    /** Adds those that are in closed shadow roots, of all the elements that the engine has found. It looks a
+     *  moment after the page was read: if anything is another way by then, or it hasn't found what was seen
+     *  here, there's no telling. */
+    const addClosed = (count, read, found) => {
+      const there = new Set(found);
+      const now = unread(read);
+      const same =
+        now.sure &&
+        now.known.size === count.known.size &&
+        [...count.known].every(([frame, how]) => now.known.get(frame) === how) &&
+        [...read].every(([frame, page]) => frame.contentDocument === page) &&
+        there.has(document.documentElement) &&
+        [...count.known.keys()].every((each) => there.has(each));
+      if (!same) count.sure = false;
+      for (const each of there) {
+        if (kindOfNode(each) !== Node.ELEMENT_NODE || !HOLDERS.test(kindOf(each)) || count.known.has(each)) continue;
+        if (!connected(each)) count.sure = false;
+        let closed = false;
+        let at = each;
+        while (at && connected(at)) {
+          const root = rootOf(at);
+          if (root === document) break;
+          if (kindOfNode(root) === Node.DOCUMENT_NODE) {
+            const frame = viewOf(root)?.frameElement;
+            // In one that isn't read, it goes with that.
+            at = read.has(frame) ? frame : null;
+          } else {
+            at = hostOf(root);
+            if (shadowOf(at) !== root) closed = true;
+          }
+        }
+        if (!at || !closed) continue;
+        if (holds(each)) count.known.set(each, hidden(each) ? 'hidden' : 'shown');
+        else if (waits(each)) count.sure = false;
+      }
+    };
+
+    /** Adds what there is to list in one page, or part of it, and to `sent` what its buttons send to other
+     *  sites. What's in its frames isn't. */
+    const list = (root, lines, sent) => {
       const buttons = [...Document.prototype.querySelectorAll.call(pageOf(root), 'button, input')].filter((each) => /^(submit|image)$/.test(each.type));
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
       for (let element = root; element && lines.length < 600; element = walker.nextNode()) {
@@ -397,6 +564,11 @@
           const role = roleOf(element);
           if (!role || !seen(element)) continue;
           lines.push(lineOf(element, role, buttons));
+          let how = null;
+          try {
+            how = sending(element, buttons);
+          } catch {}
+          if (how !== undefined) sent.push({ ref: refOf(element), how, line: lines.length });
         } catch {}
       }
     };
@@ -419,12 +591,40 @@
       element.dispatchEvent(new Event('change', { bubbles: true }));
     };
 
+    const start = (selector) => (selector ? must(selector) : document.body ?? document.documentElement);
+    const head = () => `Title: ${document.title}\nAddress: ${location.href}\n\n`;
+
     return {
       check,
+      /** What a page says, or its outline as `outline` below gives it. */
       read({ as, selector }) {
-        const root = selector ? must(selector) : document.body ?? document.documentElement;
-        const head = `Title: ${document.title}\nAddress: ${location.href}\n\n`;
-        return head + clip(as === 'text' ? words(root) : outline(root), 60000);
+        if (as !== 'text') return this.outline({ selector })(null);
+        return head() + clip(words(start(selector)), MOST);
+      },
+      /** Reads a page's outline, and gives a function that makes the answer: `{ page, facts }`. The facts are
+       *  Drift's own words: how many frames the outline doesn't have, and what each button in it sends to
+       *  another site. Null stands for what can't be told.
+       *
+       *  The function is to be given every element that may hold a page and the page's root, as the engine finds
+       *  them, closed shadow roots included. Without those, null, the frames can be counted only if this world sees all. */
+      outline({ selector }) {
+        const { text, sent, read } = outline(start(selector));
+        const page = head() + text;
+        let count = null;
+        try {
+          count = unread(read);
+        } catch {}
+        return (found) => {
+          let frames = null;
+          try {
+            if (count && found) addClosed(count, read, found);
+            if (count?.sure && (found || seesAll())) {
+              const many = (how) => [...count.known.values()].filter((each) => each === how).length;
+              frames = { unread_shown: many('shown'), unread_hidden: many('hidden') };
+            }
+          } catch {}
+          return { page, facts: { frames, forms: Object.fromEntries(sent) } };
+        };
       },
       /** Where an element is in the page, in CSS pixels from its top left, for a picture of it. */
       box({ selector }) {

@@ -5,7 +5,7 @@
 //! own, which the page's scripts can't see into, and is put there through the engine's developer
 //! tools protocol.
 
-use crate::app::{Parcel, Target, app, emit, from_worker};
+use crate::app::{Parcel, Target, app, emit, from_worker, in_time};
 use crate::util::{self, wide};
 use crate::view::{self, text};
 use crate::{bridge, ext, log, net, png};
@@ -14,6 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler};
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2, ICoreWebView2DevToolsProtocolEventReceiver};
 use windows::Win32::Foundation::*;
@@ -151,6 +152,137 @@ pub fn ask_at(id: &str, world: &'static str, code: String, (across, down): (i64,
             });
         });
     });
+}
+
+/// Gives the function that `code` comes to all the elements of these kinds that the engine has in the page and
+/// the frames that share its process, closed shadow roots included, or null if it can't be sure of having all,
+/// or not within `limit` milliseconds. Answers as [`run_in`] does, with what the function gives. A kind is the
+/// end of an element's name, and there may be others among them.
+pub fn ask_about(id: &str, world: &'static str, code: String, kinds: &'static [&'static str], limit: u64, answer: impl FnOnce(Value) + 'static) {
+    let page = id.to_string();
+    evaluate(id, world, code, false, move |found| {
+        let Some(asked) = found["object"].as_str().map(str::to_string) else {
+            return answer(if found.get("error").is_some() { found } else { json!({ "error": "failed" }) });
+        };
+        let held = page.clone();
+        let given = in_time(limit, None, move |elements: Option<Vec<Value>>| {
+            let mut given = vec![json!({ "value": elements.is_some() })];
+            given.extend(elements.iter().flatten().map(|element| json!({ "objectId": element })));
+            let ask = json!({ "objectId": asked, "functionDeclaration": "function (sure, ...found) { return this(sure ? found : null); }", "arguments": given, "returnByValue": true });
+            tool(&held, "Runtime.callFunctionOn", &ask, move |said| {
+                answer(match said {
+                    Err(error) => json!({ "error": error }),
+                    Ok(said) if said.get("exceptionDetails").is_some() => json!({ "error": "failed" }),
+                    Ok(mut said) => json!({ "value": said["result"]["value"].take() }),
+                });
+            });
+            for held_there in elements.into_iter().flatten().chain([json!(asked)]) {
+                tool(&held, "Runtime.releaseObject", &json!({ "objectId": held_there }), |_| {});
+            }
+        });
+        let until = Instant::now() + Duration::from_millis(limit);
+        Hunt { page, kinds, context: found["context"].clone(), until, seen: Vec::new(), nodes: Vec::new(), names: Vec::new(), then: Box::new(given) }.start();
+    });
+}
+
+/// The most elements [`ask_about`] gives. A page can have any number, and each is asked for by itself.
+const MOST_FOUND: usize = 300;
+
+type Found = Box<dyn FnOnce(Option<Vec<Value>>)>;
+
+/// A search of a page for the elements of some kinds, for [`ask_about`]: `then` gets the engine's names for them
+/// in the script world `context`. It gets none if anything goes wrong on the way, such as the page being left,
+/// another call like this one coming in between, or others being there at the end than at the start.
+struct Hunt {
+    page: String,
+    kinds: &'static [&'static str],
+    context: Value,
+    until: Instant,
+    /// What there was of each kind, words that say the same included.
+    seen: Vec<Vec<Value>>,
+    nodes: Vec<Value>,
+    names: Vec<Value>,
+    then: Found,
+}
+
+impl Hunt {
+    fn start(self) {
+        // The engine only searches a page it has been asked for, and keeps a note of what it found until it's
+        // told to stop.
+        self.ask("DOM.getDocument", json!({ "depth": 0 }), |hunt, _| hunt.search(0, false));
+    }
+
+    fn ask(self, method: &str, parameters: Value, next: impl FnOnce(Self, Value) + 'static) {
+        if Instant::now() > self.until {
+            return self.finish(false);
+        }
+        let page = self.page.clone();
+        tool(&page, method, &parameters, move |answer| match answer {
+            Ok(answer) => next(self, answer),
+            Err(_) => self.finish(false),
+        });
+    }
+
+    fn finish(self, sure: bool) {
+        tool(&self.page, "DOM.disable", &json!({}), |_| {});
+        // Too late, nobody is waiting for them.
+        if sure && Instant::now() <= self.until {
+            return (self.then)(Some(self.names));
+        }
+        for name in &self.names {
+            tool(&self.page, "Runtime.releaseObject", &json!({ "objectId": name }), |_| {});
+        }
+        (self.then)(None);
+    }
+
+    /// Searches for the kinds from the `nth` on: first to find them, and `again` to see that it's still the same.
+    fn search(self, nth: usize, again: bool) {
+        let Some(kind) = self.kinds.get(nth) else { return if again { self.finish(true) } else { self.name() } };
+        // Written so, it's looked for at the end of elements' names, in every shadow root: one can have a prefix,
+        // such as `x:iframe`. It also finds words that say the same, which whoever asked has to leave out.
+        self.ask("DOM.performSearch", json!({ "query": format!("{kind}>") }), move |hunt, found| {
+            match found["resultCount"].as_u64().map(|count| count as usize) {
+                Some(0) => hunt.found(nth, again, Vec::new()),
+                Some(count) if count <= MOST_FOUND => {
+                    hunt.ask("DOM.getSearchResults", json!({ "searchId": found["searchId"], "fromIndex": 0, "toIndex": count }), move |hunt, mut found| {
+                        let nodes = found["nodeIds"].as_array_mut().map(std::mem::take).unwrap_or_default();
+                        if nodes.len() == count { hunt.found(nth, again, nodes) } else { hunt.finish(false) }
+                    });
+                }
+                _ => hunt.finish(false),
+            }
+        });
+    }
+
+    fn found(mut self, nth: usize, again: bool, nodes: Vec<Value>) {
+        // The engine's numbers for them stay the same, and aren't used again.
+        if again && self.seen[nth] != nodes {
+            return self.finish(false);
+        }
+        if !again {
+            self.nodes.extend(nodes.iter().cloned());
+            self.seen.push(nodes);
+            if self.nodes.len() > MOST_FOUND {
+                return self.finish(false);
+            }
+        }
+        self.search(nth + 1, again);
+    }
+
+    /// Has the engine name them, one after the other.
+    fn name(mut self) {
+        let Some(node) = self.nodes.pop() else { return self.search(0, true) };
+        let context = self.context.clone();
+        self.ask("DOM.resolveNode", json!({ "nodeId": node, "executionContextId": context }), |mut hunt, mut found| {
+            // The engine gives nothing for one in another site's frame, which is no matter: that frame is one itself.
+            match found["object"]["objectId"].take() {
+                Value::Null if found["object"]["subtype"] != "null" => return hunt.finish(false),
+                Value::Null => {}
+                name => hunt.names.push(name),
+            }
+            hunt.name();
+        });
+    }
 }
 
 /// Runs `code` in a world, and answers with what it comes to: its `value`, or with `whole` not asked
