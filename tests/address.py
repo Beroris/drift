@@ -341,6 +341,9 @@ stays('nor while it is being left', lambda seen: seen['glyph'] != 'lock', 1)
 run(f"{NEXT} send('view.stop', {{ id: tab.id }}); return 1")
 settled('nor when it was not left after all', lambda seen: seen['says'].startswith(DOUBTED) and seen['glyph'] != 'lock')
 stays('and that lasts', lambda seen: seen['glyph'] != 'lock', 2)
+# Asked for again first: on Linux it's the one just turned down that can be let past.
+run(f"{NEXT} send('view.reload', {{ id: tab.id }}); return 1")
+time.sleep(2)
 if MAC:
     door('eval', target=made, js="document.querySelector('a[href^=\"drift:\"]').click()")
 else:
