@@ -214,7 +214,9 @@ export function folderMenu(id, x, y) {
 /** Puts the addresses of tabs on the clipboard, and says how many. */
 export function copyMany(ids, asMarkdown = false) {
   const one = ids.length === 1;
-  return copy(addresses(ids, asMarkdown), asMarkdown ? (one ? 'Copied as Markdown' : `${ids.length} links copied as Markdown`) : one ? 'Address copied' : `${ids.length} addresses copied`, asMarkdown ? 'markdown' : 'link');
+  const text = addresses(ids, asMarkdown);
+  // An empty page has none.
+  return text && copy(text, asMarkdown ? (one ? 'Copied as Markdown' : `${ids.length} links copied as Markdown`) : one ? 'Address copied' : `${ids.length} addresses copied`, asMarkdown ? 'markdown' : 'link');
 }
 
 /** Pins tabs, or unpins them if they all are. Essentials among them stay as they are. */

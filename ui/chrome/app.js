@@ -93,6 +93,7 @@ on('init', (message) => {
   if (S.dev) window.drift = { model, S, openLibrary, openBar, closeBar, shortcut, menu, send, ask, cycle, commit, toast, lockNow, toggleBrain, closeBrain };
   applyTheme();
   if (S.settings.aiTools && !S.private) import('./agents.js');
+  model.doubt(message.doubted);
   model.restore(message.session, message.live);
   for (const url of message.open ?? []) model.newTab(model.toAddress(url));
   if (!firstRun(message, setSetting) && !current() && !S.tabs.size) openBar('new');
@@ -131,14 +132,29 @@ on('view', (message) => {
     if (message.url.startsWith('chrome-extension://')) return model.closeTab(tab.id, { forget: true });
     setTimeout(() => release(tab), SETTLE);
   }
-  if ('url' in message && message.url && message.url !== 'about:blank') tab.url = message.url;
+  // It was here before the interface was, so an empty page isn't one that Drift has only just made.
+  if (message.there) {
+    tab.came = true;
+    if (tab.before === message.url) tab.failed = tab.before;
+  }
+  if (message.loading && tab.left) tab.left.off = true;
+  model.heard(tab, message);
   if ('icon' in message) tab.icon = message.icon;
-  if (message.done && message.ok && !model.glanceOf(message.id) && !tab.ai) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
-  else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
+  // An empty page is nothing to remember, nor is what was written in it.
+  if (tab.blank) tab.icon = '';
+  else if (message.done && message.ok && !model.glanceOf(message.id) && !tab.ai) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
+  else if (!tab.left && ('title' in message || 'icon' in message)) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
-  if (message.done && !message.ok) failed(tab, message, () => (model.glanceOf(tab.id) ? model.closeGlance({ glance: model.glanceOf(tab.id) }) : model.closeTab(tab.id)));
+  if (message.done && !message.ok) failed(tab, message, () => (model.glanceOf(tab.id) ? model.closeGlance({ glance: model.glanceOf(tab.id) }) : model.closeTab(tab.id)), changed);
   changed();
+});
+
+// Sites opened although nobody vouches for their certificate: see `standing` in model.js.
+on('doubted', (message) => {
+  model.doubt(message.names);
+  changed();
+  redrawMinis();
 });
 
 // A tab that a web page opens may be an ad. It's kept out of sight until its page has arrived
@@ -176,7 +192,7 @@ on('opened', (message) => {
     return;
   }
   const jar = model.jarOf(S.tabs.get(opener) ?? { jar: '' });
-  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar, had: message.had });
+  const tab = model.newTab(message.url, { id: message.id, opener, loaded: true, behind: message.behind || fromWeb, into: home, jar, had: message.had, blank: true });
   tab.popup = fromWeb;
   if (message.behind) tab.from = null;
   if (fromWeb && !message.behind) {

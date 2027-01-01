@@ -57,6 +57,36 @@ fn address_of(web: &WKWebView) -> String {
     util::url_text(unsafe { web.URL() }.as_deref())
 }
 
+/// The address of the page that's in a web view. While another is on its way, WebKit gives that one's for
+/// `URL`, though the old page is still on show: one that sends itself to a site that never answers would
+/// pass for that site. What it says has arrived is `_committedURL`, which Safari goes by as well.
+pub fn arrived_at(id: &str, web: &WKWebView) -> String {
+    let landed = app(|app| app.views.get(id).map(|view| view.landed.clone())).unwrap_or_default();
+    committed(web).unwrap_or_else(|| there(&landed, address_of(web), unsafe { web.isLoading() }))
+}
+
+/// What WebKit says has arrived, if it's one that says so.
+fn committed(web: &WKWebView) -> Option<String> {
+    web::responds(web, objc2::sel!(_committedURL)).then(|| {
+        let there: Option<Retained<NSURL>> = unsafe { msg_send![web, _committedURL] };
+        util::url_text(there.as_deref())
+    })
+}
+
+/// Tells an interface that had to start over how a page stands that was here before it.
+pub fn still_here(id: &str) {
+    let Some(web) = app(|app| app.views.get(id).map(|view| view.web.clone())) else { return };
+    let at = Some(arrived_at(id, &web)).filter(|at| !at.is_empty()).unwrap_or_else(|| "about:blank".to_string());
+    let title = unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default();
+    emit(json!({ "e": "view", "id": id, "there": true, "url": at, "title": title, "loading": unsafe { web.isLoading() } }));
+    report_history(&web, id);
+}
+
+/// The same, for a WebKit without it: what it says the address is counts once nothing is on its way.
+fn there(landed: &str, said: String, loading: bool) -> String {
+    if loading { landed.to_string() } else { said }
+}
+
 fn is_drift(address: &str) -> bool {
     address.starts_with(&format!("{SCHEME}:"))
 }
@@ -106,7 +136,8 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
             let Some(id) = page_id(web) else { return };
-            let address = address_of(web);
+            // Another may be on its way already, and then that's the address WebKit gives for `URL`.
+            let address = committed(web).unwrap_or_else(|| address_of(web));
             // The frames that played sound were the old page's.
             app(|app| {
                 if let Some(view) = app.views.get_mut(&id) {
@@ -131,7 +162,7 @@ define_class!(
                 Some(Target::Page(id)) => {
                     let error = app(|app| app.views.get(&id).and_then(|view| view.error.clone()));
                     agents::loaded(&id, error.is_none());
-                    let (address, title) = (address_of(web), unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default());
+                    let (address, title) = (arrived_at(&id, web), unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default());
                     emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": error.is_none(), "error": error.map_or(0, |(_, code)| code), "url": address, "title": title }));
                     report_history(web, &id);
                 }
@@ -456,6 +487,7 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
         if let Some((original, _)) = failed {
             if let Some(host) = util::url(&original).and_then(|url| url.host()) {
                 TRUSTED.with(|trusted| trusted.borrow_mut().push(host.to_string()));
+                emit(json!({ "e": "doubted", "names": doubtful() }));
             }
             let id = id.clone();
             later(move || web::navigate(&id, &original));
@@ -481,11 +513,12 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
         return if ours { WKNavigationActionPolicy::Allow } else { WKNavigationActionPolicy::Cancel };
     }
     if !["http", "https", "about", "data", "blob", "file", "javascript", "chrome-extension", "webkit-extension", ""].contains(&scheme.as_str()) {
-        // mailto:, facetime: and the like belong to other apps, and only a click can send there.
-        if main && kind == WKNavigationType::LinkActivated && !ai && !acting
-            && let Some(url) = util::url(&address) {
-                objc2_app_kit::NSWorkspace::sharedWorkspace().openURL(&url);
-            }
+        // mailto:, facetime: and the like belong to other apps. Only a click can send there, and only
+        // once the owner has said so. A click that a script made up is a link's to WebKit as well.
+        if main && kind == WKNavigationType::LinkActivated && !ai && !acting && by_hand(action) {
+            let site = source.as_ref().map(|frame| unsafe { frame.securityOrigin().host() }.to_string()).unwrap_or_default();
+            later(move || open_outside(&id, &site, &address));
+        }
         return WKNavigationActionPolicy::Cancel;
     }
     // Command-click: a tab behind; with Shift, a tab in front. Middle click too.
@@ -520,6 +553,43 @@ fn judge(web: &WKWebView, action: &WKNavigationAction, moved: &std::cell::Cell<b
         });
     }
     WKNavigationActionPolicy::Allow
+}
+
+/// Whether somebody's click or key is behind where a page is going.
+fn by_hand(action: &WKNavigationAction) -> bool {
+    if web::responds(action, objc2::sel!(_isUserInitiated)) { unsafe { msg_send![action, _isUserInitiated] } } else { true }
+}
+
+/// Asks whether a page may hand an address to the app that's for it, and does so if it may. Nothing is
+/// asked for a page that's out of sight, or when no app takes such an address.
+fn open_outside(id: &str, site: &str, address: &str) {
+    let scheme = address.split(':').next().unwrap_or("").to_string();
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    let Some(url) = util::url(address) else { return };
+    let Some(program) = workspace.URLForApplicationToOpenURL(&url) else { return log!("no app opens {scheme}: links") };
+    if util::quiet() {
+        return log!("would ask to open a {scheme}: link outside");
+    }
+    let shown = app(|app| app.views.get(id).is_some_and(|view| view.shown));
+    let window = web::window_of(id).or_else(|| app(|app| app.window.clone()));
+    let (Some(window), Some(mtm), true) = (window, MainThreadMarker::new(), shown) else { return };
+    if window.attachedSheet().is_some() {
+        return;
+    }
+    let name = program.lastPathComponent().map(|name| name.to_string().trim_end_matches(".app").to_string()).unwrap_or_else(|| "another app".to_string());
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&ns(&format!("Open {name}?")));
+    let who = if site.is_empty() { "This page".to_string() } else { site.to_string() };
+    alert.setInformativeText(&ns(&format!("{who} wants to open a link in {name}.")));
+    // Not one that Return presses: a page could have somebody typing when it asks.
+    alert.addButtonWithTitle(&ns("Open")).setKeyEquivalent(&ns(""));
+    alert.addButtonWithTitle(&ns("Cancel"));
+    let handler = RcBlock::new(move |response: NSModalResponse| {
+        if response == objc2_app_kit::NSAlertFirstButtonReturn {
+            workspace.openURL(&url);
+        }
+    });
+    alert.beginSheetModalForWindow_completionHandler(&window, Some(&handler));
 }
 
 /// Makes a tab for a page a website or a click opened, and tells the interface. With
@@ -570,7 +640,7 @@ fn new_window(web: &WKWebView, config: &WKWebViewConfiguration, action: &WKNavig
         let made = if goes { open_tab(&opener, &address, false, true, Some(config)) } else { None };
         return made.map(Retained::into_super);
     }
-    let user = if web::responds(action, objc2::sel!(_isUserInitiated)) { unsafe { msg_send![action, _isUserInitiated] } } else { true };
+    let user = by_hand(action);
     // An extension's pop-up opening a page has done its work: it becomes a plain tab.
     if opener.starts_with('~') {
         if !address.is_empty() {
@@ -633,7 +703,7 @@ fn failed(web: &WKWebView, error: &NSError) {
         if unsafe { !web.isLoading() } {
             agents::loaded(&id, false);
         }
-        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "url": address_of(web) }));
+        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "stayed": quiet, "url": arrived_at(&id, web) }));
         return;
     }
     log!("page {id}: {address} failed: {domain} {code}");
@@ -683,6 +753,12 @@ fn error_page(address: &str, description: &str, proceed: Option<&str>) -> String
 pub fn let_past(address: &str) -> bool {
     let host = drift_mcp::address::host(address);
     TRUSTED.with(|trusted| trusted.borrow().iter().any(|each| each.trim_end_matches('.').eq_ignore_ascii_case(host.trim_end_matches('.'))))
+}
+
+/// The names of the sites somebody let such a certificate past for, for the interface, which shows none
+/// of them as secure.
+pub fn doubtful() -> Vec<String> {
+    TRUSTED.with(|trusted| trusted.borrow().clone())
 }
 
 /// Asks for a name and password, or decides about a certificate.
@@ -803,6 +879,21 @@ fn report_history(web: &WKWebView, id: &str) {
     emit(json!({ "e": "view", "id": id, "back": unsafe { web.canGoBack() }, "forward": unsafe { web.canGoForward() } }));
 }
 
+/// Says where a page is, now that it may be somewhere else.
+fn moved(web: &WKWebView, id: &str) {
+    let address = arrived_at(id, web);
+    if address.is_empty() {
+        return;
+    }
+    app(|app| {
+        if let Some(view) = app.views.get_mut(id) {
+            view.landed.clone_from(&address);
+        }
+    });
+    links::swapped(id);
+    emit(json!({ "e": "view", "id": id, "url": address }));
+}
+
 /// One of the things Drift watches on a web view changed.
 fn changed(web: &WKWebView, key: &str) {
     let Some(id) = page_id(web) else { return };
@@ -814,15 +905,17 @@ fn changed(web: &WKWebView, key: &str) {
             crate::rest::titled(&id);
         }
         "URL" => {
-            let address = address_of(web);
-            if !address.is_empty() {
-                links::swapped(&id);
-                emit(json!({ "e": "view", "id": id, "url": address }));
-            }
+            moved(web, &id);
         }
         "canGoBack" | "canGoForward" => report_history(web, &id),
         "loading" => {
             if unsafe { !web.isLoading() } {
+                // Sent to another part of the page that's there, it has said so only as it set off.
+                let landed = app(|app| app.views.get(&id).map(|view| view.landed.clone())).unwrap_or_default();
+                if arrived_at(&id, web) != landed {
+                    crate::ext::tab_changed(&id, "URL");
+                    moved(web, &id);
+                }
                 emit(json!({ "e": "view", "id": id, "loading": false }));
             }
         }
@@ -1157,5 +1250,18 @@ pub fn fill_menu(web: &WebView, menu: &NSMenu) {
         if let Some(at) = items.iter().position(|item| item.identifier().is_some_and(|identifier| identifier.to_string() == name)) {
             menu.removeItemAtIndex(at as isize);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_on_its_way_is_not_the_one_on_show() {
+        let bank = || "https://bank.example:81/".to_string();
+        assert_eq!(there("https://evil.example/", bank(), true), "https://evil.example/");
+        assert_eq!(there("https://evil.example/", "https://evil.example/#two".to_string(), false), "https://evil.example/#two");
+        assert_eq!(there("", bank(), true), "");
     }
 }

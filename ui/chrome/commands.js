@@ -236,8 +236,8 @@ export const DO = {
   },
 
   'page.copy': {
-    say: ({ ids }) => (ids.length > 1 ? `Copy the addresses of ${ids.length} tabs` : `Copy the address of ${these(ids)}`),
-    run: ({ ids }) => copy(ids.map((id) => S.tabs.get(id).url).join('\r\n'), ids.length > 1 ? `${ids.length} addresses copied` : 'Address copied', 'link'),
+    say: ({ ids }) => (!ids.some((id) => model.there(S.tabs.get(id))) ? no('There’s no page here yet') : ids.length > 1 ? `Copy the addresses of ${ids.length} tabs` : `Copy the address of ${these(ids)}`),
+    run: ({ ids }) => copy(ids.map((id) => model.there(S.tabs.get(id))).filter(Boolean).join('\r\n'), ids.length > 1 ? `${ids.length} addresses copied` : 'Address copied', 'link'),
   },
   'page.back': { say: () => (S.tabs.get(front())?.back ? '' : no('Nothing to go back to')), run: () => send('view.back', { id: front() }) },
   'page.forward': { say: () => (S.tabs.get(front())?.forward ? '' : no('Nothing to go forward to')), run: () => send('view.forward', { id: front() }) },
@@ -575,7 +575,7 @@ function rowsFor(action, called, text) {
     const needle = takes.words ? '' : got.rest.toLowerCase();
     const rows = model.ordered().map((id, at) => [S.tabs.get(id), at + 1])
       .filter(([tab]) => tab && (!needle || titleOf(tab).toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
-      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(tab.url), keys: action.name, word: `${letters.t}${at}`, fill: line(`${letters.t}${at}`), args: { ...got, ids: [tab.id], named: true } }));
+      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(model.there(tab)), keys: action.name, word: `${letters.t}${at}`, fill: line(`${letters.t}${at}`), args: { ...got, ids: [tab.id], named: true } }));
     return rows.length ? rows.map(({ args, ...each }) => done(action, each, args)) : [row(action, called, { title: action.name, sub: `No tab matches ${quoted(got.rest)}`, stuck: true })];
   }
   if (got.open === 'w') {

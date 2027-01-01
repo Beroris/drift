@@ -268,7 +268,7 @@ fn make_ui() {
 
 impl View {
     pub fn new(sheet: Sheet, manager: webkit::UserContentManager, address: String) -> Self {
-        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, begun: false, broke: false, sent: false, popup: false, laid: None }
+        Self { sheet, manager, shown: false, floating: false, mini: false, scripts: Scripts::default(), link: String::new(), address, failed: None, ended: None, going: None, begun: false, came: false, broke: false, sent: false, popup: false, laid: None }
     }
 }
 
@@ -317,6 +317,11 @@ pub fn make(id: &str) -> Option<Sheet> {
     if app(|app| app.leaving) { None } else { make_page(id, None) }
 }
 
+/// The address of the page that's in a tab. While another is on its way, the engine gives that one's.
+pub fn there(id: &str) -> String {
+    with(id, |view| view.address.clone()).unwrap_or_default()
+}
+
 /// Makes a page that goes to `address`.
 pub fn create(id: &str, address: Option<&str>) {
     if app(|app| app.leaving) {
@@ -324,7 +329,8 @@ pub fn create(id: &str, address: Option<&str>) {
     }
     if let Some(sheet) = app::sheet(id) {
         // An interface that had to start over asks for pages that are still here.
-        emit(json!({ "e": "view", "id": id, "url": sheet.uri().unwrap_or_default().as_str(), "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
+        let at = Some(there(id)).filter(|at| !at.is_empty()).unwrap_or_else(|| "about:blank".to_string());
+        emit(json!({ "e": "view", "id": id, "there": true, "url": at, "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
         return tell_history(id);
     }
     if make_page(id, None).is_none() {
@@ -408,18 +414,9 @@ fn listen(id: &str, sheet: &Sheet) {
     let name = id.to_string();
     sheet.connect_load_changed(move |sheet, event| if !sheet.over() { loading(&name, sheet, event) });
     let name = id.to_string();
-    sheet.connect_uri_notify(move |sheet| {
-        if sheet.over() {
-            return;
-        }
-        // While a page is on its way, this is where it's going. That's not where the tab is.
-        let now = sheet.uri().unwrap_or_default().to_string();
-        let swapped = with(&name, |view| if view.going.is_none() && view.failed.is_none() && !view.address.is_empty() && view.address != now { view.address = now.clone(); true } else { false });
-        if swapped == Some(true) {
-            links::swapped(&name, &now);
-            emit(json!({ "e": "view", "id": name, "url": now }));
-        }
-    });
+    sheet.connect_uri_notify(move |sheet| look(&name, sheet));
+    let name = id.to_string();
+    sheet.connect_is_loading_notify(move |sheet| look(&name, sheet));
     let name = id.to_string();
     sheet.connect_title_notify(move |sheet| {
         let title = sheet.title().unwrap_or_default().to_string();
@@ -616,13 +613,44 @@ pub fn icon_came(jar: &str, page: &str) {
     }
 }
 
+/// Sees whether a page has given itself another address without going anywhere. It's asked a moment later,
+/// when the engine knows whether it's loading: while it is, the address it gives is where the tab is going,
+/// by a link, by what somebody typed or by going back. That's not where it is.
+fn look(id: &str, sheet: &Sheet) {
+    let (id, sheet) = (id.to_string(), sheet.clone());
+    later(move || {
+        if sheet.over() || sheet.is_loading() {
+            return;
+        }
+        let now = sheet.uri().unwrap_or_default().to_string();
+        // Sent to another part of the page that's there, which the engine says no more of.
+        let whole = |address: &str| address.split_once('#').map(|(whole, _)| whole.to_string());
+        let part = with(&id, |view| {
+            let here = view.address.split('#').next();
+            let part = !view.begun && view.failed.is_none() && view.going.as_deref().is_some_and(|going| going.contains('#')) && whole(&now).as_deref() == here;
+            if part {
+                view.going = None;
+            }
+            part
+        }) == Some(true);
+        let swapped = with(&id, |view| if view.going.is_none() && view.failed.is_none() && !view.address.is_empty() && view.address != now { view.address = now.clone(); true } else { false });
+        if swapped == Some(true) {
+            links::swapped(&id, &now);
+            emit(json!({ "e": "view", "id": id, "url": now }));
+        }
+        if part {
+            arrived(&id, &sheet, 0, true);
+        }
+    });
+}
+
 /// How a page's own frame is getting on.
 fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
     let there = sheet.uri().unwrap_or_default().to_string();
     match event {
         LoadEvent::Started | LoadEvent::Redirected => {
             // The page that says why another didn't load isn't news.
-            if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; (view.going, view.begun, view.broke) = (Some(there.clone()), true, false); false }) != Some(false) {
+            if with(id, |view| if view.failed.as_ref().is_some_and(|failed| failed.coming) { true } else { view.failed = None; (view.going, view.begun, view.came, view.broke) = (Some(there.clone()), true, false, false); false }) != Some(false) {
                 return;
             }
             if crate::agents::starting(id, &there) {
@@ -638,6 +666,14 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "loading": true, "pending": there, "crashed": false }));
         }
         LoadEvent::Committed => {
+            // Drift may have sent it on since, and then that's the address the engine gives. This is the page
+            // before, which knows its own.
+            let passed = with(id, |view| {
+                let passed = view.going.is_some() && !view.begun;
+                view.came |= !passed;
+                passed
+            }) == Some(true);
+            let there = if passed { sheet.main_resource().and_then(|page| page.uri()).map_or_else(|| "about:blank".to_string(), |uri| uri.to_string()) } else { there };
             let (coming, linked) = with(id, |view| {
                 view.address = there.clone();
                 (view.failed.as_ref().is_some_and(|failed| failed.coming), !std::mem::take(&mut view.link).is_empty())
@@ -664,12 +700,19 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             emit(json!({ "e": "view", "id": id, "url": there }));
         }
         LoadEvent::Finished => {
+            // The page before may end only now that another is on its way, whose address the engine gives
+            // already. That one hasn't come, and the tab is still loading.
+            let loading = sheet.is_loading();
+            if with(id, |view| view.going.is_some() && !view.came && !view.broke && (view.begun || loading) && !view.failed.as_ref().is_some_and(|failed| failed.coming)) == Some(true) {
+                return;
+            }
             // What the page was leaving for has come to nothing, and it's still there. That's no arrival: it may
             // have been a file, which is only said next. It may be on its way elsewhere already.
             let came = with(id, |view| std::mem::take(&mut view.broke)) != Some(true);
             let going = with(id, |view| if came { view.going.take() } else { None }).flatten().unwrap_or_default();
-            // It says nothing of a port that isn't for web pages, and goes to a blank one instead.
-            if there == "about:blank" && going.starts_with("http") {
+            // It says nothing of a port that isn't for web pages, and goes to a blank one instead. When it's the
+            // page that went somewhere, `going` is where it was, and the blank one may be what it asked for.
+            if there == "about:blank" && going.starts_with("http") && with(id, |view| view.sent) == Some(true) {
                 return show_failure(id, &going, None, "ERR_UNSAFE_PORT", json!({}));
             }
             // The first time it's the page that wouldn't load that has ended. The second, the one in
@@ -705,10 +748,13 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
 
 /// A page has loaded, or is the one that's still there if it only stayed: `came` tells them apart.
 fn arrived(id: &str, sheet: &Sheet, status: u32, came: bool) {
-    let (there, title) = (sheet.uri().unwrap_or_default(), sheet.title().unwrap_or_default());
+    let title = sheet.title().unwrap_or_default();
+    // With another on its way, the engine gives that one's.
+    let stands = if came && !sheet.is_loading() { None } else { with(id, |view| view.address.clone()) };
+    let there = stands.unwrap_or_else(|| sheet.uri().unwrap_or_default().to_string());
     emit(json!({
         "e": "view", "id": id, "loading": false, "done": true, "ok": true, "error": 0, "status": status, "zoom": sheet.zoom_level(),
-        "url": there.as_str(), "title": title.as_str(),
+        "url": there, "title": title.as_str(), "stayed": !came,
     }));
     tell_icon(id, sheet);
     if came {
@@ -1121,7 +1167,7 @@ pub fn navigate(id: &str, address: &str) {
     }
     let Some(sheet) = app::sheet(id) else { return };
     // Said first, since the policy asks at once whether Drift sent it there.
-    with(id, |view| (view.going, view.begun, view.sent, view.popup) = (Some(address.to_string()), false, true, false));
+    with(id, |view| (view.going, view.begun, view.came, view.sent, view.popup) = (Some(address.to_string()), false, false, true, false));
     crate::block::going(id, address);
     sheet.load_uri(address);
 }

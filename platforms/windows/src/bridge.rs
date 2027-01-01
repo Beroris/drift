@@ -609,6 +609,7 @@ pub fn command(from: &Target, message: Value) {
                     "systemDark": crate::system_dark(),
                     "open": if first { crate::startup_addresses() } else { Vec::new() },
                     "live": view::standings(),
+                    "doubted": secure::doubtful(),
                     // A test run only shows the welcome when it's the welcome being tested, and a
                     // private window never does.
                     "welcome": !private::is() && (!util::quiet() || std::env::var_os("DRIFT_WELCOME").is_some()),

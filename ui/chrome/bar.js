@@ -1,7 +1,7 @@
 // The floating address bar: opened to go somewhere new (Ctrl+T) or to change where the
 // current tab is (Ctrl+L). It lists what matches as you type.
 
-import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, glanceOf, titleOf, shown, host, veiled, elsewhere } from './model.js';
+import { S, current, toAddress, isSearch, newTab, navigate, activate, openGlance, glanceOf, titleOf, shown, host, there, veiled, elsewhere } from './model.js';
 import { send } from './host.js';
 import { $, overlay } from './view.js';
 import { icons } from './icons.js';
@@ -43,7 +43,7 @@ export function openBar(how, below = null, typed = null) {
   bar.hidden = false;
   overlay('bar', true);
   send('ui.focus');
-  input.value = typed ?? (mode === 'edit' ? shown(tab.url) : '');
+  input.value = typed ?? (mode === 'edit' && !tab.blank ? shown(tab.url) : '');
   $('bar-lead').innerHTML = icons.search;
   results = [];
   list.scrollTop = 0;
@@ -216,7 +216,7 @@ async function lookUp() {
   const open = [...S.tabs.values()]
     .filter((tab) => !glanceOf(tab.id) && !veiled(tab.id) && tab.id !== current()?.id && (`${tab.name ?? ''} ${tab.title ?? ''}`.toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
     .slice(0, 3)
-    .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(tab.url), icon: tab.icon }));
+    .map((tab) => ({ kind: 'tab', id: tab.id, title: titleOf(tab), sub: host(there(tab)), icon: tab.icon }));
   // One word that starts the address of a site gone to often is most likely that site.
   const often = first.kind === 'search' && S.settings.oftenFirst !== false ? oftenAt(typed) : '';
   const place = often && host(often).replace(/^www\./, '');

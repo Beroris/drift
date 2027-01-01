@@ -92,9 +92,8 @@ svg { display: block; }
 /* Over its button the box stays as it was, so only one thing answers the pointer. */
 .address:has(#site:hover) { background: var(--field); }
 .address .lead { color: var(--faint); flex: none; display: grid; }
-/* An address too long for the box fades out at its end instead of being cut short. */
-.address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
-.address .where .rest { color: var(--faint); }
+/* What's in it, and what goes when it's too long for the box: see site.css. */
+.address .where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
 .address .where.empty { color: var(--faint); }
 /* How large the page is, while that isn't its own size. */
 .address .zoom { flex: none; height: 22px; padding: 0 7px; margin: 0 -2px; border-radius: 6px; font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); background: color-mix(in srgb, var(--text) 6%, transparent); transition: background 0.12s, color 0.12s; }
@@ -569,6 +568,8 @@ body.dragging .tile:not(.active):hover { background: var(--field); }
 .menu .about .words { flex: 1; min-width: 0; }
 .menu .about .icon { border-radius: 6px; }
 .menu .about .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A site's name is never cut: its end says whose it is. */
+.menu .about .title.whole { white-space: normal; overflow-wrap: anywhere; }
 .menu .about .note { margin-top: 1px; color: var(--faint); font-size: 11.5px; }
 /* A slider: a button, the track, and a word for where it stands. */
 .menu .range { display: flex; align-items: center; gap: 6px; padding: 0 10px 5px 4px; margin-bottom: 5px; border-bottom: 1px solid var(--line); }

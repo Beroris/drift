@@ -37,9 +37,10 @@ function redraw(mini) {
     look: { theme: document.documentElement.dataset.theme },
     private: S.private,
     title: mini.title,
-    host: model.host(url) || 'New window',
-    rest,
-    icon: url.startsWith('https://') ? 'lock' : url.startsWith('http://') ? 'open' : 'globe',
+    // Until its page is there, what's in it is whatever the page that opened it writes.
+    host: mini.blank ? '' : model.host(url),
+    rest: mini.blank || !model.host(url) ? (mini.loading ? 'Opening a page' : 'Blank page') : rest,
+    icon: { secure: 'lock', open: 'open', doubted: 'open' }[model.standing(mini)] ?? 'globe',
     loading: mini.loading,
     back: mini.back,
     maximised: mini.maximised,
@@ -70,7 +71,7 @@ async function keep(mini) {
   minis.delete(id);
   model.hadMinis.delete(id);
   const tab = model.newTab(url, { id, opener, loaded: true, had });
-  Object.assign(tab, { title, icon, loading: !!loading, back: !!back, forward: !!forward, muted: !!muted, audible: !!audible });
+  Object.assign(tab, { title, icon, blank: !!mini.blank, came: !!mini.came, failed: mini.failed, loading: !!loading, back: !!back, forward: !!forward, muted: !!muted, audible: !!audible });
   model.changed();
 }
 
@@ -120,10 +121,17 @@ on('mini', (message) => {
   const { id } = message;
   if (message.closed) {
     model.hadMinis.delete(id);
+    sessionStorage.removeItem(`failed-${id}`);
     return minis.delete(id);
   }
   if (message.opened) {
-    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, web: /^https?:/.test(message.url) };
+    const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, blank: true, web: /^https?:/.test(message.url) };
+    // One that was there already, when the interface had to start over.
+    if (message.there) {
+      model.arrived(mini, message.url);
+      // It isn't in the session, so this is what's left of whether its page ever opened.
+      if (sessionStorage.getItem(`failed-${id}`) === message.url) mini.failed = message.url;
+    }
     minis.set(id, mini);
     if (message.had) model.hadMinis.add(id);
     window.open(`mini.html#${id}`, `drift-mini-${id}`);
@@ -141,15 +149,19 @@ on('view', (message) => {
   const mini = minis.get(message.id);
   if (!mini) return;
   for (const key of ['title', 'loading', 'back', 'forward', 'muted', 'audible', 'icon']) if (key in message) mini[key] = message[key];
-  if (message.url && message.url !== 'about:blank') {
+  model.heard(mini, message);
+  if (message.url && !mini.blank) {
     // An ad blocker put its own page in place of the one that was asked for: it was an ad.
     if (mini.web && !mini.shown && message.url.startsWith('chrome-extension://')) return close(mini.id);
-    mini.url = message.url;
     setTimeout(() => show(mini), SETTLE);
   }
   if ('title' in message) send('mini.title', { id: mini.id, title: mini.title });
-  if (message.done && message.ok) history.visited(mini.url, mini.title, mini.icon);
-  if (message.done && !message.ok) failed(mini, message, () => close(mini.id));
+  if (!mini.failed) sessionStorage.removeItem(`failed-${mini.id}`);
+  if (message.done && message.ok && !mini.blank) history.visited(mini.url, mini.title, mini.icon);
+  if (message.done && !message.ok) failed(mini, message, () => close(mini.id), () => {
+    sessionStorage.setItem(`failed-${mini.id}`, mini.failed);
+    redraw(mini);
+  });
   redraw(mini);
 });
 

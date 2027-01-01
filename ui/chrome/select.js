@@ -1,7 +1,7 @@
 // Several tabs selected at once, with Ctrl or Shift and a click, and what can be done with them
 // all together. The selection is `S.picked`, and is let go when another tab is gone to.
 
-import { S, space, inSight, ordered, activate, closeTab, unload, changed } from './model.js';
+import { S, space, inSight, ordered, activate, closeTab, unload, there, changed } from './model.js';
 
 /** Where a run of tabs picked with Shift starts from. */
 let anchor = null;
@@ -75,9 +75,9 @@ export function unloadAll(ids) {
 
 /** A tab's page as a Markdown link, with its title and address made safe to stand in one. */
 export function markdown(tab) {
-  const title = (tab.title || tab.url).replace(/\s+/g, ' ').trim().replace(/[\\[\]]/g, '\\$&');
-  return `[${title}](${tab.url.replace(/[()<>\s]/g, (each) => `%${each.charCodeAt(0).toString(16).padStart(2, '0')}`)})`;
+  const title = (tab.title || there(tab)).replace(/\s+/g, ' ').trim().replace(/[\\[\]]/g, '\\$&');
+  return `[${title}](${there(tab).replace(/[()<>\s]/g, (each) => `%${each.charCodeAt(0).toString(16).padStart(2, '0')}`)})`;
 }
 
 /** The addresses of tabs, a line each, as they are or as Markdown. */
-export const addresses = (ids, asMarkdown = false) => ids.map((id) => S.tabs.get(id)).filter((tab) => tab?.url).map((tab) => (asMarkdown ? markdown(tab) : tab.url)).join('\n');
+export const addresses = (ids, asMarkdown = false) => ids.map((id) => S.tabs.get(id)).filter((tab) => there(tab)).map((tab) => (asMarkdown ? markdown(tab) : there(tab))).join('\n');

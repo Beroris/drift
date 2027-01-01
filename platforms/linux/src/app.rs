@@ -71,6 +71,8 @@ pub struct View {
     /// Whether the engine has set off for that. When a page goes somewhere by itself, `going` is still the
     /// address of that page until the site has answered.
     pub begun: bool,
+    /// Whether that has come, and what the engine says next is about it rather than the page before it.
+    pub came: bool,
     /// Where it was going has just come to nothing. The engine then says it has finished as well, of the
     /// page that's still there.
     pub broke: bool,

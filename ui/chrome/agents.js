@@ -9,7 +9,7 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, there, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
 import { isMini, miniAt, miniFrom } from './mini.js';
 import { $, face, makeRow, updateRow, report, toast } from './view.js';
 import { icons } from './icons.js';
@@ -253,12 +253,12 @@ const card = $('ai-card');
 function shareable() {
   const on = showing();
   return [...S.tabs.values()]
-    .filter((tab) => !tab.ai && !tab.lent && !tab.held && !veiled(tab.id) && !glanceOf(tab.id) && /^(https?|file):/i.test(tab.url ?? ''))
+    .filter((tab) => !tab.ai && !tab.lent && !tab.held && !veiled(tab.id) && !glanceOf(tab.id) && /^(https?|file):/i.test(there(tab)))
     .sort((a, b) => (on.includes(b.id) - on.includes(a.id)) || (b.used ?? 0) - (a.used ?? 0));
 }
 
 /** Its address is put as the engine would put it, for the host to compare. */
-const picking = (tab) => (tab ? { id: tab.id, at: siteOf(tab.url) && new URL(tab.url).href } : null);
+const picking = (tab) => (tab ? { id: tab.id, at: siteOf(there(tab)) && new URL(there(tab)).href } : null);
 
 /** What a tab is shared for: it ends when it goes to another. */
 function siteOf(url) {
@@ -275,9 +275,9 @@ function likely(tabs, { site, words }) {
   const wanted = String(site ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const said = String(words ?? '').toLowerCase().split(/\s+/).filter((word) => word.length > 2);
   const score = (tab) => {
-    const where = (() => { try { return new URL(tab.url).host.toLowerCase(); } catch { return ''; } })();
+    const where = (() => { try { return new URL(there(tab)).host.toLowerCase(); } catch { return ''; } })();
     const title = titleOf(tab).toLowerCase();
-    return (wanted && (where === wanted || where.endsWith(`.${wanted}`)) ? 4 : 0) + said.filter((word) => title.includes(word) || tab.url.toLowerCase().includes(word)).length;
+    return (wanted && (where === wanted || where.endsWith(`.${wanted}`)) ? 4 : 0) + said.filter((word) => title.includes(word) || there(tab).toLowerCase().includes(word)).length;
   };
   const best = tabs.reduce((top, tab) => (score(tab) > score(top) ? tab : top), tabs[0]);
   return picking(best);
@@ -375,7 +375,7 @@ function drawPicker(now) {
   // meant. They pick again: it's never done for them.
   else {
     const picked = chosen.get(now.request);
-    if (picked && !tabs.some((tab) => tab.id === picked.id && siteOf(tab.url) === siteOf(picked.at))) chosen.set(now.request, null);
+    if (picked && !tabs.some((tab) => tab.id === picked.id && siteOf(there(tab)) === siteOf(picked.at))) chosen.set(now.request, null);
   }
   const rows = new Map([...pick.children].map((row) => [row.dataset.tab, row]));
   for (const tab of tabs) {
@@ -393,8 +393,8 @@ function drawPicker(now) {
     face(row.querySelector('.face'), { ...tab, loading: false });
     const label = row.querySelector('.label');
     if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
-    row.title = tab.url;
-    row.dataset.site = siteOf(tab.url);
+    row.title = there(tab);
+    row.dataset.site = siteOf(there(tab));
     row.setAttribute('aria-selected', String(chosen.get(now.request)?.id === tab.id));
   }
   for (const row of rows.values()) row.remove();

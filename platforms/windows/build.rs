@@ -16,6 +16,18 @@ fn main() {
     }
     embed_resource::compile("res/drift.rc", &macros).manifest_required().unwrap();
 
+    // Take every DLL the program names from Windows' own folder. See `src/system.rs`.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:0x800");
+        // These two name others of Windows' own, which aren't covered by that. They're loaded when they're
+        // first used, after `main` has set where DLLs come from.
+        for dll in ["dcomp.dll", "wtsapi32.dll"] {
+            println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+        }
+        println!("cargo:rustc-link-arg=delayimp.lib");
+        println!("cargo:rustc-link-arg=/IGNORE:4199"); // the tests may use neither
+    }
+
     // Every file of the interface, by its path under `ui/`, and the font it's set in.
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let ui = root.join("ui");

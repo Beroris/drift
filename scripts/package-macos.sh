@@ -10,8 +10,9 @@
 # rustup target add aarch64-apple-darwin x86_64-apple-darwin. Without the Intel one the app is
 # built for Apple silicon only.
 #
-# The app is signed with a Developer ID certificate if the keychain has one, and otherwise
-# ad hoc, which runs on the Mac that built it. It isn't notarised: on another Mac, the first open
+# The app is signed with a Developer ID certificate if the keychain has one, otherwise with the
+# maker's own certificate if that's on this Mac, and ad hoc if neither is. With a certificate, macOS
+# knows a new version for the same app, and keeps what the last one was allowed. It isn't notarised: on another Mac, the first open
 # is with a right click and Open, or after allowing it in System Settings, Privacy & Security.
 set -euo pipefail
 
@@ -130,11 +131,13 @@ PLIST
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 printf 'APPL????' > "$app/Contents/PkgInfo"
 
-# Signed with a Developer ID when there is one, otherwise ad hoc.
+# Signed with a Developer ID when there is one, otherwise with our own certificate, otherwise ad hoc.
 identity=$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)
 if [ -n "$identity" ]; then
     codesign --force --options runtime --timestamp --sign "$identity" "$app"
     echo "signed with $identity"
+elif [ -x "$HOME/.beroris-signing/sign-app.sh" ]; then
+    "$HOME/.beroris-signing/sign-app.sh" "$app" io.github.beroris.drift
 else
     codesign --force --sign - "$app"
     echo "signed ad hoc (no Developer ID certificate in the keychain)"

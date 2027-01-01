@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::core::{PCSTR, w};
 
 /// As much history as Drift keeps.
@@ -492,7 +492,7 @@ impl Sqlite {
     #[allow(clippy::missing_transmute_annotations)]
     fn load() -> Option<Sqlite> {
         unsafe {
-            let library = LoadLibraryW(w!("winsqlite3.dll")).ok()?;
+            let library = crate::system::load_library(w!("winsqlite3.dll")).ok()?;
             macro_rules! call {
                 ($name:literal) => {
                     std::mem::transmute(GetProcAddress(library, PCSTR(concat!($name, "\0").as_ptr()))?)

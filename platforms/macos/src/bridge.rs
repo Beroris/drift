@@ -330,6 +330,9 @@ pub fn command(from: &Target, message: Value) {
                 crate::agents::coming(&id, flag(&message, "chosen", false), flag(&message, "had", false));
                 crate::jars::put(&id, word(&message, "jar"));
                 web::create_page(&id, address.as_deref(), None);
+            } else {
+                // An interface that had to start over asks for pages that are still here.
+                crate::pages::still_here(&id);
             }
         }
         "view.close" => web::close(&id),
@@ -648,6 +651,7 @@ fn begin() {
         "session": if private { Value::Null } else { stored("session") },
         "settings": settings,
         "systemDark": mtm.is_some_and(window::system_dark),
+        "doubted": crate::pages::doubtful(),
         "open": open,
     }));
     app::report_window();

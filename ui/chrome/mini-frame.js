@@ -4,6 +4,7 @@
 import { icons } from './icons.js';
 import { linux } from '../shared/platform.js';
 import { dragged } from './dragged.js';
+import { addressLine, fitAddress } from './site.js';
 
 const $ = (id) => document.getElementById(id);
 const id = location.hash.slice(1);
@@ -29,9 +30,7 @@ function put(slot, key, inside) {
 const glyph = (svg) => () => [Object.assign(document.createElement('span'), { innerHTML: svg })];
 const words = (text, className = '') => Object.assign(document.createElement('span'), { textContent: text, className });
 
-function measure() {
-  $('address').classList.toggle('long', where.scrollWidth > where.clientWidth + 1);
-}
+const measure = () => fitAddress(where);
 
 function draw(mini) {
   Object.assign(document.documentElement.dataset, mini.look);
@@ -46,7 +45,7 @@ function draw(mini) {
   } else {
     if (mini.loading) put(lead, 'spin', () => [words('', 'spinner')]);
     else put(lead, mini.icon, glyph(icons[mini.icon]));
-    put(where, mini.host + mini.rest, () => [words(mini.host), words(mini.rest, 'rest')]);
+    put(where, `${mini.host} ${mini.rest}`, () => (mini.host ? addressLine(mini.host, mini.rest) : [words(mini.rest, 'rest')]));
   }
   const max = $('win-max');
   max.innerHTML = mini.maximised ? icons.restore : icons.max;
@@ -58,7 +57,8 @@ function draw(mini) {
 for (const [button, what] of Object.entries({ back: 'back', address: 'copy', keep: 'keep', 'win-min': 'min', 'win-max': 'max', 'win-close': 'close' })) {
   $(button).addEventListener('click', () => ours.act(id, what));
 }
-window.addEventListener('resize', measure);
+new ResizeObserver(measure).observe(where);
+document.fonts.ready.then(measure);
 if (linux) dragged((target) => target.closest('#bar') && !target.closest('button'), { move: () => ours.act(id, 'drag'), max: () => ours.act(id, 'max'), menu: () => ours.act(id, 'menu') });
 window.addEventListener('contextmenu', (event) => event.preventDefault());
 ours?.join(id, draw);

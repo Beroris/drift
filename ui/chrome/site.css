@@ -1,0 +1,9 @@
+/* A site's name and the rest of its address on one line: see site.js. When they don't fit, the rest
+   goes first. Then it's the start of the name that goes, and never its end, which says whose it is. */
+:is(.address, #address) .where:not(.empty) { display: flex; }
+:is(.address, #address) .where .site { flex: 0 1 auto; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; }
+:is(.address, #address) .where .site-name { flex: none; white-space: nowrap; }
+:is(.address, #address) .where .site.faded { mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
+:is(.address, #address) .where .rest { flex: 0 99999 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--faint); }
+:is(.address, #address) .where .rest.faded { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+.site-name .before { color: var(--muted); }

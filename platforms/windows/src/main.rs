@@ -36,6 +36,7 @@ mod rest;
 mod secure;
 mod swipe;
 mod sync;
+mod system;
 mod touchpad;
 mod update;
 mod util;
@@ -126,6 +127,9 @@ fn pass_to_running(addresses: &[String]) -> bool {
 }
 
 fn main() {
+    // Before anything has Windows look for a DLL: a portable Drift runs from wherever it was put, such as
+    // a folder full of downloads.
+    system::only_system_dlls();
     // `drift mcp` serves an AI tool on standard input and output. It opens no window and never
     // hands over to the running Drift: it only talks to it through `pipe.rs`.
     if std::env::args().nth(1).as_deref() == Some("mcp") {

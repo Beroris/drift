@@ -255,6 +255,13 @@ pub fn allow(address: &str) -> bool {
 /// The person chose to open `host` with a certificate nobody vouches for.
 pub fn trusted(host: &str) {
     state(|state| state.trusted.insert(host.trim_end_matches('.').to_string()));
+    app::emit(serde_json::json!({ "e": "doubted", "names": doubtful() }));
+}
+
+/// The names of the sites somebody let such a certificate past for, for the interface, which shows none
+/// of them as secure.
+pub fn doubtful() -> Vec<String> {
+    state(|state| state.trusted.iter().cloned().collect())
 }
 
 /// Whether the person has let a certificate past for the host in `address`, whichever it was.
