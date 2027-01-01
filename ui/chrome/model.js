@@ -758,6 +758,8 @@ export function navigate(id, url, chosen = true) {
   if (!tab) return;
   // Sent somewhere else, it isn't the page the glance was opened from.
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
+  // Another part of the page that's there has nothing to load, and the engine says nothing of it.
+  const part = url.includes('#') && tab.came && !tab.left && !tab.failed && same(url, tab.url);
   // The page that's there is on show until the new one comes, and isn't to pass for it.
   if (tab.loaded && (tab.came || tab.blank)) tab.left = { url: tab.url, blank: tab.blank, failed: tab.failed, ...tab.left, off: false };
   tab.url = url;
@@ -771,7 +773,7 @@ export function navigate(id, url, chosen = true) {
     if (tab.loaded) free(id);
     load(tab, true);
   } else if (tab.loaded) {
-    tab.loading = true;
+    if (!part) tab.loading = true;
     send('view.nav', { id, url });
   } else {
     load(tab);

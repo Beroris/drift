@@ -21,7 +21,7 @@ data.mkdir(parents=True)
 
 # ---------- The sites ----------
 
-orders, clicked = {}, []
+orders, clicked, held, dead = {}, [], threading.Event(), []
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -31,9 +31,14 @@ class Web(http.server.BaseHTTPRequestHandler):
         if self.path == '/nothing':
             self.send_response(204); self.end_headers()
             return
+        # A picture that only comes when the test says so, and keeps its page from being finished.
+        if self.path == '/held': held.wait(20)
+        # One that's there at first, and then stops answering.
+        while self.path == '/mortal' and dead: time.sleep(0.1)
         body = f'<!doctype html><title>Page {self.path}</title>{self.path}'
         # The bad site does what the test tells it to, one thing at a time.
         if self.path.startswith('/bad'): body += "<script>setInterval(async () => { const act = await (await fetch('/orders' + location.pathname)).text(); if (act) (0, eval)(act) }, 150)</script>"
+        if self.path.startswith('/bad-slow'): body += '<img src=/held>'
         if self.path == '/clicked': clicked.append(1)
         if self.path.startswith('/orders'): body = orders.pop(self.path[7:], '')
         body = body.encode()
@@ -44,6 +49,7 @@ class Web(http.server.BaseHTTPRequestHandler):
 
 def site(certificate=None):
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Web)
+    server.handle_error = lambda *_: None  # a page that's left doesn't wait for its answer
     if certificate:
         safe = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         safe.load_cert_chain(*certificate)
@@ -184,7 +190,7 @@ MODEL = "const model = await import('/chrome/model.js');"
 run = lambda code: interface(f'(async () => {{ {MODEL} {code} }})()' if not MAC else f'await (async () => {{ {MODEL} {code} }})()')
 until('the interface', lambda: interface('typeof window.drift') == 'object' and run('return model.S.ready'), 40)
 
-wrong, bads = [], 0
+wrong, bads, kind = [], 0, 'bad'
 
 
 def check(what, fine, seen=''):
@@ -222,7 +228,7 @@ def stays(what, test, seconds=3):
 
 
 def order(act):
-    orders[f'/bad{bads}'] = act
+    orders[f'/{kind}{bads}'] = act
     until('the bad site to hear of it', lambda: not orders)
     time.sleep(0.2)
 
@@ -232,7 +238,7 @@ def lure(act):
     order(f"onclick = () => {{ onclick = null; fetch('/clicked'); {act} }}")
     clicked.clear()
     for _ in range(20):
-        if WINDOWS: devtools(f'/bad{bads}', "document.documentElement.click()", userGesture=True)
+        if WINDOWS: devtools(f'/{kind}{bads}', "document.documentElement.click()", userGesture=True)
         else:
             x, y = interface('[innerWidth * 0.7, innerHeight / 2]')
             if MAC: door('click', x=x, y=y)
@@ -242,11 +248,13 @@ def lure(act):
     raise Late('the page never felt the click')
 
 
-def bad():
+def bad(slow=False):
     """The bad site, in a tab in front. Each has a number, so an order reaches the one it's for."""
-    global bads
+    global bads, kind
+    kind = 'bad-slow' if slow else 'bad'
+    held.clear()
     bads += 1
-    made = go(f'http://{BAD}/bad{bads}')
+    made = go(f'http://{BAD}/{kind}{bads}')
     settled('the bad site is named as itself', lambda seen: seen['says'].startswith(BAD) and seen['glyph'] == 'open')
     order(';')  # the box has its name before it's there, and then there's nothing to leave yet
     return made
@@ -282,6 +290,49 @@ settled('and when there was nothing at the other', still)
 stays('and it keeps it', still, 1)
 send_to(f'http://{GOOD}/there')
 settled('the other is named once it is there', lambda seen: seen['says'] == f'{GOOD}/there')
+
+# One that's only finished once another is on its way, which isn't that one's arrival.
+own = lambda seen: seen['glyph'] != 'lock' and (seen['says'].startswith(BAD) or seen['says'] == f'Opening {SILENT}')
+bad(slow=True)
+order(f"location = 'https://{SILENT}/'")
+time.sleep(0.5)
+held.set()
+stays('a page that finishes after sending itself on keeps its own name', lambda seen: seen['says'].startswith(BAD) and seen['glyph'] != 'lock')
+for wait in range(0, 160, 20):
+    bad(slow=True)
+    threading.Timer(wait / 1000, held.set).start()
+    send_to(f'https://{SILENT}/')
+    stays(f'nor is it named for where somebody sends it as it finishes ({wait} ms)', own, 1)
+# Nor when they send it on twice, and the first comes to nothing.
+bad()
+for wait in (0, 0.1, 0.4):
+    send_to(f'http://{SILENT}/first')
+    time.sleep(wait)
+    send_to(f'https://{SILENT}/')
+    stays(f'nor when it is sent on again ({wait})', own, 1)
+# Nor when it's sent on before it has come itself.
+for wait in (0, 0.02, 0.05, 0.1):
+    made = go(f'http://{BAD}/bad-early')
+    time.sleep(wait)
+    send_to(f'https://{SILENT}/')
+    stays(f'nor as it comes ({wait})', lambda seen: seen['glyph'] != 'lock', 1)
+
+# Another part of the page that's there, which nothing has to come for.
+bad()
+send_to(f'http://{BAD}/{kind}{bads}#part')
+settled('another part of a page is there at once', lambda seen: seen['url'].endswith(f'/{kind}{bads}#part') and seen['says'].startswith(BAD) and not run('return model.current().loading'))
+# Moves within a page, by the page itself and by going back and forward.
+order("location.hash = 'one'")
+settled('a page that moves within itself is followed', lambda seen: seen['url'].endswith('#one'))
+order("history.pushState(0, '', '?two')")
+settled('and one that gives itself an address', lambda seen: seen['url'].endswith('?two'))
+run(f"{NEXT} send('view.back', {{ id: tab.id }}); return 1")
+# A Mac goes past the steps that no click was behind.
+settled('and back within it', lambda seen: seen['url'].split('#')[0].endswith(f'/{kind}{bads}') and not run('return model.current().loading'))
+run(f"{NEXT} send('view.forward', {{ id: tab.id }}); return 1")
+settled('and forward', lambda seen: seen['url'].endswith('?two') and not run('return model.current().loading'))
+go('http://localhost:25/')
+settled('a port that is not for pages is an error', lambda seen: run('const tab = model.current(); return !!tab.failed && !tab.loading'))
 
 # One that opens it in a tab, and writes in that.
 home = bad()
@@ -354,6 +405,24 @@ seen = settled('opened all the same, it is called not secure', lambda seen: seen
 said = run("document.getElementById('site').click(); await new Promise((done) => setTimeout(done, 300)); const note = document.querySelector('.menu .about .note')?.textContent; document.getElementById('site').click(); return note")
 check('so says the panel', 'Not secure' in (said or ''), said)
 check('another site still has its padlock', run("return model.standing?.({ url: 'https://example.com/' })") == 'secure')
+
+
+# A page that somebody leaves by going back or forward to a site that no longer answers.
+left = lambda seen: seen['says'].startswith(BAD) and seen['glyph'] == 'open'
+for way in ('back', 'forward'):
+    if way == 'forward': go(f'http://{BAD}/left'); settled('the page is there', lambda seen: left(seen) and not run('return model.current().loading')); time.sleep(0.5)
+    send_to(f'https://{DOUBTED}/mortal')
+    settled('the site is there', lambda seen: seen['says'].startswith(f'{DOUBTED}/mortal') and not run('return model.current().loading'))
+    if way == 'back': send_to(f'http://{BAD}/left')
+    else: run(f"{NEXT} send('view.back', {{ id: tab.id }}); return 1")
+    settled('and left', lambda seen: left(seen) and not run('return model.current().loading'))
+    dead.append(1)
+    run(f"{NEXT} send('view.{way}', {{ id: tab.id }}); return 1")
+    stays(f'going {way} to a silent site, a page is never called by its name', lambda seen: not seen['says'].startswith(DOUBTED), 2)
+    run(f"{NEXT} send('view.stop', {{ id: tab.id }}); return 1")
+    settled('and stopped, it has its own', left)
+    stays('and keeps it', left, 1)
+    dead.clear()
 
 print(f'{len(wrong)} wrong' if wrong else 'all as it should be')
 sys.exit(1 if wrong else 0)

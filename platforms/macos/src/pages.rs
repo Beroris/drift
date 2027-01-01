@@ -879,6 +879,21 @@ fn report_history(web: &WKWebView, id: &str) {
     emit(json!({ "e": "view", "id": id, "back": unsafe { web.canGoBack() }, "forward": unsafe { web.canGoForward() } }));
 }
 
+/// Says where a page is, now that it may be somewhere else.
+fn moved(web: &WKWebView, id: &str) {
+    let address = arrived_at(id, web);
+    if address.is_empty() {
+        return;
+    }
+    app(|app| {
+        if let Some(view) = app.views.get_mut(id) {
+            view.landed.clone_from(&address);
+        }
+    });
+    links::swapped(id);
+    emit(json!({ "e": "view", "id": id, "url": address }));
+}
+
 /// One of the things Drift watches on a web view changed.
 fn changed(web: &WKWebView, key: &str) {
     let Some(id) = page_id(web) else { return };
@@ -890,15 +905,17 @@ fn changed(web: &WKWebView, key: &str) {
             crate::rest::titled(&id);
         }
         "URL" => {
-            let address = arrived_at(&id, web);
-            if !address.is_empty() {
-                links::swapped(&id);
-                emit(json!({ "e": "view", "id": id, "url": address }));
-            }
+            moved(web, &id);
         }
         "canGoBack" | "canGoForward" => report_history(web, &id),
         "loading" => {
             if unsafe { !web.isLoading() } {
+                // Sent to another part of the page that's there, it has said so only as it set off.
+                let landed = app(|app| app.views.get(&id).map(|view| view.landed.clone())).unwrap_or_default();
+                if arrived_at(&id, web) != landed {
+                    crate::ext::tab_changed(&id, "URL");
+                    moved(web, &id);
+                }
                 emit(json!({ "e": "view", "id": id, "loading": false }));
             }
         }
