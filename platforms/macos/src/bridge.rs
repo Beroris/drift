@@ -583,6 +583,7 @@ pub fn command(from: &Target, message: Value) {
         "default.open" => make_default(answer),
         "about" => answer(json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "system": util::system(),
             "engine": engine(),
             "platform": "mac",
             "sync": !crate::private::is(),

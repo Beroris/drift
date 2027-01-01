@@ -6,6 +6,18 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY};
 
+/// Windows and its version alone, such as "Windows 11 (build 26200)": 11 still calls itself 10
+/// everywhere but in its build number.
+pub fn system() -> String {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::w;
+    let mut text = [0u16; 32];
+    let mut size = size_of_val(&text) as u32;
+    let read = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"), w!("CurrentBuildNumber"), RRF_RT_REG_SZ, None, Some(text.as_mut_ptr() as _), Some(&mut size)) };
+    let build = read.is_ok().then(|| String::from_utf16_lossy(&text)).and_then(|text| text.trim_end_matches('\0').parse::<u32>().ok());
+    build.map_or("Windows".into(), |build| format!("Windows {} (build {build})", if build >= 22000 { "11" } else { "10" }))
+}
+
 /// How long this run has been going. The first call starts the count: see `main`.
 pub fn running_for() -> std::time::Duration {
     static START: OnceLock<std::time::Instant> = OnceLock::new();

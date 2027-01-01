@@ -121,6 +121,13 @@
           </select>
         </div>
       </div>
+      <h3>About</h3>
+      <div class="group">
+        <div class="row" data-also="bug feedback help issue github">
+          <div class="text"><div class="name">Report a problem</div><div class="hint" id="report-note"></div></div>
+          <button class="button" id="report">Open GitHub</button>
+        </div>
+      </div>
     </section>
 
     <section id="tabs" hidden>
@@ -1203,8 +1210,12 @@ document.querySelector('[data-key="vimKeys"]').addEventListener('click', drawSho
 
 if (about.version) {
   $('about').textContent = `Drift ${about.version}`;
+  $('report-note').textContent = `Fills in only Drift ${about.version} and ${about.system}. Nothing is posted until you press Submit.`;
   $('engine-about').textContent = linux ? `Drift shows pages with WebKitGTK ${about.engine}, which is updated with your system.` : `Drift shows pages with Chromium, through Microsoft Edge WebView2 ${about.engine}.`;
 }
+
+// The form on GitHub. Only the two versions go in its address; the rest is for the person to write.
+$('report').addEventListener('click', () => tell('open', { url: `https://github.com/Beroris/drift/issues/new?template=problem.yml&version=${encodeURIComponent(about.version ?? '')}&system=${encodeURIComponent(about.system ?? '')}` }));
 
 on('settings', (message) => {
   if (onTheWay[message.key]) onTheWay[message.key]--;
