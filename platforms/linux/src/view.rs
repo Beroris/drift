@@ -317,6 +317,11 @@ pub fn make(id: &str) -> Option<Sheet> {
     if app(|app| app.leaving) { None } else { make_page(id, None) }
 }
 
+/// The address of the page that's in a tab. While another is on its way, the engine gives that one's.
+pub fn there(id: &str) -> String {
+    with(id, |view| view.address.clone()).unwrap_or_default()
+}
+
 /// Makes a page that goes to `address`.
 pub fn create(id: &str, address: Option<&str>) {
     if app(|app| app.leaving) {
@@ -324,7 +329,7 @@ pub fn create(id: &str, address: Option<&str>) {
     }
     if let Some(sheet) = app::sheet(id) {
         // An interface that had to start over asks for pages that are still here.
-        emit(json!({ "e": "view", "id": id, "url": sheet.uri().unwrap_or_default().as_str(), "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
+        emit(json!({ "e": "view", "id": id, "url": there(id), "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
         return tell_history(id);
     }
     if make_page(id, None).is_none() {

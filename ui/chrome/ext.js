@@ -2,7 +2,7 @@
 // one that shows on a store's page.
 
 import { send, ask, on } from './host.js';
-import { S, activate, current, changed, jarOf, newTab, watch, saveSettings, host, toggleMute, setVolume, INTERNAL } from './model.js';
+import { S, activate, current, changed, jarOf, newTab, watch, saveSettings, host, standing, toggleMute, setVolume, INTERNAL } from './model.js';
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -66,15 +66,16 @@ const about = (extension) => [
   { label: 'Remove from Drift', icon: 'trash', danger: true, run: () => ask('ext.remove', { id: extension.id }).then((gone) => gone && toast(`Removed ${extension.name}`)) },
 ];
 
-/** A word on how far the page in front can be trusted, from its address. */
-function standing(url) {
-  if (url.startsWith('https://')) return 'Connection is secure';
-  if (url.startsWith('http://')) return 'Connection is not secure';
-  if (url.startsWith(INTERNAL)) return 'Part of Drift';
-  if (url.startsWith('chrome-extension://') || url.startsWith('webkit-extension://')) return 'An extension\u2019s page';
-  if (url.startsWith('file:')) return 'A file on this computer';
-  return '';
-}
+/** A word on how far the page in front can be trusted. */
+const STANDINGS = {
+  secure: 'Connection is secure',
+  open: 'Connection is not secure',
+  doubted: 'Not secure: its certificate isn\u2019t trusted, and you opened it anyway',
+  drift: 'Part of Drift',
+  extension: 'An extension\u2019s page',
+  file: 'A file on this computer',
+  failed: 'This page didn\u2019t open',
+};
 
 /** How a tab's sound stands: the glyph and the words for it. */
 function sound(tab) {
@@ -120,7 +121,7 @@ function openPanel() {
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
-    tab && { title: host(tab.url) || 'New tab', note: standing(tab.url), tool: tab.url ? [
+    tab && { title: (tab.blank ? 'Blank page' : host(tab.url)) || 'New tab', site: !tab.blank && !!host(tab.url), note: STANDINGS[standing(tab)], tool: tab.url && !tab.blank ? [
       { icon: 'markdown', label: 'Copy as Markdown (Ctrl+Alt+Shift+C)', run: () => copy(markdown(tab), 'Copied as Markdown', 'markdown') },
       { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(tab.url, 'Address copied', 'link') },
     ] : [] },

@@ -16,6 +16,11 @@ fn main() {
     }
     embed_resource::compile("res/drift.rc", &macros).manifest_required().unwrap();
 
+    // Take every DLL the program names from Windows' own folder. See `src/system.rs`.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo:rustc-link-arg=/DEPENDENTLOADFLAG:0x800");
+    }
+
     // Every file of the interface, by its path under `ui/`, and the font it's set in.
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let ui = root.join("ui");

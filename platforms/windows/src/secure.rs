@@ -257,14 +257,24 @@ pub fn doubted(address: &str, certificate: String) -> bool {
 /// one that was turned away.
 pub fn trust(address: &str) -> bool {
     let Some(site) = site_of(address) else { return false };
-    state(|state| match state.doubted.remove(&site) {
+    let trusted = state(|state| match state.doubted.remove(&site) {
         Some(certificate) => {
             log!("secure: {site} is opened with a certificate nobody vouches for");
             state.trusted.insert((site, certificate));
             true
         }
         None => false,
-    })
+    });
+    if trusted {
+        app::emit(json!({ "e": "doubted", "names": doubtful() }));
+    }
+    trusted
+}
+
+/// The names of the sites somebody let such a certificate past for, for the interface, which shows none
+/// of them as secure.
+pub fn doubtful() -> Vec<String> {
+    state(|state| state.trusted.iter().map(|(site, _)| name_of(site).to_string()).collect())
 }
 
 /// Whether the person has let a certificate past for the site at `address`, whichever it was. The port
@@ -350,6 +360,7 @@ mod tests {
         assert!(!doubted("https://other.home:8443/", "one".to_string()));
         // What an AI tool may fetch goes by the name alone.
         assert!(let_past("https://router.home/x") && let_past("https://ROUTER.home.:8443/") && !let_past("https://other.home:8443/"));
+        assert_eq!(doubtful(), ["router.home"]);
     }
 
     #[test]

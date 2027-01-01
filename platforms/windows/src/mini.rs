@@ -472,7 +472,7 @@ pub fn tell() {
     for (id, opener) in open {
         let Some(webview) = view::webview(&id) else { continue };
         let (url, title) = unsafe { (text(|value| webview.Source(value)), text(|value| webview.DocumentTitle(value))) };
-        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true, "had": crate::agents::had(&id) }));
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true, "there": true, "had": crate::agents::had(&id) }));
     }
 }
 

@@ -300,6 +300,7 @@ pub fn command(from: &Target, message: Value) {
                     "session": own("session"),
                     "settings": stored("settings"),
                     "systemDark": look::system_dark(),
+                    "doubted": secure::doubtful(),
                     "open": crate::startup_addresses(),
                     // A test run only shows the welcome when it's the welcome being tested, and a
                     // private window never does.

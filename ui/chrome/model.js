@@ -51,6 +51,8 @@ export const S = {
   get glance() {
     return S.glances.get(current()?.id ?? S.space) ?? null;
   },
+  /** Sites opened although nobody vouches for their certificate, by name. They're the host's to remember. */
+  doubted: new Set(),
   /** The extensions installed, as the host lists them. */
   extensions: [],
   /** An extension's pop-up, open: { ext, view, anchor, w, h }. */
@@ -416,6 +418,52 @@ export function host(url) {
   }
 }
 
+/** Whether an address is that of an empty page. */
+const nothing = (url) => !url || /^about:blank(?:[?#]|$)/i.test(url);
+
+/** The page in a tab or a mini window (`page`) is now the one at `url`.
+ *
+ *  `page.blank` is set while what's there is an empty page and not the one at `page.url`. A website can
+ *  write what it likes in the empty page of a tab it opened, so that's never shown under the address the
+ *  tab was sent to. A page Drift makes is empty too until it has arrived (`page.came`), but nobody can
+ *  write in that one. */
+export function arrived(page, url) {
+  if (!url) return;
+  if (nothing(url)) {
+    if (page.came) page.blank = true;
+    return;
+  }
+  page.url = url;
+  page.came = true;
+  page.blank = false;
+}
+
+/** How far what's in a tab or a mini window can be trusted, in a word. */
+export function standing({ url, blank, failed }) {
+  if (blank) return 'blank';
+  if (!url) return '';
+  if (warned(url)) return 'open';
+  if (url.startsWith(INTERNAL)) return 'drift';
+  if (failed && failed === url) return 'failed';
+  if (url.startsWith('http://')) return 'open';
+  if (url.startsWith('https://')) return doubted(url) ? 'doubted' : 'secure';
+  if (/^(chrome|webkit)-extension:\/\//.test(url)) return 'extension';
+  return url.startsWith('file:') ? 'file' : 'other';
+}
+
+/** Whether the owner let a certificate past that nobody vouches for, at the site `url` is on. Whatever
+ *  the port: the engine may take the same one there without asking again. */
+function doubted(url) {
+  try {
+    return S.doubted.has(plainName(new URL(url).hostname));
+  } catch {
+    return false;
+  }
+}
+const plainName = (name) => name.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+/** The host says which sites those are. */
+export const doubt = (names) => (S.doubted = new Set((names ?? []).map(plainName)));
+
 export function titleOf(tab) {
   if (tab.name) return tab.name;
   return tab.title && tab.title !== 'about:blank' ? tab.title : host(tab.url) || 'New tab';
@@ -431,6 +479,9 @@ function load(tab, chosen = false) {
   tab.loading = true;
   tab.crashed = false;
   tab.seen = Date.now();
+  tab.came = false;
+  tab.blank = false;
+  delete tab.failed;
   // Which of its pages this is, for an answer about an earlier one that arrives late.
   tab.made = (tab.made ?? 0) + 1;
   if (chosen) delete tab.had;
@@ -456,9 +507,11 @@ function listUnder(home, opener, id) {
  *  top of the workspace's list with the row above the tabs, the end with it below or hidden. A site
  *  with a workspace of its own opens there, unless `into` says where. `jar` is whose sign-ins the
  *  page has been made with already, and `had` whether it comes of a page that's `marked`. */
-export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null, had = false } = {}) {
+export function newTab(url, { behind = false, opener = null, id = null, loaded = false, into = null, jar = null, had = false, blank = false } = {}) {
   const tab = { id: id ?? fresh(), url: url ?? '', title: '', icon: '', loaded, loading: loaded, back: false, forward: false, audible: false, muted: false, crashed: false, from: opener };
   if (had) tab.had = true;
+  // A page that a website opened: until it's there, what's in it is whatever that website writes.
+  if (blank) tab.blank = true;
   S.tabs.set(tab.id, tab);
   const from = opener ? spaceOf(opener) : shut(space()) ? S.spaces.find((each) => !shut(each)) ?? space() : space();
   const home = into ?? routeFor(tab.url, opener) ?? from;
@@ -480,7 +533,7 @@ export function newTab(url, { behind = false, opener = null, id = null, loaded =
  *  isn't kept with the session, and has the sign-ins every workspace without its own shares. */
 export function aiTab(id, url, client, { made = false } = {}) {
   if (S.tabs.has(id)) return S.tabs.get(id);
-  const tab = { id, url: url ?? '', title: '', icon: '', loaded: made, loading: made, back: false, forward: false, audible: false, muted: false, crashed: false, from: null, ai: client, jar: '' };
+  const tab = { id, url: url ?? '', title: '', icon: '', loaded: made, loading: made, blank: made, back: false, forward: false, audible: false, muted: false, crashed: false, from: null, ai: client, jar: '' };
   S.tabs.set(id, tab);
   // A page it opened was made by the host already.
   if (!made) load(tab);
@@ -668,6 +721,7 @@ export function navigate(id, url, chosen = true) {
   // Sent somewhere else, it isn't the page the glance was opened from.
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
   tab.url = url;
+  tab.blank = false;
   tab.crashed = false;
   // Made only to fetch a file, it's the owner's to keep now: see agents.js.
   delete tab.fetching;
@@ -1196,8 +1250,9 @@ function takeUp(live) {
       keepJar(S.tabs.get(id), jar);
     }
     const tab = S.tabs.get(id);
-    if (now.url === '' || now.url === 'about:blank') delete now.url;
-    Object.assign(tab, { crashed: false, ...now, ...(now.had && { had: tab.had || true }), title: now.title || tab.title, icon: now.icon || tab.icon, loaded: true, seen: Date.now(), made: 1 });
+    const blank = nothing(now.url);
+    if (blank) delete now.url;
+    Object.assign(tab, { crashed: false, blank, came: !blank, ...now, ...(now.had && { had: tab.had || true }), title: now.title || tab.title, icon: now.icon || tab.icon, loaded: true, seen: Date.now(), made: 1 });
     // It may have been held silent for the brain view: see hush.js.
     send('view.mute', { id, on: !!tab.muted });
   }

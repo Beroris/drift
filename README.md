@@ -44,9 +44,12 @@ sudo apt install ./drift_<version>_amd64.deb
 ```
 
 On a system without `.deb` packages, unpack `Drift-<version>-linux-x86_64.tar.gz` and copy its `bin`
-and `share` folders into `~/.local`. Drift needs GTK 4.14 and WebKitGTK 6.0 at version 2.52 or later,
-which Ubuntu 26.04 has. Videos in some formats also need GStreamer's `libav` plugins. It runs on
-Wayland and X11.
+and `share` folders into `~/.local`.
+
+Drift needs a recent 64-bit Linux, whichever of the two you pick: glibc 2.39 or later, GTK 4.14 or later
+and WebKitGTK 6.0 at version 2.52 or later. Ubuntu 26.04 has them all. On an older system `apt` refuses the
+`.deb`, and the program from the `.tar.gz` won't start. Videos in some formats also need GStreamer's `libav`
+plugins. Drift runs on Wayland and X11.
 
 Settings, tabs and history are in `~/.config/drift` and `~/.local/share/drift`, and what can be made
 again is in `~/.cache/drift`.

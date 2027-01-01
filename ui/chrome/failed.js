@@ -4,7 +4,7 @@
 
 import { ask, send } from './host.js';
 import { inPage, reason, failure } from './inpage.js';
-import { linux } from '../shared/platform.js';
+import { linux, mac } from '../shared/platform.js';
 
 /** How the host numbers what went wrong, where it can tell. */
 const WRONG_NAME = 1, EXPIRED = 2, REVOKED = 4, INVALID = 5, UNREACHABLE = 6, TIMEOUT = 7, UNREADABLE = 8, RESET = 10, OFFLINE = 11,
@@ -121,18 +121,28 @@ const busy = new Set();
  * A page has finished without loading: says why in the page itself, and does what's picked there.
  * That goes for one whose process ended too, which the host loads again so that it fails (see
  * `recover` there) and tells of in `message.crash`. `page` is { id, back }, and `close` takes
- * the page away when there's nowhere to go back to.
+ * the page away when there's nowhere to go back to. `page.failed` is the address whose page isn't there,
+ * and `told` is called once that's known.
  */
-export async function failed(page, message, close) {
+export async function failed(page, message, close, told) {
   const { id } = page;
   if (message.error === CANCELLED || busy.has(id)) return;
   busy.add(id);
   let picking;
   const url = message.url ?? '';
+  // The Mac host puts up a page of its own about it, and says so with the number of what went wrong.
+  if (mac && message.error) {
+    page.failed = url;
+    told?.();
+  }
   try {
     // A download, or a load that was stopped, fails too and leaves the page as it was.
     const found = await inPage(id, reason, !(message.status >= 400));
     if (!found) return;
+    if (!(message.status >= 400)) {
+      page.failed = url;
+      told?.();
+    }
     const status = message.status ?? 0;
     const said = message.crash ? crashWords(message.crash) : words(url, message.error, status, found.code);
     if (said.certificate && found.firm) said.note = 'This site asks browsers never to open it without a certificate they trust, so Drift won’t.';

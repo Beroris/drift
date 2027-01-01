@@ -648,6 +648,7 @@ fn begin() {
         "session": if private { Value::Null } else { stored("session") },
         "settings": settings,
         "systemDark": mtm.is_some_and(window::system_dark),
+        "doubted": crate::pages::doubtful(),
         "open": open,
     }));
     app::report_window();

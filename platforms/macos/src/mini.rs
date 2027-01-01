@@ -343,8 +343,8 @@ pub fn tell() {
     let open: Vec<(String, String)> = minis(|minis| minis.iter().map(|mini| (mini.id.clone(), mini.opener.clone())).collect());
     for (id, opener) in open {
         let Some(page) = web::web(&id) else { continue };
-        let (url, title) = unsafe { (util::url_text(page.URL().as_deref()), page.title().map(|title| title.to_string()).unwrap_or_default()) };
-        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true, "had": crate::agents::had(&id) }));
+        let (url, title) = (crate::pages::arrived_at(&id, &page), unsafe { page.title() }.map(|title| title.to_string()).unwrap_or_default());
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": url, "title": title, "opened": true, "there": true, "had": crate::agents::had(&id) }));
     }
 }
 

@@ -202,7 +202,7 @@ pub fn tell() {
     let open: Vec<(String, String)> = minis(|minis| minis.iter().map(|mini| (mini.id.clone(), mini.opener.clone())).collect());
     for (id, opener) in open {
         let Some(sheet) = app::sheet(&id) else { continue };
-        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": view::address(&sheet), "title": sheet.title().unwrap_or_default().as_str(), "opened": true, "had": crate::agents::had(&id) }));
+        emit(json!({ "e": "mini", "id": id, "opener": opener, "url": view::there(&id), "title": sheet.title().unwrap_or_default().as_str(), "opened": true, "there": true, "had": crate::agents::had(&id) }));
     }
 }
 

@@ -43,7 +43,7 @@ export function openBar(how, below = null, typed = null) {
   bar.hidden = false;
   overlay('bar', true);
   send('ui.focus');
-  input.value = typed ?? (mode === 'edit' ? shown(tab.url) : '');
+  input.value = typed ?? (mode === 'edit' && !tab.blank ? shown(tab.url) : '');
   $('bar-lead').innerHTML = icons.search;
   results = [];
   list.scrollTop = 0;

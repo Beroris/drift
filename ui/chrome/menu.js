@@ -8,6 +8,7 @@ import { S } from './model.js';
 import { keys } from '../shared/platform.js';
 import { shownKey } from './keys.js';
 import { vimBinds } from '../shared/vim.js';
+import { siteName } from './site.js';
 
 const layer = $('menus');
 let closing = null;
@@ -30,6 +31,13 @@ export function closeMenu(chosen = null) {
 }
 
 const make = (tag, className, text) => Object.assign(document.createElement(tag), { className, ...(text === undefined ? {} : { textContent: text }) });
+
+/** A site's name as a title, however many lines it takes. */
+function whole(site) {
+  const title = make('div', 'title whole');
+  title.append(siteName(site));
+  return title;
+}
 
 /** Shuts the menus opened out of `box`. */
 function fold(box) {
@@ -166,7 +174,7 @@ function build(items) {
     } else if (item.title !== undefined) {
       const about = make('div', item.long ? 'about long' : 'about');
       const words = make('div', 'words');
-      words.append(make('div', 'title', item.title));
+      words.append(item.site ? whole(item.title) : make('div', 'title', item.title));
       if (item.note) words.append(make('div', 'note', item.note));
       about.append(words);
       for (const each of [item.tool ?? []].flat()) about.append(tool(each));

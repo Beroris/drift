@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, warned, clearable, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, standing, warned, clearable, INTERNAL } from './model.js';
 import { flat, rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
@@ -10,6 +10,7 @@ import { titled, shownKey } from './keys.js';
 import { GLIDE, slide, arrive, depart, curtain, still } from './motion.js';
 import { dress, tone } from '../shared/looks.js';
 import { lights } from '../shared/platform.js';
+import { addressLine, fitAddress } from './site.js';
 
 export const $ = (id) => document.getElementById(id);
 const app = $('app');
@@ -415,23 +416,44 @@ function drawSidebar(fixed = false) {
     zoom.title = titled('Back to 100% (Ctrl+0)');
   }
 
-  drawAddress(warned(tab?.url) || (tab?.url ?? ''));
+  drawAddress(tab);
 }
 
-/** The address as the box has it now. */
+/** The address as the box has it now, and how its page stands. */
 let addressed = null;
+/** What the glyph before an address is, and what it says when it's pointed at, by how its page stands. */
+const LEADS = {
+  secure: ['lock', ''],
+  open: ['open', 'This connection is not secure'],
+  doubted: ['open', 'This connection is not secure: the site\u2019s certificate isn\u2019t trusted'],
+  drift: ['settings', ''],
+  extension: ['puzzle', ''],
+};
+new ResizeObserver(() => fitAddress($('address-text'))).observe($('address-text'));
+document.fonts.ready.then(() => fitAddress($('address-text')));
 
 /** The address of the page in front, in the box at the top. */
-function drawAddress(url) {
-  if (url === addressed) return;
-  addressed = url;
+function drawAddress(tab) {
+  const stands = tab ? standing(tab) : '';
+  const url = stands === 'blank' ? '' : warned(tab?.url) || (tab?.url ?? '');
+  const now = `${stands} ${stands === 'blank' && !!tab.loading} ${url}`;
+  if (now === addressed) return;
+  addressed = now;
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);
-  if (!name) {
+  const [glyph, says] = LEADS[stands] ?? ['globe', ''];
+  text.title = url;
+  if (stands === 'blank') {
+    text.className = 'where empty';
+    text.textContent = tab.loading ? 'Opening a page' : 'Blank page';
+    lead.innerHTML = icons.globe;
+    lead.title = '';
+  } else if (!name) {
     text.className = 'where empty';
     text.textContent = 'Search or enter an address';
     lead.innerHTML = icons.search;
+    lead.title = '';
   } else {
     text.className = 'where';
     let rest = '';
@@ -439,9 +461,10 @@ function drawAddress(url) {
       const parsed = new URL(url);
       rest = url.startsWith(INTERNAL) ? '' : (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search;
     } catch {}
-    text.replaceChildren(document.createTextNode(name), Object.assign(document.createElement('span'), { className: 'rest', textContent: rest }));
-    lead.innerHTML = url.startsWith(INTERNAL) ? icons.settings : url.startsWith('https://') ? icons.lock : url.startsWith('http://') ? icons.open : url.startsWith('chrome-extension://') ? icons.puzzle : icons.globe;
-    lead.title = url.startsWith('http://') ? 'This connection is not secure' : '';
+    text.replaceChildren(...addressLine(name, rest));
+    fitAddress(text);
+    lead.innerHTML = icons[glyph];
+    lead.title = says;
   }
 }
 
