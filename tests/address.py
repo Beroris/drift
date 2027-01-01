@@ -335,6 +335,12 @@ order('w.close()')
 # A certificate nobody vouches for.
 made = go(f'https://{DOUBTED}/')
 settled('a site whose certificate is doubted has no padlock', lambda seen: seen['says'].startswith(DOUBTED) and seen['glyph'] != 'lock' and run(f"return !!model.S.tabs.get({json.dumps(made)}).failed"), 20)
+# Left for a site that never answers, and then not left after all.
+send_to(f'http://{SILENT}/')
+stays('nor while it is being left', lambda seen: seen['glyph'] != 'lock', 1)
+run(f"{NEXT} send('view.stop', {{ id: tab.id }}); return 1")
+settled('nor when it was not left after all', lambda seen: seen['says'].startswith(DOUBTED) and seen['glyph'] != 'lock')
+stays('and that lasts', lambda seen: seen['glyph'] != 'lock', 2)
 if MAC:
     door('eval', target=made, js="document.querySelector('a[href^=\"drift:\"]').click()")
 else:

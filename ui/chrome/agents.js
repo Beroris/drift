@@ -253,12 +253,12 @@ const card = $('ai-card');
 function shareable() {
   const on = showing();
   return [...S.tabs.values()]
-    .filter((tab) => !tab.ai && !tab.lent && !tab.held && !veiled(tab.id) && !glanceOf(tab.id) && /^(https?|file):/i.test(tab.url ?? ''))
+    .filter((tab) => !tab.ai && !tab.lent && !tab.held && !veiled(tab.id) && !glanceOf(tab.id) && /^(https?|file):/i.test(there(tab)))
     .sort((a, b) => (on.includes(b.id) - on.includes(a.id)) || (b.used ?? 0) - (a.used ?? 0));
 }
 
 /** Its address is put as the engine would put it, for the host to compare. */
-const picking = (tab) => (tab ? { id: tab.id, at: siteOf(tab.url) && new URL(tab.url).href } : null);
+const picking = (tab) => (tab ? { id: tab.id, at: siteOf(there(tab)) && new URL(there(tab)).href } : null);
 
 /** What a tab is shared for: it ends when it goes to another. */
 function siteOf(url) {
@@ -375,7 +375,7 @@ function drawPicker(now) {
   // meant. They pick again: it's never done for them.
   else {
     const picked = chosen.get(now.request);
-    if (picked && !tabs.some((tab) => tab.id === picked.id && siteOf(tab.url) === siteOf(picked.at))) chosen.set(now.request, null);
+    if (picked && !tabs.some((tab) => tab.id === picked.id && siteOf(there(tab)) === siteOf(picked.at))) chosen.set(now.request, null);
   }
   const rows = new Map([...pick.children].map((row) => [row.dataset.tab, row]));
   for (const tab of tabs) {
@@ -394,7 +394,7 @@ function drawPicker(now) {
     const label = row.querySelector('.label');
     if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
     row.title = there(tab);
-    row.dataset.site = siteOf(tab.url);
+    row.dataset.site = siteOf(there(tab));
     row.setAttribute('aria-selected', String(chosen.get(now.request)?.id === tab.id));
   }
   for (const row of rows.values()) row.remove();

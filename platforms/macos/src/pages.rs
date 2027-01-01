@@ -703,7 +703,7 @@ fn failed(web: &WKWebView, error: &NSError) {
         if unsafe { !web.isLoading() } {
             agents::loaded(&id, false);
         }
-        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "url": arrived_at(&id, web) }));
+        emit(json!({ "e": "view", "id": id, "loading": false, "done": true, "ok": !quiet || code == -999, "stayed": quiet, "url": arrived_at(&id, web) }));
         return;
     }
     log!("page {id}: {address} failed: {domain} {code}");

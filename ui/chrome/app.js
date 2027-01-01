@@ -136,15 +136,14 @@ on('view', (message) => {
   if (message.there) {
     tab.came = true;
     if (tab.before === message.url) tab.failed = tab.before;
-  } else if (message.loading) delete tab.failed;
+  }
   if (message.loading && tab.left) tab.left.off = true;
-  if ('url' in message) model.arrived(tab, message.url);
-  if (message.loading === false) model.stayed(tab);
+  model.heard(tab, message);
   if ('icon' in message) tab.icon = message.icon;
   // An empty page is nothing to remember, nor is what was written in it.
   if (tab.blank) tab.icon = '';
   else if (message.done && message.ok && !model.glanceOf(message.id) && !tab.ai) history.visited(tab.url, tab.title, tab.icon, !model.isEssential(tab.id) && (S.spaces.length > 1 || model.lockable()) ? model.spaceOf(tab.id).id : '');
-  else if ('title' in message || 'icon' in message) history.described(tab.url, tab.title, tab.icon);
+  else if (!tab.left && ('title' in message || 'icon' in message)) history.described(tab.url, tab.title, tab.icon);
   // A new page has no icon until it says so.
   if (message.pending && model.host(message.pending) !== model.host(tab.url)) tab.icon = '';
   if (message.done && !message.ok) failed(tab, message, () => (model.glanceOf(tab.id) ? model.closeGlance({ glance: model.glanceOf(tab.id) }) : model.closeTab(tab.id)), changed);

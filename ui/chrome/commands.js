@@ -236,8 +236,8 @@ export const DO = {
   },
 
   'page.copy': {
-    say: ({ ids }) => (ids.length > 1 ? `Copy the addresses of ${ids.length} tabs` : `Copy the address of ${these(ids)}`),
-    run: ({ ids }) => copy(ids.map((id) => S.tabs.get(id).url).join('\r\n'), ids.length > 1 ? `${ids.length} addresses copied` : 'Address copied', 'link'),
+    say: ({ ids }) => (!ids.some((id) => model.there(S.tabs.get(id))) ? no('There’s no page here yet') : ids.length > 1 ? `Copy the addresses of ${ids.length} tabs` : `Copy the address of ${these(ids)}`),
+    run: ({ ids }) => copy(ids.map((id) => model.there(S.tabs.get(id))).filter(Boolean).join('\r\n'), ids.length > 1 ? `${ids.length} addresses copied` : 'Address copied', 'link'),
   },
   'page.back': { say: () => (S.tabs.get(front())?.back ? '' : no('Nothing to go back to')), run: () => send('view.back', { id: front() }) },
   'page.forward': { say: () => (S.tabs.get(front())?.forward ? '' : no('Nothing to go forward to')), run: () => send('view.forward', { id: front() }) },

@@ -438,10 +438,19 @@ export function arrived(page, url) {
   page.came = true;
   page.blank = false;
   delete page.left;
+  if (page.failed !== url) delete page.failed;
+}
+
+/** Takes in what the host says of where a page is. One that couldn't be opened stays so, whatever is on its
+ *  way, until something has loaded in its place. */
+export function heard(page, message) {
+  if ('url' in message) arrived(page, message.url);
+  if (message.loading === false) stayed(page);
+  if (message.done && !message.stayed && (message.ok || message.status >= 400)) delete page.failed;
 }
 
 /** Where a tab was sent has come to nothing: a file, a load that was stopped. What was there still is. */
-export function stayed(page) {
+function stayed(page) {
   const { left } = page;
   if (!left) return;
   delete page.left;

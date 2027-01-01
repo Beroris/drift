@@ -121,12 +121,17 @@ on('mini', (message) => {
   const { id } = message;
   if (message.closed) {
     model.hadMinis.delete(id);
+    sessionStorage.removeItem(`failed-${id}`);
     return minis.delete(id);
   }
   if (message.opened) {
     const mini = { id, opener: message.opener, url: message.url, title: message.title ?? '', icon: '', loading: true, back: false, active: true, blank: true, web: /^https?:/.test(message.url) };
     // One that was there already, when the interface had to start over.
-    if (message.there) model.arrived(mini, message.url);
+    if (message.there) {
+      model.arrived(mini, message.url);
+      // It isn't in the session, so this is what's left of whether its page ever opened.
+      if (sessionStorage.getItem(`failed-${id}`) === message.url) mini.failed = message.url;
+    }
     minis.set(id, mini);
     if (message.had) model.hadMinis.add(id);
     window.open(`mini.html#${id}`, `drift-mini-${id}`);
@@ -144,16 +149,19 @@ on('view', (message) => {
   const mini = minis.get(message.id);
   if (!mini) return;
   for (const key of ['title', 'loading', 'back', 'forward', 'muted', 'audible', 'icon']) if (key in message) mini[key] = message[key];
-  if ('url' in message) model.arrived(mini, message.url);
-  if (message.loading) delete mini.failed;
+  model.heard(mini, message);
   if (message.url && !mini.blank) {
     // An ad blocker put its own page in place of the one that was asked for: it was an ad.
     if (mini.web && !mini.shown && message.url.startsWith('chrome-extension://')) return close(mini.id);
     setTimeout(() => show(mini), SETTLE);
   }
   if ('title' in message) send('mini.title', { id: mini.id, title: mini.title });
+  if (!mini.failed) sessionStorage.removeItem(`failed-${mini.id}`);
   if (message.done && message.ok && !mini.blank) history.visited(mini.url, mini.title, mini.icon);
-  if (message.done && !message.ok) failed(mini, message, () => close(mini.id), () => redraw(mini));
+  if (message.done && !message.ok) failed(mini, message, () => close(mini.id), () => {
+    sessionStorage.setItem(`failed-${mini.id}`, mini.failed);
+    redraw(mini);
+  });
   redraw(mini);
 });
 

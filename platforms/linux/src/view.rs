@@ -715,7 +715,7 @@ fn arrived(id: &str, sheet: &Sheet, status: u32, came: bool) {
     let (there, title) = (sheet.uri().unwrap_or_default(), sheet.title().unwrap_or_default());
     emit(json!({
         "e": "view", "id": id, "loading": false, "done": true, "ok": true, "error": 0, "status": status, "zoom": sheet.zoom_level(),
-        "url": there.as_str(), "title": title.as_str(),
+        "url": there.as_str(), "title": title.as_str(), "stayed": !came,
     }));
     tell_icon(id, sheet);
     if came {
