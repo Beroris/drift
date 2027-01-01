@@ -182,7 +182,7 @@ else:
 MODEL = "const model = await import('/chrome/model.js');"
 # On a Mac what's asked is a plain expression, so what has to wait is put in one.
 run = lambda code: interface(f'(async () => {{ {MODEL} {code} }})()' if not MAC else f'await (async () => {{ {MODEL} {code} }})()')
-until('the interface', lambda: run('return model.S.ready'), 40)
+until('the interface', lambda: interface('typeof window.drift') == 'object' and run('return model.S.ready'), 40)
 
 wrong, bads = [], 0
 
