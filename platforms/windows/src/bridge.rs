@@ -922,6 +922,7 @@ pub fn command(from: &Target, message: Value) {
         },
         "about" => answer(json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "system": util::system(),
             "engine": util::engine(),
             "started": app(|app| app.started.clone()),
             "downloads": util::downloads_dir().map(|folder| folder.to_string_lossy().into_owned()),
@@ -1150,6 +1151,20 @@ pub fn fatal(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Report a problem" fills in the form's two version boxes, by their names, and nothing else.
+    #[test]
+    fn a_report_fills_in_two_versions() {
+        let page = include_str!("../../../ui/pages/settings.html");
+        let form = include_str!("../../../.github/ISSUE_TEMPLATE/problem.yml");
+        let address = page.split_once("issues/new?").and_then(|(_, rest)| rest.split_once('`')).expect("the form's address").0;
+        let names: Vec<&str> = address.split('&').filter_map(|part| part.split_once('=')).map(|(name, _)| name).collect();
+        assert_eq!(names, ["template", "version", "system"]);
+        for id in &names[1..] {
+            assert!(form.lines().any(|line| line.trim() == format!("id: {id}")), "no {id} box");
+        }
+        assert!(util::system().starts_with("Windows 1") && util::system().contains("(build "));
+    }
 
     /// The tabs come back from the earlier copy when the newer file is cut short, full of zeros or
     /// gone, and such a file never takes that copy's place.

@@ -496,6 +496,7 @@ pub fn command(from: &Target, message: Value) {
         "about" => answer(json!({
             "platform": "linux",
             "version": env!("CARGO_PKG_VERSION"),
+            "system": util::system(),
             "engine": util::engine(),
             "sync": !private::is(),
             "started": app(|app| app.started.clone()),

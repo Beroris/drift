@@ -127,6 +127,16 @@ pub fn engine() -> String {
     unsafe { format!("{}.{}.{}", webkit::ffi::webkit_get_major_version(), webkit::ffi::webkit_get_minor_version(), webkit::ffi::webkit_get_micro_version()) }
 }
 
+/// The system and its version alone, such as "Ubuntu 24.04.1 LTS".
+pub fn system() -> String {
+    pretty(&std::fs::read_to_string("/etc/os-release").unwrap_or_default())
+}
+
+fn pretty(release: &str) -> String {
+    let name = release.lines().find_map(|line| line.trim().strip_prefix("PRETTY_NAME=")).map(|name| name.trim_matches(['"', '\'']));
+    name.filter(|name| !name.is_empty()).unwrap_or("Linux").chars().take(60).collect()
+}
+
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -179,6 +189,12 @@ pub fn free_name(folder: &std::path::Path, name: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_is_named_by_its_version_alone() {
+        assert_eq!(pretty("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n"), "Ubuntu 24.04.1 LTS");
+        assert_eq!(pretty("NAME=x"), "Linux");
+    }
 
     #[test]
     fn names_stay_in_the_folder() {

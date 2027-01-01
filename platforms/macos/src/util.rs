@@ -112,6 +112,13 @@ pub fn base64(bytes: &[u8]) -> String {
     text
 }
 
+/// The system and its version alone, such as "macOS 15.4".
+pub fn system() -> String {
+    let now = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    let patch = if now.patchVersion > 0 { format!(".{}", now.patchVersion) } else { String::new() };
+    format!("macOS {}.{}{patch}", now.majorVersion, now.minorVersion)
+}
+
 pub fn ns(text: &str) -> Retained<NSString> {
     NSString::from_str(text)
 }
