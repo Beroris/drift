@@ -218,6 +218,12 @@ again is in `~/.cache/drift`.
   and contacts nothing, until you fill those in.
 - **Secure connections only, if you want it.** Drift asks every site for its secure version, and
   warns you before opening one that has none. Your own network is left alone.
+- **Scam warnings, if you want them.** They're off on Windows and on a Mac until you turn them on in
+  Settings, Privacy, so Drift doesn't warn you about known scam sites or harmful downloads. They're
+  off because checking means telling another company where you go. On Windows the switch is Microsoft
+  Defender SmartScreen: while it's on, Microsoft is sent the addresses of sites you visit and details
+  of files you download. While it's off, none of that is sent for checking. On a Mac it's called
+  Fraudulent website warning, and [works differently](#on-a-mac). On Linux there's no such check.
 - **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
   it closes, and leave the sites you list signed in.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.
@@ -303,6 +309,7 @@ The interface is the same page, and nearly everything above works the same way. 
   lets one site off both. Drift doesn't touch the ads inside YouTube videos, and some sites notice it
   that uBlock Origin itself would get past. The first start after a change to the lists takes about
   half a minute to get the banner rules ready.
+- **No scam warnings.** WebKitGTK has no check for known scam sites, so there's no switch for one.
 - **The lock takes a PIN only.** It locks when the screen does.
 - **No popping a video out** into a window of its own, and no saved passwords or form details.
 - **Tabs are unloaded, but don't sleep first.** WebKitGTK gives Drift no way to pause a page, or to ask
@@ -471,8 +478,11 @@ engine in Safari, and the window has the Mac's own buttons at the top of the sid
 - Notifications from live folders and news are Mac notifications, and only the installed app
   can show them.
 - Settings only WebView2 has are left out: tracking prevention levels, secure DNS, saving
-  passwords and autofill, media keys, GPU and engine flags. Safari's fraudulent website warning
-  takes SmartScreen's place. Dragging a page to move the window isn't there yet either: use the top
+  passwords and autofill, media keys, GPU and engine flags. In SmartScreen's
+  place there's the warning Safari has for fraudulent websites. It's off too until you turn it on in
+  Settings, Privacy. While it's on, macOS may send a short code worked out from an address, but not
+  the address itself, to Google, or to Tencent if your Mac is set
+  to China or Hong Kong. Dragging a page to move the window isn't there yet either: use the top
   of the sidebar.
 - Tabs you've left are unloaded after the time set in Settings, as on Windows, but WebKit has no
   way to ask a page to use less memory before then. Pages you can't see, because the window is
@@ -531,7 +541,8 @@ scripts/package-macos.sh
 
 It builds for Apple silicon, and for Intel too when that Rust target is installed
 (`rustup target add x86_64-apple-darwin`), and joins the two. The app is signed with a Developer
-ID certificate if the keychain has one and ad hoc if not. It isn't notarised.
+ID certificate if the keychain has one, otherwise with the maker's own certificate if that's on the Mac,
+and ad hoc if neither is. It isn't notarised.
 
 How a release is made for all three is in [RELEASING.md](RELEASING.md).
 
