@@ -101,7 +101,7 @@ on('context', (message) => {
         { icon: 'back', label: 'Back', disabled: !tab.back, run: () => send('view.back', { id }) },
         { icon: 'forward', label: 'Forward', disabled: !tab.forward, run: () => send('view.forward', { id }) },
         tab.loading ? { icon: 'close', label: 'Stop', run: () => send('view.stop', { id }) } : { icon: 'reload', label: 'Reload', run: () => send('view.reload', { id }) },
-        model.there(tab) && { icon: 'copy', label: 'Copy page address', run: () => copy(model.there(tab), 'Address copied', 'link') },
+        !!model.there(tab) && { icon: 'copy', label: 'Copy page address', run: () => copy(model.there(tab), 'Address copied', 'link') },
       ],
     });
   }

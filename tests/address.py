@@ -248,6 +248,7 @@ def bad():
     bads += 1
     made = go(f'http://{BAD}/bad{bads}')
     settled('the bad site is named as itself', lambda seen: seen['says'].startswith(BAD) and seen['glyph'] == 'open')
+    order(';')  # the box has its name before it's there, and then there's nothing to leave yet
     return made
 
 
