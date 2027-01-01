@@ -41,6 +41,6 @@ export const addressLine = (host, rest) => [make('site', siteName(host)), make('
 export function fitAddress(line) {
   const site = line.querySelector('.site');
   const rest = line.querySelector('.rest');
-  site?.classList.toggle('cut', site.firstChild.offsetWidth > site.clientWidth + 1);
-  rest?.classList.toggle('cut', rest.scrollWidth > rest.clientWidth + 1);
+  site?.classList.toggle('faded', site.firstChild.offsetWidth > site.clientWidth + 1);
+  rest?.classList.toggle('faded', rest.scrollWidth > rest.clientWidth + 1);
 }

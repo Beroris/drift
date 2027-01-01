@@ -673,8 +673,9 @@ fn loading(id: &str, sheet: &Sheet, event: LoadEvent) {
             // have been a file, which is only said next. It may be on its way elsewhere already.
             let came = with(id, |view| std::mem::take(&mut view.broke)) != Some(true);
             let going = with(id, |view| if came { view.going.take() } else { None }).flatten().unwrap_or_default();
-            // It says nothing of a port that isn't for web pages, and goes to a blank one instead.
-            if there == "about:blank" && going.starts_with("http") {
+            // It says nothing of a port that isn't for web pages, and goes to a blank one instead. When it's the
+            // page that went somewhere, `going` is where it was, and the blank one may be what it asked for.
+            if there == "about:blank" && going.starts_with("http") && with(id, |view| view.sent) == Some(true) {
                 return show_failure(id, &going, None, "ERR_UNSAFE_PORT", json!({}));
             }
             // The first time it's the page that wouldn't load that has ended. The second, the one in

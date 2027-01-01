@@ -6,7 +6,7 @@
 Drift runs with a profile of its own, and the pages come from this script, on this computer. It needs openssl, and
 on Linux Xvfb and dbus-run-session as well.
 """
-import argparse, atexit, base64, http.server, json, os, pathlib, re, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, atexit, base64, http.server, json, os, pathlib, re, shutil, signal, socket, ssl, struct, subprocess, sys, tempfile, threading, time, urllib.request
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--drift', required=True)
@@ -21,7 +21,7 @@ data.mkdir(parents=True)
 
 # ---------- The sites ----------
 
-orders = {}
+orders, clicked = {}, []
 
 
 class Web(http.server.BaseHTTPRequestHandler):
@@ -34,6 +34,7 @@ class Web(http.server.BaseHTTPRequestHandler):
         body = f'<!doctype html><title>Page {self.path}</title>{self.path}'
         # The bad site does what the test tells it to, one thing at a time.
         if self.path.startswith('/bad'): body += "<script>setInterval(async () => { const act = await (await fetch('/orders' + location.pathname)).text(); if (act) (0, eval)(act) }, 150)</script>"
+        if self.path == '/clicked': clicked.append(1)
         if self.path.startswith('/orders'): body = orders.pop(self.path[7:], '')
         body = body.encode()
         self.send_response(200)
@@ -69,14 +70,14 @@ started = []
 
 
 def start(*words, **more):
-    started.append(subprocess.Popen(words, env=environment, **more))
+    started.append(subprocess.Popen(words, env=environment, start_new_session=not WINDOWS, **more))
     return started[-1]
 
 
 @atexit.register
 def stop_all():
     for each in reversed(started):
-        if each.poll() is None: each.kill()
+        if each.poll() is None: each.kill() if WINDOWS else os.killpg(each.pid, signal.SIGKILL)
 
 
 class Late(ValueError):
@@ -99,15 +100,15 @@ if WINDOWS:
     with socket.socket() as free: free.bind(('127.0.0.1', 0)); port = free.getsockname()[1]
     environment.update(DRIFT_DEV=str(data / 'none'), DRIFT_DEV_PORT=str(port))
 
-    def interface(code):
+    def devtools(which, code, **more):
         """Asks the engine's developer tools, which Drift opens only when it's started for tests."""
-        page = next(each for each in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=5)) if 'chrome/index.html' in each['url'])
+        page = next(each for each in json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json', timeout=5)) if each['url'].endswith(which))
         with socket.create_connection(('127.0.0.1', port), 15) as way:
             path = page['webSocketDebuggerUrl'].split(str(port), 1)[1]
             way.sendall(f'GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {base64.b64encode(os.urandom(16)).decode()}\r\n\r\n'.encode())
             hear = way.makefile('rb')
             while hear.readline().strip(): pass
-            ask = json.dumps(dict(id=1, method='Runtime.evaluate', params=dict(expression=f'(async () => ({code}))()', awaitPromise=True, returnByValue=True))).encode()
+            ask = json.dumps(dict(id=1, method='Runtime.evaluate', params=dict(expression=code, awaitPromise=True, returnByValue=True, **more))).encode()
             # A mask of noughts leaves the words as they are.
             way.sendall(b'\x81' + (bytes([0x80 | len(ask)]) if len(ask) < 126 else b'\xfe' + struct.pack('>H', len(ask))) + bytes(4) + ask)
             while True:
@@ -117,6 +118,8 @@ if WINDOWS:
                 if word.get('id') == 1: break
         if 'exceptionDetails' in word['result']: raise Exception(f"{code[:80]}: {word['result']['exceptionDetails']}")
         return word['result']['result'].get('value')
+
+    interface = lambda code: devtools('chrome/index.html', f'(async () => ({code}))()')
 elif MAC:
     environment['DRIFT_DEV'] = str(ROOT / 'ui')
 
@@ -133,9 +136,9 @@ else:
     ui, heard, number = OUT / 'ui', {}, 0
     shutil.copytree(ROOT / 'ui', ui)
     (ui / 'pages/test').mkdir()
-    environment.update(DRIFT_DEV=str(ui), DISPLAY=':78', GDK_BACKEND='x11', LIBGL_ALWAYS_SOFTWARE='1', HOME=str(OUT / 'home'), XDG_RUNTIME_DIR=str(OUT / 'run'))
+    environment.update(DRIFT_DEV=str(ui), DISPLAY=':78', GDK_BACKEND='x11', LIBGL_ALWAYS_SOFTWARE='1', HOME=str(OUT / 'home'), XDG_RUNTIME_DIR=tempfile.mkdtemp(prefix='drift-run-'))  # a mount in it may outlive the run
     environment.pop('WAYLAND_DISPLAY', None)
-    (OUT / 'home').mkdir(); (OUT / 'run').mkdir(mode=0o700)
+    (OUT / 'home').mkdir()
     # The interface runs what's put in a file for it, and says what came of it.
     (ui / 'pages/test/hook.js').write_text("""const look = () => import(`/pages/test/ui.js?${Math.random()}`).catch(() => ({ n: 0 }));
 for (let n = 0; ; await new Promise((done) => setTimeout(done, 60))) {
@@ -192,7 +195,7 @@ def check(what, fine, seen=''):
 BOX = """const line = document.getElementById('address-text'), lead = document.getElementById('address-lead'), { icons } = await import('/chrome/icons.js');
   const glyph = ['lock', 'open', 'globe'].find((each) => { const made = document.createElement('i'); made.innerHTML = icons[each]; return made.innerHTML === lead.innerHTML; });
   const own = line.querySelector('.own')?.getBoundingClientRect(), all = line.getBoundingClientRect();
-  return { says: line.textContent, glyph, hint: lead.title, tab: model.current()?.id, url: model.current()?.url, own: own && { text: line.querySelector('.own').textContent, whole: own.left >= all.left - 1 && own.right <= all.right + 1, wide: own.width } };"""
+  return { says: line.textContent, glyph, hint: lead.title, tab: model.current()?.id, url: model.current()?.url, own: own && { text: line.querySelector('.own').textContent, whole: own.right <= all.right + 1 && own.right > all.left + 30 && (own.left >= all.left - 1 || own.width > all.width), wide: own.width, line: [all.left, all.right], at: [own.left, own.right] } };"""
 box = lambda: run(BOX)
 go = lambda address: run(f"return model.newTab({json.dumps(address)}).id")
 
@@ -224,6 +227,21 @@ def order(act):
     time.sleep(0.2)
 
 
+def lure(act):
+    """The same, but it takes a click on the page, as opening something does."""
+    order(f"onclick = () => {{ onclick = null; fetch('/clicked'); {act} }}")
+    clicked.clear()
+    for _ in range(20):
+        if WINDOWS: devtools(f'/bad{bads}', "document.documentElement.click()", userGesture=True)
+        else:
+            x, y = interface('[innerWidth * 0.7, innerHeight / 2]')
+            if MAC: door('click', x=x, y=y)
+            else: subprocess.run(['xdotool', 'mousemove', str(int(x)), str(int(y)), 'click', '1'], env=environment, check=True)
+        time.sleep(0.5)
+        if clicked: return
+    raise Late('the page never felt the click')
+
+
 def bad():
     """The bad site, in a tab in front. Each has a number, so an order reaches the one it's for."""
     global bads
@@ -238,9 +256,9 @@ WRITE = "w.document.open(); w.document.write('<title>Your bank</title>Sign in');
 
 # A long name is cut at its start.
 there = BAD.split(':')[1]
-for name, own in (('accounts.google.com.signin.verify.session.example-evil.localhost', 'example-evil.localhost'), ('mail.example.localhost', 'example.localhost')):
+for name, own in (('accounts.google.com.signin.verify.session.evil.localhost', 'evil.localhost'), ('accounts.google.com.signin.verify.session.an-owner-with-a-long-name.localhost', 'an-owner-with-a-long-name.localhost'), ('mail.example.localhost', 'example.localhost')):
     go(f'http://{name}:{there}/some/long/path/that/fills/what/is/left/of/the/box?and=more')
-    seen = settled(f'{own} is there to be read in {name}', lambda seen: (seen['own'] or {}).get('text') == f'{own}:{there}' and seen['own']['whole'] and seen['own']['wide'] > 30)
+    seen = settled(f'{own} is there to be read in {name}', lambda seen: (seen.get('own') or {}).get('text') == f'{own}:{there}' and seen['own']['whole'] and seen['own']['wide'] > 30)
     check('nothing of the address is left out of the text', seen['says'].startswith(f'{name}:{there}/some/long'), seen)
 
 # A page that sends itself to a site that never answers.
@@ -250,21 +268,21 @@ stays('a page on its way to a silent site keeps its own name', lambda seen: seen
 
 # One that opens it in a tab, and writes in that.
 home = bad()
-order(f"w = open('http://{SILENT}/')")
+lure(f"w = open('http://{SILENT}/')")
 until('the new tab', lambda: box()['tab'] != home)
 order(WRITE)
 stays('a tab that waits for a silent site, and is written in, has no name', fake(SILENT))
 
 # One that opens an address with nothing at it.
 home = bad()
-order(f"w = open('http://{GOOD}/nothing')")
+lure(f"w = open('http://{GOOD}/nothing')")
 until('the new tab', lambda: box()['tab'] != home)
 order(WRITE)
 stays('a tab whose page never comes has no name', fake(GOOD))
 
 # One that opens the real site, and takes its place once it's there.
 home = bad()
-order(f"w = open('http://{GOOD}/real')")
+lure(f"w = open('http://{GOOD}/real')")
 settled('a tab a page opened is named once it is there', lambda seen: seen['tab'] != home and seen['says'] == f'{GOOD}/real')
 order("w.location = 'about:blank'")
 time.sleep(1)
@@ -277,7 +295,7 @@ settled('the real one has its name again when it is back', lambda seen: seen['sa
 # A small window's bar says as little.
 home = bad()
 run("const open = window.open; window.made = []; window.open = (...all) => { const made = open.apply(window, all); window.made.push(made); return made; }; return 1")
-order(f"w = open('http://{SILENT}/', 'small', 'width=420,height=400')")
+lure(f"w = open('http://{SILENT}/', 'small', 'width=420,height=400')")
 MINI = "const bar = window.made?.at(-1)?.document.querySelector('#address .where'); return bar ? { says: bar.textContent } : null"
 until('the small window', lambda: run(MINI), 10)
 order(WRITE)
@@ -299,7 +317,7 @@ else:
 seen = settled('opened all the same, it is called not secure', lambda seen: seen['glyph'] == 'open' and 'not secure' in seen['hint'] and run(f"return !model.S.tabs.get({json.dumps(made)}).failed && model.S.tabs.get({json.dumps(made)}).title.startsWith('Page')"), 20)
 said = run("document.getElementById('site').click(); await new Promise((done) => setTimeout(done, 300)); const note = document.querySelector('.menu .about .note')?.textContent; document.getElementById('site').click(); return note")
 check('so says the panel', 'Not secure' in (said or ''), said)
-check('another site still has its padlock', run("return model.standing({ url: 'https://example.com/' })") == 'secure')
+check('another site still has its padlock', run("return model.standing?.({ url: 'https://example.com/' })") == 'secure')
 
 print(f'{len(wrong)} wrong' if wrong else 'all as it should be')
 sys.exit(1 if wrong else 0)

@@ -3,7 +3,7 @@
 .where:not(.empty) { display: flex; }
 .where .site { flex: 0 1 auto; min-width: 0; display: flex; justify-content: flex-end; overflow: hidden; }
 .where .site-name { flex: none; white-space: nowrap; }
-.where .site.cut { mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
+.where .site.faded { mask-image: linear-gradient(to left, #000 calc(100% - 20px), transparent); }
 .where .rest { flex: 0 99999 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--faint); }
-.where .rest.cut { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+.where .rest.faded { mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
 .site-name .before { color: var(--muted); }
