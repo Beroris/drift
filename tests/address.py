@@ -266,12 +266,36 @@ bad()
 order(f"location = 'http://{SILENT}/'")
 stays('a page on its way to a silent site keeps its own name', lambda seen: seen['says'].startswith(BAD))
 
+# One that somebody leaves for a site that never answers, and then doesn't leave after all.
+NEXT = "const { send } = await import('/chrome/host.js'); const tab = model.current();"
+send_to = lambda address: run(f"{NEXT} model.navigate(tab.id, {json.dumps(address)}); return 1")
+still = lambda seen: seen['says'].startswith(BAD) and seen['glyph'] == 'open'
+bad()
+send_to(f'http://{SILENT}/')
+stays('a page somebody is leaving is never called by where they are going', lambda seen: seen['glyph'] != 'lock' and (still(seen) or seen['says'] == f'Opening {SILENT}'))
+run(f"{NEXT} send('view.stop', {{ id: tab.id }}); return 1")
+settled('stopped, it has its own name', still)
+send_to(f'http://{GOOD}/nothing')
+time.sleep(0.5)
+settled('and when there was nothing at the other', still)
+stays('and it keeps it', still, 1)
+send_to(f'http://{GOOD}/there')
+settled('the other is named once it is there', lambda seen: seen['says'] == f'{GOOD}/there')
+
 # One that opens it in a tab, and writes in that.
 home = bad()
 lure(f"w = open('http://{SILENT}/')")
 until('the new tab', lambda: box()['tab'] != home)
 order(WRITE)
 stays('a tab that waits for a silent site, and is written in, has no name', fake(SILENT))
+time.sleep(1)
+run("setTimeout(() => location.reload(), 50); window.old = true; return 1")
+time.sleep(0.5)
+until('the interface again', lambda: run('return !window.old && model.S.ready'), 20)
+time.sleep(1)
+stays('nor when the interface has had to start again', fake(SILENT))
+send_to(f'http://{SILENT}/more')
+stays('nor when somebody sends it on', lambda seen: seen['glyph'] != 'lock' and not seen['says'].startswith(SILENT))
 
 # One that opens an address with nothing at it.
 home = bad()

@@ -329,7 +329,8 @@ pub fn create(id: &str, address: Option<&str>) {
     }
     if let Some(sheet) = app::sheet(id) {
         // An interface that had to start over asks for pages that are still here.
-        emit(json!({ "e": "view", "id": id, "url": there(id), "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
+        let at = Some(there(id)).filter(|at| !at.is_empty()).unwrap_or_else(|| "about:blank".to_string());
+        emit(json!({ "e": "view", "id": id, "there": true, "url": at, "title": sheet.title().unwrap_or_default().as_str(), "loading": sheet.is_loading() }));
         return tell_history(id);
     }
     if make_page(id, None).is_none() {

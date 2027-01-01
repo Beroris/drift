@@ -2,7 +2,7 @@
 // one that shows on a store's page.
 
 import { send, ask, on } from './host.js';
-import { S, activate, current, changed, jarOf, newTab, watch, saveSettings, host, standing, toggleMute, setVolume, INTERNAL } from './model.js';
+import { S, activate, current, changed, jarOf, newTab, watch, saveSettings, host, standing, there, toggleMute, setVolume, INTERNAL } from './model.js';
 import { $, toast, copy } from './view.js';
 import { icons } from './icons.js';
 import { leave, stay } from './motion.js';
@@ -118,12 +118,13 @@ function openPanel() {
   const all = enabled();
   // Extensions don't run in a private window, so there are none to list.
   const manage = !S.private && !linux && { label: all.length ? 'Manage extensions' : 'Add extensions', icon: 'puzzle', keys: 'Ctrl+Shift+A', run: () => newTab(`${INTERNAL}extensions.html`) };
+  const at = there(tab);
   // Only a page from the web or from a file has sound to turn down.
   const plays = !!tab && /^(https?|file):/.test(tab.url);
   menu(box.left, box.bottom + 6, [
-    tab && { title: (tab.blank ? 'Blank page' : host(tab.url)) || 'New tab', site: !tab.blank && !!host(tab.url), note: STANDINGS[standing(tab)], tool: tab.url && !tab.blank ? [
+    tab && { title: host(at) || (standing(tab) === 'blank' ? 'Blank page' : 'New tab'), site: !!host(at), note: STANDINGS[standing(tab)], tool: at ? [
       { icon: 'markdown', label: 'Copy as Markdown (Ctrl+Alt+Shift+C)', run: () => copy(markdown(tab), 'Copied as Markdown', 'markdown') },
-      { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(tab.url, 'Address copied', 'link') },
+      { icon: 'link', label: 'Copy address (Ctrl+Shift+C)', run: () => copy(at, 'Address copied', 'link') },
     ] : [] },
     plays && volumeItem(id),
     ...[translateRow(tab), boostRow(tab), shotRow(tab)].filter(Boolean),

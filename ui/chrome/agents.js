@@ -9,7 +9,7 @@
 // It's loaded only once AI tools are on: see app.js.
 
 import { send, on } from './host.js';
-import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
+import { S, watch, changed, aiTab, wake, closeTab, showing, veiled, space, titleOf, there, arrange, isEssential, glanceOf, newTab, navigate, activate, marked, hadMinis, spaceOf, jarOf, under } from './model.js';
 import { isMini, miniAt, miniFrom } from './mini.js';
 import { $, face, makeRow, updateRow, report, toast } from './view.js';
 import { icons } from './icons.js';
@@ -393,7 +393,7 @@ function drawPicker(now) {
     face(row.querySelector('.face'), { ...tab, loading: false });
     const label = row.querySelector('.label');
     if (label.textContent !== titleOf(tab)) label.textContent = titleOf(tab);
-    row.title = tab.url;
+    row.title = there(tab);
     row.dataset.site = siteOf(tab.url);
     row.setAttribute('aria-selected', String(chosen.get(now.request)?.id === tab.id));
   }

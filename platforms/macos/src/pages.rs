@@ -62,12 +62,24 @@ fn address_of(web: &WKWebView) -> String {
 /// pass for that site. What it says has arrived is `_committedURL`, which Safari goes by as well.
 pub fn arrived_at(id: &str, web: &WKWebView) -> String {
     let landed = app(|app| app.views.get(id).map(|view| view.landed.clone())).unwrap_or_default();
-    let said = address_of(web);
-    if web::responds(web, objc2::sel!(_committedURL)) {
+    committed(web).unwrap_or_else(|| there(&landed, address_of(web), unsafe { web.isLoading() }))
+}
+
+/// What WebKit says has arrived, if it's one that says so.
+fn committed(web: &WKWebView) -> Option<String> {
+    web::responds(web, objc2::sel!(_committedURL)).then(|| {
         let there: Option<Retained<NSURL>> = unsafe { msg_send![web, _committedURL] };
-        return util::url_text(there.as_deref());
-    }
-    there(&landed, said, unsafe { web.isLoading() })
+        util::url_text(there.as_deref())
+    })
+}
+
+/// Tells an interface that had to start over how a page stands that was here before it.
+pub fn still_here(id: &str) {
+    let Some(web) = app(|app| app.views.get(id).map(|view| view.web.clone())) else { return };
+    let at = Some(arrived_at(id, &web)).filter(|at| !at.is_empty()).unwrap_or_else(|| "about:blank".to_string());
+    let title = unsafe { web.title() }.map(|title| title.to_string()).unwrap_or_default();
+    emit(json!({ "e": "view", "id": id, "there": true, "url": at, "title": title, "loading": unsafe { web.isLoading() } }));
+    report_history(&web, id);
 }
 
 /// The same, for a WebKit without it: what it says the address is counts once nothing is on its way.
@@ -124,7 +136,8 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, web: &WKWebView, _navigation: Option<&WKNavigation>) {
             let Some(id) = page_id(web) else { return };
-            let address = address_of(web);
+            // Another may be on its way already, and then that's the address WebKit gives for `URL`.
+            let address = committed(web).unwrap_or_else(|| address_of(web));
             // The frames that played sound were the old page's.
             app(|app| {
                 if let Some(view) = app.views.get_mut(&id) {
@@ -568,7 +581,8 @@ fn open_outside(id: &str, site: &str, address: &str) {
     alert.setMessageText(&ns(&format!("Open {name}?")));
     let who = if site.is_empty() { "This page".to_string() } else { site.to_string() };
     alert.setInformativeText(&ns(&format!("{who} wants to open a link in {name}.")));
-    alert.addButtonWithTitle(&ns("Open"));
+    // Not one that Return presses: a page could have somebody typing when it asks.
+    alert.addButtonWithTitle(&ns("Open")).setKeyEquivalent(&ns(""));
     alert.addButtonWithTitle(&ns("Cancel"));
     let handler = RcBlock::new(move |response: NSModalResponse| {
         if response == objc2_app_kit::NSAlertFirstButtonReturn {

@@ -132,8 +132,14 @@ on('view', (message) => {
     if (message.url.startsWith('chrome-extension://')) return model.closeTab(tab.id, { forget: true });
     setTimeout(() => release(tab), SETTLE);
   }
+  // It was here before the interface was, so an empty page isn't one that Drift has only just made.
+  if (message.there) {
+    tab.came = true;
+    if (tab.before === message.url) tab.failed = tab.before;
+  } else if (message.loading) delete tab.failed;
+  if (message.loading && tab.left) tab.left.off = true;
   if ('url' in message) model.arrived(tab, message.url);
-  if (message.loading) delete tab.failed;
+  if (message.loading === false) model.stayed(tab);
   if ('icon' in message) tab.icon = message.icon;
   // An empty page is nothing to remember, nor is what was written in it.
   if (tab.blank) tab.icon = '';

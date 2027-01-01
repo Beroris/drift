@@ -1,6 +1,6 @@
 // Draws the sidebar and the stage from the model, and tells the host where the pages go.
 
-import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, standing, warned, clearable, INTERNAL } from './model.js';
+import { S, space, current, showing, shut, splitOf, titleOf, host, shown, keeps, isEssential, isAway, inFolder, standing, there, coming, warned, clearable, INTERNAL } from './model.js';
 import { flat, rowsOf } from './tree.js';
 import { markup } from './marks.js';
 import { send, ask } from './host.js';
@@ -75,7 +75,7 @@ export function face(slot, tab, failed = null) {
   const icon = tab.icon && !broken.has(tab.icon) ? tab.icon : '';
   const mark = tab.mark ? markup(tab.mark) : '';
   // Only worked out where there's nothing better to show.
-  const letter = icon || mark ? '' : (host(tab.url).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
+  const letter = icon || mark ? '' : (host(there(tab)).replace(/^drift:\/\//, '')[0] ?? '').toUpperCase();
   const key = tab.loading && tab.loaded ? 'spin' : mark ? `mark:${tab.mark}` : icon ? `img:${icon}` : `letter:${letter}`;
   if (slot.dataset.face === key) return;
   slot.dataset.face = key;
@@ -129,7 +129,7 @@ export function updateRow(row, tab) {
   face(part.face, tab);
   const title = titleOf(tab);
   put(part.label, 'textContent', title);
-  put(row, 'title', hush.title(tab) ? '' : `${title}\n${shown(tab.url)}`);
+  put(row, 'title', hush.title(tab) ? '' : `${title}\n${shown(there(tab))}`.trim());
   const { sound, lent } = part;
   const noisy = tab.muted ? 'muted' : tab.audible ? 'sound' : '';
   if (sound.dataset.state !== noisy) {
@@ -227,7 +227,7 @@ function updateTile(tile, tab) {
   wayBack(tile, tab);
   sayGlance(tile, [tab.id]);
   face(parts(tile).face, tab);
-  put(tile, 'title', hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(tab.url)}`);
+  put(tile, 'title', hush.title(tab) ? '' : `${titleOf(tab)}\n${shown(there(tab))}`.trim());
 }
 
 // A tab being held back isn't listed: see `opened` in app.js.
@@ -434,17 +434,24 @@ document.fonts.ready.then(() => fitAddress($('address-text')));
 
 /** The address of the page in front, in the box at the top. */
 function drawAddress(tab) {
+  // The owner has sent it somewhere, and the page they're leaving is still the one that's there.
+  const next = tab?.left ? host(coming(tab)) : '';
   const stands = tab ? standing(tab) : '';
-  const url = stands === 'blank' ? '' : warned(tab?.url) || (tab?.url ?? '');
-  const now = `${stands} ${stands === 'blank' && !!tab.loading} ${url}`;
+  const url = stands === 'blank' ? '' : warned(there(tab)) || there(tab);
+  const now = `${stands} ${stands === 'blank' && !!tab.loading} ${next} ${url}`;
   if (now === addressed) return;
   addressed = now;
   const text = $('address-text');
   const lead = $('address-lead');
   const name = host(url);
   const [glyph, says] = LEADS[stands] ?? ['globe', ''];
-  text.title = url;
-  if (stands === 'blank') {
+  text.title = next ? '' : url;
+  if (next) {
+    text.className = 'where empty';
+    text.textContent = `Opening ${next}`;
+    lead.innerHTML = icons.globe;
+    lead.title = '';
+  } else if (stands === 'blank') {
     text.className = 'where empty';
     text.textContent = tab.loading ? 'Opening a page' : 'Blank page';
     lead.innerHTML = icons.globe;

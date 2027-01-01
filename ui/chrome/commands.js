@@ -575,7 +575,7 @@ function rowsFor(action, called, text) {
     const needle = takes.words ? '' : got.rest.toLowerCase();
     const rows = model.ordered().map((id, at) => [S.tabs.get(id), at + 1])
       .filter(([tab]) => tab && (!needle || titleOf(tab).toLowerCase().includes(needle) || tab.url.toLowerCase().includes(needle)))
-      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(tab.url), keys: action.name, word: `${letters.t}${at}`, fill: line(`${letters.t}${at}`), args: { ...got, ids: [tab.id], named: true } }));
+      .map(([tab, at]) => ({ kind: 'command', icon: tab.icon, glyph: 'tab', title: titleOf(tab), sub: host(model.there(tab)), keys: action.name, word: `${letters.t}${at}`, fill: line(`${letters.t}${at}`), args: { ...got, ids: [tab.id], named: true } }));
     return rows.length ? rows.map(({ args, ...each }) => done(action, each, args)) : [row(action, called, { title: action.name, sub: `No tab matches ${quoted(got.rest)}`, stuck: true })];
   }
   if (got.open === 'w') {

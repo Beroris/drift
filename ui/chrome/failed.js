@@ -126,15 +126,18 @@ const busy = new Set();
  */
 export async function failed(page, message, close, told) {
   const { id } = page;
-  if (message.error === CANCELLED || busy.has(id)) return;
-  busy.add(id);
-  let picking;
+  if (message.error === CANCELLED) return;
   const url = message.url ?? '';
-  // The Mac host puts up a page of its own about it, and says so with the number of what went wrong.
-  if (mac && message.error) {
+  // The Mac host puts up a page of its own about it, and says so with the number of what went wrong. One
+  // turned down for its certificate is never there either. Said at once, and each time: that page's own
+  // start has just taken it back.
+  if (message.error && (mac || message.error <= INVALID)) {
     page.failed = url;
     told?.();
   }
+  if (busy.has(id)) return;
+  busy.add(id);
+  let picking;
   try {
     // A download, or a load that was stopped, fails too and leaves the page as it was.
     const found = await inPage(id, reason, !(message.status >= 400));

@@ -33,7 +33,7 @@
 // rather not. They can be looked at and gone to, but not sorted: they're the tool's, not the owner's.
 
 import * as model from './model.js';
-import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, changed } from './model.js';
+import { S, space, showing, veiled, titleOf, siteOf, keeps, shown, there, changed } from './model.js';
 import { ask, on, send } from './host.js';
 import { icons } from './icons.js';
 import { flat } from './tree.js';
@@ -659,8 +659,8 @@ const behind = (card) => lively(card) || (card.id === open.picked && shotAt(card
 /** Keeps the pictures that would stand in for the pages new, while somebody's at the canvas. */
 function freshen() {
   const now = performance.now();
-  const there = !document.hidden && (open.veiled || open.hold || now - stirred < THERE);
-  const seen = there && open.phase === 'open' ? drawnNow().filter((card) => drawable(card) && inSight(card)) : [];
+  const looking = !document.hidden && (open.veiled || open.hold || now - stirred < THERE);
+  const seen = looking && open.phase === 'open' ? drawnNow().filter((card) => drawable(card) && inSight(card)) : [];
   if (casts) return record(new Set(seen), now);
   // One at a time.
   if (seen.some((card) => card.taking)) return;
@@ -1050,7 +1050,7 @@ function dress() {
     if (el.querySelector('.why').textContent !== why) el.querySelector('.why').textContent = why;
     const label = tag.querySelector('.label');
     if (label.textContent !== title) label.textContent = title;
-    label.title = `${title}\n${shown(tab.url)}`;
+    label.title = `${title}\n${shown(there(tab))}`.trim();
     const sound = tag.querySelector('.sound');
     // One that's turned down keeps it, and one with something to play has it under the mouse.
     const level = tab.volume ?? 1;

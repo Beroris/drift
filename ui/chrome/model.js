@@ -131,7 +131,7 @@ export function save() {
   if (!S.ready) return;
   clearTimeout(saving);
   unsaved = 0;
-  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had });
+  const keep = ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had, failed }) => ({ id, url, title, icon, home, name, mark, muted, volume, used, live, jar, had, failed });
   const listed = new Set([...S.essentials, ...S.spaces.flatMap((space) => [...space.pinned, ...space.tabs])]);
   const value = {
     v: 1,
@@ -430,16 +430,37 @@ const nothing = (url) => !url || /^about:blank(?:[?#]|$)/i.test(url);
 export function arrived(page, url) {
   if (!url) return;
   if (nothing(url)) {
-    if (page.came) page.blank = true;
+    if (page.left) page.left = { ...page.left, url: '', blank: true };
+    else if (page.came) page.blank = true;
     return;
   }
   page.url = url;
   page.came = true;
   page.blank = false;
+  delete page.left;
 }
 
+/** Where a tab was sent has come to nothing: a file, a load that was stopped. What was there still is. */
+export function stayed(page) {
+  const { left } = page;
+  if (!left) return;
+  delete page.left;
+  page.url = left.url || page.url;
+  page.blank = left.blank;
+  page.failed = left.failed;
+}
+
+/** The address of the page that's there, or nothing when it's an empty one. Once the owner has sent a tab
+ *  elsewhere, `page.url` is where, and the page they left is still on show until the new one comes:
+ *  `page.left` is how that one stood. */
+export const there = (page) => ((page?.left ?? page)?.blank ? '' : (page?.left ?? page)?.url ?? '');
+
+/** Where a tab is on its way to while there's nothing to call it by, or its owner has sent it on. */
+export const coming = (page) => (page?.loading && (page.left ? page.left.off : page.blank) ? page.url : '');
+
 /** How far what's in a tab or a mini window can be trusted, in a word. */
-export function standing({ url, blank, failed }) {
+export function standing(page) {
+  const { url, blank, failed } = page.left ?? page;
   if (blank) return 'blank';
   if (!url) return '';
   if (warned(url)) return 'open';
@@ -466,7 +487,7 @@ export const doubt = (names) => (S.doubted = new Set((names ?? []).map(plainName
 
 export function titleOf(tab) {
   if (tab.name) return tab.name;
-  return tab.title && tab.title !== 'about:blank' ? tab.title : host(tab.url) || 'New tab';
+  return tab.title && tab.title !== 'about:blank' ? tab.title : host(there(tab)) || (coming(tab) && host(tab.url) ? `Opening ${host(tab.url)}` : tab.blank ? 'Blank page' : 'New tab');
 }
 
 // ---------- Tabs ----------
@@ -481,6 +502,9 @@ function load(tab, chosen = false) {
   tab.seen = Date.now();
   tab.came = false;
   tab.blank = false;
+  delete tab.left;
+  // Still so if the page turns out to be here already: see `on('view')` in app.js.
+  tab.before = tab.failed;
   delete tab.failed;
   // Which of its pages this is, for an answer about an earlier one that arrives late.
   tab.made = (tab.made ?? 0) + 1;
@@ -615,6 +639,7 @@ function free(id, closed = false) {
   if (!tab.loaded) return;
   if (!closed) send('view.close', { id });
   Object.assign(tab, { loaded: false, loading: false, back: false, forward: false, audible: false, downloading: false, crashed: false, rest: '' });
+  delete tab.left;
   if (closed && showing().includes(id)) load(tab);
   changed();
 }
@@ -720,6 +745,8 @@ export function navigate(id, url, chosen = true) {
   if (!tab) return;
   // Sent somewhere else, it isn't the page the glance was opened from.
   if (S.glances.has(id)) closeGlance({ glance: S.glances.get(id) });
+  // The page that's there is on show until the new one comes, and isn't to pass for it.
+  if (tab.loaded && (tab.came || tab.blank)) tab.left = { url: tab.url, blank: tab.blank, failed: tab.failed, ...tab.left, off: false };
   tab.url = url;
   tab.blank = false;
   tab.crashed = false;

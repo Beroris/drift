@@ -1,7 +1,7 @@
 // Ctrl+Tab, held: walks the tabs from the one used last, and goes to the one it stops on when
 // Ctrl comes up.
 
-import { S, space, ordered, activate, titleOf, host } from './model.js';
+import { S, space, ordered, activate, titleOf, host, there } from './model.js';
 import { send } from './host.js';
 import { $, overlay, face } from './view.js';
 import { leave, stay, highlight } from './motion.js';
@@ -25,7 +25,7 @@ function show() {
       row.setAttribute('role', 'option');
       const picture = Object.assign(document.createElement('span'), { className: 'face' });
       face(picture, { ...tab, loading: false });
-      row.append(picture, Object.assign(document.createElement('span'), { className: 'title', textContent: titleOf(tab) }), Object.assign(document.createElement('span'), { className: 'sub', textContent: host(tab.url) }));
+      row.append(picture, Object.assign(document.createElement('span'), { className: 'title', textContent: titleOf(tab) }), Object.assign(document.createElement('span'), { className: 'sub', textContent: host(there(tab)) }));
       return row;
     }),
   );
