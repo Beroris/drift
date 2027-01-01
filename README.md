@@ -223,7 +223,7 @@ again is in `~/.cache/drift`.
   off because checking means telling another company where you go. On Windows the switch is Microsoft
   Defender SmartScreen: while it's on, Microsoft is sent the addresses of sites you visit and details
   of files you download. While it's off, none of that is sent for checking. On a Mac it's called
-  Fraudulent website warning, and [works differently](#on-a-mac). On Linux there's no such check.
+  Fraudulent website warning, and [works differently](#on-a-mac-1). On Linux there's no such check.
 - **A clean slate each time, if you want it.** Drift can clear history, cookies and more whenever
   it closes, and leave the sites you list signed in.
 - **Videos wait for you.** A video with sound doesn't start when its tab opens: you press play.

@@ -421,6 +421,9 @@ export function host(url) {
 /** Whether an address is that of an empty page. */
 const nothing = (url) => !url || /^about:blank(?:[?#]|$)/i.test(url);
 
+/** Whether two addresses are of one page, whatever part of it each of them names. */
+const same = (one, other) => !!one && !!other && one.split('#')[0] === other.split('#')[0];
+
 /** The page in a tab or a mini window (`page`) is now the one at `url`.
  *
  *  `page.blank` is set while what's there is an empty page and not the one at `page.url`. A website can
@@ -438,7 +441,7 @@ export function arrived(page, url) {
   page.came = true;
   page.blank = false;
   delete page.left;
-  if (page.failed !== url) delete page.failed;
+  if (!same(page.failed, url)) delete page.failed;
 }
 
 /** Takes in what the host says of where a page is. One that couldn't be opened stays so, whatever is on its
@@ -474,9 +477,10 @@ export function standing(page) {
   if (!url) return '';
   if (warned(url)) return 'open';
   if (url.startsWith(INTERNAL)) return 'drift';
-  if (failed && failed === url) return 'failed';
+  if (same(failed, url)) return 'failed';
   if (url.startsWith('http://')) return 'open';
-  if (url.startsWith('https://')) return doubted(url) ? 'doubted' : 'secure';
+  // Nothing is known of a site before it has answered.
+  if (url.startsWith('https://')) return doubted(url) ? 'doubted' : !page.left && page.loaded && !page.came ? 'coming' : 'secure';
   if (/^(chrome|webkit)-extension:\/\//.test(url)) return 'extension';
   return url.startsWith('file:') ? 'file' : 'other';
 }

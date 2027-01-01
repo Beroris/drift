@@ -333,6 +333,8 @@ check('it has one once its page is there', True)
 order('w.close()')
 
 # A certificate nobody vouches for.
+go(f'https://{SILENT}/')
+stays('a secure site that never answers has no padlock', lambda seen: seen['glyph'] != 'lock', 2)
 made = go(f'https://{DOUBTED}/')
 settled('a site whose certificate is doubted has no padlock', lambda seen: seen['says'].startswith(DOUBTED) and seen['glyph'] != 'lock' and run(f"return !!model.S.tabs.get({json.dumps(made)}).failed"), 20)
 # Left for a site that never answers, and then not left after all.

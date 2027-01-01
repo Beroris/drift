@@ -275,9 +275,9 @@ function likely(tabs, { site, words }) {
   const wanted = String(site ?? '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   const said = String(words ?? '').toLowerCase().split(/\s+/).filter((word) => word.length > 2);
   const score = (tab) => {
-    const where = (() => { try { return new URL(tab.url).host.toLowerCase(); } catch { return ''; } })();
+    const where = (() => { try { return new URL(there(tab)).host.toLowerCase(); } catch { return ''; } })();
     const title = titleOf(tab).toLowerCase();
-    return (wanted && (where === wanted || where.endsWith(`.${wanted}`)) ? 4 : 0) + said.filter((word) => title.includes(word) || tab.url.toLowerCase().includes(word)).length;
+    return (wanted && (where === wanted || where.endsWith(`.${wanted}`)) ? 4 : 0) + said.filter((word) => title.includes(word) || there(tab).toLowerCase().includes(word)).length;
   };
   const best = tabs.reduce((top, tab) => (score(tab) > score(top) ? tab : top), tabs[0]);
   return picking(best);
